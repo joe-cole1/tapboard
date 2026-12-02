@@ -223,6 +223,9 @@
   }
   /* A long site name wraps instead of pushing the header actions off a phone screen. */
   .admin-brand {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 1.5rem;
     min-width: 0;
     overflow-wrap: anywhere;
     white-space: normal;
@@ -375,6 +378,9 @@
     font-size: var(--text-title);
   }
   .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 1.5rem;
     white-space: nowrap;
   }
   .attention-list {
@@ -577,6 +583,14 @@
   @media (max-width: 60rem) {
     .admin-shell {
       display: block;
+    }
+    /* Without JavaScript there is no drawer, so the menu follows the page content. */
+    .admin-shell:not(.admin-shell--js) {
+      display: flex;
+      flex-direction: column;
+    }
+    .admin-shell:not(.admin-shell--js) > .admin-sidebar {
+      order: 1;
     }
     /* The drawer and its backdrop start below the header, which keeps the menu button on top. */
     .admin-shell.admin-shell--js > .admin-header {
