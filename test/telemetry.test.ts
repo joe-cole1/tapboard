@@ -12,7 +12,6 @@ import {
   computeSemanticPayloadDigest,
   isValidClientSampleId,
   levelReading,
-  normalizeExternalTelemetrySample,
   parseRfc3339Timestamp,
   readingValue,
 } from "../src/features/telemetry/normalization.ts";
@@ -20,7 +19,10 @@ import { InMemoryTelemetryRateLimiter } from "../src/features/telemetry/rate-lim
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { listActivity } from "../src/features/activity/repository.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
+import { validateEmptyOptionalBody } from "../src/features/telemetry/detector-validation.ts";
 import {
+  validateAssignAuthorityInput,
+  validateCreateTelemetrySourceInput,
   validateExternalBatchTelemetryPayload,
   validateExternalTelemetryPayload,
 } from "../src/features/telemetry/telemetry-validation.ts";
@@ -151,7 +153,7 @@ function createAuthorizedTap(
 // ==========================================
 
 function normalized(body: unknown) {
-  return normalizeExternalTelemetrySample(validateExternalTelemetryPayload(body));
+  return validateExternalTelemetryPayload(body);
 }
 
 void test("telemetry normalization converts mass units to grams with 6-decimal rounding", () => {
@@ -349,12 +351,9 @@ void test("machine telemetry wire validation is strict snake_case with the exact
     measurement: { kind: "total_weight", value: 15, unit: "kg" },
     temperature: { value: 39.2, unit: "f" },
   });
-  const digestG = computeSemanticPayloadDigest(
-    normalizeExternalTelemetrySample(canonicalG),
-    "11111111-1111-4111-8111-111111111111",
-  );
+  const digestG = computeSemanticPayloadDigest(canonicalG, "11111111-1111-4111-8111-111111111111");
   const digestKg = computeSemanticPayloadDigest(
-    normalizeExternalTelemetrySample(canonicalKg),
+    canonicalKg,
     "11111111-1111-4111-8111-111111111111",
   );
   assert.equal(digestG, digestKg);
@@ -373,7 +372,7 @@ void test("telemetry sources can be created, renamed, listed, and key-rotated", 
     );
     // Keys are labelled with the source name; create and rotate take no label.
     assert.throws(
-      () => harness.telemetryService.createSource({ name: "Kegbot Bar 1", label: "Custom" }),
+      () => validateCreateTelemetrySourceInput({ name: "Kegbot Bar 1", label: "Custom" }),
       (error: unknown) =>
         error instanceof ApplicationError && error.code === "validation.invalid_value",
     );
@@ -427,11 +426,11 @@ void test("telemetry sources can be created, renamed, listed, and key-rotated", 
       listActivity(harness.database).map((activity) => activity.id),
     );
     assert.throws(
-      () => harness.telemetryService.rotateSourceKey(created.source.id, { label: "Custom" }),
+      () => validateEmptyOptionalBody({ label: "Custom" }),
       (error: unknown) =>
         error instanceof ApplicationError && error.code === "validation.invalid_value",
     );
-    const rotated = harness.telemetryService.rotateSourceKey(created.source.id, {});
+    const rotated = harness.telemetryService.rotateSourceKey(created.source.id);
     assert.equal(
       harness.telemetryService.listSources()[0]?.currentMachineKey.label,
       "Kegbot Cellar Taproom",
@@ -473,7 +472,7 @@ void test("telemetry source disable revokes only the owned key and preserves saf
   const harness = createTestHarness({ clock: () => historyTime });
   try {
     const created = harness.telemetryService.createSource({ name: "Disable me" });
-    const rotated = harness.telemetryService.rotateSourceKey(created.source.id, {});
+    const rotated = harness.telemetryService.rotateSourceKey(created.source.id);
     const activeSource = harness.telemetryService.createSource({ name: "Stay active" });
     const historyTap = harness.tapService.createTap({ tapNumber: 1, name: "History tap" });
     harness.telemetryService.setTapAuthority(historyTap.id, {
@@ -563,7 +562,7 @@ void test("telemetry source disable revokes only the owned key and preserves saf
     assert.equal(disableActivities[0]?.sessionId, "session-1");
     assert.equal(JSON.stringify(disableActivities[0]).includes(created.initialToken), false);
     assert.throws(() => harness.telemetryService.renameSource(created.source.id, { name: "new" }));
-    assert.throws(() => harness.telemetryService.rotateSourceKey(created.source.id, {}));
+    assert.throws(() => harness.telemetryService.rotateSourceKey(created.source.id));
     const activitiesBeforeAuthorityAttempt = new Set(
       listActivity(harness.database).map((activity) => activity.id),
     );
@@ -714,11 +713,15 @@ void test("tap authority can be assigned and cleared, triggering TelemetryAuthor
     assert.equal(harness.authorityEvents[2]?.newSourceId, probe.id);
 
     // Clear authority
-    const clearResult = harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: null,
-      conditionSourceId: "",
-      flowSourceId: null,
-    });
+    // A form's empty choice ("") means no source.
+    const clearResult = harness.telemetryService.setTapAuthority(
+      tap.id,
+      validateAssignAuthorityInput({
+        levelSourceId: null,
+        conditionSourceId: "",
+        flowSourceId: null,
+      }),
+    );
     assert.equal(clearResult.requiresFreshBaseline, true);
     assert.deepEqual(clearResult.authority, {
       tapId: tap.id,
@@ -735,13 +738,10 @@ void test("tap authority can be assigned and cleared, triggering TelemetryAuthor
 
     // Both role fields are required.
     assert.throws(
-      () => harness.telemetryService.setTapAuthority(tap.id, { levelSourceId: source.id }),
+      () => validateAssignAuthorityInput({ levelSourceId: source.id }),
       /invalid value/,
     );
-    assert.throws(
-      () => harness.telemetryService.setTapAuthority(tap.id, { sourceId: source.id }),
-      /invalid value/,
-    );
+    assert.throws(() => validateAssignAuthorityInput({ sourceId: source.id }), /invalid value/);
   } finally {
     harness.database.close();
   }
@@ -1437,7 +1437,7 @@ void test("source credentials are show-once, source identity survives rotation, 
     );
     assert.equal(first.outcome, "accepted");
 
-    const rotated = harness.telemetryService.rotateSourceKey(source.id, {});
+    const rotated = harness.telemetryService.rotateSourceKey(source.id);
     assert.equal(rotated.source.id, source.id);
     assert.notEqual(rotated.source.currentMachineKeyId, source.currentMachineKeyId);
     assert.equal(harness.telemetryService.getTapAuthority(tap.id).level?.sourceId, source.id);
@@ -2123,15 +2123,15 @@ void test("batch validation is all-or-nothing, ordered by canonical time, and re
 
     // Built item by item: the wire validator's own 100-sample cap would fire first.
     const tooMany = Array.from({ length: 101 }, (_, index) => ({
-      tap_number: 1,
-      ...validateExternalTelemetryPayload({
+      tapNumber: 1,
+      sample: validateExternalTelemetryPayload({
         client_sample_id: `too-many-${index}`,
         measured_at: `2026-08-14T12:00:${String(index % 60).padStart(2, "0")}Z`,
         measurement: { kind: "total_weight", value: 1_000, unit: "g" },
       }),
     }));
     assert.throws(
-      () => harness.telemetryService.ingestBatch(tap1.source, { samples: tooMany }),
+      () => harness.telemetryService.ingestBatch(tap1.source, tooMany),
       (error: unknown) =>
         error instanceof ApplicationError &&
         String(error.details?.reason).includes("more than 100 samples"),

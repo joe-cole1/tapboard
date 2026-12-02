@@ -335,6 +335,31 @@ void test("telemetry HTTP is Bearer-only, strict, and maps durable outcomes", as
     }),
   );
   assert.equal(nonexistentTap.response.status, 404);
+  // A single-Tap post shares the batch preflight but keeps its own error body (#266).
+  assert.deepEqual(nonexistentTap.body, {
+    error: {
+      code: "taps.tap_not_found",
+      message: "Tap #99 not found.",
+      details: { tapNumber: 99 },
+    },
+  });
+  const nonexistentBatchTap = await readJsonResponse(
+    await fetch(`${baseUrl}/api/v1/telemetry/batch`, {
+      method: "POST",
+      headers: singleHeaders,
+      body: JSON.stringify({
+        samples: [{ ...validBody, tap_number: 99, client_sample_id: "missing-batch-tap" }],
+      }),
+    }),
+  );
+  assert.equal(nonexistentBatchTap.response.status, 404);
+  assert.deepEqual(nonexistentBatchTap.body, {
+    error: {
+      code: "taps.tap_not_found",
+      message: "Tap #99 not found.",
+      details: { tapNumber: 99, itemIndex: 0 },
+    },
+  });
 
   const retiredTap = tapService.createTap({ tapNumber: 2, name: "Retired Machine Tap" });
   telemetryService.setTapAuthority(retiredTap.id, {
@@ -443,6 +468,18 @@ void test("telemetry source disable HTTP route enforces security, status, and to
     }),
   );
   assert.equal(wrongOrigin.response.status, 401);
+
+  // Rotation takes no fields: a posted label is rejected and the key stays current (#266).
+  const keyBefore = telemetryService.listSources()[0]?.currentMachineKey.id;
+  const labelledRotate = await readJsonResponse(
+    await fetch(`${baseUrl}/api/admin/telemetry/sources/${sourceResult.source.id}/rotate`, {
+      method: "POST",
+      headers: mutationHeaders,
+      body: JSON.stringify({ label: "Custom" }),
+    }),
+  );
+  assert.equal(labelledRotate.response.status, 400);
+  assert.equal(telemetryService.listSources()[0]?.currentMachineKey.id, keyBefore);
 
   const success = await readJsonResponse(
     await fetch(`${baseUrl}${path}`, {

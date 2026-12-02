@@ -11,19 +11,28 @@ import {
   telemetryMetricNames,
   type TelemetryMetricDefinition,
 } from "./metrics.ts";
-import { isValidClientSampleId, parseRfc3339Timestamp } from "./normalization.ts";
-import type {
-  AssignAuthorityInput,
-  CreateTelemetrySourceInput,
-  ExternalBatchTelemetryRequestInput,
-  ExternalBatchTelemetryRequestSampleInput,
-  ExternalTelemetryReadingInput,
-  ExternalTelemetryRequestInput,
-  RenameTelemetrySourceInput,
-  RotateTelemetrySourceInput,
-  TelemetryRollupResolution,
-  UpdateTelemetrySettingsInput,
+import {
+  isValidClientSampleId,
+  parseRfc3339Timestamp,
+  roundCanonicalNumber,
+} from "./normalization.ts";
+import {
+  TELEMETRY_NORMALIZATION_VERSION,
+  type AssignAuthorityInput,
+  type CreateTelemetrySourceInput,
+  type NormalizedTelemetrySample,
+  type RenameTelemetrySourceInput,
+  type TelemetryIngestItem,
+  type TelemetryRollupQuery,
+  type UpdateTelemetrySettingsInput,
 } from "./types.ts";
+
+/** One wire reading whose metric and unit the registry accepted, still in the wire unit. */
+interface WireReading {
+  readonly metric: string;
+  readonly value: number;
+  readonly unit: string;
+}
 
 const MAX_SOURCE_NAME_LENGTH = 120;
 const MAX_EXTERNAL_BATCH_SIZE = 100;
@@ -68,14 +77,6 @@ export function validateRenameTelemetrySourceInput(input: unknown): RenameTeleme
   }
 
   return { name };
-}
-
-export function validateRotateTelemetrySourceInput(input: unknown): RotateTelemetrySourceInput {
-  if (input === undefined || input === null || input === "") {
-    return {};
-  }
-  rejectUnknownKeys(requirePlainObject(input, "body"), [], "body");
-  return {};
 }
 
 export function validateAssignAuthorityInput(input: unknown): AssignAuthorityInput {
@@ -208,19 +209,10 @@ function rollupTimestamp(value: unknown, field: string): number | undefined {
 }
 
 /**
- * Validate an Admin rollup query. Without `from`/`to` it returns the most recent window the
- * bucket cap allows, ending now.
+ * Validate an Admin rollup query string. `from` and `to` stay optional: the service fills them
+ * from its clock and checks the window.
  */
-export function validateTelemetryRollupQuery(
-  input: unknown,
-  nowEpochMs: number,
-): {
-  readonly metric: string;
-  readonly unit: string;
-  readonly resolution: TelemetryRollupResolution;
-  readonly fromEpochMs: number;
-  readonly toEpochMs: number;
-} {
+export function validateTelemetryRollupQuery(input: unknown): TelemetryRollupQuery {
   const obj = requirePlainObject(input, "query");
   rejectUnknownKeys(obj, ["metric", "resolution", "from", "to"], "query");
   if (typeof obj.metric !== "string" || telemetryMetric(obj.metric) === undefined) {
@@ -230,24 +222,13 @@ export function validateTelemetryRollupQuery(
   if (resolution !== "hourly" && resolution !== "daily") {
     throw validationError("resolution", 'must be "hourly" or "daily"');
   }
-  const bucketMs = resolution === "hourly" ? 3_600_000 : 86_400_000;
-  const toEpochMs = rollupTimestamp(obj.to, "to") ?? nowEpochMs;
-  const fromEpochMs =
-    rollupTimestamp(obj.from, "from") ?? toEpochMs - TELEMETRY_ROLLUP_MAX_BUCKETS * bucketMs;
-  if (fromEpochMs >= toEpochMs) throw validationError("from", "must be before to");
-  // Reject a window the bucket cap would truncate rather than silently dropping buckets.
-  if (toEpochMs - fromEpochMs > TELEMETRY_ROLLUP_MAX_BUCKETS * bucketMs) {
-    throw validationError(
-      "from",
-      `must be at most ${TELEMETRY_ROLLUP_MAX_BUCKETS} buckets before to`,
-    );
-  }
+  const toEpochMs = rollupTimestamp(obj.to, "to");
+  const fromEpochMs = rollupTimestamp(obj.from, "from");
   return {
     metric: obj.metric,
-    unit: telemetryMetric(obj.metric)!.canonicalUnit,
     resolution,
-    fromEpochMs,
-    toEpochMs,
+    ...(fromEpochMs !== undefined ? { fromEpochMs } : {}),
+    ...(toEpochMs !== undefined ? { toEpochMs } : {}),
   };
 }
 
@@ -266,19 +247,21 @@ function parseExternalClientSampleId(value: unknown, field: string): string | un
   return value;
 }
 
-function parseExternalMeasuredAt(value: unknown, field: string): string {
+function parseExternalMeasuredAt(
+  value: unknown,
+  field: string,
+): ReturnType<typeof parseRfc3339Timestamp> {
   if (typeof value !== "string" || value.length === 0) {
     throw validationError(field, "must be a valid RFC3339 timestamp string");
   }
   try {
-    parseRfc3339Timestamp(value);
+    return parseRfc3339Timestamp(value);
   } catch (err) {
     throw validationError(
       field,
       err instanceof Error ? err.message : "must be a valid RFC3339 timestamp string",
     );
   }
-  return value;
 }
 
 function quotedList(values: readonly string[]): string {
@@ -301,7 +284,7 @@ function outOfBoundsReason(definition: TelemetryMetricDefinition, value: number)
 }
 
 /** Legacy `measurement`: the v1 check order and messages are part of the wire contract. */
-function parseExternalMeasurement(value: unknown, field: string): ExternalTelemetryReadingInput {
+function parseExternalMeasurement(value: unknown, field: string): WireReading {
   const obj = requirePlainObject(value, field);
   rejectUnknownKeys(obj, ["kind", "value", "unit"], field);
 
@@ -330,10 +313,7 @@ function parseExternalMeasurement(value: unknown, field: string): ExternalTeleme
 }
 
 /** Legacy `temperature`: the v1 check order and messages are part of the wire contract. */
-function parseExternalTemperature(
-  value: unknown,
-  field: string,
-): ExternalTelemetryReadingInput | undefined {
+function parseExternalTemperature(value: unknown, field: string): WireReading | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -356,7 +336,7 @@ function parseExternalTemperature(
   return { metric: "temperature", value: obj.value, unit: obj.unit };
 }
 
-function parseExternalReading(value: unknown, field: string): ExternalTelemetryReadingInput {
+function parseExternalReading(value: unknown, field: string): WireReading {
   const obj = requirePlainObject(value, field);
   rejectUnknownKeys(obj, ["metric", "value", "unit"], field);
   const registered = `use one of ${quotedList(telemetryMetricNames())}`;
@@ -389,10 +369,7 @@ function parseExternalReading(value: unknown, field: string): ExternalTelemetryR
   return { metric, value: obj.value, unit: obj.unit };
 }
 
-function parseExternalReadings(
-  value: unknown,
-  field: string,
-): readonly ExternalTelemetryReadingInput[] {
+function parseExternalReadings(value: unknown, field: string): readonly WireReading[] {
   const maxReadings = telemetryMetricNames().length;
   if (!Array.isArray(value)) {
     throw validationError(field, "must be an array");
@@ -400,7 +377,7 @@ function parseExternalReadings(
   if (value.length < 1 || value.length > maxReadings) {
     throw validationError(field, `must contain between 1 and ${maxReadings} readings`);
   }
-  const readings: ExternalTelemetryReadingInput[] = [];
+  const readings: WireReading[] = [];
   let level: string | undefined;
   for (let index = 0; index < value.length; index += 1) {
     const readingField = `${field}[${index}]`;
@@ -425,10 +402,39 @@ function parseExternalReadings(
   return readings;
 }
 
-export function validateExternalTelemetryPayload(
-  input: unknown,
-  prefix = "body",
-): ExternalTelemetryRequestInput {
+/** A wire sample that passed every v1 check, before conversion to canonical units. */
+interface CheckedWireSample {
+  readonly clientSampleId: string | undefined;
+  readonly measuredAt: ReturnType<typeof parseRfc3339Timestamp>;
+  readonly readings: readonly WireReading[];
+}
+
+/**
+ * Converts each reading to its metric's canonical unit and sorts by metric. It runs only after
+ * the whole body passed validation, so the v1 check order is unchanged.
+ */
+function normalizeSample(wire: CheckedWireSample): NormalizedTelemetrySample {
+  const readings = wire.readings
+    .map(({ metric, value, unit }) => ({
+      metric,
+      value: roundCanonicalNumber(telemetryMetric(metric)!.units[unit]!(value)),
+    }))
+    .sort((left, right) => (left.metric < right.metric ? -1 : left.metric > right.metric ? 1 : 0));
+  return {
+    ...(wire.clientSampleId !== undefined ? { clientSampleId: wire.clientSampleId } : {}),
+    measuredAt: wire.measuredAt.isoString,
+    measuredAtEpochMs: wire.measuredAt.measuredAtEpochMs,
+    normalizationVersion: TELEMETRY_NORMALIZATION_VERSION,
+    readings,
+  };
+}
+
+/** Validates one v1 sample body (either wire form) into a canonical-unit sample. */
+export function validateExternalTelemetryPayload(input: unknown): NormalizedTelemetrySample {
+  return normalizeSample(checkExternalSample(input, "body"));
+}
+
+function checkExternalSample(input: unknown, prefix: string): CheckedWireSample {
   const obj = requirePlainObject(input, prefix);
   rejectUnknownKeys(
     obj,
@@ -444,7 +450,7 @@ export function validateExternalTelemetryPayload(
   }
 
   const measuredAt = parseExternalMeasuredAt(obj.measured_at, `${prefix}.measured_at`);
-  let readings: readonly ExternalTelemetryReadingInput[];
+  let readings: readonly WireReading[];
   if (readingsForm) {
     readings = parseExternalReadings(obj.readings, `${prefix}.readings`);
   } else {
@@ -460,16 +466,13 @@ export function validateExternalTelemetryPayload(
     if (temperature !== undefined) readings = [...readings, temperature];
   }
 
-  return {
-    ...(clientSampleId !== undefined ? { client_sample_id: clientSampleId } : {}),
-    measured_at: measuredAt,
-    readings,
-  };
+  return { clientSampleId, measuredAt, readings };
 }
 
+/** Validates a v1 batch body; samples are converted only once every item passed. */
 export function validateExternalBatchTelemetryPayload(
   input: unknown,
-): ExternalBatchTelemetryRequestInput {
+): readonly TelemetryIngestItem[] {
   const obj = requirePlainObject(input, "body");
   rejectUnknownKeys(obj, ["samples"], "body");
   if (!Array.isArray(obj.samples)) {
@@ -482,7 +485,7 @@ export function validateExternalBatchTelemetryPayload(
     );
   }
 
-  const samples: ExternalBatchTelemetryRequestSampleInput[] = [];
+  const checked: { readonly tapNumber: number; readonly wire: CheckedWireSample }[] = [];
   for (let index = 0; index < obj.samples.length; index += 1) {
     const prefix = `body.samples[${index}]`;
     const item = requirePlainObject(obj.samples[index], prefix);
@@ -503,9 +506,8 @@ export function validateExternalBatchTelemetryPayload(
     const tapNumber = item.tap_number;
     const sampleBody = { ...item };
     delete sampleBody.tap_number;
-    const sample = validateExternalTelemetryPayload(sampleBody, prefix);
-    samples.push({ ...sample, tap_number: tapNumber });
+    checked.push({ tapNumber, wire: checkExternalSample(sampleBody, prefix) });
   }
 
-  return { samples };
+  return checked.map(({ tapNumber, wire }) => ({ tapNumber, sample: normalizeSample(wire) }));
 }

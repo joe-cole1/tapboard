@@ -3,6 +3,7 @@ import { getVesselDescriptor } from "../../story/vessels.ts";
 import { type TapService } from "../../taps/service.ts";
 import { mergeDetectorConfig } from "../../telemetry/detector-config.ts";
 import { validateCompleteDetectorConfig } from "../../telemetry/detector-validation.ts";
+import { validateAssignAuthorityInput } from "../../telemetry/telemetry-validation.ts";
 import { adminTapPageQueryFromRequest, adminTapPageHref } from "./list-query.ts";
 import { safeTapOverrideResource } from "../presenters/display.ts";
 import {
@@ -260,11 +261,11 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
   const saveAuthority = (form: TapForm, context: AdminContext, params: TapParams) => {
     const { requiresFreshBaseline } = dependencies.telemetryService.setTapAuthority(
       params.id!,
-      {
+      validateAssignAuthorityInput({
         levelSourceId: form.levelSourceId,
         conditionSourceId: form.conditionSourceId,
         flowSourceId: form.flowSourceId,
-      },
+      }),
       actor(context),
     );
     return requiresFreshBaseline

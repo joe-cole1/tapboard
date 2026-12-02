@@ -17,10 +17,8 @@ import {
 import {
   computeSemanticPayloadDigest,
   levelReading,
-  normalizeExternalTelemetrySample,
   readingValue,
   registeredMetric,
-  type NormalizedTelemetrySample,
 } from "./normalization.ts";
 import { readCurrentTapReading, type CurrentTapReading } from "./current-reading.ts";
 import { InMemoryTelemetryRateLimiter } from "./rate-limiter.ts";
@@ -64,15 +62,9 @@ import {
   upsertTapTelemetryAuthority,
 } from "./repository.ts";
 import {
-  validateAssignAuthorityInput,
-  validateCreateTelemetrySourceInput,
-  validateRenameTelemetrySourceInput,
-  validateRotateTelemetrySourceInput,
   TELEMETRY_ROLLUP_MAX_BUCKETS,
   validateTapId,
-  validateTelemetryRollupQuery,
   validateTelemetrySourceId,
-  validateUpdateTelemetrySettingsInput,
 } from "./telemetry-validation.ts";
 import type {
   AcceptedTelemetryExtensionPort,
@@ -81,8 +73,7 @@ import type {
   BatchIngestResult,
   BatchItemIngestResult,
   CreateTelemetrySourceInput,
-  ExternalBatchTelemetryRequestInput,
-  ExternalTelemetryRequestInput,
+  NormalizedTelemetrySample,
   RenameTelemetrySourceInput,
   SingleIngestResult,
   TapTelemetryAuthority,
@@ -98,7 +89,8 @@ import type {
   TelemetrySourceWithKeyDetails,
   TelemetryAdminSourcePage,
   TelemetryAdminSourcePageQuery,
-  TelemetryAdminSourceState,
+  TelemetryIngestItem,
+  TelemetryRollupQuery,
   UpdateTelemetrySettingsInput,
 } from "./types.ts";
 
@@ -108,8 +100,7 @@ function compareCanonicalStrings(left: string, right: string): number {
   return 0;
 }
 
-function boundedAdminSourceQuery(value: unknown): string {
-  if (typeof value !== "string") return "";
+function boundedAdminSourceQuery(value: string): string {
   const characters = Array.from(value.trim());
   while (characters.length > 0 && Buffer.byteLength(characters.join(""), "utf8") > 80) {
     characters.pop();
@@ -224,10 +215,9 @@ export class TelemetryService {
   // --- Source Management ---
 
   createSource(
-    inputRaw: unknown,
+    input: CreateTelemetrySourceInput,
     options: TelemetryActorOptions = {},
   ): { readonly source: TelemetrySource; readonly initialToken: string } {
-    const input: CreateTelemetrySourceInput = validateCreateTelemetrySourceInput(inputRaw);
     return this.database.withTransaction(() => {
       const existing = readTelemetrySourceByName(this.database, input.name);
       if (existing) {
@@ -287,11 +277,10 @@ export class TelemetryService {
 
   renameSource(
     sourceIdRaw: string,
-    inputRaw: unknown,
+    input: RenameTelemetrySourceInput,
     options: TelemetryActorOptions = {},
   ): TelemetrySource {
     const sourceId = validateTelemetrySourceId(sourceIdRaw);
-    const input: RenameTelemetrySourceInput = validateRenameTelemetrySourceInput(inputRaw);
     return this.database.withTransaction(() => {
       const source = readTelemetrySourceById(this.database, sourceId);
       if (!source) {
@@ -350,13 +339,12 @@ export class TelemetryService {
     });
   }
 
+  /** Issues a replacement key, labelled with the source name, and revokes the current one. */
   rotateSourceKey(
     sourceIdRaw: string,
-    inputRaw: unknown,
     options: TelemetryActorOptions = {},
   ): { readonly source: TelemetrySource; readonly replacementToken: string } {
     const sourceId = validateTelemetrySourceId(sourceIdRaw);
-    validateRotateTelemetrySourceInput(inputRaw);
     return this.database.withTransaction(() => {
       const source = readTelemetrySourceById(this.database, sourceId);
       if (!source) {
@@ -516,16 +504,12 @@ export class TelemetryService {
     return this.listSourceRows(listActiveTelemetrySources(this.database));
   }
 
-  listAdminSourcePage(query: TelemetryAdminSourcePageQuery = {}): TelemetryAdminSourcePage {
-    const requested = query !== null && typeof query === "object" ? query : {};
-    const normalizedQuery = boundedAdminSourceQuery(requested.q);
-    const state: TelemetryAdminSourceState = requested.state === "disabled" ? "disabled" : "active";
-    const rawPage =
-      typeof requested.page === "number" ? requested.page : Number(requested.page ?? 1);
-    const requestedPage =
-      Number.isInteger(rawPage) && Number.isFinite(rawPage)
-        ? Math.max(1, Math.min(10_000, rawPage))
-        : 1;
+  listAdminSourcePage(query: TelemetryAdminSourcePageQuery): TelemetryAdminSourcePage {
+    const normalizedQuery = boundedAdminSourceQuery(query.q);
+    const { state } = query;
+    const requestedPage = Number.isInteger(query.page)
+      ? Math.max(1, Math.min(10_000, query.page))
+      : 1;
     const total = countTelemetrySourcesPage(this.database, normalizedQuery, state);
     const pageSize = 25;
     const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -590,14 +574,13 @@ export class TelemetryService {
    */
   setTapAuthority(
     tapIdRaw: string,
-    inputRaw: unknown,
+    input: AssignAuthorityInput,
     options: TelemetryActorOptions = {},
   ): {
     readonly authority: TapTelemetryAuthority;
     readonly requiresFreshBaseline: boolean;
   } {
     const tapId = validateTapId(tapIdRaw);
-    const input: AssignAuthorityInput = validateAssignAuthorityInput(inputRaw);
     return this.database.withTransaction(() => {
       const tap = findTapById(this.database, tapId);
       if (!tap) {
@@ -708,8 +691,10 @@ export class TelemetryService {
     };
   }
 
-  updateSettings(inputRaw: unknown, options: TelemetryActorOptions = {}): TelemetrySettings {
-    const input: UpdateTelemetrySettingsInput = validateUpdateTelemetrySettingsInput(inputRaw);
+  updateSettings(
+    input: UpdateTelemetrySettingsInput,
+    options: TelemetryActorOptions = {},
+  ): TelemetrySettings {
     return this.database.withTransaction(() => {
       const current = readTelemetrySettings(this.database);
       const currentRollups = readTelemetryRollupSettings(this.database);
@@ -814,50 +799,45 @@ export class TelemetryService {
 
   // --- Ingestion ---
 
+  /** One sample for one Tap: the batch path with a single item, answered as a single result. */
   ingestSingle(
     source: TelemetrySource,
     tapNumber: number,
-    payload: ExternalTelemetryRequestInput,
+    sample: NormalizedTelemetrySample,
   ): SingleIngestResult {
-    const normalized = normalizeExternalTelemetrySample(payload);
-    const tap = findTapByNumber(this.database, tapNumber);
-    if (!tap) {
-      throw new ApplicationError({
-        category: "not_found",
-        code: "taps.tap_not_found",
-        clientMessage: `Tap #${tapNumber} not found.`,
-        details: { tapNumber },
-      });
-    }
-
-    const receivedAt = this.clock();
-    this.runOpportunisticMaintenance(receivedAt, 1);
-    return this.database.withTransaction(() =>
-      this.processSingleSample(
-        this.database,
-        source,
-        tap.id,
-        tap.tapNumber,
-        normalized,
-        receivedAt,
-        this.getSettings(),
-      ),
-    );
+    const [item] = this.ingest(source, [{ tapNumber, sample }], "single").results;
+    return {
+      outcome: item!.outcome,
+      code: item!.code,
+      duplicate: item!.duplicate,
+      ...(item!.acceptedMeasurementId !== undefined
+        ? { acceptedMeasurementId: item!.acceptedMeasurementId }
+        : {}),
+      processedAt: item!.processedAt,
+    };
   }
 
-  ingestBatch(
+  ingestBatch(source: TelemetrySource, items: readonly TelemetryIngestItem[]): BatchIngestResult {
+    return this.ingest(source, items, "batch");
+  }
+
+  /**
+   * Resolves every item's Tap before writing anything, then processes the samples in one
+   * transaction. A single-Tap post reports a missing Tap without the batch item index.
+   */
+  private ingest(
     source: TelemetrySource,
-    batch: ExternalBatchTelemetryRequestInput,
+    items: readonly TelemetryIngestItem[],
+    form: "single" | "batch",
   ): BatchIngestResult {
     const { maxBatchSize } = this.getSettings();
-    if (batch.samples.length > maxBatchSize) {
+    if (items.length > maxBatchSize) {
       throw validationError(
         "body.samples",
-        `must not contain more than ${maxBatchSize} samples (received ${batch.samples.length})`,
+        `must not contain more than ${maxBatchSize} samples (received ${items.length})`,
       );
     }
 
-    // Preflight: resolve taps for all items
     interface PreflightItem {
       readonly index: number;
       readonly tapId: string;
@@ -869,21 +849,23 @@ export class TelemetryService {
 
     const preflightItems: PreflightItem[] = [];
 
-    for (let i = 0; i < batch.samples.length; i++) {
-      const item = batch.samples[i]!;
-      const tap = findTapByNumber(this.database, item.tap_number);
+    for (let i = 0; i < items.length; i++) {
+      const { tapNumber: requestedTapNumber, sample } = items[i]!;
+      const tap = findTapByNumber(this.database, requestedTapNumber);
       if (!tap) {
         throw new ApplicationError({
           category: "not_found",
           code: "taps.tap_not_found",
-          clientMessage: `Tap #${item.tap_number} not found.`,
-          details: { tapNumber: item.tap_number, itemIndex: i },
+          clientMessage: `Tap #${requestedTapNumber} not found.`,
+          details:
+            form === "batch"
+              ? { tapNumber: requestedTapNumber, itemIndex: i }
+              : { tapNumber: requestedTapNumber },
         });
       }
       const tapId = tap.id;
       const tapNumber = tap.tapNumber;
 
-      const sample = normalizeExternalTelemetrySample(item);
       const identityKey = sample.clientSampleId
         ? `client:${sample.clientSampleId}`
         : `fallback:${tapId}:${sample.measuredAtEpochMs}`;
@@ -900,7 +882,7 @@ export class TelemetryService {
     }
 
     const receivedAt = this.clock();
-    this.runOpportunisticMaintenance(receivedAt, batch.samples.length);
+    this.runOpportunisticMaintenance(receivedAt, items.length);
     const results: BatchItemIngestResult[] = new Array<BatchItemIngestResult>(
       preflightItems.length,
     );
@@ -1440,9 +1422,9 @@ export class TelemetryService {
   // --- Rollups ---
 
   /** Admin-only rollup series of one Tap metric, oldest bucket first, in canonical units. */
-  getTapRollups(tapIdRaw: string, queryRaw: unknown): TelemetryRollupSeries {
+  getTapRollups(tapIdRaw: string, requested: TelemetryRollupQuery): TelemetryRollupSeries {
     const tapId = validateTapId(tapIdRaw);
-    const query = validateTelemetryRollupQuery(queryRaw, this.clock().getTime());
+    const query = this.rollupWindow(requested);
     if (!findTapById(this.database, tapId)) {
       throw new ApplicationError({
         category: "not_found",
@@ -1475,6 +1457,30 @@ export class TelemetryService {
         lastMeasuredAt: new Date(row.last_measured_at_epoch_ms).toISOString(),
         count: row.sample_count,
       })),
+    };
+  }
+
+  /**
+   * Fills a missing `to` with now and a missing `from` with the widest window the bucket cap
+   * allows, and rejects a window the cap would truncate rather than silently dropping buckets.
+   */
+  private rollupWindow(query: TelemetryRollupQuery) {
+    const bucketMs = query.resolution === "hourly" ? 3_600_000 : 86_400_000;
+    const toEpochMs = query.toEpochMs ?? this.clock().getTime();
+    const fromEpochMs = query.fromEpochMs ?? toEpochMs - TELEMETRY_ROLLUP_MAX_BUCKETS * bucketMs;
+    if (fromEpochMs >= toEpochMs) throw validationError("from", "must be before to");
+    if (toEpochMs - fromEpochMs > TELEMETRY_ROLLUP_MAX_BUCKETS * bucketMs) {
+      throw validationError(
+        "from",
+        `must be at most ${TELEMETRY_ROLLUP_MAX_BUCKETS} buckets before to`,
+      );
+    }
+    return {
+      metric: query.metric,
+      unit: registeredMetric(query.metric).canonicalUnit,
+      resolution: query.resolution,
+      fromEpochMs,
+      toEpochMs,
     };
   }
 

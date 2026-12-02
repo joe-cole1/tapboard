@@ -253,7 +253,8 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     "/admin/integrations/telemetry-sources/source/rotate",
   ]) {
     const logsBeforeDisclosure: number = logs.length;
-    response = await post(path);
+    // The create form is validated before the service runs, so it needs a source name.
+    response = await post(path, `_csrf=${csrf}&name=Disclosure+probe`);
     assert.match(location(response), /token could not be shown/);
     assert.match(location(response), /rotation invalidates the previous key/);
     assert.doesNotMatch(location(response), new RegExp(sentinel));

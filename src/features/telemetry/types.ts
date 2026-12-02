@@ -5,30 +5,14 @@ export const TELEMETRY_NORMALIZATION_VERSION = 1;
 /** The level metrics: the only values `primary_kind` columns accept. */
 export type TelemetryPrimaryKind = "total_weight" | "remaining_volume" | "fill_percentage";
 
-/** One reading in wire units, with its metric and unit already checked against the registry. */
-export interface ExternalTelemetryReadingInput {
-  readonly metric: string;
-  readonly value: number;
-  readonly unit: string;
-}
-
 /**
- * A validated machine-facing v1 sample. Both wire forms (`measurement` plus optional
- * `temperature`, or `readings`) become this one shape in `validateExternal*TelemetryPayload`,
- * which the route (or simulation runner) calls once before the service ingests it.
+ * One validated machine-facing v1 sample addressed to a Tap. Both wire forms (`measurement`
+ * plus optional `temperature`, or `readings`) become a `NormalizedTelemetrySample` in
+ * `validateExternal*TelemetryPayload`, which the route (or simulation runner) calls once.
  */
-export interface ExternalTelemetryRequestInput {
-  readonly client_sample_id?: string;
-  readonly measured_at: string;
-  readonly readings: readonly ExternalTelemetryReadingInput[];
-}
-
-export interface ExternalBatchTelemetryRequestSampleInput extends ExternalTelemetryRequestInput {
-  readonly tap_number: number;
-}
-
-export interface ExternalBatchTelemetryRequestInput {
-  readonly samples: readonly ExternalBatchTelemetryRequestSampleInput[];
+export interface TelemetryIngestItem {
+  readonly tapNumber: number;
+  readonly sample: NormalizedTelemetrySample;
 }
 
 // --- Database Rows ---
@@ -167,9 +151,9 @@ export interface TelemetrySourceWithKeyDetails {
 export type TelemetryAdminSourceState = "active" | "disabled";
 
 export interface TelemetryAdminSourcePageQuery {
-  readonly q?: unknown;
-  readonly state?: unknown;
-  readonly page?: unknown;
+  readonly q: string;
+  readonly state: TelemetryAdminSourceState;
+  readonly page: number;
 }
 
 export interface TelemetryAdminSourcePage {
@@ -215,6 +199,14 @@ export interface TelemetryRollupSettingsRow {
 }
 
 export type TelemetryRollupResolution = "hourly" | "daily";
+
+/** A validated rollup query; a missing `from`/`to` means the widest window ending now. */
+export interface TelemetryRollupQuery {
+  readonly metric: string;
+  readonly resolution: TelemetryRollupResolution;
+  readonly fromEpochMs?: number;
+  readonly toEpochMs?: number;
+}
 
 export interface TelemetryRollupRow {
   readonly bucket_start_epoch_ms: number;
@@ -309,9 +301,6 @@ export interface CreateTelemetrySourceInput {
 export interface RenameTelemetrySourceInput {
   readonly name: string;
 }
-
-/** Rotation takes no fields: the replacement key is labelled with the source name. */
-export type RotateTelemetrySourceInput = Readonly<Record<string, never>>;
 
 export interface AssignAuthorityInput {
   readonly levelSourceId: string | null;
