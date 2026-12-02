@@ -83,19 +83,31 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
               ? { label: `${activeCount} active`, tone: "healthy" }
               : { label: "Not configured", tone: "muted" },
         },
-        brewfather: {
-          configured: brewfather.configured,
-          enabled: brewfather.account?.enabled ?? false,
-          apiKeyConfigured: brewfather.apiKeyConfigured,
-          linkedBeverages: brewfather.totalLinkedBeverages,
-          candidates: brewfather.totalCandidates,
-          badge: brewfatherConnectionBadge(brewfather),
-          summary: !brewfather.apiKeyConfigured
-            ? "Add an API key to import and refresh beverage data."
-            : brewfather.account?.enabled === true
-              ? "Beverage data is available for linking."
-              : "Sync is off. Linked beverages keep their last Brewfather data.",
-        },
+        // Each source keeps its own status; source-specific settings stay on its own page.
+        beverageSources: [
+          {
+            name: "Brewfather",
+            badge: brewfatherConnectionBadge(brewfather),
+            summary: !brewfather.apiKeyConfigured
+              ? "Add an API key to import and refresh beverage data."
+              : brewfather.account?.enabled === true
+                ? "Beverage data is available for linking."
+                : "Sync is off. Linked beverages keep their last Brewfather data.",
+            count: { label: "Linked beverages", value: brewfather.totalLinkedBeverages },
+            link: { label: "Open Brewfather", href: "/admin/integrations/brewfather" },
+          },
+          {
+            name: "Recipe files",
+            badge: { label: "Available", tone: "muted" },
+            summary:
+              "Import a Brewfather, BeerJSON or BeerXML file into a Custom beverage. No account needed.",
+            count: {
+              label: "Imported recipes",
+              value: dependencies.beverageService.countImportedRecipes(),
+            },
+            link: { label: "Open Beverages", href: "/admin/beverages" },
+          },
+        ],
         outbound: {
           available: outboundAvailable,
           count: outboundItems.filter((item) => item.retiredAt === null).length,

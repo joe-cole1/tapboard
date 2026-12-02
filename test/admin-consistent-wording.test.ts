@@ -70,7 +70,7 @@ void test("Overview, Integrations and the Brewfather page use the same Brewfathe
     const integrations = await admin.get("/admin/integrations");
     const page = await admin.get("/admin/integrations/brewfather");
     const card = integrations.slice(
-      integrations.indexOf(">Beverage source<"),
+      integrations.indexOf(">Beverage sources<"),
       integrations.indexOf('href="/admin/integrations/brewfather">Open Brewfather'),
     );
     return {

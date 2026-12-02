@@ -1766,6 +1766,22 @@ export function readCurrentRecipeSnapshot(
   return row ? mapRecipeSnapshot(row) : undefined;
 }
 
+/** Custom beverages holding a detached recipe snapshot from this account. */
+export function countImportedRecipeBeverages(
+  database: DatabaseExecutor,
+  accountId: string,
+): number {
+  const row = database
+    .prepare<[string], { readonly count: number }>(
+      `SELECT COUNT(DISTINCT s.beverage_id) AS count
+       FROM beverage_source_recipe_snapshots s
+       JOIN beverages b ON b.id = s.beverage_id
+       WHERE s.account_id = ? AND s.state = 'detached' AND b.ownership_type = 'custom'`,
+    )
+    .get(accountId);
+  return row?.count ?? 0;
+}
+
 /**
  * Executes the critical atomic Unlink-to-Custom transaction:
  * 1. Materializes current effective presentation values as Custom profile

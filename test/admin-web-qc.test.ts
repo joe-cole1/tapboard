@@ -498,6 +498,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
         totalCandidates: 0,
         lastDataUpdateAt: "2026-08-03T00:00:00.000Z",
       }),
+      countImportedRecipes: () => 0,
       updatePresentationOverrides(_id: unknown, input: unknown, actor: unknown) {
         presentationCalls.push({ input, actor });
       },

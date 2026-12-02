@@ -40,6 +40,7 @@ import {
   readBrewfatherAccount,
   readCandidate,
   readCurrentRecipeSnapshot,
+  countImportedRecipeBeverages,
   readCustomProfile,
   readCustomRecipe,
   readPresentationOverrides,
@@ -1741,6 +1742,11 @@ export class BeverageService {
       totalLinkedBeverages: links.length,
       lastDataUpdateAt,
     };
+  }
+
+  /** Custom beverages holding a recipe imported from a file. */
+  countImportedRecipes(): number {
+    return countImportedRecipeBeverages(this.#database, OFFLINE_RECIPE_ACCOUNT_ID);
   }
 
   getBrewfatherSyncHealth(): BrewfatherSyncHealth {
