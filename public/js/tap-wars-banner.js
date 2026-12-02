@@ -99,6 +99,9 @@ export function patchTapWarsBanner(banner, war) {
   patchDialog(war);
 }
 
+// The results button needs this script, so it stays hidden until the script runs.
+for (const button of document.querySelectorAll("[data-tap-wars-results]")) button.hidden = false;
+
 document.addEventListener("click", (event) => {
   if (!event.target.closest("[data-tap-wars-results]")) return;
   const dialog = document.querySelector("[data-tap-wars-dialog]");

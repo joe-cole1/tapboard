@@ -26,8 +26,17 @@
     margin-block: var(--space-2-5);
   }
   summary {
+    min-block-size: 1.5rem;
     cursor: pointer;
     color: var(--secondary);
+  }
+  /*
+   * A link set on its own in a cell, list item or heading is a 24px target too (WCAG 2.5.8),
+   * with room for the next line's link. Links in running text are exempt.
+   */
+  :where(td, th, dd, li, h2, h3) > a {
+    display: inline-block;
+    padding-block: 0.25rem;
   }
 }
 
@@ -204,6 +213,7 @@
   .connectivity {
     display: inline-flex;
     align-items: center;
+    min-block-size: 1.5rem;
     gap: var(--space-2);
     color: var(--text);
     text-decoration: none;
@@ -625,6 +635,7 @@
   .library-cell__name {
     display: inline-flex;
     align-items: center;
+    min-block-size: 1.5rem;
     gap: var(--space-2);
     color: var(--text);
     font-weight: var(--weight-strong);

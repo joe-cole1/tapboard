@@ -856,6 +856,8 @@
   }
   .story-back {
     display: inline-flex;
+    align-items: center;
+    min-block-size: 1.5rem;
     margin-block: var(--space-1) var(--space-5);
     color: var(--accent-readable);
     font-weight: var(--weight-heavy);
