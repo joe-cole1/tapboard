@@ -98,7 +98,7 @@ export class SimulationRunner {
           );
         }
         if (!this.#tokens.has(source.id)) {
-          const rotated = telemetryService.rotateSourceKey(source.id, {}, { actorType: "system" });
+          const rotated = telemetryService.rotateSourceKey(source.id, { actorType: "system" });
           this.#tokens.set(source.id, rotated.replacementToken);
         }
         // Watermarks survive restart. Never synthesize a future timestamp to bypass one.

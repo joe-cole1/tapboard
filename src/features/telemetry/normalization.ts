@@ -3,15 +3,11 @@ import { canonicalizeJson } from "../../shared/canonical-json.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { telemetryMetric } from "./metrics.ts";
 import type {
-  ExternalTelemetryRequestInput,
   NormalizedTelemetryReading,
   NormalizedTelemetrySample,
   TelemetryPrimaryKind,
 } from "./types.ts";
 import { TELEMETRY_NORMALIZATION_VERSION as NORMALIZATION_VERSION } from "./types.ts";
-
-export { canonicalizeJson };
-export type { NormalizedTelemetrySample };
 
 const CANONICAL_DECIMAL_PLACES = 6;
 
@@ -124,33 +120,6 @@ export function registeredMetric(metric: string) {
     throw new Error(`Telemetry metric '${metric}' is not registered`);
   }
   return definition;
-}
-
-/**
- * Converts a wire sample that `validateExternalTelemetryPayload` has already accepted into
- * each metric's canonical unit (grams, millilitres, percent, Celsius, ...).
- */
-export function normalizeExternalTelemetrySample(
-  input: ExternalTelemetryRequestInput,
-): NormalizedTelemetrySample {
-  const { isoString: measuredAt, measuredAtEpochMs } = parseRfc3339Timestamp(input.measured_at);
-  const readings = input.readings
-    .map(({ metric, value, unit }) => {
-      const convert = registeredMetric(metric).units[unit];
-      if (convert === undefined) {
-        throw new Error(`Telemetry unit '${unit}' is not registered for '${metric}'`);
-      }
-      return { metric, value: roundCanonicalNumber(convert(value)) };
-    })
-    .sort((left, right) => (left.metric < right.metric ? -1 : left.metric > right.metric ? 1 : 0));
-
-  return {
-    ...(input.client_sample_id !== undefined ? { clientSampleId: input.client_sample_id } : {}),
-    measuredAt,
-    measuredAtEpochMs,
-    normalizationVersion: NORMALIZATION_VERSION,
-    readings,
-  };
 }
 
 /** The sample's level reading (validation guarantees at most one), or undefined. */

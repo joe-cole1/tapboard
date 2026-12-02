@@ -364,7 +364,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const telemetryPageCalls: Array<{ q: string; state: string; page: number }> = [];
   const telemetrySources = [
     {
-      id: "telemetry-active-qc",
+      id: "7e1e0000-0000-4000-8000-00000000000a",
       name: "QC telemetry source",
       currentMachineKeyId: "machine-key-qc",
       createdAt: "2026-08-01T00:00:00.000Z",
@@ -379,7 +379,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       },
     },
     {
-      id: "telemetry-disabled-qc",
+      id: "7e1e0000-0000-4000-8000-00000000000d",
       name: "Disabled QC source",
       currentMachineKeyId: "machine-key-disabled-qc",
       createdAt: "2026-08-01T00:00:00.000Z",
@@ -612,7 +612,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       },
       getTapAuthority: (tapId: string) => ({
         tapId,
-        level: { sourceId: "telemetry-active-qc", changedAt: "2026-08-01T00:00:00.000Z" },
+        level: {
+          sourceId: "7e1e0000-0000-4000-8000-00000000000a",
+          changedAt: "2026-08-01T00:00:00.000Z",
+        },
         condition: null,
       }),
       getCurrentTapReading: (_tapId: string, metric: string) =>
@@ -627,7 +630,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       setTapAuthority(id: unknown, input: unknown, actor: unknown) {
         telemetryAuthorityCalls.push({ id, input, actor });
         const values = input as { readonly levelSourceId?: string };
-        return { requiresFreshBaseline: values.levelSourceId !== "telemetry-active-qc" };
+        return {
+          requiresFreshBaseline: values.levelSourceId !== "7e1e0000-0000-4000-8000-00000000000a",
+        };
       },
       createSource(input: unknown, _actor: unknown) {
         telemetryKeyInputs.push(input);
@@ -636,7 +641,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
         return {
           source: {
             ...source,
-            id: "telemetry-created-qc",
+            id: "7e1e0000-0000-4000-8000-00000000000c",
             name: values.name ?? "Created telemetry source",
             currentMachineKey: {
               ...source.currentMachineKey,
@@ -646,8 +651,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
           initialToken: CREATED_TELEMETRY_TOKEN,
         };
       },
-      rotateSourceKey(_id: unknown, input: unknown, _actor: unknown) {
-        telemetryKeyInputs.push(input);
+      // Rotation takes no input: the replacement key is labelled with the source name.
+      rotateSourceKey(id: unknown, _actor: unknown) {
+        telemetryKeyInputs.push({ rotated: id });
         return {
           source: telemetrySources[0],
           replacementToken: ROTATED_TELEMETRY_TOKEN,
@@ -835,7 +841,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   ]);
 
   const sourceResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/telemetry-active-qc`,
+    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000a`,
     { headers: getHeaders },
   );
   assert.equal(sourceResponse.status, 200);
@@ -870,7 +876,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.equal(tokenInAttribute(createdKeyHtml, CREATED_TELEMETRY_TOKEN), false);
 
   const rotatedKeyResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/telemetry-active-qc/rotate`,
+    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000a/rotate`,
     {
       method: "POST",
       redirect: "manual",
@@ -886,10 +892,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.doesNotMatch(rotatedKeyHtml, new RegExp(`Location[^\n]*${ROTATED_TELEMETRY_TOKEN}`));
   assert.equal(tokenInAttribute(rotatedKeyHtml, ROTATED_TELEMETRY_TOKEN), false);
   // A posted key label is ignored: keys are labelled with the source name.
-  assert.deepEqual(telemetryKeyInputs, [{ name: "Created telemetry source" }, {}]);
+  assert.deepEqual(telemetryKeyInputs, [
+    { name: "Created telemetry source" },
+    { rotated: "7e1e0000-0000-4000-8000-00000000000a" },
+  ]);
 
   const disabledResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/telemetry-disabled-qc`,
+    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000d`,
     { headers: getHeaders },
   );
   assert.equal(disabledResponse.status, 200);
@@ -899,7 +908,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.doesNotMatch(disabledHtml, /Disable source/);
 
   const disableResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/telemetry-active-qc/disable`,
+    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000a/disable`,
     {
       method: "POST",
       redirect: "manual",
@@ -913,7 +922,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     /^\/admin\/integrations\/telemetry\?notice=/,
   );
   assert.deepEqual(telemetryDisableCalls, [
-    { id: "telemetry-active-qc", actor: { actorType: "admin", sessionId: SESSION_ID } },
+    {
+      id: "7e1e0000-0000-4000-8000-00000000000a",
+      actor: { actorType: "admin", sessionId: SESSION_ID },
+    },
   ]);
 
   const newTapResponse = await fetch(`${base}/admin/taps/new`, { headers: getHeaders });
@@ -986,8 +998,11 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(tapDetailHtml, /name="conditionSourceId"/);
   assert.match(tapDetailHtml, /name="flowSourceId"/);
   // Every role dropdown offers the enabled source and none offers the disabled one (#225).
-  assert.equal(tapDetailHtml.match(/<option value="telemetry-active-qc"/g)?.length, 3);
-  assert.doesNotMatch(tapDetailHtml, /<option value="telemetry-disabled-qc"/);
+  assert.equal(
+    tapDetailHtml.match(/<option value="7e1e0000-0000-4000-8000-00000000000a"/g)?.length,
+    3,
+  );
+  assert.doesNotMatch(tapDetailHtml, /<option value="7e1e0000-0000-4000-8000-00000000000d"/);
   unitSystem = "us";
   try {
     const usTapDetailHtml = await (
@@ -1282,8 +1297,8 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   // baseline.
   const splitResponse = await post(`/admin/taps/${TAP_ID}/authority`, {
     updatedAt: tap.updatedAt,
-    levelSourceId: "telemetry-active-qc",
-    conditionSourceId: "telemetry-created-qc",
+    levelSourceId: "7e1e0000-0000-4000-8000-00000000000a",
+    conditionSourceId: "7e1e0000-0000-4000-8000-00000000000c",
     flowSourceId: "",
   });
   assert.equal(splitResponse.status, 303);
@@ -1294,9 +1309,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.deepEqual(telemetryAuthorityCalls.at(-1), {
     id: TAP_ID,
     input: {
-      levelSourceId: "telemetry-active-qc",
-      conditionSourceId: "telemetry-created-qc",
-      flowSourceId: "",
+      levelSourceId: "7e1e0000-0000-4000-8000-00000000000a",
+      conditionSourceId: "7e1e0000-0000-4000-8000-00000000000c",
+      flowSourceId: null,
     },
     actor: { actorType: "admin", sessionId: SESSION_ID },
   });

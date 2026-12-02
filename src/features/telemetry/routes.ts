@@ -25,10 +25,16 @@ import {
 } from "./detector-validation.ts";
 import type { TelemetryService } from "./service.ts";
 import {
-  validateTapId,
-  validateTapNumber,
+  validateAssignAuthorityInput,
+  validateCreateTelemetrySourceInput,
   validateExternalBatchTelemetryPayload,
   validateExternalTelemetryPayload,
+  validateRenameTelemetrySourceInput,
+  validateTapId,
+  validateTapNumber,
+  validateTelemetryRollupQuery,
+  validateTelemetrySourceId,
+  validateUpdateTelemetrySettingsInput,
 } from "./telemetry-validation.ts";
 import type { BatchIngestResult, SingleIngestResult, TelemetrySource } from "./types.ts";
 
@@ -156,10 +162,10 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse, params: Record<string, string>) => {
       const source = authenticateSource(request, telemetryService);
       const body = await readJsonBody(request, { maxBytes: MAX_JSON_BODY_BYTES });
-      const payload = validateExternalTelemetryPayload(body);
+      const sample = validateExternalTelemetryPayload(body);
       const tapNumber = validateTapNumber(Number(params.tapNumber));
 
-      const result = telemetryService.ingestSingle(source, tapNumber, payload);
+      const result = telemetryService.ingestSingle(source, tapNumber, sample);
       sendJson(response, singleMachineStatus(result), singleMachineResult(result));
     },
   );
@@ -170,9 +176,9 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse) => {
       const source = authenticateSource(request, telemetryService);
       const body = await readJsonBody(request, { maxBytes: MAX_BATCH_JSON_BODY_BYTES });
-      const payload = validateExternalBatchTelemetryPayload(body);
+      const items = validateExternalBatchTelemetryPayload(body);
 
-      const result = telemetryService.ingestBatch(source, payload);
+      const result = telemetryService.ingestBatch(source, items);
       sendJson(response, 200, batchMachineResult(result));
     },
   );
@@ -247,8 +253,10 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
 
   router.get("/api/admin/taps/:tapId/telemetry/rollups", (request, response, params) => {
     requireSession(request, authService);
+    const query = singleValueQuery(request);
+    const tapId = validateTapId(params.tapId ?? "");
     sendJson(response, 200, {
-      rollups: telemetryService.getTapRollups(params.tapId ?? "", singleValueQuery(request)),
+      rollups: telemetryService.getTapRollups(tapId, validateTelemetryRollupQuery(query)),
     });
   });
 
@@ -312,7 +320,7 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse) => {
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
-      const result = telemetryService.createSource(body, {
+      const result = telemetryService.createSource(validateCreateTelemetrySourceInput(body), {
         actorType: "admin",
         actorId: session.id,
         sessionId: session.id,
@@ -346,11 +354,12 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse, params: Record<string, string>) => {
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
-      const source = telemetryService.renameSource(params.id ?? "", body, {
-        actorType: "admin",
-        actorId: session.id,
-        sessionId: session.id,
-      });
+      const sourceId = validateTelemetrySourceId(params.id ?? "");
+      const source = telemetryService.renameSource(
+        sourceId,
+        validateRenameTelemetrySourceInput(body),
+        { actorType: "admin", actorId: session.id, sessionId: session.id },
+      );
       sendJson(response, 200, { source });
     },
   );
@@ -361,7 +370,9 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse, params: Record<string, string>) => {
       const session = requireMutationAuth(request, authService);
       const body = await readOptionalJsonBody(request);
-      const result = telemetryService.rotateSourceKey(params.id ?? "", body, {
+      const sourceId = validateTelemetrySourceId(params.id ?? "");
+      validateEmptyOptionalBody(body);
+      const result = telemetryService.rotateSourceKey(sourceId, {
         actorType: "admin",
         actorId: session.id,
         sessionId: session.id,
@@ -411,7 +422,8 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse, params: Record<string, string>) => {
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
-      const result = telemetryService.setTapAuthority(params.tapId ?? "", body, {
+      const tapId = validateTapId(params.tapId ?? "");
+      const result = telemetryService.setTapAuthority(tapId, validateAssignAuthorityInput(body), {
         actorType: "admin",
         actorId: session.id,
         sessionId: session.id,
@@ -436,7 +448,7 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse) => {
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
-      const settings = telemetryService.updateSettings(body, {
+      const settings = telemetryService.updateSettings(validateUpdateTelemetrySettingsInput(body), {
         actorType: "admin",
         actorId: session.id,
         sessionId: session.id,

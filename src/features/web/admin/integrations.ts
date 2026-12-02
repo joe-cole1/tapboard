@@ -21,6 +21,7 @@ import type {
 } from "../../outbound/types.ts";
 import type { BrewfatherStatus } from "../../beverages/service.ts";
 import type { TelemetryService } from "../../telemetry/service.ts";
+import { validateCreateTelemetrySourceInput } from "../../telemetry/telemetry-validation.ts";
 import {
   autosaveFieldStrings,
   registerAdminAction,
@@ -782,7 +783,7 @@ export function registerIntegrationMutations(
             clientMessage: "The form could not be authorized. Reload and try again.",
           });
         const issued = dependencies.telemetryService.createSource(
-          { name: form.name },
+          validateCreateTelemetrySourceInput({ name: form.name }),
           actor(context),
         );
         committed = true;
@@ -854,11 +855,7 @@ export function registerIntegrationMutations(
             code: "auth.mutation_forbidden",
             clientMessage: "The form could not be authorized. Reload and try again.",
           });
-        const issued = dependencies.telemetryService.rotateSourceKey(
-          params.id!,
-          {},
-          actor(context),
-        );
+        const issued = dependencies.telemetryService.rotateSourceKey(params.id!, actor(context));
         committed = true;
         sendHtml(
           response,

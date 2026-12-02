@@ -469,7 +469,7 @@ void test("rotation, revocation and authority changes fail visibly without steal
     warm(h);
     const [rotated, reassigned, revoked, healthy] = h.runner.listSensors();
     for (const sensor of [rotated!, reassigned!, revoked!]) h.runner.pour(sensor.tapId, 4);
-    h.telemetryService.rotateSourceKey(rotated!.sourceId, {});
+    h.telemetryService.rotateSourceKey(rotated!.sourceId);
     h.telemetryService.setTapAuthority(reassigned!.tapId, {
       levelSourceId: healthy!.sourceId,
       conditionSourceId: healthy!.sourceId,

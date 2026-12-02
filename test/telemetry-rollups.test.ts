@@ -7,7 +7,11 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { registerTelemetryRoutes } from "../src/features/telemetry/routes.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
-import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
+import {
+  validateExternalTelemetryPayload,
+  validateTelemetryRollupQuery,
+  validateUpdateTelemetrySettingsInput,
+} from "../src/features/telemetry/telemetry-validation.ts";
 import type { TelemetryRollupSeries } from "../src/features/telemetry/types.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
@@ -20,6 +24,11 @@ const DAY = 86_400_000;
 const origin = Date.parse("2026-11-19T10:00:00.000Z");
 const at = (ms: number) => new Date(origin + ms).toISOString();
 const MINUTE = 60_000;
+
+/** Reads rollups the way the Admin route does: the query string is validated first. */
+function rollups(service: TelemetryService, tapId: string, query: unknown): TelemetryRollupSeries {
+  return service.getTapRollups(tapId, validateTelemetryRollupQuery(query));
+}
 
 function harness() {
   let now = origin;
@@ -62,7 +71,7 @@ function harness() {
   };
   const temperature = (value: number) => [{ metric: "temperature", value, unit: "c" }];
   const series = (resolution: "hourly" | "daily", metric = "temperature"): TelemetryRollupSeries =>
-    telemetryService.getTapRollups(tap.id, {
+    rollups(telemetryService, tap.id, {
       metric,
       resolution,
       from: at(-DAY),
@@ -229,7 +238,7 @@ void test("pruning honors the hourly and daily horizons separately", () => {
     { dailyRollupRetentionDays: 3651 },
     { dailyRollupRetentionDays: 1.5 },
   ]) {
-    assert.throws(() => h.telemetryService.updateSettings(invalid), ApplicationError);
+    assert.throws(() => validateUpdateTelemetrySettingsInput(invalid), ApplicationError);
   }
 });
 
@@ -260,7 +269,7 @@ void test("rollup rows stay bounded over a long simulated run", () => {
 void test("the rollup query validates its input", () => {
   const h = harness();
   const reject = (query: unknown) =>
-    assert.throws(() => h.telemetryService.getTapRollups(h.tap.id, query), ApplicationError);
+    assert.throws(() => rollups(h.telemetryService, h.tap.id, query), ApplicationError);
   reject({});
   reject({ metric: "co2_ppm" });
   reject({ metric: "temperature", resolution: "minutely" });
@@ -270,7 +279,7 @@ void test("the rollup query validates its input", () => {
   // A window the 1000-bucket cap would truncate is rejected, not silently cut.
   reject({ metric: "temperature", from: at(-1001 * HOUR), to: at(0) });
   assert.doesNotThrow(() =>
-    h.telemetryService.getTapRollups(h.tap.id, {
+    rollups(h.telemetryService, h.tap.id, {
       metric: "temperature",
       from: at(-1000 * HOUR),
       to: at(0),
@@ -278,31 +287,31 @@ void test("the rollup query validates its input", () => {
   );
   assert.throws(
     () =>
-      h.telemetryService.getTapRollups("00000000-0000-4000-8000-999999999999", {
+      rollups(h.telemetryService, "00000000-0000-4000-8000-999999999999", {
         metric: "temperature",
       }),
     (error: unknown) => error instanceof ApplicationError && error.category === "not_found",
   );
   // Without a window the read ends now and covers the bucket cap.
   h.send(0, h.temperature(4));
-  const recent = h.telemetryService.getTapRollups(h.tap.id, { metric: "temperature" });
+  const recent = rollups(h.telemetryService, h.tap.id, { metric: "temperature" });
   assert.equal(recent.resolution, "hourly");
   assert.equal(recent.to, at(0));
   assert.equal(recent.buckets.length, 0, "the window end is exclusive");
   h.set(HOUR);
-  assert.equal(
-    h.telemetryService.getTapRollups(h.tap.id, { metric: "temperature" }).buckets.length,
-    1,
-  );
+  assert.equal(rollups(h.telemetryService, h.tap.id, { metric: "temperature" }).buckets.length, 1);
 });
 
 void test("a window starting inside a bucket includes that bucket (#218)", () => {
   const h = harness();
   h.send(30 * MINUTE, h.temperature(4));
   const read = (resolution: "hourly" | "daily", from: string, to: string) =>
-    h.telemetryService
-      .getTapRollups(h.tap.id, { metric: "temperature", resolution, from, to })
-      .buckets.map(({ start }) => start);
+    rollups(h.telemetryService, h.tap.id, {
+      metric: "temperature",
+      resolution,
+      from,
+      to,
+    }).buckets.map(({ start }) => start);
   assert.deepEqual(read("hourly", at(15 * MINUTE), at(HOUR)), [at(0)]);
   assert.deepEqual(read("daily", at(HOUR), at(2 * HOUR)), ["2026-11-19T00:00:00.000Z"]);
   // A bucket that ends at or before the window start is still excluded.

@@ -18,10 +18,7 @@ import {
   TELEMETRY_METRICS,
   type TelemetryMetricDefinition,
 } from "../src/features/telemetry/metrics.ts";
-import {
-  computeSemanticPayloadDigest,
-  normalizeExternalTelemetrySample,
-} from "../src/features/telemetry/normalization.ts";
+import { computeSemanticPayloadDigest } from "../src/features/telemetry/normalization.ts";
 import {
   readOpenTelemetryEpochForTap,
   readTelemetryEpochState,
@@ -58,10 +55,7 @@ const contract = JSON.parse(
 ) as ContractFixture;
 
 function digestOf(body: unknown, tapId = contract.tapId): string {
-  return computeSemanticPayloadDigest(
-    normalizeExternalTelemetrySample(validateExternalTelemetryPayload(body)),
-    tapId,
-  );
+  return computeSemanticPayloadDigest(validateExternalTelemetryPayload(body), tapId);
 }
 
 function rejection(validate: () => unknown): { readonly code: string; readonly details: unknown } {
@@ -122,8 +116,8 @@ void test("the legacy and readings forms of the same sample normalize and hash i
     ],
   };
   assert.deepEqual(
-    normalizeExternalTelemetrySample(validateExternalTelemetryPayload(readings)),
-    normalizeExternalTelemetrySample(validateExternalTelemetryPayload(legacy)),
+    validateExternalTelemetryPayload(readings),
+    validateExternalTelemetryPayload(legacy),
   );
   assert.equal(digestOf(readings), digestOf(legacy));
 });
@@ -133,7 +127,8 @@ void test("readings form accepts temperature alone and several readings in one s
     measured_at: at(0),
     readings: [{ metric: "temperature", value: 4.5, unit: "c" }],
   });
-  assert.deepEqual(temperatureOnly.readings, [{ metric: "temperature", value: 4.5, unit: "c" }]);
+  // Validation returns readings in each metric's canonical unit.
+  assert.deepEqual(temperatureOnly.readings, [{ metric: "temperature", value: 4.5 }]);
 
   const batch = validateExternalBatchTelemetryPayload({
     samples: [
@@ -147,8 +142,8 @@ void test("readings form accepts temperature alone and several readings in one s
       },
     ],
   });
-  assert.equal(batch.samples[0]?.tap_number, 2);
-  assert.equal(batch.samples[0]?.readings.length, 2);
+  assert.equal(batch[0]?.tapNumber, 2);
+  assert.equal(batch[0]?.sample.readings.length, 2);
 });
 
 void test("readings form rejects mixed forms, unknown metrics and units, repeats, and bounds", () => {
@@ -216,12 +211,10 @@ void test("readings form rejects mixed forms, unknown metrics and units, repeats
 
 void test("pressure converts kPa, psi, and bar to kPa and bounds the value as sent", () => {
   const pressureOf = (value: number, unit: string) =>
-    normalizeExternalTelemetrySample(
-      validateExternalTelemetryPayload({
-        measured_at: at(0),
-        readings: [{ metric: "pressure", value, unit }],
-      }),
-    ).readings;
+    validateExternalTelemetryPayload({
+      measured_at: at(0),
+      readings: [{ metric: "pressure", value, unit }],
+    }).readings;
   assert.deepEqual(pressureOf(82.5, "kpa"), [{ metric: "pressure", value: 82.5 }]);
   assert.deepEqual(pressureOf(12, "psi"), [{ metric: "pressure", value: 82.737088 }]);
   assert.deepEqual(pressureOf(0.8, "bar"), [{ metric: "pressure", value: 80 }]);

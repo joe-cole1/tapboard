@@ -1,11 +1,8 @@
 export {
-  canonicalizeJson,
   computeSemanticPayloadDigest,
   isValidClientSampleId,
   levelReading,
-  normalizeExternalTelemetrySample,
   parseRfc3339Timestamp,
-  type NormalizedTelemetrySample,
 } from "./normalization.ts";
 export { TELEMETRY_AUTHORITY_ROLES, TELEMETRY_NORMALIZATION_VERSION } from "./types.ts";
 export {
@@ -63,7 +60,6 @@ export {
   validateExternalBatchTelemetryPayload,
   validateExternalTelemetryPayload,
   validateRenameTelemetrySourceInput,
-  validateRotateTelemetrySourceInput,
   validateTapId,
   validateTapNumber,
   validateTelemetrySourceId,
@@ -77,12 +73,8 @@ export type {
   BatchIngestResult,
   BatchItemIngestResult,
   CreateTelemetrySourceInput,
-  ExternalBatchTelemetryRequestInput,
-  ExternalBatchTelemetryRequestSampleInput,
-  ExternalTelemetryReadingInput,
-  ExternalTelemetryRequestInput,
+  NormalizedTelemetrySample,
   RenameTelemetrySourceInput,
-  RotateTelemetrySourceInput,
   SingleIngestResult,
   TapTelemetryAuthority,
   TapTelemetryAuthorityRow,
@@ -91,6 +83,7 @@ export type {
   TelemetryAuthorityRole,
   TelemetryIngestReceipt,
   TelemetryIngestReceiptRow,
+  TelemetryIngestItem,
   TelemetryMeasurement,
   TelemetryMeasurementRow,
   TelemetryRateLimiter,
