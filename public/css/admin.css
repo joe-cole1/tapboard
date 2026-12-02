@@ -51,7 +51,25 @@
     flex-direction: column;
     gap: var(--space-3);
   }
+  /* Beverage sources: one row per source, each with its own status, counts and link. */
+  .integration-resource-card__sources {
+    display: grid;
+    gap: var(--space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .integration-resource-card__source {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .integration-resource-card__source + .integration-resource-card__source {
+    border-top: 1px solid var(--border);
+    padding-top: var(--space-4);
+  }
   .integration-resource-card > .header-row,
+  .integration-resource-card__source > .header-row,
   .integration-source-card > .header-row {
     align-items: start;
     margin-bottom: 0;

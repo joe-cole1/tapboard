@@ -190,7 +190,7 @@ On a Custom beverage with no editable custom recipe, **Admin → Beverages → (
 - BeerJSON (versions 1 to 3).
 - BeerXML 1.0. In BeerSmith use **File → Export → BeerXML**; its native `.bsmx` files are not supported.
 
-Files are limited to 1 MiB and one recipe. JSON must be strict, and XML must be well-formed with no DOCTYPE or custom entities. Tapboard keeps only the cleaned recipe (at most 256 KiB): ingredients, targets, mash and fermentation steps, and style. Notes, tasting notes and brewer names are dropped. The import is permanent and read-only; importing the identical file again changes nothing, and a different recipe needs a new Custom beverage. BeerXML and BeerJSON values are recipe targets, never batch measurements. The import works the same in Simulation, where it changes only the sample workspace.
+Files are limited to 1 MiB and one recipe. JSON must be strict, and XML must be well-formed with no DOCTYPE or custom entities. Tapboard keeps only the cleaned recipe (at most 256 KiB): ingredients, targets, mash and fermentation steps, and style. Notes, tasting notes and brewer names are dropped. The import is permanent and read-only; importing the identical file again changes nothing, and a different recipe needs a new Custom beverage. BeerXML and BeerJSON values are recipe targets, never batch measurements. The import works the same in Simulation, where it changes only the sample workspace. **Admin → Integrations → Beverage sources** counts imported recipes under **Recipe files**, beside Brewfather.
 
 ## Built-in Simulation
 
