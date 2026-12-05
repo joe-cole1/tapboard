@@ -232,8 +232,14 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   assert.match(beverageDelete, /name="confirmationName"/u);
 
   const kegHtml = await admin.get(`/admin/keg-room/kegs/${active.kegId}`);
-  assert.match(section(kegHtml, "delete-keg"), /This also deletes .*1 Filled Keg and its pours\./u);
-  assert.doesNotMatch(kegHtml, /keg_tare_history/u);
+  const activeKegDelete = section(kegHtml, "delete-keg");
+  assert.deepEqual(blockers(activeKegDelete), [
+    {
+      text: "Keg 1 holds a Filled Keg that is still in use, so it can't be deleted. Open the Filled Keg →",
+      href: `/admin/keg-room/fills/${active.id}`,
+    },
+  ]);
+  assert.doesNotMatch(activeKegDelete, /<form/u);
   assert.match(
     section(kegHtml, "keg-fill-history"),
     /<a class="button[^"]*" href="\/admin\/keg-room">Keg Room<\/a>/u,
@@ -251,6 +257,14 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   assert.deepEqual(blockers(endedDelete), []);
   assert.match(endedDelete, /<summary>Delete Filled Keg permanently<\/summary>/u);
   assert.match(endedDelete, /class="confirm-prompt__value">Sentence Stout — Keg 1</u);
+
+  const endedKegDelete = section(
+    await admin.get(`/admin/keg-room/kegs/${active.kegId}`),
+    "delete-keg",
+  );
+  assert.deepEqual(blockers(endedKegDelete), []);
+  assert.match(endedKegDelete, /This also deletes .*1 Filled Keg and its pours\./u);
+  assert.doesNotMatch(endedKegDelete, /keg_tare_history/u);
 });
 
 void test("Telemetry adds sources on their own page and blocks disabling a source a Tap uses", async (context) => {

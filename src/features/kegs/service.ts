@@ -19,6 +19,7 @@ import {
 import {
   countAdminKegPage,
   deleteKegById,
+  findActiveFillIdByKegId,
   findKegById,
   findKegByNumber,
   getKegDeletionImpact,
@@ -417,6 +418,16 @@ export class KegService {
           code: "keg.not_found",
           clientMessage: "Physical keg not found.",
           details: { id: kegId },
+        });
+      }
+
+      const activeFillId = findActiveFillIdByKegId(this.#database, kegId);
+      if (activeFillId !== undefined) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "keg.active_fill",
+          clientMessage: "Kick the Filled Keg in this Keg before deleting it.",
+          details: { id: kegId, fillId: activeFillId },
         });
       }
 

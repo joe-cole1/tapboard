@@ -284,7 +284,7 @@ void test("accepted terminal persistence failure rolls receipt, measurement, sta
   }
 });
 
-void test("retention preserves completed pours, closed epochs never reopen, and Fill deletion cascades detector records", () => {
+void test("retention preserves completed pours, closed epochs never reopen, and Fill deletion cascades detector records", async () => {
   const f = temp();
   const h = harness(f.path);
   try {
@@ -305,6 +305,7 @@ void test("retention preserves completed pours, closed epochs never reopen, and 
     assert.equal(count(h.database, "pours"), 1);
     h.detector.processDue(new Date(origin + 500_000));
     assert.equal(count(h.database, "pours"), 1);
+    await h.fillService.kickFill(fill.id, { reason: "ended for deletion" });
     h.fillService.deleteFill(fill.id, {
       reason: "cascade detector evidence",
       confirmation: "Test — Keg 1",

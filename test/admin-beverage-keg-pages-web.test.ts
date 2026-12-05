@@ -312,10 +312,16 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   const action = `/admin/kegs/${keg.id}/update`;
   const current = () => kegs.getKeg(keg.id);
 
-  // Everyday forms are open; tare sits behind the one Advanced settings disclosure.
+  // Everyday forms are open; tare sits behind the one Advanced settings disclosure
+  // (Permanent deletion is replaced by a linked blocker while Keg 4 holds an active fill; empty Keg 5 has both).
   const html = await admin.get(page);
   assert.match(html, /<h1>Keg 4 — Old label<\/h1>/u);
-  assert.equal(html.match(/<details class="disclosure">/gu)?.length, 2);
+  assert.equal(html.match(/<details class="disclosure">/gu)?.length, 1);
+  assert.equal(
+    (await admin.get(`/admin/keg-room/kegs/${empty.id}`)).match(/<details class="disclosure">/gu)
+      ?.length,
+    2,
+  );
   assert.match(html, /<summary id="keg-advanced-heading">Advanced settings/u);
   assert.ok(html.indexOf('name="capacityMl"') < html.indexOf("Advanced settings"));
   assert.ok(html.indexOf('name="currentTareG"') > html.indexOf("Advanced settings"));

@@ -11,7 +11,11 @@ import { createLogger } from "../src/shared/logging.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 import { readActivities } from "../src/features/activity/operations.ts";
 import { readDeletionAudits } from "../src/features/activity/deletion-audit.ts";
+import { createBeverageService } from "../src/features/beverages/service.ts";
+import { createFillService } from "../src/features/fills/service.ts";
+import { createTapService } from "../src/features/taps/service.ts";
 import type { KegCorrectionEvent } from "../src/features/kegs/types.ts";
+import { adminApp } from "./fixtures/admin-app.ts";
 
 const quietLogger = createLogger({ sink: () => undefined });
 const CANONICAL_ORIGIN = "http://127.0.0.1:3000";
@@ -636,4 +640,96 @@ void test("HTTP Admin API: full lifecycle smoke test with auth, CSRF, error hand
     headers: { cookie: cookieHeader },
   });
   assert.equal(postDeleteGet.status, 404);
+});
+
+void test("Keg deletion is blocked while holding an un-ended Filled Keg and cascades only ended fills", async (context) => {
+  const database = openDatabase(":memory:");
+  context.after(() => database.close());
+  const kegService = new KegService(database);
+  const beverageService = createBeverageService(database);
+  const tapService = createTapService(database);
+  const fillService = createFillService(database, {
+    assignmentPort: tapService.asFillAssignmentPort(),
+  });
+
+  const bev = beverageService.createCustomBeverage({ name: "Keg Guard Ale", beverageType: "beer" });
+  const kegActive = kegService.createKeg({
+    kegNumber: 10,
+    label: "Serving Keg",
+    capacityMl: 19_000,
+  });
+  const activeFill = fillService.createFill({ beverageId: bev.beverage.id, kegId: kegActive.id });
+  const tap = tapService.createTap({ tapNumber: 1, name: "Tap 1" });
+  tapService.assignFill(tap.id, { fillId: activeFill.id });
+
+  assert.throws(
+    () => kegService.deleteKeg(kegActive.id, { confirmation: "Keg 10 — Serving Keg" }),
+    (err: ApplicationError) => err.category === "conflict" && err.code === "keg.active_fill",
+  );
+  assert.equal(kegService.getKeg(kegActive.id).keg.id, kegActive.id);
+  assert.equal(fillService.getFill(activeFill.id).id, activeFill.id);
+  assert.equal(tapService.getTap(tap.id).activeAssignment?.fillId, activeFill.id);
+
+  // Real-app Admin web & JSON Admin API checks
+  const admin = await adminApp(context, database);
+  const blockedPage = await admin.get(`/admin/keg-room/kegs/${kegActive.id}`);
+  assert.match(
+    blockedPage,
+    /Keg 10 holds a Filled Keg that is still in use, so it can&#39;t be deleted\./,
+  );
+  assert.match(blockedPage, new RegExp(`/admin/keg-room/fills/${activeFill.id}`));
+  assert.match(blockedPage, /Open the Filled Keg/);
+  assert.doesNotMatch(blockedPage, /Permanently delete Keg/);
+
+  const blockedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
+    confirmation: "Keg 10 — Serving Keg",
+  });
+  assert.match(blockedPost, /\?error=/);
+  assert.match(blockedPost, /Kick(%20|\+)the(%20|\+)Filled(%20|\+)Keg/);
+  assert.equal(kegService.getKeg(kegActive.id).keg.id, kegActive.id);
+
+  // Also verify JSON Admin DELETE /api/admin/kegs/:id rejects active fill
+  const authService = new AuthService(database, { canonicalOrigin: CANONICAL_ORIGIN });
+  const session = await authService.authenticate("1234");
+  const router = new Router(quietLogger);
+  const { registerKegRoutes: registerRoutes } = await import("../src/features/kegs/routes.ts");
+  registerRoutes({ router, kegService, authService });
+  const server = new HttpServer({ router, logger: quietLogger, shutdownGraceMs: 100 });
+  context.after(() => server.stop());
+  const address = await server.start("127.0.0.1", 0);
+  const apiDeleteRes = await fetch(
+    `http://127.0.0.1:${address.port}/api/admin/kegs/${kegActive.id}`,
+    {
+      method: "DELETE",
+      headers: {
+        cookie: `tapboard_admin_session=${session.session}`,
+        origin: CANONICAL_ORIGIN,
+        "x-csrf-token": session.csrfToken!,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ confirmation: "Keg 10 — Serving Keg" }),
+    },
+  );
+  assert.equal(apiDeleteRes.status, 409);
+  const apiDeleteBody = (await apiDeleteRes.json()) as { error: { code: string } };
+  assert.equal(apiDeleteBody.error.code, "keg.active_fill");
+
+  // Once the fill is kicked (ended), the Keg page shows the form and deleting cascades the ended fill
+  await fillService.kickFill(activeFill.id, { reason: "Kicked" });
+  const unblockedPage = await admin.get(`/admin/keg-room/kegs/${kegActive.id}`);
+  assert.match(unblockedPage, /This also deletes .*1 Filled Keg and its pours\./);
+  assert.match(unblockedPage, /Permanently delete Keg/);
+
+  const deletedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
+    confirmation: "Keg 10 — Serving Keg",
+  });
+  assert.match(deletedPost, /^\/admin\/keg-room\/kegs\?notice=/);
+  assert.throws(
+    () => kegService.getKeg(kegActive.id),
+    (err: ApplicationError) => err.code === "keg.not_found",
+  );
+  assert.throws(
+    () => fillService.getFill(activeFill.id),
+    (err: ApplicationError) => err.code === "fill.not_found",
+  );
 });
