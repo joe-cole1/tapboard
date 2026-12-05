@@ -38,7 +38,7 @@ import {
   decodeForecastHistoryCursor,
   type ForecastHistoryCursor,
 } from "../../forecasting/forecast-validation.ts";
-import { deletionImpactSentence, fillDeletionBlockers } from "./blockers.ts";
+import { deletionImpactSentence, fillDeletionBlockers, kegDeletionBlockers } from "./blockers.ts";
 import { nullable, optionalNumber, invalidForm } from "./forms.ts";
 import { actor, type AdminContext } from "./context.ts";
 import { safeVesselForDisplay, boundedAdminString } from "./beverage-presentation.ts";
@@ -412,6 +412,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
           endedAt: fill.endedAt,
           endedAtLabel: fill.endedAt === null ? null : timestampLabel(fill.endedAt, timeZone),
         }));
+      const currentFill = fillHistory.find((fill) => fill.state !== "ended") ?? null;
       renderAdmin(
         dependencies,
         response,
@@ -439,8 +440,14 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
               recordedAtLabel: timestampLabel(item.recordedAt, timeZone),
             })),
             deletionImpact: deletionImpactSentence(impact.impacts, "kegs"),
+            deleteBlockers: kegDeletionBlockers(
+              `Keg ${physical.kegNumber}`,
+              currentFill === null
+                ? null
+                : `/admin/keg-room/fills/${encodeURIComponent(currentFill.id)}`,
+            ),
             fillHistory,
-            currentFill: fillHistory.find((fill) => fill.state !== "ended") ?? null,
+            currentFill,
           },
           breadcrumbParents: [PHYSICAL_KEGS_CRUMB],
           forms: {

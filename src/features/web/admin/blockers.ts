@@ -108,6 +108,22 @@ export function fillDeletionBlockers(ended: boolean, kickHref: string): readonly
       ];
 }
 
+/** A Physical Keg can't be deleted while it holds a Filled Keg that hasn't ended. */
+export function kegDeletionBlockers(
+  kegLabel: string,
+  activeFillHref: string | null,
+): readonly BlockerLine[] {
+  return activeFillHref === null
+    ? []
+    : [
+        {
+          text: `${kegLabel} holds a Filled Keg that is still in use, so it can't be deleted.`,
+          linkLabel: "Open the Filled Keg",
+          href: activeFillHref,
+        },
+      ];
+}
+
 /** One line per Tap that holds a role from the source; each links to that Tap's sensors. */
 export function telemetryDisableBlockers(
   taps: readonly { readonly tapNumber: number; readonly sensorsHref: string }[],

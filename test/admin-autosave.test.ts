@@ -211,7 +211,7 @@ void test("Beverage autosave uses updatedAt CAS and does not log no-op edits", (
     const service = createBeverageService(database, { now: at("2026-01-01T00:00:00.000Z") });
     const created = service.createCustomBeverage({ name: "Original", description: "Short" });
     const before = listActivity(database).length;
-    const updated = service.autosaveCustomPresentation(
+    const updated = service.updateCustomBeverage(
       created.beverage.id,
       created.beverage.updatedAt,
       { name: "Renamed", description: "Longer" },
@@ -221,7 +221,7 @@ void test("Beverage autosave uses updatedAt CAS and does not log no-op edits", (
     assert.equal(updated.beverage.updatedAt, "2026-01-01T00:01:00.000Z");
     const afterChange = listActivity(database).length;
     assert.equal(afterChange, before + 1);
-    const noOp = service.autosaveCustomPresentation(
+    const noOp = service.updateCustomBeverage(
       created.beverage.id,
       updated.beverage.updatedAt,
       { name: "Renamed", description: "Longer" },
@@ -231,7 +231,7 @@ void test("Beverage autosave uses updatedAt CAS and does not log no-op edits", (
     assert.equal(listActivity(database).length, afterChange);
     assert.throws(
       () =>
-        service.autosaveCustomPresentation(created.beverage.id, created.beverage.updatedAt, {
+        service.updateCustomBeverage(created.beverage.id, created.beverage.updatedAt, {
           name: "Stale",
         }),
       /changed elsewhere/,

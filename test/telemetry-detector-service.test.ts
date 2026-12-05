@@ -231,7 +231,11 @@ void test("effective density and detector configuration transitions are transact
     const baselineEpoch = h.detector.diagnostics(tap.id).epoch!;
 
     h.set(1_100);
-    h.beverageService.updateCustomBeverage(beverage.beverage.id, { fg: 1.01 });
+    const updated1 = h.beverageService.updateCustomBeverage(
+      beverage.beverage.id,
+      beverage.beverage.updatedAt,
+      { fg: 1.01 },
+    );
     const densityEpoch = h.detector.diagnostics(tap.id).epoch!;
     assert.notEqual(densityEpoch.id, baselineEpoch.id);
     assert.equal(h.detector.diagnostics(tap.id).detector?.baselineVolumeMl, null);
@@ -244,8 +248,14 @@ void test("effective density and detector configuration transitions are transact
       "density_changed",
     );
     // Name edits and a same effective density are intentionally inert.
-    h.beverageService.updateCustomBeverage(beverage.beverage.id, { name: "Renamed" });
-    h.beverageService.updateCustomBeverage(beverage.beverage.id, { fg: 1.01 });
+    const updated2 = h.beverageService.updateCustomBeverage(
+      beverage.beverage.id,
+      updated1.beverage.updatedAt,
+      { name: "Renamed" },
+    );
+    h.beverageService.updateCustomBeverage(beverage.beverage.id, updated2.beverage.updatedAt, {
+      fg: 1.01,
+    });
     assert.equal(h.detector.diagnostics(tap.id).epoch?.id, densityEpoch.id);
 
     // Drop the test-only fast override so a global update is effective.

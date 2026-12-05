@@ -197,19 +197,13 @@ function createLifecycleContext(
     inspector.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "lifecycle-user",
     apiKey: "lifecycle-test-key",
-    enabled: true,
-    discoveryStatuses: options.linked === false ? ["Fermenting", "Conditioning"] : [],
   });
-  beverageService.configureBrewfatherAccount({
-    accountId: "later-account",
-    userId: "later-user",
-    apiKey: "later-test-key",
-    enabled: true,
-    discoveryStatuses: ["Fermenting"],
-  });
+  beverageService.setBrewfatherDiscoveryStatuses(
+    options.linked === false ? ["Fermenting", "Conditioning"] : [],
+  );
   seedCandidate(tracked.executor, INITIAL_BATCH._id);
   seedCandidate(tracked.executor, "prunable-candidate");
   const beverageId =
@@ -225,8 +219,7 @@ function createLifecycleContext(
           source: readSourceProfile(inspector, beverageId),
           recipes: readRecipeSnapshots(inspector, beverageId),
         }),
-    candidates: listCandidates(inspector, "default"),
-    laterCandidates: listCandidates(inspector, "later-account"),
+    candidates: listCandidates(inspector),
     activity: readActivities(inspector),
   });
   const disposeAndClose = () => {
@@ -597,10 +590,7 @@ void test("service ignores a completed coordinator result delivered after dispos
     linked: false,
     syncCoordinator: coordinator,
   });
-  const settled = assert.rejects(
-    lifecycle.beverageService.syncBrewfather({ accountId: "default" }),
-    isDisposed,
-  );
+  const settled = assert.rejects(lifecycle.beverageService.syncBrewfather(), isDisposed);
   await completed.promise;
   const expected = lifecycle.snapshot();
   lifecycle.disposeAndClose();
@@ -618,7 +608,6 @@ void test(
     const firstStarted = Promise.withResolvers<void>();
     const firstResponse = Promise.withResolvers<Response>();
     const secondFinished = Promise.withResolvers<void>();
-    const thirdFinished = Promise.withResolvers<void>();
     let calls = 0;
     let firstSignal: AbortSignal | undefined;
     const fetchFn: typeof fetch = (_input, init) => {
@@ -630,7 +619,6 @@ void test(
         return firstResponse.promise;
       }
       if (calls === 2) secondFinished.resolve();
-      if (calls === 3) thirdFinished.resolve();
       return Promise.resolve(new Response("[]"));
     };
     const lifecycle = createLifecycleContext(context, fetchFn, { linked: false });
@@ -640,20 +628,19 @@ void test(
     assert.equal(firstSignal?.aborted, false);
     firstResponse.resolve(new Response("[]"));
     await lifecycle.beverageService.syncBrewfather();
-    // Each successful sync fetches both statuses for default, then the later account.
-    assert.equal(calls, 3);
+    // Each successful sync fetches both discovery statuses (Fermenting, Conditioning).
+    assert.equal(calls, 2);
     await secondFinished.promise;
-    await thirdFinished.promise;
     lifecycle.beverageService.startPeriodicSync({ initialDelayMs: 0, intervalMs: 60_000 });
     await new Promise<void>((resolve) => setTimeout(resolve, 30));
-    assert.equal(calls, 6);
+    assert.equal(calls, 4);
     lifecycle.beverageService.stopPeriodicSync();
     await new Promise<void>((resolve) => setTimeout(resolve, 30));
-    assert.equal(calls, 6);
+    assert.equal(calls, 4);
     lifecycle.disposeAndClose();
     lifecycle.beverageService.startPeriodicSync({ initialDelayMs: 0, intervalMs: 1 });
     await new Promise<void>((resolve) => setTimeout(resolve, 15));
-    assert.equal(calls, 6);
+    assert.equal(calls, 4);
     assert.deepEqual(lifecycle.tracked.lateCalls, []);
     assert.equal(lifecycle.completed.length, 2);
   },

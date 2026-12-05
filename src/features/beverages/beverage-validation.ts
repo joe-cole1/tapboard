@@ -1,5 +1,5 @@
 import { ApplicationError, type SafeErrorDetails } from "../../shared/errors.ts";
-import { STATUS_SET } from "./brewfather/sanitizer.ts";
+import { BREWFATHER_BATCH_STATUSES, STATUS_SET } from "./brewfather/sanitizer.ts";
 import {
   BEVERAGE_TYPES,
   BEVERAGE_SENSORY_AXES,
@@ -8,10 +8,11 @@ import {
   type BeverageSensoryAxis,
   type BeverageType,
   type BrewfatherCompletionPolicy,
-  type ConfigureBrewfatherAccountInput,
+  type BrewfatherConfigRouteInput,
   type CreateCustomBeverageInput,
   type DeleteBeverageInput,
   type LinkBrewfatherCandidateInput,
+  type SetBrewfatherAccountInput,
   type UpdateBeverageSettingsInput,
   type UpdateCustomBeverageInput,
   type UpdateBeverageSensoryOverridesInput,
@@ -684,12 +685,11 @@ export function validateLinkBrewfatherCandidateInput(input: unknown): LinkBrewfa
   assertPlainObject(input, "Link candidate input must be an object.");
   assertKnownFields(
     input,
-    ["id", "accountId", "sourceBatchId", "overrides", "sensoryOverrides"],
+    ["id", "sourceBatchId", "overrides", "sensoryOverrides"],
     "link Brewfather candidate",
   );
 
   const sourceBatchId = cleanString(input.sourceBatchId, 256, "sourceBatchId");
-  const accountId = cleanOptionalString(input.accountId, 64, "accountId") ?? "default";
 
   let overrides: UpdatePresentationOverridesInput | undefined;
   if (input.overrides !== undefined && input.overrides !== null) {
@@ -754,7 +754,6 @@ export function validateLinkBrewfatherCandidateInput(input: unknown): LinkBrewfa
 
   return {
     ...(typeof input.id === "string" ? { id: input.id } : {}),
-    accountId,
     sourceBatchId,
     ...(overrides !== undefined ? { overrides } : {}),
     sensoryOverrides,
@@ -791,48 +790,85 @@ export function validateUpdateBeverageSettingsInput(input: unknown): UpdateBever
   };
 }
 
-export function validateConfigureBrewfatherAccountInput(
-  input: unknown,
-): ConfigureBrewfatherAccountInput {
-  assertPlainObject(input, "Brewfather configuration must be an object.");
-  assertKnownFields(
-    input,
-    ["accountId", "userId", "apiKey", "enabled", "discoveryStatuses"],
-    "brewfather account configuration",
-  );
+export function validateExpectedUpdatedAt(value: unknown, fieldName = "expectedUpdatedAt"): string {
+  return cleanString(value, 64, fieldName);
+}
 
-  const accountId = cleanOptionalString(input.accountId, 64, "accountId") ?? "default";
+export function splitExpectedUpdatedAt(input: unknown): {
+  readonly expectedUpdatedAt: string;
+  readonly payload: Record<string, unknown>;
+} {
+  assertPlainObject(input, "Beverage payload must be an object.");
+  const expectedUpdatedAt = validateExpectedUpdatedAt(input.expectedUpdatedAt);
+  const { expectedUpdatedAt: _ignored, ...payload } = input;
+  return { expectedUpdatedAt, payload };
+}
+
+export function validateSetBrewfatherAccountInput(input: unknown): SetBrewfatherAccountInput {
+  assertPlainObject(input, "Brewfather account input must be an object.");
+  assertKnownFields(input, ["userId", "apiKey"], "brewfather account");
+
   const userId = cleanString(input.userId, 120, "userId");
   const apiKey =
     input.apiKey !== undefined
       ? (cleanOptionalString(input.apiKey, 256, "apiKey") ?? undefined)
       : undefined;
-  if (input.enabled !== undefined && typeof input.enabled !== "boolean") {
-    invalidRequest("enabled must be a boolean.");
-  }
-  const enabled = input.enabled ?? true;
-
-  let discoveryStatuses: string[] | undefined;
-  if (input.discoveryStatuses !== undefined) {
-    if (!Array.isArray(input.discoveryStatuses)) {
-      invalidRequest("discoveryStatuses must be an array of strings.");
-    }
-    discoveryStatuses = input.discoveryStatuses.map((s, idx) => {
-      const val = cleanString(s, 32, `discoveryStatuses[${idx}]`);
-      if (!STATUS_SET.has(val)) {
-        invalidRequest(
-          `discoveryStatuses[${idx}] must be one of: ${Array.from(STATUS_SET).join(", ")}`,
-        );
-      }
-      return val;
-    });
-  }
 
   return {
-    accountId,
     userId,
     ...(apiKey !== undefined ? { apiKey } : {}),
-    enabled,
+  };
+}
+
+export function validateSetBrewfatherSyncEnabledInput(input: unknown): boolean {
+  if (typeof input !== "boolean") {
+    invalidRequest("enabled must be a boolean.");
+  }
+  return input;
+}
+
+export function validateSetBrewfatherDiscoveryStatusesInput(input: unknown): readonly string[] {
+  if (!Array.isArray(input)) {
+    invalidRequest("discoveryStatuses must be an array of strings.");
+  }
+  const selected = new Set<string>();
+  for (let idx = 0; idx < input.length; idx += 1) {
+    const val = cleanString(input[idx], 32, `discoveryStatuses[${idx}]`);
+    if (!STATUS_SET.has(val)) {
+      invalidRequest(
+        `discoveryStatuses[${idx}] must be one of: ${Array.from(STATUS_SET).join(", ")}`,
+      );
+    }
+    selected.add(val);
+  }
+  return BREWFATHER_BATCH_STATUSES.filter((status) => selected.has(status));
+}
+
+export function validateBrewfatherConfigRouteInput(input: unknown): BrewfatherConfigRouteInput {
+  assertPlainObject(input, "Brewfather configuration must be an object.");
+  assertKnownFields(
+    input,
+    ["userId", "apiKey", "enabled", "discoveryStatuses"],
+    "brewfather account configuration",
+  );
+
+  const userId = cleanString(input.userId, 120, "userId");
+  const apiKey =
+    input.apiKey !== undefined
+      ? (cleanOptionalString(input.apiKey, 256, "apiKey") ?? undefined)
+      : undefined;
+
+  const enabled =
+    input.enabled !== undefined ? validateSetBrewfatherSyncEnabledInput(input.enabled) : undefined;
+  const discoveryStatuses =
+    input.discoveryStatuses !== undefined
+      ? validateSetBrewfatherDiscoveryStatusesInput(input.discoveryStatuses)
+      : undefined;
+
+  return {
+    userId,
+    ...(apiKey !== undefined ? { apiKey } : {}),
+    ...(enabled !== undefined ? { enabled } : {}),
     ...(discoveryStatuses !== undefined ? { discoveryStatuses } : {}),
   };
 }

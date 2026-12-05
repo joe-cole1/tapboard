@@ -872,6 +872,15 @@ export class FillService {
         });
       }
 
+      if (fill.endedAt === null) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "fill.not_ended",
+          clientMessage: "Kick this Filled Keg before deleting it.",
+          details: { id: fillId },
+        });
+      }
+
       const expected = fillDeletionConfirmationLabel(this.#mapToAdminFillView(fill));
       if (
         validated.confirmation === undefined ||

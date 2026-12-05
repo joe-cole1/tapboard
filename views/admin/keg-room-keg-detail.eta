@@ -127,9 +127,9 @@
       title: "Permanent deletion",
       intro: "Deletion removes this Keg and its tare and maintenance records.",
     }) %>
-    <%~ include("/partials/permanent-action", { id: `keg-delete-${keg.id}`, blockers: [], impact: keg.deletionImpact,
-      action: `/admin/kegs/${keg.id}/delete`, hiddenFields: [{ name: "_csrf", value: it.page.csrfToken }],
-      confirmation: { field: "confirmation", value: keg.confirmationLabel }, reason: true,
-      disclosure: "Delete Keg permanently", buttonLabel: "Permanently delete Keg" }) %>
+    <%~ include("/partials/permanent-action", { id: `keg-delete-${keg.id}`, blockers: keg.deleteBlockers,
+      impact: keg.deletionImpact, action: `/admin/kegs/${keg.id}/delete`, hiddenFields: [{ name: "_csrf",
+      value: it.page.csrfToken }], confirmation: { field: "confirmation", value: keg.confirmationLabel },
+      reason: true, disclosure: "Delete Keg permanently", buttonLabel: "Permanently delete Keg" }) %>
   </section>
 </main>

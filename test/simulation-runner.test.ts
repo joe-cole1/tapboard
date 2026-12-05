@@ -958,11 +958,15 @@ void test("legacy customization and changed topology remain authoritative", () =
       seedLegacySimulation(h);
       const tap = h.tapService.listTaps()[0]!;
       const id = tap.activeAssignment!.beverageId;
+      const current = h.beverageService.getBeverage(id);
       if (customization === "rename")
-        h.beverageService.updateCustomBeverage(id, { name: "My beer" });
-      if (customization === "scalar") h.beverageService.updateCustomBeverage(id, { og: 1.05 });
+        h.beverageService.updateCustomBeverage(id, current.beverage.updatedAt, { name: "My beer" });
+      if (customization === "scalar")
+        h.beverageService.updateCustomBeverage(id, current.beverage.updatedAt, { og: 1.05 });
       if (customization === "recipe")
-        h.beverageService.updateCustomBeverage(id, { recipe: { notes: "My recipe" } });
+        h.beverageService.updateCustomBeverage(id, current.beverage.updatedAt, {
+          recipe: { notes: "My recipe" },
+        });
       if (customization === "manual") h.beverageService.updateSensoryOverrides(id, { roast: 0 });
       if (customization === "topology") h.tapService.updateTap(tap.id, { name: "My tap" });
       const before = h.beverageService.getBeverage(id);

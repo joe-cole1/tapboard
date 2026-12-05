@@ -1,4 +1,5 @@
 import { ApplicationError } from "../../shared/errors.ts";
+import { validateUpdateCustomBeverageInput } from "../beverages/beverage-validation.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type { EffectiveBeveragePresentation } from "../beverages/types.ts";
 import { HISTORY_BEERS } from "./history-beers.ts";
@@ -72,7 +73,12 @@ function upgradeLegacy(dependencies: SimulationDependencies): void {
   for (const [index, match] of matches.entries()) {
     if (!match) continue;
     const beer = HISTORY_BEERS[index]!;
-    beverageService.updateCustomBeverage(match.beverage.id, beer.profile, actor);
+    beverageService.updateCustomBeverage(
+      match.beverage.id,
+      match.beverage.updatedAt,
+      validateUpdateCustomBeverageInput(beer.profile),
+      actor,
+    );
     beverageService.attachOfflineRecipeSnapshot(
       match.beverage.id,
       { sourceKey: beer.caseId, recipeJson: beer.snapshotJson },

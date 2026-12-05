@@ -33,11 +33,29 @@ export const BEVERAGE_SENSORY_AXES = [
 export const BEVERAGE_SENSORY_CANONICAL_MIN = 0;
 export const BEVERAGE_SENSORY_CANONICAL_MAX = 10;
 
+export const BREWFATHER_BATCH_STATUSES = [
+  "Planning",
+  "Brewing",
+  "Fermenting",
+  "Conditioning",
+  "Completed",
+  "Archived",
+] as const;
+
 export type BeverageSensoryAxis = (typeof BEVERAGE_SENSORY_AXES)[number];
 
 export type BrewfatherCompletionPolicy = "never" | "ask" | "completed";
 export type BrewfatherSyncState = "synced" | "stale" | "error" | "pending";
 export type RecipeSnapshotState = "linked_current" | "detached" | "superseded";
+
+export const DEFAULT_BREWFATHER_ACCOUNT_ID = "default";
+export const DEFAULT_BREWFATHER_DISCOVERY_STATUSES = [
+  "Planning",
+  "Brewing",
+  "Fermenting",
+  "Conditioning",
+  "Completed",
+] as const;
 
 export interface Beverage {
   readonly id: string;
@@ -408,7 +426,6 @@ export interface UpdateCustomBeverageInput {
 
 export interface LinkBrewfatherCandidateInput {
   readonly id?: string;
-  readonly accountId?: string;
   readonly sourceBatchId: string;
   readonly overrides?: UpdatePresentationOverridesInput;
   readonly sensoryOverrides?: {
@@ -449,8 +466,12 @@ export interface UpdateBeverageSettingsInput {
   readonly brewfatherCompletionPolicy?: BrewfatherCompletionPolicy;
 }
 
-export interface ConfigureBrewfatherAccountInput {
-  readonly accountId?: string;
+export interface SetBrewfatherAccountInput {
+  readonly userId: string;
+  readonly apiKey?: string;
+}
+
+export interface BrewfatherConfigRouteInput {
   readonly userId: string;
   readonly apiKey?: string;
   readonly enabled?: boolean;

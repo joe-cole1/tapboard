@@ -387,6 +387,26 @@ export function countFillsByKegId(database: DatabaseExecutor, kegId: string): nu
   }
 }
 
+export function findActiveFillIdByKegId(
+  database: DatabaseExecutor,
+  kegId: string,
+): string | undefined {
+  try {
+    const row = database
+      .prepare<[string], { readonly id: string }>(
+        `SELECT id
+         FROM fills
+         WHERE keg_id = ? AND ended_at IS NULL
+         LIMIT 1`,
+      )
+      .get(kegId);
+
+    return row?.id;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getKegDeletionImpact(
   database: DatabaseExecutor,
   id: string,

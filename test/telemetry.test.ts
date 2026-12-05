@@ -938,7 +938,7 @@ void test("telemetry attribution captures active assignment ID only if measuredA
   }
 });
 
-void test("permanent Fill deletion removes attributed raw telemetry while preserving receipt identity and latest status", () => {
+void test("permanent Fill deletion removes attributed raw telemetry while preserving receipt identity and latest status", async () => {
   const harness = createTestHarness({
     clock: () => new Date("2026-08-14T12:00:00.000Z"),
   });
@@ -966,6 +966,7 @@ void test("permanent Fill deletion removes attributed raw telemetry while preser
     );
     assert.equal(harness.acceptedEvents.at(-1)?.capturedAssignmentId, assignment.assignment.id);
 
+    await harness.fillService.kickFill(fill.id, { reason: "ended for deletion" });
     harness.fillService.deleteFill(fill.id, {
       reason: "forensic regression",
       confirmation: "Deletion Lager — Keg 1",

@@ -7,7 +7,16 @@ import type { AuthService } from "../auth/service.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { reportFailure } from "../../shared/diagnostics.ts";
 import type { Logger } from "../../shared/logging.ts";
-import { validateDeleteBeverageInput } from "./beverage-validation.ts";
+import {
+  splitExpectedUpdatedAt,
+  validateBrewfatherConfigRouteInput,
+  validateCreateCustomBeverageInput,
+  validateDeleteBeverageInput,
+  validateLinkBrewfatherCandidateInput,
+  validateUpdateBeverageSettingsInput,
+  validateUpdateCustomBeverageInput,
+  validateUpdatePresentationOverridesInput,
+} from "./beverage-validation.ts";
 import type { BeverageService, BeverageDetailResult, BeverageSummaryResult } from "./service.ts";
 import type { BrewfatherAccount, BrewfatherCandidate } from "./types.ts";
 
@@ -151,21 +160,22 @@ export function registerBeverageRoutes(dependencies: BeverageRouteDependencies):
 
       // If sourceBatchId is present, it's a Brewfather linking request; otherwise Custom creation
       let result: BeverageDetailResult;
+      const actor = { actorType: "admin" as const, sessionId: session.id };
       if (
         typeof body === "object" &&
         body !== null &&
         "sourceBatchId" in body &&
         typeof body.sourceBatchId === "string"
       ) {
-        result = beverageService.linkBrewfatherCandidate(body, {
-          actorType: "admin",
-          sessionId: session.id,
-        });
+        result = beverageService.linkBrewfatherCandidate(
+          validateLinkBrewfatherCandidateInput(body),
+          actor,
+        );
       } else {
-        result = beverageService.createCustomBeverage(body, {
-          actorType: "admin",
-          sessionId: session.id,
-        });
+        result = beverageService.createCustomBeverage(
+          validateCreateCustomBeverageInput(body),
+          actor,
+        );
       }
 
       sendJson(response, 201, {
@@ -190,7 +200,7 @@ export function registerBeverageRoutes(dependencies: BeverageRouteDependencies):
     async (request: IncomingMessage, response: ServerResponse) => {
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
-      const updated = beverageService.updateSettings(body, {
+      const updated = beverageService.updateSettings(validateUpdateBeverageSettingsInput(body), {
         actorType: "admin",
         sessionId: session.id,
       });
@@ -214,10 +224,21 @@ export function registerBeverageRoutes(dependencies: BeverageRouteDependencies):
     async (request: IncomingMessage, response: ServerResponse) => {
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
-      const account = beverageService.configureBrewfatherAccount(body, {
-        actorType: "admin",
-        sessionId: session.id,
-      });
+      const config = validateBrewfatherConfigRouteInput(body);
+      const actor = { actorType: "admin" as const, sessionId: session.id };
+      let account = beverageService.setBrewfatherAccount(
+        {
+          userId: config.userId,
+          ...(config.apiKey !== undefined ? { apiKey: config.apiKey } : {}),
+        },
+        actor,
+      );
+      if (config.enabled !== undefined) {
+        account = beverageService.setBrewfatherSyncEnabled(config.enabled, actor);
+      }
+      if (config.discoveryStatuses !== undefined) {
+        account = beverageService.setBrewfatherDiscoveryStatuses(config.discoveryStatuses, actor);
+      }
       sendJson(response, 200, { account: toAccountDto(account) });
     },
   );
@@ -299,19 +320,26 @@ export function registerBeverageRoutes(dependencies: BeverageRouteDependencies):
       const id = params.id ?? "";
       const body = await readJsonBody(request);
 
+      const { expectedUpdatedAt, payload } = splitExpectedUpdatedAt(body);
+      const actor = { actorType: "admin" as const, sessionId: session.id };
+
       const beverage = beverageService.getBeverage(id);
       let updated: BeverageDetailResult;
       if (beverage.beverage.ownershipType === "custom") {
-        updated = beverageService.updateCustomBeverage(id, body, {
-          actorType: "admin",
-          sessionId: session.id,
-        });
+        updated = beverageService.updateCustomBeverage(
+          id,
+          expectedUpdatedAt,
+          validateUpdateCustomBeverageInput(payload),
+          actor,
+        );
       } else {
         // Brewfather linked: apply presentation overrides
-        updated = beverageService.updatePresentationOverrides(id, body, {
-          actorType: "admin",
-          sessionId: session.id,
-        });
+        updated = beverageService.updatePresentation(
+          id,
+          expectedUpdatedAt,
+          validateUpdatePresentationOverridesInput(payload),
+          actor,
+        );
       }
 
       sendJson(response, 200, {

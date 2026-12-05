@@ -148,6 +148,7 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/admin/taps/:id/delete"],
   ["POST", "/admin/integrations/brewfather"],
   ["POST", "/admin/integrations/brewfather/enabled"],
+  ["POST", "/admin/integrations/brewfather/discovery-statuses"],
   ["POST", "/admin/integrations/brewfather/sync"],
   ["POST", "/admin/integrations/brewfather/remove-key"],
   ["POST", "/admin/integrations/telemetry-sources/create"],

@@ -85,8 +85,8 @@ export class DashboardService {
     }
 
     try {
-      const brewfatherHealth = this.#dependencies.beverageService.getBrewfatherSyncHealth();
-      for (const brewfather of brewfatherHealth.accounts) {
+      const brewfather = this.#dependencies.beverageService.getBrewfatherStatus();
+      if (brewfather.account?.enabled === true) {
         checks.push(
           !brewfather.apiKeyConfigured || brewfather.connectionState === "disconnected"
             ? "disconnected"
@@ -94,8 +94,8 @@ export class DashboardService {
               ? "healthy"
               : "degraded",
         );
+        if (brewfather.hasUnsyncedLinks) checks.push("degraded");
       }
-      if (brewfatherHealth.hasUnsyncedLinks) checks.push("degraded");
     } catch {
       checks.push("disconnected");
     }

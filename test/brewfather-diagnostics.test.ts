@@ -62,7 +62,8 @@ void test("local credential storage failures do not contact Brewfather", async (
   });
   const service = createBeverageService(database, { secretsService, syncCoordinator });
   context.after(() => service.dispose());
-  service.configureBrewfatherAccount({ userId: "local-user", discoveryStatuses: ["Fermenting"] });
+  service.setBrewfatherAccount({ userId: "local-user" });
+  service.setBrewfatherDiscoveryStatuses(["Fermenting"]);
   const [result] = await service.syncBrewfather();
   assert.equal(requests, 0);
   assert.equal(result?.failures?.[0]?.code, "secrets.key_missing");
@@ -105,11 +106,11 @@ void test("periodic failures deduplicate, recover and isolate failing loggers", 
     logger,
   });
   context.after(() => service.dispose());
-  service.configureBrewfatherAccount({
+  service.setBrewfatherAccount({
     userId: "local-user",
     apiKey: "local-api-key",
-    discoveryStatuses: ["Fermenting"],
   });
+  service.setBrewfatherDiscoveryStatuses(["Fermenting"]);
   context.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   service.startPeriodicSync({ initialDelayMs: 0, intervalMs: 10 });
   context.mock.timers.tick(45);
@@ -160,10 +161,9 @@ for (const rootKey of [undefined, "invalid-root-key"]) {
     context.after(() => service.dispose());
     assert.throws(
       () =>
-        service.configureBrewfatherAccount({
+        service.setBrewfatherAccount({
           userId: "local-user",
           apiKey: SENTINEL,
-          discoveryStatuses: ["Fermenting"],
         }),
       (error: unknown) =>
         error instanceof ApplicationError &&
@@ -237,7 +237,8 @@ void test("a missing stored provider key is distinct from server key unavailabil
     }),
   });
   context.after(() => service.dispose());
-  service.configureBrewfatherAccount({ userId: "local-user", discoveryStatuses: ["Fermenting"] });
+  service.setBrewfatherAccount({ userId: "local-user" });
+  service.setBrewfatherDiscoveryStatuses(["Fermenting"]);
   const [result] = await service.syncBrewfather();
   assert.equal(result?.failures?.[0]?.code, "brewfather.key_missing");
   assert.equal(result?.failures?.[0]?.category, "unavailable");
@@ -260,11 +261,11 @@ for (const status of [401, 403, 429]) {
       syncCoordinator: coordinator,
     });
     context.after(() => service.dispose());
-    service.configureBrewfatherAccount({
+    service.setBrewfatherAccount({
       userId: "local-user",
       apiKey: "local-key",
-      discoveryStatuses: ["Fermenting"],
     });
+    service.setBrewfatherDiscoveryStatuses(["Fermenting"]);
     const results = await service.syncBrewfather();
     assert.equal(results[0]?.failures?.[0]?.providerStatus, status);
     assert.equal(results[0]?.failures?.[0]?.category, "unavailable");
@@ -300,11 +301,11 @@ void test("unknown linked persistence failures never leak into results, link sta
     },
   });
   context.after(() => service.dispose());
-  service.configureBrewfatherAccount({
+  service.setBrewfatherAccount({
     userId: "local-user",
     apiKey: "local-key",
-    discoveryStatuses: [],
   });
+  service.setBrewfatherDiscoveryStatuses([]);
   const summary = sanitizeBatchSummary(batch);
   assert.ok(summary);
   upsertCandidate(database, {

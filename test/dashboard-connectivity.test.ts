@@ -38,19 +38,13 @@ interface Signals {
   brewfatherApiKeyConfigured: boolean;
   brewfatherConnection: "disabled" | "unknown" | "healthy" | "partial" | "disconnected";
   brewfatherLinks: (BrewfatherSyncState | null)[];
-  brewfatherLinkAccountId: string;
-  extraBrewfatherAccounts: {
-    id: string;
-    enabled: boolean;
-    connectionState: Signals["brewfatherConnection"];
-  }[];
   destinations: readonly OutboundDestination[];
   unavailable: "health" | "brewfather" | "outbound" | undefined;
 }
 
 function harness(
   outbound?: Pick<OutboundService, "list">,
-  beverage?: Pick<BeverageService, "getBrewfatherSyncHealth">,
+  beverage?: Pick<BeverageService, "getBrewfatherStatus">,
 ) {
   const signals: Signals = {
     taps: [{ id: "tap-1", enabled: true, isRetired: false }],
@@ -66,8 +60,6 @@ function harness(
     brewfatherApiKeyConfigured: true,
     brewfatherConnection: "disabled",
     brewfatherLinks: [],
-    brewfatherLinkAccountId: "default",
-    extraBrewfatherAccounts: [],
     destinations: [],
     unavailable: undefined,
   };
@@ -105,30 +97,30 @@ function harness(
       },
     },
     beverageService: beverage ?? {
-      getBrewfatherSyncHealth: () => {
+      getBrewfatherStatus: () => {
         if (signals.unavailable === "brewfather") throw new Error("Brewfather unavailable");
-        const accounts = [
-          {
-            id: "default",
-            enabled: signals.brewfatherEnabled,
-            apiKeyConfigured: signals.brewfatherApiKeyConfigured,
-            connectionState: signals.brewfatherConnection,
-          },
-          ...signals.extraBrewfatherAccounts.map((account) => ({
-            ...account,
-            apiKeyConfigured: true,
-          })),
-        ].filter((account) => account.enabled);
         return {
-          accounts,
+          configured: signals.brewfatherEnabled,
+          ...(signals.brewfatherEnabled
+            ? {
+                account: {
+                  id: "default",
+                  userId: "user",
+                  enabled: true,
+                  discoveryStatuses: [],
+                  createdAt: NOW,
+                  updatedAt: NOW,
+                },
+              }
+            : {}),
+          apiKeyConfigured: signals.brewfatherApiKeyConfigured,
+          connectionState: signals.brewfatherConnection,
           hasUnsyncedLinks:
-            accounts.length > 0 &&
-            signals.brewfatherLinks.some(
-              (state) =>
-                state === null ||
-                (state !== "synced" &&
-                  accounts.some((account) => account.id === signals.brewfatherLinkAccountId)),
-            ),
+            signals.brewfatherEnabled &&
+            signals.brewfatherLinks.some((state) => state === null || state !== "synced"),
+          totalCandidates: 0,
+          totalLinkedBeverages: signals.brewfatherLinks.length,
+          lastDataUpdateAt: null,
         };
       },
     },
@@ -288,29 +280,13 @@ void test("Brewfather needs current connection evidence and every enabled link t
   assertHeader(service, "healthy");
 });
 
-void test("every enabled Brewfather account counts and disabled-account links are excluded", () => {
+void test("disabled Brewfather excludes links from connectivity state", () => {
   const { service, signals } = harness();
   signals.brewfatherEnabled = true;
   signals.brewfatherConnection = "healthy";
-  const secondary = { id: "secondary", enabled: true, connectionState: "disconnected" } as {
-    id: string;
-    enabled: boolean;
-    connectionState: Signals["brewfatherConnection"];
-  };
-  signals.extraBrewfatherAccounts = [secondary];
-  assertHeader(service, "disconnected");
-  secondary.connectionState = "unknown";
-  assertHeader(service, "degraded");
-  secondary.connectionState = "healthy";
-  assertHeader(service, "healthy");
-  signals.brewfatherLinkAccountId = "secondary";
   signals.brewfatherLinks = ["error"];
   assertHeader(service, "degraded");
-  secondary.enabled = false;
-  assertHeader(service, "healthy");
-  secondary.enabled = true;
   signals.brewfatherEnabled = false;
-  signals.brewfatherLinkAccountId = "default";
   assertHeader(service, "healthy");
 });
 
@@ -332,16 +308,15 @@ void test("the header reads bounded Brewfather sync health without hydrating pro
   });
   const beverage = createBeverageService(tracked, { secretsService, now: () => new Date(NOW) });
   const { service, signals } = harness(undefined, beverage);
-  const configure = (accountId: string, enabled: boolean) =>
-    beverage.configureBrewfatherAccount({
-      accountId,
+  const configure = (enabled: boolean) => {
+    beverage.setBrewfatherAccount({
       userId: "fixture-user",
       apiKey: "fixture-key",
-      discoveryStatuses: ["Fermenting"],
-      enabled,
     });
-  configure("default", true);
-  configure("secondary", false);
+    beverage.setBrewfatherDiscoveryStatuses(["Fermenting"]);
+    beverage.setBrewfatherSyncEnabled(enabled);
+  };
+  configure(true);
   assertHeader(service, "degraded");
   await beverage.syncBrewfather({
     fetchFn: () => Promise.resolve(new Response("[]", { status: 200 })),
@@ -374,13 +349,12 @@ void test("the header reads bounded Brewfather sync health without hydrating pro
     assertHeader(service, "healthy");
     assert.ok(statements.some((sql) => sql.includes("brewfather_beverage_links")));
     assert.ok(
-      statements.every((sql) => !/profiles|recipes|recipe_snapshots|candidate_cache/u.test(sql)),
+      statements.every((sql) => !/profiles|recipes|recipe_snapshots|raw_summary_json/u.test(sql)),
     );
     return statements.length;
   };
   const smallQueryCount = countHeaderQueries();
   for (let index = 0; index < 40; index += 1) addLink("default", "synced");
-  addLink("secondary", "error");
   assert.equal(countHeaderQueries(), smallQueryCount, "query count must not grow with beverages");
 
   for (const state of ["pending", "error", "stale"] as const) {
@@ -402,9 +376,11 @@ void test("the header reads bounded Brewfather sync health without hydrating pro
 
   beverage.removeBrewfatherApiKey();
   assertHeader(service, "disconnected");
-  configure("default", false);
+  beverage.setBrewfatherSyncEnabled(false);
   updateBeverageLinkState(database, first, "stale", null, NOW);
-  assert.deepEqual(beverage.getBrewfatherSyncHealth(), { accounts: [], hasUnsyncedLinks: false });
+  const statusAfterDisable = beverage.getBrewfatherStatus();
+  assert.equal(statusAfterDisable.account?.enabled, false);
+  assert.equal(statusAfterDisable.hasUnsyncedLinks, false);
   assertHeader(service, "healthy");
   signals.taps = [];
   assertHeader(service, "disconnected");

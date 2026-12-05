@@ -20,6 +20,8 @@ import { Router } from "../src/infrastructure/http/router.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { createLogger } from "../src/shared/logging.ts";
 import { listActivity, listDeletionAudits } from "../src/features/activity/repository.ts";
+import { createTapService } from "../src/features/taps/service.ts";
+import { adminApp } from "./fixtures/admin-app.ts";
 
 const CANONICAL_ORIGIN = "http://127.0.0.1:3000";
 const quietLogger = createLogger({ sink: () => undefined });
@@ -347,7 +349,7 @@ void test("On Deck lifecycle: markOnDeck, removeFromOnDeck, reorderOnDeck", () =
     assert.equal(publicItems[2]!.order, 3);
 
     // Update beverage presentation dynamically (#34)
-    beverageService.updateCustomBeverage(bev1.beverage.id, {
+    beverageService.updateCustomBeverage(bev1.beverage.id, bev1.beverage.updatedAt, {
       name: "Imperial Oatmeal Stout",
       style: "Imperial Stout",
     });
@@ -489,12 +491,11 @@ void test("Brewfather completion coordination: never, ask, completed, and error 
     });
 
     // Configure Brewfather account and secret
-    beverageService.configureBrewfatherAccount({
-      accountId: "default",
+    beverageService.setBrewfatherAccount({
       userId: "bf-user-1",
       apiKey: "bf-api-key-secret-123",
-      enabled: true,
     });
+    beverageService.setBrewfatherSyncEnabled(true);
 
     // Seed candidate and link beverage
     database.execute(`
@@ -509,7 +510,6 @@ void test("Brewfather completion coordination: never, ask, completed, and error 
     `);
 
     const linkedBev = beverageService.linkBrewfatherCandidate({
-      accountId: "default",
       sourceBatchId: "batch-123",
     });
 
@@ -764,12 +764,11 @@ void test("Brewfather completion sends nothing when eligibility changes during t
         return new Response("Not found", { status: 404 });
       };
       const fillService = new FillService(database, { beverageService, fetchFn: customFetch });
-      beverageService.configureBrewfatherAccount({
-        accountId: "default",
+      beverageService.setBrewfatherAccount({
         userId: "bf-user-1",
         apiKey: "bf-api-key-secret-123",
-        enabled: true,
       });
+      beverageService.setBrewfatherSyncEnabled(true);
       database.execute(`
         INSERT INTO brewfather_candidate_cache (
           id, account_id, source_batch_id, batch_name, batch_number, status, brewer,
@@ -781,7 +780,6 @@ void test("Brewfather completion sends nothing when eligibility changes during t
         );
       `);
       const beverageId = beverageService.linkBrewfatherCandidate({
-        accountId: "default",
         sourceBatchId: "batch-123",
       }).beverage.id;
       const keg1 = kegService.createKeg({ kegNumber: 1, capacityMl: 19000 });
@@ -790,12 +788,7 @@ void test("Brewfather completion sends nothing when eligibility changes during t
       beverageService.updateSettings({ brewfatherCompletionPolicy: "completed" });
       duringRead = () => {
         if (mutation === "unlink") beverageService.unlinkBeverage(beverageId);
-        else if (mutation === "disabled account")
-          beverageService.configureBrewfatherAccount({
-            accountId: "default",
-            userId: "bf-user-1",
-            enabled: false,
-          });
+        else if (mutation === "disabled account") beverageService.setBrewfatherSyncEnabled(false);
         else fillService.createFill({ beverageId, kegId: keg2.id });
       };
 
@@ -808,7 +801,7 @@ void test("Brewfather completion sends nothing when eligibility changes during t
   }
 });
 
-void test("Fill deletion impact and isolated beverage auto-deletion", () => {
+void test("Fill deletion impact and isolated beverage auto-deletion", async () => {
   const { database, kegService, beverageService, fillService } = setupTestEnvironment();
   try {
     const keg1 = kegService.createKeg({ kegNumber: 1, capacityMl: 19000 });
@@ -825,12 +818,20 @@ void test("Fill deletion impact and isolated beverage auto-deletion", () => {
       (err: ApplicationError) => err.code === "beverage.delete_confirmation_required",
     );
 
+    // Un-ended fills cannot be deleted even with valid confirmation.
+    assert.throws(
+      () => fillService.deleteFill(fill1.id, { confirmation: "Blonde Ale — Keg 1" }),
+      (err: ApplicationError) => err.category === "conflict" && err.code === "fill.not_ended",
+    );
+
     // Case 1: Default setting (autoDeleteBeverageOnLastFill = false)
     assert.equal(fillService.getSettings().autoDeleteBeverageOnLastFill, false);
 
     const impact1 = fillService.getDeletionImpact(fill1.id);
     assert.equal(impact1.isLastFillForBeverage, false);
     assert.equal(impact1.beverageAutoDeleted, false);
+
+    await fillService.kickFill(fill1.id, { reason: "ended for deletion" });
 
     assert.throws(
       () => fillService.deleteFill(fill1.id, { confirmation: "Wrong visible label" }),
@@ -849,6 +850,8 @@ void test("Fill deletion impact and isolated beverage auto-deletion", () => {
     const impact2 = fillService.getDeletionImpact(fill2.id);
     assert.equal(impact2.isLastFillForBeverage, true);
     assert.equal(impact2.beverageAutoDeleted, false);
+
+    await fillService.kickFill(fill2.id, { reason: "ended for deletion" });
 
     assert.throws(
       () => fillService.deleteFill(fill2.id),
@@ -908,6 +911,7 @@ void test("Fill deletion impact and isolated beverage auto-deletion", () => {
       beverageId: bevRollback.beverage.id,
       kegId: kegRollback.id,
     });
+    await fillService.kickFill(fillRollback.id, { reason: "ended for rollback test" });
 
     const auditsBefore = listDeletionAudits(database);
     const activityBefore = listActivity(database);
@@ -1204,6 +1208,33 @@ void test("HTTP Admin API: fills and on deck full lifecycle smoke test with auth
   });
   assert.equal(impactRes.status, 200);
 
+  // Active fill cannot be deleted via JSON Admin API before it is kicked
+  const activeDeleteRes = await fetch(`${baseUrl}/api/admin/fills/${fill2.fill.id}`, {
+    method: "DELETE",
+    headers: {
+      cookie: cookieHeader,
+      origin: CANONICAL_ORIGIN,
+      "x-csrf-token": csrfToken,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ confirmation: "Stout — Keg 2" }),
+  });
+  assert.equal(activeDeleteRes.status, 409);
+  const activeDeleteBody = (await activeDeleteRes.json()) as { error: { code: string } };
+  assert.equal(activeDeleteBody.error.code, "fill.not_ended");
+
+  const kickFill2Res = await fetch(`${baseUrl}/api/admin/fills/${fill2.fill.id}/kick`, {
+    method: "POST",
+    headers: {
+      cookie: cookieHeader,
+      origin: CANONICAL_ORIGIN,
+      "x-csrf-token": csrfToken,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ reason: "Ended before deletion" }),
+  });
+  assert.equal(kickFill2Res.status, 200);
+
   const missingConfirmationDelete = await fetch(`${baseUrl}/api/admin/fills/${fill2.fill.id}`, {
     method: "DELETE",
     headers: {
@@ -1253,4 +1284,63 @@ void test("HTTP Admin API: fills and on deck full lifecycle smoke test with auth
   assert.equal(deleteRes.status, 200);
   const deleteBody = (await deleteRes.json()) as { impact: { beverageAutoDeleted: boolean } };
   assert.equal(deleteBody.impact.beverageAutoDeleted, true);
+});
+
+void test("FillService.deleteFill and POST /admin/fills/:id/delete reject un-ended fills in every active state", async (context) => {
+  const database = openDatabase(":memory:");
+  context.after(() => database.close());
+  const kegService = createKegService(database);
+  const beverageService = createBeverageService(database);
+  const tapService = createTapService(database);
+  const fillService = createFillService(database, {
+    assignmentPort: tapService.asFillAssignmentPort(),
+  });
+
+  const bev = beverageService.createCustomBeverage({ name: "Active Pils", beverageType: "beer" });
+  const kegAvail = kegService.createKeg({ kegNumber: 1, capacityMl: 19_000 });
+  const kegDeck = kegService.createKeg({ kegNumber: 2, capacityMl: 19_000 });
+  const kegTap = kegService.createKeg({ kegNumber: 3, capacityMl: 19_000 });
+  const fillAvail = fillService.createFill({ beverageId: bev.beverage.id, kegId: kegAvail.id });
+  const fillDeck = fillService.createFill({ beverageId: bev.beverage.id, kegId: kegDeck.id });
+  fillService.markOnDeck(fillDeck.id);
+  const fillOnTap = fillService.createFill({ beverageId: bev.beverage.id, kegId: kegTap.id });
+  const tap = tapService.createTap({ tapNumber: 1, name: "Tap 1" });
+  tapService.assignFill(tap.id, { fillId: fillOnTap.id });
+
+  for (const [fill, confirmation] of [
+    [fillAvail, "Active Pils — Keg 1"],
+    [fillDeck, "Active Pils — Keg 2"],
+    [fillOnTap, "Active Pils — Keg 3"],
+  ] as const) {
+    assert.throws(
+      () => fillService.deleteFill(fill.id, { confirmation }),
+      (err: ApplicationError) => err.category === "conflict" && err.code === "fill.not_ended",
+    );
+    assert.equal(fillService.getFill(fill.id).endedAt, null);
+  }
+  assert.equal(tapService.getTap(tap.id).activeAssignment?.fillId, fillOnTap.id);
+
+  const admin = await adminApp(context, database);
+  for (const [fill, confirmation] of [
+    [fillAvail, "Active Pils — Keg 1"],
+    [fillDeck, "Active Pils — Keg 2"],
+    [fillOnTap, "Active Pils — Keg 3"],
+  ] as const) {
+    const location = await admin.post(`/admin/fills/${fill.id}/delete`, { confirmation });
+    assert.match(location, /\?error=/);
+    assert.match(location, /Kick(%20|\+)this(%20|\+)Filled(%20|\+)Keg/);
+    assert.equal(fillService.getFill(fill.id).id, fill.id);
+  }
+  assert.equal(tapService.getTap(tap.id).activeAssignment?.fillId, fillOnTap.id);
+
+  // Once kicked, the Admin form post deletes it cleanly.
+  await fillService.kickFill(fillOnTap.id, { reason: "Kicked" });
+  const deletedLocation = await admin.post(`/admin/fills/${fillOnTap.id}/delete`, {
+    confirmation: "Active Pils — Keg 3",
+  });
+  assert.match(deletedLocation, /^\/admin\/keg-room\?notice=/);
+  assert.throws(
+    () => fillService.getFill(fillOnTap.id),
+    (err: ApplicationError) => err.code === "fill.not_found",
+  );
 });

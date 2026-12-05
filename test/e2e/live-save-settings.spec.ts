@@ -95,6 +95,60 @@ for (const javaScriptEnabled of [true, false]) {
       await context.close();
     }
   });
+
+  test(`Brewfather Batch discovery statuses save ${mode}, including empty selection`, async ({
+    browser,
+  }) => {
+    const { context, page } = await adminPage(browser, javaScriptEnabled);
+    await page.goto("/admin/integrations/brewfather");
+    const form = page.locator('form[action="/admin/integrations/brewfather/discovery-statuses"]');
+    const statuses = ["Planning", "Brewing", "Fermenting", "Conditioning", "Completed", "Archived"];
+    const save = form.getByRole("button", { name: "Save discovery statuses" });
+    const originals = new Map<string, boolean>();
+    for (const label of statuses) {
+      originals.set(label, await form.getByRole("switch", { name: label }).isChecked());
+    }
+
+    try {
+      if (javaScriptEnabled) await expect(save).toBeHidden();
+      else await expect(save).toBeVisible();
+
+      const target = form.getByRole("switch", { name: "Planning" });
+      const flipped = !originals.get("Planning");
+      await target.setChecked(flipped);
+      await saveLive(form, "Save discovery statuses");
+      await page.goto("/admin/integrations/brewfather");
+      await expect(form.getByRole("switch", { name: "Planning" })).toBeChecked({
+        checked: flipped,
+      });
+
+      // Uncheck every status and verify empty selection persists across reload.
+      for (const label of statuses) {
+        const toggle = form.getByRole("switch", { name: label });
+        if (await toggle.isChecked()) {
+          await toggle.setChecked(false);
+          if (javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+        }
+      }
+      if (!javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+      await page.goto("/admin/integrations/brewfather");
+      for (const label of statuses) {
+        await expect(form.getByRole("switch", { name: label })).not.toBeChecked();
+      }
+    } finally {
+      await page.goto("/admin/integrations/brewfather");
+      for (const label of statuses) {
+        const toggle = form.getByRole("switch", { name: label });
+        const wanted = originals.get(label) ?? false;
+        if ((await toggle.isChecked()) !== wanted) {
+          await toggle.setChecked(wanted);
+          if (javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+        }
+      }
+      if (!javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+      await context.close();
+    }
+  });
 }
 
 test("System and Logs settings save live with no Save buttons", async ({ browser }) => {

@@ -44,11 +44,11 @@ const telemetry = new TelemetryService({
   acceptedExtensionPort: detector,
 });
 const source = telemetry.createSource({ name: "Private fixture source" }).source;
-beverages.configureBrewfatherAccount({
+beverages.setBrewfatherAccount({
   userId: "PRIVATE_BREWFATHER_USER",
   apiKey: "PRIVATE_BREWFATHER_API_KEY",
-  enabled: false,
 });
+beverages.setBrewfatherSyncEnabled(false);
 
 const beverage = beverages.createCustomBeverage({
   name: "E2E Pale Ale",

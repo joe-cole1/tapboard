@@ -53,7 +53,7 @@ void test("Integrations shows Brewfather and Recipe files as separate beverage s
 void test("Imported recipes counts file imports, not recipes kept after a Brewfather unlink", async (context) => {
   const database = openDatabase(":memory:");
   const beverages = createBeverageService(database);
-  beverages.configureBrewfatherAccount({ userId: "brewer" });
+  beverages.setBrewfatherAccount({ userId: "brewer" });
   database
     .prepare(
       `INSERT INTO brewfather_candidate_cache

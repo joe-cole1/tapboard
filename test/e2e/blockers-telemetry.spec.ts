@@ -60,6 +60,20 @@ for (const javaScriptEnabled of [true, false]) {
     await disable.getByRole("link", { name: "Change Tap 1's sensors" }).click();
     await expect(page).toHaveURL(/\/admin\/taps\/[^/]+\/sensors$/u);
 
+    await page.goto("/admin/keg-room/kegs");
+    await page.getByRole("link", { name: "Open Keg 2 — Measured fixture keg" }).click();
+    const kegDeletion = page.locator("section", {
+      has: page.getByRole("heading", { name: "Permanent deletion" }),
+    });
+    await expect(kegDeletion).toContainText(
+      "Keg 2 holds a Filled Keg that is still in use, so it can't be deleted.",
+    );
+    await expect(kegDeletion.getByRole("button", { name: "Permanently delete Keg" })).toHaveCount(
+      0,
+    );
+    await kegDeletion.getByRole("link", { name: "Open the Filled Keg" }).click();
+    await expect(page).toHaveURL(/\/admin\/keg-room\/fills\/[^/]+$/u);
+
     await page.goto("/admin/integrations/telemetry");
     await page.getByRole("link", { name: "Add source" }).click();
     await expect(page).toHaveURL(/\/admin\/integrations\/telemetry\/new$/u);

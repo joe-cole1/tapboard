@@ -8,9 +8,11 @@ import { createBeverageService } from "../src/features/beverages/service.ts";
 import type { BeverageDensityExtensionPort } from "../src/features/beverages/types.ts";
 import {
   validateCreateCustomBeverageInput,
+  validateDeleteBeverageInput,
   validateLinkBrewfatherCandidateInput,
   validateUpdateBeverageSensoryOverridesInput,
   validateUpdateCustomBeverageInput,
+  validateUpdatePresentationOverridesInput,
 } from "../src/features/beverages/beverage-validation.ts";
 import { saveRecipeSnapshot } from "../src/features/beverages/repository.ts";
 import { resolveBeverageDensity } from "../src/features/beverages/density.ts";
@@ -56,10 +58,16 @@ void test("density extension emits only effective density changes", () => {
       fg: 1.01,
     });
 
-    beverageService.updateCustomBeverage(created.beverage.id, { name: "Renamed beer" });
+    const renamed = beverageService.updateCustomBeverage(
+      created.beverage.id,
+      created.beverage.updatedAt,
+      { name: "Renamed beer" },
+    );
     assert.equal(events.length, 0);
 
-    beverageService.updateCustomBeverage(created.beverage.id, { manualDensityOverride: 1.013 });
+    beverageService.updateCustomBeverage(created.beverage.id, renamed.beverage.updatedAt, {
+      manualDensityOverride: 1.013,
+    });
     assert.equal(events.length, 1);
     const event = events[0] as {
       beverageId: string;
@@ -91,7 +99,7 @@ void test("autosave saves the manual density override for Custom and linked Beve
   });
   try {
     const custom = beverageService.createCustomBeverage({ name: "Autosaved density", fg: 1.01 });
-    const saved = beverageService.autosaveCustomPresentation(
+    const saved = beverageService.updateCustomBeverage(
       custom.beverage.id,
       custom.beverage.updatedAt,
       { manualDensityOverride: 1.012 },
@@ -106,7 +114,7 @@ void test("autosave saves the manual density override for Custom and linked Beve
       [custom.beverage.id],
     );
 
-    beverageService.configureBrewfatherAccount({ userId: "density-user" });
+    beverageService.setBrewfatherAccount({ userId: "density-user" });
     database
       .prepare(
         `INSERT INTO brewfather_candidate_cache
@@ -123,7 +131,7 @@ void test("autosave saves the manual density override for Custom and linked Beve
         "2026-08-15T00:00:00.000Z",
       );
     const linked = beverageService.linkBrewfatherCandidate({ sourceBatchId: "density-batch" });
-    const overridden = beverageService.autosavePresentationOverrides(
+    const overridden = beverageService.updatePresentation(
       linked.beverage.id,
       linked.beverage.updatedAt,
       { manualDensityOverride: { value: 1.014 } },
@@ -182,7 +190,10 @@ void test("density extension failures roll back custom mutation and activity", (
       const created = beverageService.createCustomBeverage({ name: "Before", fg: 1.01 });
       const activityCount = readActivities(database).length;
       assert.throws(
-        () => beverageService.updateCustomBeverage(created.beverage.id, { fg: 1.012 }),
+        () =>
+          beverageService.updateCustomBeverage(created.beverage.id, created.beverage.updatedAt, {
+            fg: 1.012,
+          }),
         /extension failed|must complete synchronously/,
       );
       assert.equal(beverageService.getBeverage(created.beverage.id).density.densityGPerMl, 1.01);
@@ -327,11 +338,15 @@ void test("custom beverage lifecycle: create, recipe, sensory, update, delete", 
   assert.equal(read.customRecipe?.ingredients[0]?.name, "Pale 2-Row");
 
   // 3. Update
-  const updated = beverageService.updateCustomBeverage(created.beverage.id, {
-    name: "House Pale Ale (Special Edition)",
-    abv: 5.5,
-    manualDensityOverride: 1.014,
-  });
+  const updated = beverageService.updateCustomBeverage(
+    created.beverage.id,
+    created.beverage.updatedAt,
+    {
+      name: "House Pale Ale (Special Edition)",
+      abv: 5.5,
+      manualDensityOverride: 1.014,
+    },
+  );
   assert.equal(updated.effectivePresentation.name, "House Pale Ale (Special Edition)");
   assert.equal(updated.density.densityGPerMl, 1.014);
   assert.equal(updated.density.source, "manual_override");
@@ -405,7 +420,7 @@ void test("beverage deletion requires exact current effective name", () => {
     for (const synonym of ["confirmName", "expectedName"]) {
       assert.throws(
         () =>
-          beverageService.deleteBeverage(created.beverage.id, {
+          validateDeleteBeverageInput({
             [synonym]: "Delete Confirmation",
           }),
         new RegExp(`Unknown field '${synonym}'`),
@@ -509,12 +524,16 @@ void test("sensory override validation consistently uses the canonical 0..10 sca
       sensoryOverrides: { bitterness: 10, sweetness: 9 },
     });
     assert.equal(legacyCustom.sensoryOverrides?.bitterness, 10);
-    const legacyCustomUpdate = beverageService.updateCustomBeverage(legacyCustom.beverage.id, {
-      sensoryOverrides: { body: 10 },
-    });
+    const legacyCustomUpdate = beverageService.updateCustomBeverage(
+      legacyCustom.beverage.id,
+      legacyCustom.beverage.updatedAt,
+      {
+        sensoryOverrides: { body: 10 },
+      },
+    );
     assert.equal(legacyCustomUpdate.sensoryOverrides?.body, 10);
 
-    beverageService.configureBrewfatherAccount({ userId: "legacy-ten-user" });
+    beverageService.setBrewfatherAccount({ userId: "legacy-ten-user" });
 
     database
       .prepare(
@@ -648,7 +667,7 @@ void test("sensory overrides merge across ownership types and suppress exact no-
       { bitterness: 8, sweetness: null, body: 4 },
     );
 
-    beverageService.configureBrewfatherAccount({ userId: "sensory-linked-user" });
+    beverageService.setBrewfatherAccount({ userId: "sensory-linked-user" });
     database
       .prepare(
         `INSERT INTO brewfather_candidate_cache
@@ -684,7 +703,7 @@ void test("sensory overrides merge across ownership types and suppress exact no-
 void test("getRecipeSnapshots returns immutable source history after unlink and custom recipe creation", () => {
   const { database, beverageService } = createTestContext();
   try {
-    beverageService.configureBrewfatherAccount({ userId: "history-user" });
+    beverageService.setBrewfatherAccount({ userId: "history-user" });
     database
       .prepare(
         `INSERT INTO brewfather_candidate_cache
@@ -724,7 +743,7 @@ void test("getRecipeSnapshots returns immutable source history after unlink and 
       randomUUID,
     );
 
-    beverageService.unlinkBeverage(linked.beverage.id);
+    const unlinked = beverageService.unlinkBeverage(linked.beverage.id);
     assert.deepEqual(
       beverageService.getRecipeSnapshots(linked.beverage.id).map((snapshot) => ({
         version: snapshot.version,
@@ -735,7 +754,7 @@ void test("getRecipeSnapshots returns immutable source history after unlink and 
         { version: 1, state: "superseded" },
       ],
     );
-    beverageService.updateCustomBeverage(linked.beverage.id, {
+    beverageService.updateCustomBeverage(linked.beverage.id, unlinked.beverage.updatedAt, {
       recipe: { notes: "Custom recipe created after unlink" },
     });
 
@@ -774,6 +793,7 @@ void test("updateCustomBeverage persists updated_at to beverages table and is vi
   const t2 = new Date("2026-08-14T11:00:00.000Z");
   const updated = beverageService.updateCustomBeverage(
     created.beverage.id,
+    created.beverage.updatedAt,
     {
       name: "Timestamp Test Ale (Updated)",
     },
@@ -790,10 +810,9 @@ void test("Brewfather candidate linking, snapshot versioning, and atomic unlink"
   const { database, beverageService } = createTestContext();
 
   // 1. Configure Brewfather account
-  const account = beverageService.configureBrewfatherAccount({
+  const account = beverageService.setBrewfatherAccount({
     userId: "bf-user-123",
     apiKey: "secret-api-key-xyz",
-    enabled: true,
   });
   assert.equal(account.userId, "bf-user-123");
 
@@ -911,17 +930,16 @@ void test("Brewfather candidate linking, snapshot versioning, and atomic unlink"
 
   // Test that name clear: true is rejected
   assert.throws(
-    () =>
-      beverageService.updatePresentationOverrides(linked.beverage.id, {
-        name: { clear: true },
-      }),
+    () => validateUpdatePresentationOverridesInput({ name: { clear: true } }),
     /cannot be cleared to empty/i,
   );
 
   // Test that inherit: true reverts an override back to source
-  const reverted = beverageService.updatePresentationOverrides(linked.beverage.id, {
-    style: { inherit: true },
-  });
+  const reverted = beverageService.updatePresentation(
+    linked.beverage.id,
+    linked.beverage.updatedAt,
+    { style: { inherit: true } },
+  );
   assert.equal(reverted.effectivePresentation.style, "New England IPA"); // Reverted to source style
   assert.equal(reverted.effectivePresentation.name, "Taproom NEIPA (Overrides Applied)");
 
@@ -959,11 +977,11 @@ void test("Brewfather candidate linking, snapshot versioning, and atomic unlink"
 void test("Brewfather API keys can be removed without revealing stored values", () => {
   const { database, beverageService } = createTestContext();
   try {
-    beverageService.configureBrewfatherAccount({
+    beverageService.setBrewfatherAccount({
       userId: "replace-remove-user",
       apiKey: "never-return-this-secret",
-      enabled: false,
     });
+    beverageService.setBrewfatherSyncEnabled(false);
     assert.equal(beverageService.getBrewfatherStatus().apiKeyConfigured, true);
     assert.equal(beverageService.removeBrewfatherApiKey(), true);
     assert.equal(beverageService.getBrewfatherStatus().apiKeyConfigured, false);
@@ -1155,15 +1173,13 @@ void test("Brewfather adapter request budget exhaustion rejects locally and resu
   assert.equal(networkCalls, 4);
 });
 
-void test("Brewfather sync coordinator retains persistent rate-limit budget and backoff per account", async () => {
+void test("Brewfather sync coordinator retains persistent rate-limit budget and backoff", async () => {
   const { database, secretsService, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
-    accountId: "acc-persisted",
+  beverageService.setBrewfatherAccount({
     userId: "user-p",
     apiKey: "key-p",
-    enabled: true,
-    discoveryStatuses: ["Fermenting"],
   });
+  beverageService.setBrewfatherDiscoveryStatuses(["Fermenting"]);
 
   let fetchCalls = 0;
   const mockFetch: typeof fetch = () => {
@@ -1186,13 +1202,13 @@ void test("Brewfather sync coordinator retains persistent rate-limit budget and 
 
   const coordinator = new BrewfatherSyncCoordinator({ fetchFn: mockFetch });
 
-  // Sync 1: receives 429 and sets backoff on the account's persistent adapter
-  const result1 = await coordinator.sync(database, secretsService, { accountId: "acc-persisted" });
+  // Sync 1: receives 429 and sets backoff on the persistent adapter
+  const result1 = await coordinator.sync(database, secretsService);
   assert.ok(result1[0]?.error?.includes("429") || result1[0]?.error?.includes("rate limit"));
   assert.equal(fetchCalls, 1);
 
   // Sync 2: next sync on same coordinator uses persistent adapter, which blocks before fetch
-  const result2 = await coordinator.sync(database, secretsService, { accountId: "acc-persisted" });
+  const result2 = await coordinator.sync(database, secretsService);
   assert.ok(result2[0]?.error?.includes("rate limited") || result2[0]?.error?.includes("Retry in"));
   assert.equal(fetchCalls, 1); // No new fetch made!
 });
@@ -1200,10 +1216,9 @@ void test("Brewfather sync coordinator retains persistent rate-limit budget and 
 void test("Brewfather sync coalescing merges concurrent sync invocations", async () => {
   const { database, secretsService, beverageService } = createTestContext();
 
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-test",
     apiKey: "key-test",
-    enabled: true,
   });
 
   let networkCalls = 0;
@@ -1250,10 +1265,9 @@ void test("BeverageService periodic and startup sync manages timers cleanly", as
     syncCoordinator,
   });
 
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-test",
     apiKey: "key-test",
-    enabled: true,
   });
 
   async function waitFor(
@@ -1316,60 +1330,11 @@ void test("duplicate custom beverage names are allowed and all frozen beverage t
   }
 });
 
-void test("different account namespaces can link the same source batch id", () => {
-  const { database, beverageService } = createTestContext();
-
-  beverageService.configureBrewfatherAccount({
-    accountId: "acc-1",
-    userId: "user-1",
-    apiKey: "key-1",
-    enabled: true,
-  });
-
-  beverageService.configureBrewfatherAccount({
-    accountId: "acc-2",
-    userId: "user-2",
-    apiKey: "key-2",
-    enabled: true,
-  });
-
-  const dummyFingerprint = "a".repeat(64);
-
-  // Populate candidate cache for same source_batch_id under both accounts
-  for (const accId of ["acc-1", "acc-2"]) {
-    database
-      .prepare(
-        `
-      INSERT INTO brewfather_candidate_cache
-      (id, account_id, source_batch_id, batch_name, status, raw_summary_json, summary_fingerprint, synced_at)
-      VALUES (?, ?, 'shared-batch-100', 'Shared Batch', 'Fermenting', '{"beverageType":"beer"}', ?, '2026-08-14T00:00:00Z')
-    `,
-      )
-      .run(randomUUID(), accId, dummyFingerprint);
-  }
-
-  // Link under acc-1
-  const link1 = beverageService.linkBrewfatherCandidate({
-    accountId: "acc-1",
-    sourceBatchId: "shared-batch-100",
-  });
-  assert.equal(link1.beverage.ownershipType, "brewfather");
-
-  // Link under acc-2 (must succeed)
-  const link2 = beverageService.linkBrewfatherCandidate({
-    accountId: "acc-2",
-    sourceBatchId: "shared-batch-100",
-  });
-  assert.equal(link2.beverage.ownershipType, "brewfather");
-  assert.notEqual(link1.beverage.id, link2.beverage.id);
-});
-
 void test("unlink transaction rolls back completely on late-injected failure", () => {
   const { database, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-1",
     apiKey: "key-1",
-    enabled: true,
   });
 
   const dummyFingerprint = "b".repeat(64);
@@ -1431,10 +1396,9 @@ void test("unlink transaction rolls back completely on late-injected failure", (
 
 void test("candidate link materializes initial source presentation directly from candidate without overrides", () => {
   const { database, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-initial",
     apiKey: "key-initial",
-    enabled: true,
   });
 
   const dummyFingerprint = "f".repeat(64);
@@ -1486,7 +1450,7 @@ void test("candidate link materializes initial source presentation directly from
   });
 
   // Assert immediate effective presentation matches candidate data before any remote sync
-  assert.equal(linked.effectivePresentation.name, "Citra Sun Hazy IPA");
+  assert.equal(linked.effectivePresentation.name, "Citra Sun");
   assert.equal(linked.effectivePresentation.beverageType, "beer");
   assert.equal(linked.effectivePresentation.style, "New England IPA");
   assert.equal(linked.effectivePresentation.abv, 6.7);
@@ -1507,13 +1471,11 @@ void test("candidate discovery distinguishes complete discovery from truncated d
     "Completed",
     "Archived",
   ];
-  beverageService.configureBrewfatherAccount({
-    accountId: "acc-discovery",
+  beverageService.setBrewfatherAccount({
     userId: "user-disc",
     apiKey: "key-disc",
-    enabled: true,
-    discoveryStatuses: allStatuses,
   });
+  beverageService.setBrewfatherDiscoveryStatuses(allStatuses);
 
   const dummyFingerprint = "9".repeat(64);
   // Pre-populate candidate cache with cand-stale (Planning, unlinked) and cand-linked (Archived, linked)
@@ -1521,7 +1483,7 @@ void test("candidate discovery distinguishes complete discovery from truncated d
     .prepare(
       `INSERT INTO brewfather_candidate_cache
        (id, account_id, source_batch_id, batch_name, status, raw_summary_json, summary_fingerprint, synced_at)
-       VALUES (?, 'acc-discovery', 'cand-stale', 'Stale Batch', 'Planning', '{"beverageType":"beer"}', ?, '2026-08-14T00:00:00Z')`,
+       VALUES (?, 'default', 'cand-stale', 'Stale Batch', 'Planning', '{"beverageType":"beer"}', ?, '2026-08-14T00:00:00Z')`,
     )
     .run(randomUUID(), dummyFingerprint);
 
@@ -1529,12 +1491,11 @@ void test("candidate discovery distinguishes complete discovery from truncated d
     .prepare(
       `INSERT INTO brewfather_candidate_cache
        (id, account_id, source_batch_id, batch_name, status, raw_summary_json, summary_fingerprint, synced_at)
-       VALUES (?, 'acc-discovery', 'cand-linked', 'Linked Batch', 'Archived', '{"beverageType":"beer"}', ?, '2026-08-14T00:00:00Z')`,
+       VALUES (?, 'default', 'cand-linked', 'Linked Batch', 'Archived', '{"beverageType":"beer"}', ?, '2026-08-14T00:00:00Z')`,
     )
     .run(randomUUID(), dummyFingerprint);
 
   beverageService.linkBrewfatherCandidate({
-    accountId: "acc-discovery",
     sourceBatchId: "cand-linked",
   });
 
@@ -1588,10 +1549,10 @@ void test("candidate discovery distinguishes complete discovery from truncated d
   const truncCoordinator = new BrewfatherSyncCoordinator({
     fetchFn: mockTruncatedFetch,
   });
-  await truncCoordinator.sync(database, secretsService, { accountId: "acc-discovery" });
+  await truncCoordinator.sync(database, secretsService);
 
   // Verify: cand-stale was NOT pruned because discovery hit page cap (incomplete)
-  const candidatesAfterTrunc = beverageService.listCandidates("acc-discovery");
+  const candidatesAfterTrunc = beverageService.listCandidates();
   assert.ok(candidatesAfterTrunc.some((c) => c.sourceBatchId === "cand-stale"));
   assert.ok(candidatesAfterTrunc.some((c) => c.sourceBatchId === "cand-linked"));
 
@@ -1616,10 +1577,10 @@ void test("candidate discovery distinguishes complete discovery from truncated d
   const completeCoordinator = new BrewfatherSyncCoordinator({
     fetchFn: mockCompleteFetch,
   });
-  await completeCoordinator.sync(database, secretsService, { accountId: "acc-discovery" });
+  await completeCoordinator.sync(database, secretsService);
 
   // Verify: cand-stale is now pruned, cand-linked is preserved, b-fresh is discovered
-  const candidatesAfterComplete = beverageService.listCandidates("acc-discovery");
+  const candidatesAfterComplete = beverageService.listCandidates();
   assert.equal(
     candidatesAfterComplete.some((c) => c.sourceBatchId === "cand-stale"),
     false,
@@ -1630,20 +1591,18 @@ void test("candidate discovery distinguishes complete discovery from truncated d
 
 void test("multi-status 5xx failures resolve gracefully with bounded error metadata and append Activity without throwing", async () => {
   const { database, secretsService, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
-    accountId: "acc-5xx",
+  beverageService.setBrewfatherAccount({
     userId: "user-5xx",
     apiKey: "secret-key-that-must-be-redacted",
-    enabled: true,
-    discoveryStatuses: [
-      "Planning",
-      "Brewing",
-      "Fermenting",
-      "Conditioning",
-      "Completed",
-      "Archived",
-    ],
   });
+  beverageService.setBrewfatherDiscoveryStatuses([
+    "Planning",
+    "Brewing",
+    "Fermenting",
+    "Conditioning",
+    "Completed",
+    "Archived",
+  ]);
 
   const hugeErrorMessage = `Server Error at endpoint: Basic ${Buffer.from("user-5xx:secret-key-that-must-be-redacted").toString("base64")} - ${"X".repeat(500)}`;
   const mock5xxFetch: typeof fetch = () => {
@@ -1656,7 +1615,7 @@ void test("multi-status 5xx failures resolve gracefully with bounded error metad
   };
 
   const coordinator = new BrewfatherSyncCoordinator({ fetchFn: mock5xxFetch });
-  const results = await coordinator.sync(database, secretsService, { accountId: "acc-5xx" });
+  const results = await coordinator.sync(database, secretsService);
 
   // 1. Sync resolves with an error result rather than throwing
   assert.equal(results.length, 1);
@@ -1667,7 +1626,9 @@ void test("multi-status 5xx failures resolve gracefully with bounded error metad
 
   // 2. Activity was appended successfully without throwing
   const activities = readActivities(database);
-  const syncActivity = activities.find((a) => a.entityId === "acc-5xx");
+  const syncActivity = activities.find(
+    (a) => a.entityType === "brewfather_account" && a.details?.error !== undefined,
+  );
   assert.ok(syncActivity);
   const errorDetail = String(syncActivity?.details?.error ?? "");
   assert.ok(Buffer.byteLength(errorDetail, "utf8") <= 255);
@@ -1676,10 +1637,9 @@ void test("multi-status 5xx failures resolve gracefully with bounded error metad
 
 void test("brewfather link last_synced_at preserves last successful sync timestamp across error and stale transitions", async () => {
   const { database, secretsService, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-sync-ts",
     apiKey: "key-sync-ts",
-    enabled: true,
   });
 
   const dummyFingerprint = "7".repeat(64);
@@ -1762,7 +1722,7 @@ void test("brewfather link last_synced_at preserves last successful sync timesta
   assert.equal(bevT3.brewfatherLink?.lastSyncedAt, t1); // Preserved T1!
 });
 
-void test("configureBrewfatherAccount is atomic across account metadata and secret storage", () => {
+void test("setBrewfatherAccount is atomic across account metadata and secret storage", () => {
   const database = openDatabase(":memory:");
   const failingSecretsService = {
     list: () => [],
@@ -1783,26 +1743,23 @@ void test("configureBrewfatherAccount is atomic across account metadata and secr
 
   assert.throws(
     () =>
-      beverageService.configureBrewfatherAccount({
-        accountId: "acc-atomic",
+      beverageService.setBrewfatherAccount({
         userId: "user-atomic",
         apiKey: "secret-key",
-        enabled: true,
       }),
     /Simulated secret storage failure/,
   );
 
   // Assert account row was rolled back and does not exist
-  const status = beverageService.getBrewfatherStatus("acc-atomic");
+  const status = beverageService.getBrewfatherStatus();
   assert.equal(status.configured, false);
 });
 
 void test("linked-sync persistence rolls back atomically on injected failure and preserves coherent state", async () => {
   const { database, secretsService, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-sync-rollback",
     apiKey: "key-sync-rollback",
-    enabled: true,
   });
 
   const dummyFingerprint = "e".repeat(64);
@@ -1882,10 +1839,9 @@ void test("linked-sync persistence rolls back atomically on injected failure and
 
 void test("source sync updates underlying source while override remains effective, and restoring inheritance reveals updated source", async () => {
   const { database, secretsService, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-sync",
     apiKey: "key-sync",
-    enabled: true,
   });
 
   const dummyFingerprint = "c".repeat(64);
@@ -1948,9 +1904,13 @@ void test("source sync updates underlying source while override remains effectiv
   assert.equal(afterSync.effectivePresentation.style, "West Coast IPA"); // Inherited source updated!
 
   // Now restore inheritance for abv
-  const reverted = beverageService.updatePresentationOverrides(linked.beverage.id, {
-    abv: { inherit: true },
-  });
+  const reverted = beverageService.updatePresentation(
+    linked.beverage.id,
+    afterSync.beverage.updatedAt,
+    {
+      abv: { inherit: true },
+    },
+  );
   assert.equal(reverted.effectivePresentation.abv, 6.0); // Immediately reveals current source value!
 });
 
@@ -1993,12 +1953,11 @@ void test("recipe snapshot fingerprint stability, semantic change, and payload s
 
 void test("linked batch syncs outside discovery status filter and preserves last-known state on external 404", async () => {
   const { database, secretsService, beverageService } = createTestContext();
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "user-linked",
     apiKey: "key-linked",
-    enabled: true,
-    discoveryStatuses: ["Fermenting"], // Only fermenting discovered
   });
+  beverageService.setBrewfatherDiscoveryStatuses(["Fermenting"]); // Only fermenting discovered
 
   const dummyFingerprint = "d".repeat(64);
 
@@ -2068,36 +2027,25 @@ void test("linked batch syncs outside discovery status filter and preserves last
   assert.equal(bevStale.effectivePresentation.abv, 10.5);
 });
 
-void test("multi-account partial sync failure isolates errors and candidate discovery is lazy regarding recipe fetches", async () => {
+void test("Brewfather sync failure does not block custom beverages and candidate discovery is lazy regarding recipe fetches", async () => {
   const { database, secretsService, beverageService } = createTestContext();
 
-  beverageService.configureBrewfatherAccount({
-    accountId: "acc-good",
-    userId: "user-good",
-    apiKey: "good-key",
-    enabled: true,
-    discoveryStatuses: ["Fermenting"],
+  beverageService.setBrewfatherAccount({
+    userId: "user-disc",
+    apiKey: "key-disc",
   });
-
-  beverageService.configureBrewfatherAccount({
-    accountId: "acc-bad",
-    userId: "user-bad",
-    apiKey: "bad-key",
-    enabled: true,
-    discoveryStatuses: ["Fermenting"],
-  });
+  beverageService.setBrewfatherDiscoveryStatuses(["Fermenting"]);
 
   let recipeCalls = 0;
-  const mockFetch: typeof fetch = (url, init) => {
-    const authHeader = (init?.headers as Record<string, string>)?.Authorization ?? "";
-    const isGood = authHeader.includes(Buffer.from("user-good:good-key").toString("base64"));
+  let returnUnauthorized = false;
+  const mockFetch: typeof fetch = (url) => {
     const urlStr = typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
 
     if (urlStr.includes("/v2/recipes/")) {
       recipeCalls += 1;
     }
 
-    if (!isGood) {
+    if (returnUnauthorized) {
       return Promise.resolve(new Response("Unauthorized", { status: 401 }));
     }
 
@@ -2118,16 +2066,16 @@ void test("multi-account partial sync failure isolates errors and candidate disc
   const syncCoordinator = new BrewfatherSyncCoordinator({ fetchFn: mockFetch });
   const results = await syncCoordinator.sync(database, secretsService);
 
-  assert.equal(results.length, 2);
-  const goodRes = results.find((r) => r.accountId === "acc-good")!;
-  const badRes = results.find((r) => r.accountId === "acc-bad")!;
-
-  assert.equal(goodRes.error, undefined);
-  assert.equal(goodRes.candidatesFound, 1);
-  assert.ok(badRes.error !== undefined); // Honest error reporting
-
+  assert.equal(results.length, 1);
+  assert.equal(results[0]!.error, undefined);
+  assert.equal(results[0]!.candidatesFound, 1);
   // Lazy recipe verification: candidate discovery did NOT fetch recipe endpoints
   assert.equal(recipeCalls, 0);
+
+  returnUnauthorized = true;
+  const failedResults = await syncCoordinator.sync(database, secretsService);
+  assert.equal(failedResults.length, 1);
+  assert.ok(failedResults[0]!.error !== undefined); // Honest error reporting
 
   // Custom beverage operations still work completely fine despite Brewfather account failure
   const customBev = beverageService.createCustomBeverage({
@@ -2205,7 +2153,10 @@ void test("HTTP Admin API: full lifecycle smoke test with cookie auth, CSRF, ove
   });
   assert.equal(createPost.status, 201);
   const createdBody = (await createPost.json()) as {
-    beverage: { beverage: { id: string }; effectivePresentation: { name: string } };
+    beverage: {
+      beverage: { id: string; updatedAt: string };
+      effectivePresentation: { name: string };
+    };
   };
   const beverageId = createdBody.beverage.beverage.id;
   assert.equal(createdBody.beverage.effectivePresentation.name, "API Test Stout");
@@ -2226,6 +2177,7 @@ void test("HTTP Admin API: full lifecycle smoke test with cookie auth, CSRF, ove
       "content-type": "application/json",
     },
     body: JSON.stringify({
+      expectedUpdatedAt: createdBody.beverage.beverage.updatedAt,
       name: "API Test Stout (Updated)",
       abv: 4.8,
     }),
@@ -2350,4 +2302,217 @@ void test("HTTP Admin API: full lifecycle smoke test with cookie auth, CSRF, ove
     },
   });
   assert.equal(emptyDelete.status, 400);
+});
+
+void test("Brewfather link and first batch sync derive identical source profile across measured, estimated, recipe fallback, and 2500-char teaser", async () => {
+  const { database, secretsService, beverageService } = createTestContext();
+  try {
+    beverageService.setBrewfatherAccount({ userId: "identity-user", apiKey: "identity-key" });
+    beverageService.setBrewfatherDiscoveryStatuses(["Fermenting"]);
+
+    const longTeaser = "T".repeat(2500);
+    const batch = {
+      _id: "batch-identity-check",
+      name: "Batch Production Name",
+      batchNo: "42",
+      status: "Fermenting",
+      brewer: "Brewer Jane",
+      estimatedOg: 1.06,
+      estimatedFg: 1.012,
+      estimatedAbv: 6.3,
+      estimatedIbu: 55,
+      estimatedColor: 11.5,
+      measuredOg: 1.064,
+      measuredFg: 1.01,
+      measuredAbv: 7.1,
+      recipe: {
+        _id: "recipe-identity-1",
+        name: "Recipe Display Title",
+        type: "All Grain",
+        style: { name: "American IPA" },
+        teaser: longTeaser,
+        abv: 5.9,
+        og: 1.055,
+        fg: 1.014,
+        ibu: 40,
+        color: 8,
+      },
+    };
+
+    const syncCoordinator = new BrewfatherSyncCoordinator({
+      fetchFn: (url) => {
+        const urlStr =
+          typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+        if (urlStr.includes("/v2/batches/batch-identity-check")) {
+          return Promise.resolve(new Response(JSON.stringify(batch), { status: 200 }));
+        }
+        return Promise.resolve(new Response(JSON.stringify([batch]), { status: 200 }));
+      },
+    });
+
+    await syncCoordinator.sync(database, secretsService);
+    const linked = beverageService.linkBrewfatherCandidate({ sourceBatchId: batch._id });
+    const profileAtLink = linked.brewfatherSourceProfile;
+    assert.ok(profileAtLink);
+    assert.equal(profileAtLink.name, "Recipe Display Title");
+    assert.equal(profileAtLink.style, "American IPA");
+    assert.equal(profileAtLink.abv, 7.1);
+    assert.equal(profileAtLink.og, 1.064);
+    assert.equal(profileAtLink.fg, 1.01);
+    assert.equal(profileAtLink.ibu, 55);
+    assert.equal(profileAtLink.srm, 11.5);
+    assert.equal(profileAtLink.description?.length, 2500);
+
+    await syncCoordinator.sync(database, secretsService);
+    const afterFirstSync = beverageService.getBeverage(linked.beverage.id);
+    assert.equal(
+      afterFirstSync.brewfatherSourceProfile?.sourceFingerprint,
+      profileAtLink.sourceFingerprint,
+    );
+    assert.deepEqual(
+      {
+        name: afterFirstSync.brewfatherSourceProfile?.name,
+        beverageType: afterFirstSync.brewfatherSourceProfile?.beverageType,
+        style: afterFirstSync.brewfatherSourceProfile?.style,
+        abv: afterFirstSync.brewfatherSourceProfile?.abv,
+        ibu: afterFirstSync.brewfatherSourceProfile?.ibu,
+        og: afterFirstSync.brewfatherSourceProfile?.og,
+        fg: afterFirstSync.brewfatherSourceProfile?.fg,
+        srm: afterFirstSync.brewfatherSourceProfile?.srm,
+        description: afterFirstSync.brewfatherSourceProfile?.description,
+      },
+      {
+        name: profileAtLink.name,
+        beverageType: profileAtLink.beverageType,
+        style: profileAtLink.style,
+        abv: profileAtLink.abv,
+        ibu: profileAtLink.ibu,
+        og: profileAtLink.og,
+        fg: profileAtLink.fg,
+        srm: profileAtLink.srm,
+        description: profileAtLink.description,
+      },
+    );
+  } finally {
+    database.close();
+  }
+});
+
+void test("Brewfather setters are non-resetting and HTTP config/PATCH endpoints preserve settings and enforce expectedUpdatedAt", async (context) => {
+  const database = openDatabase(":memory:");
+  const canonicalOrigin = "http://127.0.0.1:3000";
+  const authService = createAuthService(database, { canonicalOrigin });
+  await authService.setPin("1234");
+  const loginResult = await authService.authenticate("1234");
+  assert.ok(loginResult.authenticated);
+
+  const beverageService = createBeverageService(database);
+  const router = new Router(quietLogger);
+  registerBeverageRoutes({ router, authService, beverageService });
+  const server = new (await import("../src/infrastructure/http/server.ts")).HttpServer({
+    router,
+    logger: quietLogger,
+    shutdownGraceMs: 100,
+  });
+  context.after(async () => {
+    await server.stop();
+    database.close();
+  });
+
+  const address = await server.start("127.0.0.1", 0);
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  const headers = {
+    cookie: `tapboard_admin_session=${loginResult.session}`,
+    origin: canonicalOrigin,
+    "x-csrf-token": loginResult.csrfToken!,
+    "content-type": "application/json",
+  };
+
+  // 1. Direct non-resetting setters (including empty discovery list [])
+  beverageService.setBrewfatherAccount({ userId: "bf-one" });
+  beverageService.setBrewfatherSyncEnabled(false);
+  beverageService.setBrewfatherDiscoveryStatuses([]);
+  beverageService.setBrewfatherAccount({ userId: "bf-two" });
+  let currentAccount = beverageService.getBrewfatherStatus().account;
+  assert.equal(currentAccount?.userId, "bf-two");
+  assert.equal(currentAccount?.enabled, false);
+  assert.deepEqual(currentAccount?.discoveryStatuses, []);
+
+  beverageService.setBrewfatherDiscoveryStatuses(["Completed", "Archived"]);
+  beverageService.setBrewfatherSyncEnabled(true);
+  currentAccount = beverageService.getBrewfatherStatus().account;
+  assert.equal(currentAccount?.enabled, true);
+  assert.deepEqual(currentAccount?.discoveryStatuses, ["Completed", "Archived"]);
+
+  // 2. PUT /api/admin/beverages/brewfather/config without enabled/discoveryStatuses preserves both
+  const putRes = await fetch(`${baseUrl}/api/admin/beverages/brewfather/config`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ userId: "bf-three" }),
+  });
+  assert.equal(putRes.status, 200);
+  const putBody = (await putRes.json()) as {
+    account: { userId: string; enabled: boolean; discoveryStatuses: string[] };
+  };
+  assert.equal(putBody.account.userId, "bf-three");
+  assert.equal(putBody.account.enabled, true);
+  assert.deepEqual(putBody.account.discoveryStatuses, ["Completed", "Archived"]);
+
+  // 3. PATCH /api/admin/beverages/:id requires expectedUpdatedAt and rejects stale revisions with 409
+  const custom = beverageService.createCustomBeverage({ name: "Patch Target", abv: 5.0 });
+  const missingRev = await fetch(`${baseUrl}/api/admin/beverages/${custom.beverage.id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ name: "Should Fail" }),
+  });
+  assert.equal(missingRev.status, 400);
+
+  const staleCustom = await fetch(`${baseUrl}/api/admin/beverages/${custom.beverage.id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({
+      expectedUpdatedAt: "2000-01-01T00:00:00.000Z",
+      name: "Stale Custom",
+    }),
+  });
+  assert.equal(staleCustom.status, 409);
+  assert.equal(
+    beverageService.getBeverage(custom.beverage.id).effectivePresentation.name,
+    "Patch Target",
+  );
+
+  const candidateSummary = sanitizeBatchSummary({
+    _id: "patch-linked-batch",
+    name: "Linked Batch",
+    status: "Completed",
+  })!;
+  database
+    .prepare(
+      `INSERT INTO brewfather_candidate_cache
+       (id, account_id, source_batch_id, batch_name, status, raw_summary_json,
+        summary_fingerprint, synced_at)
+       VALUES (?, 'default', ?, ?, ?, ?, ?, '2026-08-15T00:00:00.000Z')`,
+    )
+    .run(
+      randomUUID(),
+      candidateSummary.batchId,
+      candidateSummary.batchName,
+      candidateSummary.status,
+      candidateSummary.rawSummaryJson,
+      candidateSummary.summaryFingerprint,
+    );
+  const linked = beverageService.linkBrewfatherCandidate({ sourceBatchId: "patch-linked-batch" });
+  const staleLinked = await fetch(`${baseUrl}/api/admin/beverages/${linked.beverage.id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({
+      expectedUpdatedAt: "2000-01-01T00:00:00.000Z",
+      name: { value: "Stale Linked" },
+    }),
+  });
+  assert.equal(staleLinked.status, 409);
+  assert.equal(
+    beverageService.getBeverage(linked.beverage.id).effectivePresentation.name,
+    "Linked Batch",
+  );
 });

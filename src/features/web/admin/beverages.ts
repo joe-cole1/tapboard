@@ -1,5 +1,14 @@
 import type { IncomingMessage } from "node:http";
 import { BEVERAGE_SENSORY_AXES, type UpdateCustomBeverageInput } from "../../beverages/types.ts";
+import {
+  validateCreateCustomBeverageInput,
+  validateDeleteBeverageInput,
+  validateExpectedUpdatedAt,
+  validateLinkBrewfatherCandidateInput,
+  validateUpdateBeverageSensoryOverridesInput,
+  validateUpdateCustomBeverageInput,
+  validateUpdatePresentationOverridesInput,
+} from "../../beverages/beverage-validation.ts";
 import type { BeverageDetailResult } from "../../beverages/service.ts";
 import { SAFE_DISPLAY_COLOR } from "../../story/vessels.ts";
 import { MAX_BATCH_JSON_BODY_BYTES } from "../../../infrastructure/http/security/body.ts";
@@ -7,7 +16,6 @@ import {
   registerAdminGet,
   registerAdminAction,
   autosaveFieldStrings,
-  requiredAutosaveField,
   validationFieldsFor,
   type AdminAutosaveSpec,
 } from "./http.ts";
@@ -187,14 +195,17 @@ export function registerBeverageMutations(
   const saveSensory = (form: BeverageForm, context: AdminContext, params: BeverageParams) => {
     dependencies.beverageService.updateSensoryOverrides(
       params.id!,
-      sensoryOverridesFromForm(form) ?? {},
+      validateUpdateBeverageSensoryOverridesInput(sensoryOverridesFromForm(form) ?? {}),
       actor(context),
     );
   };
   const saveRecipe = (form: BeverageForm, context: AdminContext, params: BeverageParams) => {
+    const expectedUpdatedAt = validateExpectedUpdatedAt(form.updatedAt, "updatedAt");
+    const input = validateUpdateCustomBeverageInput({ recipe: recipeFromForm(form) });
     dependencies.beverageService.updateCustomBeverage(
       params.id!,
-      { recipe: recipeFromForm(form) },
+      expectedUpdatedAt,
+      input,
       actor(context),
     );
   };
@@ -204,9 +215,13 @@ export function registerBeverageMutations(
     "/admin/beverages/:id/presentation",
     tabPath("presentation"),
     (form, context, params) => {
-      dependencies.beverageService.updatePresentationOverrides(
+      const fields = withPickerModes(form);
+      const expectedUpdatedAt = validateExpectedUpdatedAt(fields.updatedAt, "updatedAt");
+      const input = validateUpdatePresentationOverridesInput(presentationOverridesFromForm(fields));
+      dependencies.beverageService.updatePresentation(
         params.id!,
-        presentationOverridesFromForm(withPickerModes(form)),
+        expectedUpdatedAt,
+        input,
         actor(context),
       );
     },
@@ -217,10 +232,14 @@ export function registerBeverageMutations(
         const fields = withPickerModes(
           autosaveFieldStrings(body, [...AUTOSAVE_OVERRIDE_FIELDS, "srmExact"]),
         );
-        const updated = dependencies.beverageService.autosavePresentationOverrides(
-          params.id!,
-          requiredAutosaveField(fields, "updatedAt"),
+        const expectedUpdatedAt = validateExpectedUpdatedAt(fields.updatedAt, "updatedAt");
+        const input = validateUpdatePresentationOverridesInput(
           presentationOverridesFromForm(fields),
+        );
+        const updated = dependencies.beverageService.updatePresentation(
+          params.id!,
+          expectedUpdatedAt,
+          input,
           actor(context),
         );
         return {
@@ -243,27 +262,24 @@ export function registerBeverageMutations(
     (posted, context) => {
       const form = withPickedSrm(posted);
       const sensoryOverrides = sensoryOverridesFromForm(form);
-      const created = dependencies.beverageService.createCustomBeverage(
-        {
-          name: form.name,
-          beverageType: form.beverageType || "beer",
-          style: nullable(form.style),
-          abv: optionalNumber(form.abv),
-          ibu: optionalNumber(form.ibu),
-          og: optionalNumber(form.og),
-          fg: optionalNumber(form.fg),
-          srm: optionalNumber(form.srm),
-          // A colour input always has a value, so it counts only once its switch is on.
-          displayColor:
-            form.displayColorCustom === "true" ? nullable(form.displayColor) : undefined,
-          description: nullable(form.description),
-          fillGlass: vesselFromForm(form.fillGlass),
-          manualDensityOverride: optionalNumber(form.manualDensityOverride),
-          ...(form.recipeJson !== undefined ? { recipe: recipeFromForm(form) } : {}),
-          ...(sensoryOverrides !== undefined ? { sensoryOverrides } : {}),
-        },
-        actor(context),
-      );
+      const input = validateCreateCustomBeverageInput({
+        name: form.name,
+        beverageType: form.beverageType || "beer",
+        style: nullable(form.style),
+        abv: optionalNumber(form.abv),
+        ibu: optionalNumber(form.ibu),
+        og: optionalNumber(form.og),
+        fg: optionalNumber(form.fg),
+        srm: optionalNumber(form.srm),
+        // A colour input always has a value, so it counts only once its switch is on.
+        displayColor: form.displayColorCustom === "true" ? nullable(form.displayColor) : undefined,
+        description: nullable(form.description),
+        fillGlass: vesselFromForm(form.fillGlass),
+        manualDensityOverride: optionalNumber(form.manualDensityOverride),
+        ...(form.recipeJson !== undefined ? { recipe: recipeFromForm(form) } : {}),
+        ...(sensoryOverrides !== undefined ? { sensoryOverrides } : {}),
+      });
+      const created = dependencies.beverageService.createCustomBeverage(input, actor(context));
       return `/admin/beverages/${created.beverage.id}`;
     },
     "Beverage created.",
@@ -299,13 +315,16 @@ export function registerBeverageMutations(
       // Each form posts only its own fields; the rest of the Beverage stays as it is.
       const form = withPickedSrm(posted);
       const sensoryOverrides = sensoryOverridesFromForm(form);
+      const expectedUpdatedAt = validateExpectedUpdatedAt(form.updatedAt, "updatedAt");
+      const input = validateUpdateCustomBeverageInput({
+        ...customBeverageAutosaveInput(form),
+        ...(form.recipeJson !== undefined ? { recipe: recipeFromForm(form) } : {}),
+        ...(sensoryOverrides !== undefined ? { sensoryOverrides } : {}),
+      });
       dependencies.beverageService.updateCustomBeverage(
         params.id!,
-        {
-          ...customBeverageAutosaveInput(form),
-          ...(form.recipeJson !== undefined ? { recipe: recipeFromForm(form) } : {}),
-          ...(sensoryOverrides !== undefined ? { sensoryOverrides } : {}),
-        },
+        expectedUpdatedAt,
+        input,
         actor(context),
       );
     },
@@ -316,10 +335,12 @@ export function registerBeverageMutations(
         const fields = withPickedSrm(
           autosaveFieldStrings(body, ["updatedAt", ...AUTOSAVE_BEVERAGE_FIELDS, "srmExact"]),
         );
-        const updated = dependencies.beverageService.autosaveCustomPresentation(
+        const expectedUpdatedAt = validateExpectedUpdatedAt(fields.updatedAt, "updatedAt");
+        const input = validateUpdateCustomBeverageInput(customBeverageAutosaveInput(fields));
+        const updated = dependencies.beverageService.updateCustomBeverage(
           params.id!,
-          requiredAutosaveField(fields, "updatedAt"),
-          customBeverageAutosaveInput(fields),
+          expectedUpdatedAt,
+          input,
           actor(context),
         );
         return {
@@ -344,14 +365,11 @@ export function registerBeverageMutations(
         invalidForm("Type the exact current beverage name to confirm permanent deletion.");
       }
       const reason = nullable(form.reason);
-      dependencies.beverageService.deleteBeverage(
-        params.id!,
-        {
-          confirmationName: form.confirmationName,
-          ...(reason === undefined ? {} : { reason }),
-        },
-        actor(context),
-      );
+      const input = validateDeleteBeverageInput({
+        confirmationName: form.confirmationName,
+        ...(reason === undefined ? {} : { reason }),
+      });
+      dependencies.beverageService.deleteBeverage(params.id!, input, actor(context));
       return "/admin/beverages";
     },
     "Beverage deleted.",
@@ -373,7 +391,7 @@ export function registerBeverageMutations(
     "Custom recipe saved.",
     { maxFields: 3, maxBytes: 3_000_000 },
     // JSON escaping grows the recipe text, so its live save takes the largest JSON body.
-    beverageAutosave(["recipeJson"], saveRecipe, MAX_BATCH_JSON_BODY_BYTES),
+    beverageAutosave(["updatedAt", "recipeJson"], saveRecipe, MAX_BATCH_JSON_BODY_BYTES),
   );
   // URL-encoding can triple the file text, so the body allows 3 × 1 MiB plus the CSRF field.
   registerAdminAction(
@@ -405,10 +423,8 @@ export function registerBeverageMutations(
     "/admin/beverages/brewfather/link",
     "/admin/beverages",
     (form, context) => {
-      const linked = dependencies.beverageService.linkBrewfatherCandidate(
-        { sourceBatchId: form.sourceBatchId },
-        actor(context),
-      );
+      const input = validateLinkBrewfatherCandidateInput({ sourceBatchId: form.sourceBatchId });
+      const linked = dependencies.beverageService.linkBrewfatherCandidate(input, actor(context));
       return `/admin/beverages/${linked.beverage.id}`;
     },
     "Brewfather batch linked.",
