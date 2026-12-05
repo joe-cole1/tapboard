@@ -499,11 +499,22 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
         lastDataUpdateAt: "2026-08-03T00:00:00.000Z",
       }),
       countImportedRecipes: () => 0,
-      updatePresentationOverrides(_id: unknown, input: unknown, actor: unknown) {
+      updatePresentation(
+        _id: unknown,
+        _expectedUpdatedAt: unknown,
+        input: unknown,
+        actor: unknown,
+      ) {
         presentationCalls.push({ input, actor });
+        return linkedBeverageDetail;
       },
       createCustomBeverage: () => linkedBeverageDetail,
-      updateCustomBeverage(id: unknown, input: unknown, actor: unknown) {
+      updateCustomBeverage(
+        id: unknown,
+        _expectedUpdatedAt: unknown,
+        input: unknown,
+        actor: unknown,
+      ) {
         recipeCalls.push({ id, input, actor });
         return customBeverageDetail;
       },
@@ -1402,6 +1413,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(acceptedKegConfirmation.headers.get("location") ?? "", /notice=/);
 
   const presentationResponse = await post(`/admin/beverages/${LINKED_BEVERAGE_ID}/presentation`, {
+    updatedAt: "2026-08-03T00:00:00.000Z",
     nameMode: "value",
     name: "Local Name",
     beverageTypeMode: "inherit",
@@ -1424,16 +1436,17 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.deepEqual(presentationCalls.at(-1), {
     input: {
       name: { value: "Local Name" },
-      beverageType: { inherit: true },
-      style: { clear: true },
+      beverageType: { inherit: true, value: null },
+      style: { clear: true, value: null },
       abv: { value: 6.4 },
-      displayColor: { inherit: true },
+      displayColor: { inherit: true, value: null },
       description: { value: "Local description" },
     },
     actor: { actorType: "admin", sessionId: SESSION_ID },
   });
 
   const recipeResponse = await post(`/admin/beverages/${CUSTOM_BEVERAGE_ID}/recipe`, {
+    updatedAt: "2026-08-03T00:00:00.000Z",
     recipeJson: JSON.stringify(customRecipeForQc),
   });
   assert.equal(recipeResponse.status, 303);
@@ -1448,6 +1461,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   });
 
   const deleteRecipeResponse = await post(`/admin/beverages/${CUSTOM_BEVERAGE_ID}/recipe`, {
+    updatedAt: "2026-08-03T00:00:00.000Z",
     recipeJson: "null",
   });
   assert.equal(deleteRecipeResponse.status, 303);

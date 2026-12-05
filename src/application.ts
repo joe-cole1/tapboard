@@ -525,11 +525,7 @@ class FoundationApplication implements Application {
           publishAllTaps("fill.updated");
           publishTapWars();
         },
-        updateCustomBeverage: () => {
-          publishAllTaps("fill.updated");
-          publishTapWars();
-        },
-        autosaveCustomPresentation: (result, args) => {
+        updateCustomBeverage: (result, args) => {
           if (typeof args[1] !== "string") return;
           const beverage =
             typeof result === "object" &&
@@ -545,7 +541,7 @@ class FoundationApplication implements Application {
             beverage.updatedAt === args[1]
           )
             return;
-          publishFillUpdatesForBeverage(args[0]);
+          publishAllTaps("fill.updated");
           publishTapWars();
         },
         importRecipeFile: (_result, args) => publishFillUpdatesForBeverage(args[0]),
@@ -558,7 +554,22 @@ class FoundationApplication implements Application {
           if (!changed || typeof args[0] !== "string") return;
           publishFillUpdatesForBeverage(args[0]);
         },
-        updatePresentationOverrides: () => {
+        updatePresentation: (result, args) => {
+          if (typeof args[1] !== "string") return;
+          const beverage =
+            typeof result === "object" &&
+            result !== null &&
+            "beverage" in result &&
+            typeof result.beverage === "object" &&
+            result.beverage !== null
+              ? result.beverage
+              : undefined;
+          if (
+            beverage === undefined ||
+            !("updatedAt" in beverage) ||
+            beverage.updatedAt === args[1]
+          )
+            return;
           publishAllTaps("fill.updated");
           publishTapWars();
         },
@@ -573,7 +584,13 @@ class FoundationApplication implements Application {
           rawTapWarsService.reconcileEligibility();
           publishTapWars();
         },
-        configureBrewfatherAccount: () => {
+        setBrewfatherAccount: () => {
+          liveUpdates.publish({ name: "integration_status.updated", target: "header" });
+        },
+        setBrewfatherSyncEnabled: () => {
+          liveUpdates.publish({ name: "integration_status.updated", target: "header" });
+        },
+        setBrewfatherDiscoveryStatuses: () => {
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
         },
         removeBrewfatherApiKey: () => {

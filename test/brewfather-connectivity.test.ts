@@ -53,7 +53,11 @@ void test("Brewfather needs a completed sync and accepts an empty successful acc
   const { database, beverageService, secretsService, syncCoordinator, now } =
     createContext(context);
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "disabled");
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "unknown");
 
   let requests = 0;
@@ -82,7 +86,11 @@ void test("Brewfather needs a completed sync and accepts an empty successful acc
 
 void test("Brewfather cannot establish connectivity when no discovery or linked requests run", async (context) => {
   const { beverageService } = createContext(context);
-  beverageService.configureBrewfatherAccount({ ...CONFIGURATION, discoveryStatuses: [] });
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses([]);
   let requests = 0;
   const fetchFn: typeof fetch = () => {
     requests += 1;
@@ -94,12 +102,12 @@ void test("Brewfather cannot establish connectivity when no discovery or linked 
   assert.equal(results[0]?.connectionVerified, false);
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "unknown");
 
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather({ fetchFn });
   assert.equal(requests, 1);
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "healthy");
 
-  beverageService.configureBrewfatherAccount({ ...CONFIGURATION, discoveryStatuses: [] });
+  beverageService.setBrewfatherDiscoveryStatuses([]);
   await beverageService.syncBrewfather({ fetchFn });
   assert.equal(requests, 1);
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "unknown");
@@ -108,12 +116,16 @@ void test("Brewfather cannot establish connectivity when no discovery or linked 
 void test("Brewfather verifies linked requests without discovery and becomes unknown once no requests remain", async (context) => {
   const { beverageService } = createContext(context);
   const batch = { _id: "only-linked-batch", name: "Linked", status: "Fermenting" };
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather({
     fetchFn: () => Promise.resolve(new Response(JSON.stringify([batch]), { status: 200 })),
   });
   const linked = beverageService.linkBrewfatherCandidate({ sourceBatchId: batch._id });
-  beverageService.configureBrewfatherAccount({ ...CONFIGURATION, discoveryStatuses: [] });
+  beverageService.setBrewfatherDiscoveryStatuses([]);
   let requests = 0;
   const fetchFn: typeof fetch = () => {
     requests += 1;
@@ -132,48 +144,34 @@ void test("Brewfather verifies linked requests without discovery and becomes unk
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "unknown");
 });
 
-void test("Brewfather status lists include every configured account and keep default lookup compatible", async (context) => {
+void test("Brewfather status never leaks API key or failure detail", async (context) => {
   const { beverageService } = createContext(context);
-  assert.deepEqual(beverageService.listBrewfatherStatuses(), []);
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
-  beverageService.configureBrewfatherAccount({ ...CONFIGURATION, accountId: "secondary" });
-  beverageService.configureBrewfatherAccount({ ...CONFIGURATION, accountId: "waiting" });
-  beverageService.configureBrewfatherAccount({
-    accountId: "disabled",
+  assert.equal(beverageService.getBrewfatherStatus().configured, false);
+  beverageService.setBrewfatherAccount({
     userId: CONFIGURATION.userId,
-    enabled: false,
+    apiKey: CONFIGURATION.apiKey,
   });
-  await beverageService.syncBrewfather({ accountId: "default" });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
+  await beverageService.syncBrewfather();
+  assert.equal(beverageService.getBrewfatherStatus().connectionState, "healthy");
+
   await beverageService.syncBrewfather({
-    accountId: "secondary",
     fetchFn: () => Promise.resolve(new Response("private authentication failure", { status: 401 })),
   });
-
-  const statuses = beverageService.listBrewfatherStatuses();
-  assert.deepEqual(
-    statuses.map((status) => ({
-      accountId: status.account?.id,
-      connectionState: status.connectionState,
-    })),
-    [
-      { accountId: "default", connectionState: "healthy" },
-      { accountId: "disabled", connectionState: "disabled" },
-      { accountId: "secondary", connectionState: "disconnected" },
-      { accountId: "waiting", connectionState: "unknown" },
-    ],
-  );
-  assert.equal(
-    statuses.every((status) => status.configured),
-    true,
-  );
-  assert.deepEqual(beverageService.getBrewfatherStatus(), statuses[0]);
-  assert.equal(JSON.stringify(statuses).includes(CONFIGURATION.apiKey), false);
-  assert.equal(JSON.stringify(statuses).includes("private authentication failure"), false);
+  const status = beverageService.getBrewfatherStatus();
+  assert.equal(status.configured, true);
+  assert.equal(status.connectionState, "disconnected");
+  assert.equal(JSON.stringify(status).includes(CONFIGURATION.apiKey), false);
+  assert.equal(JSON.stringify(status).includes("private authentication failure"), false);
 });
 
 void test("Brewfather account failures turn red after five continuous minutes and recover", async (context) => {
   const { beverageService, syncCoordinator, advance } = createContext(context);
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   let result = SUCCESS;
   context.mock.method(syncCoordinator, "sync", () => Promise.resolve([result]));
   await beverageService.syncBrewfather();
@@ -206,7 +204,11 @@ void test("Brewfather account failures turn red after five continuous minutes an
 
 void test("Brewfather per-link failures remain partial and clear account failure timing", async (context) => {
   const { beverageService, syncCoordinator, advance } = createContext(context);
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   let result: SyncResult = { ...SUCCESS, error: "account failure" };
   context.mock.method(syncCoordinator, "sync", () => Promise.resolve([result]));
   await beverageService.syncBrewfather();
@@ -226,7 +228,11 @@ void test("Brewfather per-link failures remain partial and clear account failure
 for (const status of [401, 403]) {
   void test(`Brewfather discovery HTTP ${status} is immediately disconnected until recovery`, async (context) => {
     const { beverageService, syncCoordinator } = createContext(context);
-    beverageService.configureBrewfatherAccount(CONFIGURATION);
+    beverageService.setBrewfatherAccount({
+      userId: CONFIGURATION.userId,
+      apiKey: CONFIGURATION.apiKey,
+    });
+    beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
     await beverageService.syncBrewfather();
     const results = await beverageService.syncBrewfather({
       fetchFn: () => Promise.resolve(new Response("private response body", { status })),
@@ -247,7 +253,11 @@ for (const status of [401, 403]) {
 
 void test("a Brewfather linked-batch authorization failure is major even when discovery succeeds", async (context) => {
   const { beverageService } = createContext(context);
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather({
     fetchFn: () =>
       Promise.resolve(
@@ -279,12 +289,16 @@ void test("a Brewfather linked-batch authorization failure is major even when di
 void test("an unverified linked-only failure cannot clear a prior Brewfather authentication failure", async (context) => {
   const { beverageService } = createContext(context);
   const batch = { _id: "linked-only", name: "Linked", status: "Fermenting" };
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather({
     fetchFn: () => Promise.resolve(new Response(JSON.stringify([batch]), { status: 200 })),
   });
   beverageService.linkBrewfatherCandidate({ sourceBatchId: batch._id });
-  beverageService.configureBrewfatherAccount({ ...CONFIGURATION, discoveryStatuses: [] });
+  beverageService.setBrewfatherDiscoveryStatuses([]);
   await beverageService.syncBrewfather({
     fetchFn: () => Promise.resolve(new Response("Unauthorized", { status: 401 })),
   });
@@ -306,10 +320,14 @@ void test("an unverified linked-only failure cannot clear a prior Brewfather aut
 
 void test("enabled Brewfather accounts with missing or unavailable keys are disconnected", async (context) => {
   const { database, beverageService, secretsService, now } = createContext(context);
-  beverageService.configureBrewfatherAccount({ userId: CONFIGURATION.userId });
+  beverageService.setBrewfatherAccount({ userId: CONFIGURATION.userId });
   assert.equal(beverageService.getBrewfatherStatus().apiKeyConfigured, false);
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "disconnected");
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather();
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "healthy");
 
@@ -326,24 +344,44 @@ void test("enabled Brewfather accounts with missing or unavailable keys are disc
     throw new Error("unavailable storage");
   });
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "disconnected");
-  beverageService.configureBrewfatherAccount({ userId: CONFIGURATION.userId, enabled: false });
+  beverageService.setBrewfatherSyncEnabled(false);
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "disabled");
 });
 
 const CONFIGURATION_CHANGES = [
-  { label: "user ID", input: { userId: "new-user", discoveryStatuses: ["Fermenting"] } },
-  { label: "API key", input: { ...CONFIGURATION, apiKey: "replacement-test-key" } },
-  { label: "discovery filter", input: { ...CONFIGURATION, discoveryStatuses: ["Completed"] } },
+  {
+    label: "user ID",
+    apply: (service: ReturnType<typeof createBeverageService>) =>
+      service.setBrewfatherAccount({ userId: "new-user" }),
+  },
+  {
+    label: "API key",
+    apply: (service: ReturnType<typeof createBeverageService>) =>
+      service.setBrewfatherAccount({
+        userId: CONFIGURATION.userId,
+        apiKey: "replacement-test-key",
+      }),
+  },
+  {
+    label: "discovery filter",
+    apply: (service: ReturnType<typeof createBeverageService>) =>
+      service.setBrewfatherDiscoveryStatuses(["Completed"]),
+  },
   {
     label: "identical configuration at the same timestamp",
-    input: { userId: CONFIGURATION.userId, discoveryStatuses: CONFIGURATION.discoveryStatuses },
+    apply: (service: ReturnType<typeof createBeverageService>) =>
+      service.setBrewfatherAccount({ userId: CONFIGURATION.userId }),
   },
 ];
 
 for (const change of CONFIGURATION_CHANGES) {
   void test(`Brewfather rejects a stale in-flight success after changing ${change.label}`, async (context) => {
     const { beverageService, syncCoordinator } = createContext(context);
-    beverageService.configureBrewfatherAccount(CONFIGURATION);
+    beverageService.setBrewfatherAccount({
+      userId: CONFIGURATION.userId,
+      apiKey: CONFIGURATION.apiKey,
+    });
+    beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
     await beverageService.syncBrewfather();
     assert.equal(beverageService.getBrewfatherStatus().connectionState, "healthy");
 
@@ -353,7 +391,7 @@ for (const change of CONFIGURATION_CHANGES) {
     });
     const sync = context.mock.method(syncCoordinator, "sync", () => pending);
     const oldRun = beverageService.syncBrewfather();
-    beverageService.configureBrewfatherAccount(change.input);
+    change.apply(beverageService);
     assert.equal(beverageService.getBrewfatherStatus().connectionState, "unknown");
     const coalescedRun = beverageService.syncBrewfather();
     complete([SUCCESS]);
@@ -369,7 +407,11 @@ for (const change of CONFIGURATION_CHANGES) {
 
 void test("removing a Brewfather key invalidates cached and in-flight connection evidence", async (context) => {
   const { beverageService, syncCoordinator } = createContext(context);
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather();
 
   let complete!: (results: readonly SyncResult[]) => void;
@@ -383,7 +425,10 @@ void test("removing a Brewfather key invalidates cached and in-flight connection
   complete([SUCCESS]);
   await oldRun;
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "disconnected");
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "unknown");
   await beverageService.syncBrewfather();
   assert.equal(beverageService.getBrewfatherStatus().connectionState, "healthy");
@@ -392,7 +437,11 @@ void test("removing a Brewfather key invalidates cached and in-flight connection
 void test("cached Brewfather candidates and a new secret revision do not prove current connectivity", async (context) => {
   const { database, beverageService, secretsService, syncCoordinator, now } =
     createContext(context);
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather({
     fetchFn: () =>
       Promise.resolve(
@@ -420,7 +469,11 @@ void test("cached Brewfather candidates and a new secret revision do not prove c
 
 void test("a rejected Brewfather sync records failure without retaining its error details", async (context) => {
   const { beverageService, syncCoordinator, advance } = createContext(context);
-  beverageService.configureBrewfatherAccount(CONFIGURATION);
+  beverageService.setBrewfatherAccount({
+    userId: CONFIGURATION.userId,
+    apiKey: CONFIGURATION.apiKey,
+  });
+  beverageService.setBrewfatherDiscoveryStatuses(CONFIGURATION.discoveryStatuses);
   await beverageService.syncBrewfather();
   context.mock.method(syncCoordinator, "sync", () => Promise.reject(new Error("private failure")));
   await assert.rejects(beverageService.syncBrewfather(), /private failure/);

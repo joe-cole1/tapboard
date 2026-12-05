@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { MIGRATIONS } from "../src/infrastructure/database/migrations.ts";
+import { validateUpdateBeverageSensoryOverridesInput } from "../src/features/beverages/beverage-validation.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 void test("schema23 copies six legacy overrides exactly, leaves new axes null, preserves detached snapshots and reopens", (context) => {
   const dir = mkdtempSync(join(tmpdir(), "flavor-migration-")),
@@ -52,9 +53,14 @@ void test("new manual axes reject malformed values, preserve zero and clear one 
     });
     const id = result.beverage.id;
     assert.equal(result.sensoryOverrides?.malt, 0);
-    assert.throws(() => service.updateSensoryOverrides(id, { hops: true }));
-    assert.throws(() => service.updateSensoryOverrides(id, { hops: "5" }));
-    assert.throws(() => service.updateSensoryOverrides(id, { hops: 10.1 }));
+    assert.throws(() => validateUpdateBeverageSensoryOverridesInput({ hops: true }));
+    assert.throws(() => validateUpdateBeverageSensoryOverridesInput({ hops: "5" }));
+    assert.throws(() =>
+      service.updateSensoryOverrides(
+        id,
+        validateUpdateBeverageSensoryOverridesInput({ hops: 10.1 }),
+      ),
+    );
     const changed = service.updateSensoryOverrides(id, { hops: null });
     assert.equal(changed.sensoryOverrides.hops, null);
     assert.equal(changed.sensoryOverrides.malt, 0);

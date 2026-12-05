@@ -36,6 +36,7 @@ function brewfather(overrides: {
     account: { enabled: overrides.enabled ?? true } as BrewfatherStatus["account"] & object,
     apiKeyConfigured: overrides.apiKeyConfigured ?? true,
     connectionState: overrides.connectionState ?? "healthy",
+    hasUnsyncedLinks: false,
     totalCandidates: 0,
     totalLinkedBeverages: 0,
     lastDataUpdateAt: null,
@@ -84,14 +85,8 @@ void test("Overview, Integrations and the Brewfather page use the same Brewfathe
 
   for (const [label, configure] of [
     ["Not configured", () => undefined],
-    [
-      "API key required",
-      () => beverages().configureBrewfatherAccount({ userId: "brewer", enabled: true }),
-    ],
-    [
-      "Disabled",
-      () => beverages().configureBrewfatherAccount({ userId: "brewer", enabled: false }),
-    ],
+    ["API key required", () => beverages().setBrewfatherAccount({ userId: "brewer" })],
+    ["Disabled", () => beverages().setBrewfatherSyncEnabled(false)],
   ] as const) {
     configure();
     const seen = await words();

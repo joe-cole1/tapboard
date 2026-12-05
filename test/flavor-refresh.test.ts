@@ -31,11 +31,11 @@ function setup(fetchFn: typeof fetch) {
     secretsService: secrets,
     syncCoordinator: coordinator,
   });
-  service.configureBrewfatherAccount({
+  service.setBrewfatherAccount({
     userId: "fixture",
     apiKey: "fixture-key",
-    discoveryStatuses: [],
   });
+  service.setBrewfatherDiscoveryStatuses([]);
   const summary = sanitizeBatchSummary({ ...payload, status: "Fermenting" })!;
   upsertCandidate(db, {
     ...summary,
@@ -91,10 +91,9 @@ void test("same-link response from replaced credentials cannot enrich or change 
     const before = readRecipeSnapshots(c.db, c.id);
     const pending = c.service.syncBrewfather();
     await ready;
-    c.service.configureBrewfatherAccount({
+    c.service.setBrewfatherAccount({
       userId: "fixture",
       apiKey: "replacement-fixture-key",
-      discoveryStatuses: [],
     });
     resolve(Response.json(payload));
     const result = await pending;

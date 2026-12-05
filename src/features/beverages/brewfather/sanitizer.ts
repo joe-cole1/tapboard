@@ -1,16 +1,14 @@
 import { normalizeBrewfatherBrewingInputs } from "./brewing.ts";
 import type { BrewingInputFormat } from "../brewing-types.ts";
 import { createHash } from "node:crypto";
-import { BEVERAGE_TYPES, type BeverageType } from "../types.ts";
+import {
+  BEVERAGE_TYPES,
+  BREWFATHER_BATCH_STATUSES,
+  type BeverageType,
+  type BrewfatherCandidate,
+} from "../types.ts";
 
-export const BREWFATHER_BATCH_STATUSES = [
-  "Planning",
-  "Brewing",
-  "Fermenting",
-  "Conditioning",
-  "Completed",
-  "Archived",
-] as const;
+export { BREWFATHER_BATCH_STATUSES };
 
 export const STATUS_SET = new Set<string>(BREWFATHER_BATCH_STATUSES);
 
@@ -131,6 +129,40 @@ function asObject(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function buildSourceProfile(fields: {
+  readonly name: string;
+  readonly beverageType: BeverageType;
+  readonly style: string | null;
+  readonly abv: number | null;
+  readonly ibu: number | null;
+  readonly og: number | null;
+  readonly fg: number | null;
+  readonly srm: number | null;
+  readonly displayColor: string | null;
+  readonly description: string | null;
+}): SanitizedSourceProfile {
+  const profileRecord = {
+    name: fields.name,
+    beverageType: fields.beverageType,
+    style: fields.style,
+    abv: fields.abv,
+    ibu: fields.ibu,
+    og: fields.og,
+    fg: fields.fg,
+    srm: fields.srm,
+    displayColor: fields.displayColor,
+    description: fields.description,
+  };
+  const rawSourceJson = JSON.stringify(profileRecord);
+  const sourceFingerprint = sha256Hex(rawSourceJson);
+
+  return {
+    ...profileRecord,
+    rawSourceJson,
+    sourceFingerprint,
+  };
+}
+
 export function sanitizeBatchSummary(
   source: unknown,
   fallbackStatus?: string,
@@ -170,6 +202,7 @@ export function sanitizeBatchSummary(
     finiteNumber(recipe.srm, 0, 100);
 
   const beverageType = inferBeverageType(cleanText(recipe.type ?? s.type, 32));
+  const sourceProfile = sanitizeBatchToSourceProfile(source)!;
 
   const summaryRecord = {
     batchId,
@@ -194,7 +227,21 @@ export function sanitizeBatchSummary(
     estimatedSrm,
   };
 
-  const rawSummaryJson = JSON.stringify(summaryRecord);
+  const rawSummaryJson = JSON.stringify({
+    ...summaryRecord,
+    sourceProfile: {
+      name: sourceProfile.name,
+      beverageType: sourceProfile.beverageType,
+      style: sourceProfile.style,
+      abv: sourceProfile.abv,
+      ibu: sourceProfile.ibu,
+      og: sourceProfile.og,
+      fg: sourceProfile.fg,
+      srm: sourceProfile.srm,
+      displayColor: sourceProfile.displayColor,
+      description: sourceProfile.description,
+    },
+  });
   const summaryFingerprint = sha256Hex(rawSummaryJson);
 
   return {
@@ -235,7 +282,7 @@ export function sanitizeBatchToSourceProfile(batchData: unknown): SanitizedSourc
 
   const beverageType = inferBeverageType(cleanText(recipe.type ?? s.type, 32));
 
-  const profileRecord = {
+  return buildSourceProfile({
     name,
     beverageType,
     style: styleName,
@@ -246,16 +293,66 @@ export function sanitizeBatchToSourceProfile(batchData: unknown): SanitizedSourc
     srm,
     displayColor: null,
     description,
-  };
+  });
+}
 
-  const rawSourceJson = JSON.stringify(profileRecord);
-  const sourceFingerprint = sha256Hex(rawSourceJson);
+/**
+ * Derive the initial Brewfather source profile from a cached candidate using the
+ * exact same mapping and measured-over-estimated preference as batch sync.
+ */
+export function sourceProfileFromCandidate(candidate: BrewfatherCandidate): SanitizedSourceProfile {
+  let parsedSummary: Record<string, unknown> = {};
+  if (candidate.rawSummaryJson) {
+    try {
+      const parsed: unknown = JSON.parse(candidate.rawSummaryJson);
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        parsedSummary = parsed as Record<string, unknown>;
+      }
+    } catch {
+      parsedSummary = {};
+    }
+  }
 
-  return {
-    ...profileRecord,
-    rawSourceJson,
-    sourceFingerprint,
-  };
+  const embedded = parsedSummary.sourceProfile;
+  if (embedded !== null && typeof embedded === "object" && !Array.isArray(embedded)) {
+    const p = embedded as Record<string, unknown>;
+    return buildSourceProfile({
+      name: cleanText(p.name, 160) ?? "Brewfather Batch",
+      beverageType: inferBeverageType(typeof p.beverageType === "string" ? p.beverageType : null),
+      style: cleanText(p.style, 120),
+      abv: finiteNumber(p.abv, 0, 100),
+      ibu: finiteNumber(p.ibu, 0, 2000),
+      og: finiteNumber(p.og, 0.5, 2.0),
+      fg: finiteNumber(p.fg, 0.5, 2.0),
+      srm: finiteNumber(p.srm, 0, 100),
+      displayColor: cleanText(p.displayColor, 32),
+      description: cleanText(p.description, 4000),
+    });
+  }
+
+  return buildSourceProfile({
+    name: cleanText(candidate.recipeName ?? candidate.batchName, 160) ?? "Brewfather Batch",
+    beverageType: inferBeverageType(
+      typeof parsedSummary.beverageType === "string" ? parsedSummary.beverageType : null,
+    ),
+    style: cleanText(candidate.style, 120),
+    abv:
+      finiteNumber(parsedSummary.measuredAbv, 0, 100) ??
+      finiteNumber(parsedSummary.estimatedAbv, 0, 100) ??
+      candidate.estimatedAbv,
+    ibu: finiteNumber(parsedSummary.estimatedIbu, 0, 2000) ?? candidate.estimatedIbu,
+    og:
+      finiteNumber(parsedSummary.measuredOg, 0.5, 2.0) ??
+      finiteNumber(parsedSummary.estimatedOg, 0.5, 2.0) ??
+      candidate.estimatedOg,
+    fg:
+      finiteNumber(parsedSummary.measuredFg, 0.5, 2.0) ??
+      finiteNumber(parsedSummary.estimatedFg, 0.5, 2.0) ??
+      candidate.estimatedFg,
+    srm: finiteNumber(parsedSummary.estimatedSrm, 0, 100) ?? candidate.estimatedSrm,
+    displayColor: null,
+    description: cleanText(parsedSummary.description, 4000),
+  });
 }
 
 function sanitizeRecipeIngredients(recipe: Record<string, unknown>) {

@@ -989,10 +989,9 @@ void test("linked beverage tap projections honor 3-state presentation overrides 
   } = setupTestEnvironment();
 
   // 0. Set up Brewfather account
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "bf-user-123",
     apiKey: "secret-api-key-xyz",
-    enabled: true,
   });
 
   // 1. Insert a candidate into brewfather_candidate_cache
@@ -1036,12 +1035,16 @@ void test("linked beverage tap projections honor 3-state presentation overrides 
   // - style: explicit CLEAR (clear: true -> style = null)
   // - abv: explicit CLEAR (clear: true -> abv = null)
   // - name: explicit value ("Local Dry Hopped Cider")
-  const updatedBeverage = beverageService.updatePresentationOverrides(linked.beverage.id, {
-    name: { value: "Local Dry Hopped Cider" },
-    beverageType: { value: "cider" },
-    style: { clear: true },
-    abv: { clear: true },
-  });
+  const updatedBeverage = beverageService.updatePresentation(
+    linked.beverage.id,
+    linked.beverage.updatedAt,
+    {
+      name: { value: "Local Dry Hopped Cider" },
+      beverageType: { value: "cider" },
+      style: { clear: true },
+      abv: { clear: true },
+    },
+  );
 
   const canonicalEffective = updatedBeverage.effectivePresentation;
   assert.equal(canonicalEffective.name, "Local Dry Hopped Cider");

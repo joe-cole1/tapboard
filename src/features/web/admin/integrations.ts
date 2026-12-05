@@ -20,6 +20,12 @@ import type {
   OutboundTransport,
 } from "../../outbound/types.ts";
 import type { BrewfatherStatus } from "../../beverages/service.ts";
+import { BREWFATHER_BATCH_STATUSES } from "../../beverages/types.ts";
+import {
+  validateSetBrewfatherAccountInput,
+  validateSetBrewfatherDiscoveryStatusesInput,
+  validateSetBrewfatherSyncEnabledInput,
+} from "../../beverages/beverage-validation.ts";
 import type { TelemetryService } from "../../telemetry/service.ts";
 import { validateCreateTelemetrySourceInput } from "../../telemetry/telemetry-validation.ts";
 import {
@@ -225,6 +231,7 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
           configured: brewfather.configured,
           enabled: brewfather.account?.enabled ?? false,
           updatedAt: brewfather.account?.updatedAt ?? "",
+          discoveryStatuses: brewfather.account?.discoveryStatuses ?? [],
           badge: brewfatherConnectionBadge(brewfather),
           apiKeyConfigured: brewfather.apiKeyConfigured,
           linkedBeverages: brewfather.totalLinkedBeverages,
@@ -234,6 +241,13 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
           connectionState: brewfather.connectionState,
           credentialStorage: brewfather.credentialStorage,
         },
+        discoveryFields: BREWFATHER_DISCOVERY_FIELDS,
+        discoveryForm: {
+          action: "/admin/integrations/brewfather/discovery-statuses",
+          mode: "blur",
+          resource: "brewfather-account",
+          fields: BREWFATHER_DISCOVERY_FIELD_NAMES.join(","),
+        } satisfies AutosaveForm,
       },
     );
   });
@@ -647,17 +661,11 @@ export function registerIntegrationMutations(
     "/admin/integrations/brewfather",
     "/admin/integrations/brewfather",
     (form, context) => {
-      const account = dependencies.beverageService.getBrewfatherStatus().account;
-      dependencies.beverageService.configureBrewfatherAccount(
-        {
-          userId: form.userId,
-          ...(form.apiKey ? { apiKey: form.apiKey } : {}),
-          ...(account === undefined
-            ? {}
-            : { enabled: account.enabled, discoveryStatuses: account.discoveryStatuses }),
-        },
-        actor(context),
-      );
+      const input = validateSetBrewfatherAccountInput({
+        userId: form.userId,
+        ...(form.apiKey ? { apiKey: form.apiKey } : {}),
+      });
+      dependencies.beverageService.setBrewfatherAccount(input, actor(context));
     },
     "Brewfather account saved. Stored secrets are never displayed.",
   );
@@ -665,16 +673,13 @@ export function registerIntegrationMutations(
     form: Readonly<Record<string, string>>,
     context: AdminContext,
   ): { readonly enabled: boolean; readonly updatedAt: string } => {
-    const account = dependencies.beverageService.getBrewfatherStatus().account;
-    if (account === undefined) invalidForm("Save the Brewfather account first.", "enabled");
-    return dependencies.beverageService.configureBrewfatherAccount(
-      {
-        userId: account.userId,
-        enabled: switchValue(form, "enabled", "Brewfather sync"),
-        discoveryStatuses: account.discoveryStatuses,
-      },
-      actor(context),
+    if (!dependencies.beverageService.getBrewfatherStatus().configured) {
+      invalidForm("Save the Brewfather account first.", "enabled");
+    }
+    const enabled = validateSetBrewfatherSyncEnabledInput(
+      switchValue(form, "enabled", "Brewfather sync"),
     );
+    return dependencies.beverageService.setBrewfatherSyncEnabled(enabled, actor(context));
   };
   registerAdminAction(
     dependencies,
@@ -707,6 +712,41 @@ export function registerIntegrationMutations(
         };
       },
       validationFields: validationFieldsFor(["enabled"]),
+    },
+  );
+  registerAdminAction(
+    dependencies,
+    "/admin/integrations/brewfather/discovery-statuses",
+    "/admin/integrations/brewfather",
+    (form, context) => {
+      dependencies.beverageService.setBrewfatherDiscoveryStatuses(
+        brewfatherDiscoveryStatusesFromForm(form),
+        actor(context),
+      );
+    },
+    "Brewfather discovery statuses updated.",
+    {},
+    {
+      handle: (body, context) => {
+        const saved = dependencies.beverageService.setBrewfatherDiscoveryStatuses(
+          brewfatherDiscoveryStatusesFromForm(
+            autosaveFieldStrings(body, BREWFATHER_DISCOVERY_FIELD_NAMES),
+          ),
+          actor(context),
+        );
+        return {
+          resource: brewfatherDiscoveryResource(saved.discoveryStatuses),
+          revision: saved.updatedAt,
+        };
+      },
+      current: () => {
+        const account = dependencies.beverageService.getBrewfatherStatus().account;
+        return {
+          current: brewfatherDiscoveryResource(account?.discoveryStatuses ?? []),
+          ...(account === undefined ? {} : { revision: account.updatedAt }),
+        };
+      },
+      validationFields: validationFieldsFor(BREWFATHER_DISCOVERY_FIELD_NAMES),
     },
   );
   registerAdminAction(
@@ -752,7 +792,7 @@ export function registerIntegrationMutations(
     "/admin/integrations/brewfather/remove-key",
     "/admin/integrations/brewfather",
     (_form, context) => {
-      dependencies.beverageService.removeBrewfatherApiKey("default", actor(context));
+      dependencies.beverageService.removeBrewfatherApiKey(actor(context));
     },
     "Brewfather API key removed.",
   );
@@ -994,6 +1034,35 @@ function outboundEnabledResource(destination: OutboundDestination): Record<strin
         ? ""
         : `Disabled: ${outboundStateLabel(destination.disabledReason)}`,
   };
+}
+
+const BREWFATHER_DISCOVERY_FIELDS = BREWFATHER_BATCH_STATUSES.map((status) => ({
+  name: `status_${status.toLowerCase()}`,
+  status,
+  label: status,
+}));
+
+const BREWFATHER_DISCOVERY_FIELD_NAMES = BREWFATHER_DISCOVERY_FIELDS.map((field) => field.name);
+
+export function brewfatherDiscoveryStatusesFromForm(
+  form: Readonly<Record<string, string>>,
+): readonly string[] {
+  return validateSetBrewfatherDiscoveryStatusesInput(
+    BREWFATHER_DISCOVERY_FIELDS.filter(
+      (field) => form[field.name] === "on" || form[field.name] === "true",
+    ).map((field) => field.status),
+  );
+}
+
+function brewfatherDiscoveryResource(
+  discoveryStatuses: readonly string[],
+): Record<string, boolean> {
+  return Object.fromEntries(
+    BREWFATHER_DISCOVERY_FIELDS.map((field) => [
+      field.name,
+      discoveryStatuses.includes(field.status),
+    ]),
+  );
 }
 
 const BREWFATHER_CONNECTION_LABELS: Readonly<Record<string, string>> = {

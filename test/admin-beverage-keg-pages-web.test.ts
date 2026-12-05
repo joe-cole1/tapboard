@@ -22,7 +22,7 @@ function services(database: DatabaseConnection) {
 /** A Brewfather-linked Beverage from a cached candidate; no API key, so nothing syncs. */
 function linkedBeverage(database: DatabaseConnection) {
   const beverages = createBeverageService(database);
-  beverages.configureBrewfatherAccount({ userId: "linked-user" });
+  beverages.setBrewfatherAccount({ userId: "linked-user" });
   database
     .prepare(
       `INSERT INTO brewfather_candidate_cache
@@ -185,6 +185,21 @@ void test("Beverage settings save live: identity, the colour picker, sensory and
   assert.equal(stale.status, 409);
   assert.equal(effective().displayColor, null);
 
+  // Plain form posts also enforce updatedAt and reject stale saves without overwriting.
+  const stalePostUpdate = await admin.post(path("update"), {
+    updatedAt: "2000-01-01T00:00:00.000Z",
+    name: "Stale Post Name",
+  });
+  assert.match(stalePostUpdate, /\?error=.*changed/u);
+  assert.equal(effective().name, "Live Amber Ale");
+
+  const stalePostRecipe = await admin.post(path("recipe"), {
+    updatedAt: "2000-01-01T00:00:00.000Z",
+    recipeJson: '{"notes":"Stale"}',
+  });
+  assert.match(stalePostRecipe, /\?error=.*changed/u);
+  assert.equal(beverages.getBeverage(id).customRecipe, undefined);
+
   // Sensory overrides save the whole form and answer with the new revision.
   const sensory = await admin.autosave(path("sensory"), {
     updatedAt: revision(),
@@ -264,6 +279,15 @@ void test("a linked Beverage's colour picker overrides and resets Brewfather's S
   assert.equal(overrides()?.overrideDisplayColorPresent, false);
   // None of these posts touched the Fill Glass override.
   assert.equal(overrides()?.overrideFillGlassPresent, false);
+
+  // Plain form post to /presentation also checks updatedAt and rejects stale saves.
+  const stalePresentationPost = await admin.post(path, {
+    updatedAt: "2000-01-01T00:00:00.000Z",
+    nameMode: "value",
+    name: "Stale Linked Override",
+  });
+  assert.match(stalePresentationPost, /\?error=.*changed/u);
+  assert.equal(overrides()?.overrideNamePresent, false);
 });
 
 void test("New Beverage reads SRM from the swatches and a colour only when its switch is on", async (context) => {

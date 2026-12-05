@@ -43,20 +43,16 @@ const UPDATED_BATCH = {
   recipe: { _id: "updated-recipe", name: "Updated recipe", fg: 1.01 },
 };
 
-function seedCandidate(
-  database: DatabaseExecutor,
-  sourceBatchId = INITIAL_BATCH._id,
-  accountId = "default",
-) {
+function seedCandidate(database: DatabaseExecutor, sourceBatchId = INITIAL_BATCH._id) {
   const summary = sanitizeBatchSummary({ ...INITIAL_BATCH, _id: sourceBatchId });
   assert.ok(summary);
   upsertCandidate(database, {
     ...summary,
-    accountId,
+    accountId: "default",
     sourceBatchId,
     syncedAt: CREATED_AT,
   });
-  const candidate = readCandidate(database, accountId, sourceBatchId);
+  const candidate = readCandidate(database, sourceBatchId);
   assert.ok(candidate);
   return candidate;
 }
@@ -94,12 +90,11 @@ function createRaceContext(context: TestContext) {
   const concurrentService = createBeverageService(concurrentDatabase, {
     now: () => new Date(CHANGED_AT),
   });
-  beverageService.configureBrewfatherAccount({
+  beverageService.setBrewfatherAccount({
     userId: "sync-race-user",
     apiKey: "sync-race-test-key",
-    enabled: true,
-    discoveryStatuses: [],
   });
+  beverageService.setBrewfatherDiscoveryStatuses([]);
   seedCandidate(database);
   const linked = beverageService.linkBrewfatherCandidate({
     sourceBatchId: INITIAL_BATCH._id,
@@ -118,7 +113,6 @@ function createRaceContext(context: TestContext) {
   updateBeverageLinkState(database, beverageId, "synced", null, CREATED_AT);
   const densityEvents: EffectiveDensityChangedEvent[] = [];
   const syncOptions = {
-    accountId: "default",
     now: () => new Date(SYNC_AT),
     densityExtensionPort: {
       onEffectiveDensityChanged: (
@@ -180,7 +174,6 @@ const MUTATIONS = [
   "unlink",
   "delete",
   "ownership change",
-  "replace account",
   "replace source batch",
   "replace link creation time",
 ] as const;
@@ -193,20 +186,13 @@ function mutateInFlightLink(
   if (mutation === "unlink") {
     concurrentService.unlinkBeverage(beverageId);
   } else if (mutation === "delete") {
-    concurrentService.deleteBeverage(beverageId, { confirmationName: INITIAL_BATCH.name });
+    concurrentService.deleteBeverage(beverageId, { confirmationName: INITIAL_BATCH.recipe.name });
   } else if (mutation === "ownership change") {
     // Exercise the ownership check independently of the link identity checks.
     concurrentDatabase
       .prepare("UPDATE beverages SET ownership_type = 'custom' WHERE id = ?")
       .run(beverageId);
   } else {
-    if (mutation === "replace account") {
-      concurrentService.configureBrewfatherAccount({
-        accountId: "replacement-account",
-        userId: "replacement-user",
-        enabled: false,
-      });
-    }
     concurrentDatabase.withTransaction(() => {
       const link = readBeverageLink(concurrentDatabase, beverageId);
       assert.ok(link);
@@ -215,7 +201,6 @@ function mutateInFlightLink(
         .run(beverageId);
       insertBeverageLink(concurrentDatabase, {
         ...link,
-        ...(mutation === "replace account" ? { accountId: "replacement-account" } : {}),
         ...(mutation === "replace source batch" ? { sourceBatchId: "replacement-batch" } : {}),
         ...(mutation === "replace link creation time" ? { createdAt: CHANGED_AT } : {}),
         syncState: "pending",
@@ -356,25 +341,11 @@ for (const outcome of OUTCOMES.filter(({ status }) => status !== 200)) {
   });
 }
 
-void test("Brewfather pruning preserves links created during discovery and respects account scope", async (context) => {
+void test("Brewfather pruning preserves links created during discovery", async (context) => {
   const race = createRaceContext(context);
-  race.beverageService.configureBrewfatherAccount({
-    userId: "sync-race-user",
-    discoveryStatuses: ["Fermenting"],
-  });
-  race.concurrentService.configureBrewfatherAccount({
-    accountId: "other-account",
-    userId: "other-user",
-    enabled: false,
-  });
+  race.beverageService.setBrewfatherDiscoveryStatuses(["Fermenting"]);
   const newCandidate = seedCandidate(race.database, "newly-linked");
   seedCandidate(race.database, "unlinked-stale");
-  seedCandidate(race.database, "shared-batch-id");
-  const otherAccountCandidate = seedCandidate(race.database, "shared-batch-id", "other-account");
-  race.concurrentService.linkBrewfatherCandidate({
-    accountId: "other-account",
-    sourceBatchId: "shared-batch-id",
-  });
   const discovery = createDeferredTransport("/v2/batches");
   const coordinator = new BrewfatherSyncCoordinator({
     fetchFn: (input, init) => {
@@ -397,13 +368,8 @@ void test("Brewfather pruning preserves links created during discovery and respe
   assert.equal(results[0]?.linkedSynced, 1);
   assert.equal(results[0]?.linkedErrors, 0);
   assert.equal(results[0]?.candidatesFound, 0);
-  assert.ok(readCandidate(race.database, "default", INITIAL_BATCH._id));
-  assert.deepEqual(readCandidate(race.database, "default", "newly-linked"), newCandidate);
+  assert.ok(readCandidate(race.database, INITIAL_BATCH._id));
+  assert.deepEqual(readCandidate(race.database, "newly-linked"), newCandidate);
   assert.equal(readBeverageLink(race.database, newLinked.beverage.id)?.syncState, "pending");
-  assert.equal(readCandidate(race.database, "default", "unlinked-stale"), undefined);
-  assert.equal(readCandidate(race.database, "default", "shared-batch-id"), undefined);
-  assert.deepEqual(
-    readCandidate(race.database, "other-account", "shared-batch-id"),
-    otherAccountCandidate,
-  );
+  assert.equal(readCandidate(race.database, "unlinked-stale"), undefined);
 });

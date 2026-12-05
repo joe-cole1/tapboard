@@ -349,7 +349,7 @@ void test("On Deck lifecycle: markOnDeck, removeFromOnDeck, reorderOnDeck", () =
     assert.equal(publicItems[2]!.order, 3);
 
     // Update beverage presentation dynamically (#34)
-    beverageService.updateCustomBeverage(bev1.beverage.id, {
+    beverageService.updateCustomBeverage(bev1.beverage.id, bev1.beverage.updatedAt, {
       name: "Imperial Oatmeal Stout",
       style: "Imperial Stout",
     });
@@ -491,12 +491,11 @@ void test("Brewfather completion coordination: never, ask, completed, and error 
     });
 
     // Configure Brewfather account and secret
-    beverageService.configureBrewfatherAccount({
-      accountId: "default",
+    beverageService.setBrewfatherAccount({
       userId: "bf-user-1",
       apiKey: "bf-api-key-secret-123",
-      enabled: true,
     });
+    beverageService.setBrewfatherSyncEnabled(true);
 
     // Seed candidate and link beverage
     database.execute(`
@@ -511,7 +510,6 @@ void test("Brewfather completion coordination: never, ask, completed, and error 
     `);
 
     const linkedBev = beverageService.linkBrewfatherCandidate({
-      accountId: "default",
       sourceBatchId: "batch-123",
     });
 
@@ -766,12 +764,11 @@ void test("Brewfather completion sends nothing when eligibility changes during t
         return new Response("Not found", { status: 404 });
       };
       const fillService = new FillService(database, { beverageService, fetchFn: customFetch });
-      beverageService.configureBrewfatherAccount({
-        accountId: "default",
+      beverageService.setBrewfatherAccount({
         userId: "bf-user-1",
         apiKey: "bf-api-key-secret-123",
-        enabled: true,
       });
+      beverageService.setBrewfatherSyncEnabled(true);
       database.execute(`
         INSERT INTO brewfather_candidate_cache (
           id, account_id, source_batch_id, batch_name, batch_number, status, brewer,
@@ -783,7 +780,6 @@ void test("Brewfather completion sends nothing when eligibility changes during t
         );
       `);
       const beverageId = beverageService.linkBrewfatherCandidate({
-        accountId: "default",
         sourceBatchId: "batch-123",
       }).beverage.id;
       const keg1 = kegService.createKeg({ kegNumber: 1, capacityMl: 19000 });
@@ -792,12 +788,7 @@ void test("Brewfather completion sends nothing when eligibility changes during t
       beverageService.updateSettings({ brewfatherCompletionPolicy: "completed" });
       duringRead = () => {
         if (mutation === "unlink") beverageService.unlinkBeverage(beverageId);
-        else if (mutation === "disabled account")
-          beverageService.configureBrewfatherAccount({
-            accountId: "default",
-            userId: "bf-user-1",
-            enabled: false,
-          });
+        else if (mutation === "disabled account") beverageService.setBrewfatherSyncEnabled(false);
         else fillService.createFill({ beverageId, kegId: keg2.id });
       };
 

@@ -328,7 +328,6 @@ async function exercise(phase, credentials) {
     );
     writeFileSync(statePath, JSON.stringify({ keg }), { mode: 0o600 });
     await api("/api/admin/beverages/brewfather/config", headers, "PUT", {
-      accountId: "default",
       userId: "production-smoke-user",
       apiKey: credentials.fakeIntegrationKey,
       enabled: false,
@@ -344,7 +343,6 @@ async function exercise(phase, credentials) {
   if (phase === "degraded") {
     // Wrong generated root key prevents adapter creation and all external requests.
     await api("/api/admin/beverages/brewfather/config", headers, "PUT", {
-      accountId: "default",
       userId: "production-smoke-user",
       enabled: true,
       discoveryStatuses: [],

@@ -7,7 +7,6 @@ import { appendActivity } from "../../activity/operations.ts";
 import {
   deleteCandidate,
   listBeverageLinks,
-  listBrewfatherAccounts,
   listCandidates,
   readBeverage,
   readBeverageLink,
@@ -31,11 +30,12 @@ import {
   sanitizeBatchToSourceProfile,
   sanitizeRecipeSnapshot,
 } from "./sanitizer.ts";
-import type {
-  BeverageDensityExtensionPort,
-  BrewfatherAccount,
-  BrewfatherBeverageLink,
-  DensityResolution,
+import {
+  DEFAULT_BREWFATHER_ACCOUNT_ID,
+  type BeverageDensityExtensionPort,
+  type BrewfatherAccount,
+  type BrewfatherBeverageLink,
+  type DensityResolution,
 } from "../types.ts";
 
 import { describeBrewfatherFailure, type BrewfatherFailure } from "./diagnostics.ts";
@@ -68,14 +68,14 @@ function isCurrentBeverageLink(
 ): boolean {
   const beverage = readBeverage(database, expected.beverageId);
   const current = readBeverageLink(database, expected.beverageId);
-  const account = expectedAccount ? readBrewfatherAccount(database, expected.accountId) : undefined;
+  const account = expectedAccount ? readBrewfatherAccount(database) : undefined;
   return (
     (!expectedAccount ||
       (account?.enabled === true &&
         account.userId === expectedAccount.userId &&
         account.updatedAt === expectedAccount.updatedAt)) &&
     beverage?.ownershipType === "brewfather" &&
-    current?.accountId === expected.accountId &&
+    current?.accountId === DEFAULT_BREWFATHER_ACCOUNT_ID &&
     current.sourceBatchId === expected.sourceBatchId &&
     current.createdAt === expected.createdAt
   );
@@ -102,7 +102,6 @@ function completionStillEligible(
 }
 
 export interface SyncOptions {
-  readonly accountId?: string;
   readonly now?: () => Date;
   readonly fetchFn?: typeof fetch;
   readonly origin?: string;
@@ -116,16 +115,15 @@ export class BrewfatherSyncCoordinator {
   readonly #activeAdapters = new Map<BrewfatherAdapter, number>();
   readonly #fetchFn?: typeof fetch | undefined;
   readonly #origin?: string | undefined;
-  readonly #adapters = new Map<
-    string,
-    {
-      adapter: BrewfatherAdapter;
-      userId: string;
-      apiKey: string;
-      origin?: string;
-      fetchFn?: typeof fetch;
-    }
-  >();
+  #adapter:
+    | {
+        adapter: BrewfatherAdapter;
+        userId: string;
+        apiKey: string;
+        origin?: string;
+        fetchFn?: typeof fetch;
+      }
+    | undefined;
 
   constructor(options: { readonly fetchFn?: typeof fetch; readonly origin?: string } = {}) {
     this.#fetchFn = options.fetchFn;
@@ -136,9 +134,9 @@ export class BrewfatherSyncCoordinator {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
-    for (const { adapter } of this.#adapters.values()) adapter.dispose();
+    this.#adapter?.adapter.dispose();
     for (const adapter of this.#activeAdapters.keys()) adapter.dispose();
-    this.#adapters.clear();
+    this.#adapter = undefined;
     this.#activeAdapters.clear();
   }
 
@@ -152,12 +150,12 @@ export class BrewfatherSyncCoordinator {
     this.#activeAdapters.set(adapter, (this.#activeAdapters.get(adapter) ?? 0) + 1);
   }
 
-  #releaseAdapter(accountId: string, adapter: BrewfatherAdapter): void {
+  #releaseAdapter(adapter: BrewfatherAdapter): void {
     const remaining = (this.#activeAdapters.get(adapter) ?? 1) - 1;
     if (remaining > 0) this.#activeAdapters.set(adapter, remaining);
     else {
       this.#activeAdapters.delete(adapter);
-      if (this.#adapters.get(accountId)?.adapter !== adapter) adapter.dispose();
+      if (this.#adapter?.adapter !== adapter) adapter.dispose();
     }
   }
 
@@ -169,7 +167,7 @@ export class BrewfatherSyncCoordinator {
     this.#assertActive();
     const origin = options.origin ?? this.#origin;
     const fetchFn = options.fetchFn ?? this.#fetchFn;
-    const cached = this.#adapters.get(account.id);
+    const cached = this.#adapter;
     if (
       cached &&
       cached.userId === account.userId &&
@@ -185,13 +183,13 @@ export class BrewfatherSyncCoordinator {
       ...(origin !== undefined ? { origin } : {}),
       ...(fetchFn !== undefined ? { fetchFn } : {}),
     });
-    this.#adapters.set(account.id, {
+    this.#adapter = {
       adapter,
       userId: account.userId,
       apiKey,
       ...(origin !== undefined ? { origin } : {}),
       ...(fetchFn !== undefined ? { fetchFn } : {}),
-    });
+    };
     if (cached && !this.#activeAdapters.has(cached.adapter)) cached.adapter.dispose();
     return adapter;
   }
@@ -225,32 +223,20 @@ export class BrewfatherSyncCoordinator {
     this.#assertActive();
     const nowIso = (options.now ?? (() => new Date()))().toISOString();
 
-    const accounts = options.accountId
-      ? ([readBrewfatherAccount(database, options.accountId)].filter(
-          Boolean,
-        ) as BrewfatherAccount[])
-      : listBrewfatherAccounts(database).filter((a) => a.enabled);
-
-    if (accounts.length === 0) {
+    const account = readBrewfatherAccount(database);
+    if (!account || !account.enabled) {
       return [];
     }
 
-    const results: SyncResult[] = [];
-
-    for (const account of accounts) {
-      this.#assertActive();
-      const accountResult = await this.#syncAccount(
-        database,
-        secretsService,
-        account,
-        nowIso,
-        options,
-      );
-      this.#assertActive();
-      results.push(accountResult);
-    }
-
-    return results;
+    const accountResult = await this.#syncAccount(
+      database,
+      secretsService,
+      account,
+      nowIso,
+      options,
+    );
+    this.#assertActive();
+    return [accountResult];
   }
 
   async #syncAccount(
@@ -295,7 +281,7 @@ export class BrewfatherSyncCoordinator {
         secretsService,
       );
     } finally {
-      this.#releaseAdapter(account.id, adapter);
+      this.#releaseAdapter(adapter);
     }
   }
 
@@ -327,7 +313,7 @@ export class BrewfatherSyncCoordinator {
     let connectionVerified = false;
 
     const currentAccount = (): boolean => {
-      const current = readBrewfatherAccount(database, account.id);
+      const current = readBrewfatherAccount(database);
       if (
         !current?.enabled ||
         current.userId !== account.userId ||
@@ -541,7 +527,7 @@ export class BrewfatherSyncCoordinator {
             .filter(Boolean),
         );
         database.withTransaction(() => {
-          const existingCandidates = listCandidates(database, account.id);
+          const existingCandidates = listCandidates(database);
           const linkedBatchIds = new Set(
             listBeverageLinks(database)
               .filter((link) => link.accountId === account.id)
@@ -552,7 +538,7 @@ export class BrewfatherSyncCoordinator {
               !discoveredBatchIds.has(candidate.sourceBatchId) &&
               !linkedBatchIds.has(candidate.sourceBatchId)
             ) {
-              deleteCandidate(database, account.id, candidate.sourceBatchId);
+              deleteCandidate(database, candidate.sourceBatchId);
             }
           }
         });
@@ -628,14 +614,14 @@ export class BrewfatherSyncCoordinator {
       return { outcome: "failed", message: "Brewfather integration is shut down." };
     }
     const link = listBeverageLinks(database).find((l) => l.beverageId === beverageId);
-    if (!link) {
+    if (!link || link.accountId !== DEFAULT_BREWFATHER_ACCOUNT_ID) {
       return {
         outcome: "not_applicable",
         message: "Beverage is not linked to Brewfather",
       };
     }
 
-    const account = readBrewfatherAccount(database, link.accountId);
+    const account = readBrewfatherAccount(database);
     if (!account || !account.enabled) {
       return {
         outcome: "not_applicable",
@@ -698,7 +684,7 @@ export class BrewfatherSyncCoordinator {
     } catch (error: unknown) {
       return { outcome: "failed", message: describeBrewfatherFailure(error, "complete").message };
     } finally {
-      this.#releaseAdapter(account.id, adapter);
+      this.#releaseAdapter(adapter);
     }
   }
 }

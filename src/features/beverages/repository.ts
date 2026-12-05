@@ -3,33 +3,35 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
 import { appendDeletionAudit } from "../activity/deletion-audit.ts";
-import type {
-  Beverage,
-  BeverageActorOptions,
-  BeverageDeletionImpact,
-  DeleteBeverageInput,
-  BeverageListQuery,
-  BeverageListRecord,
-  BeverageUsage,
-  BeverageCurrentFill,
-  BeverageOwnershipType,
-  BeverageSensoryOverrides,
-  BeverageSettings,
-  BeverageSourceRecipeSnapshot,
-  BeverageType,
-  BrewfatherAccount,
-  BrewfatherBeverageLink,
-  BrewfatherCandidate,
-  BrewfatherCompletionPolicy,
-  BrewfatherPresentationOverrides,
-  BrewfatherSourceProfile,
-  BrewfatherSyncState,
-  CustomBeverageProfile,
-  CustomRecipe,
-  CustomRecipeIngredient,
-  CustomRecipeStep,
-  EffectiveBeveragePresentation,
-  RecipeSnapshotState,
+import {
+  DEFAULT_BREWFATHER_ACCOUNT_ID,
+  DEFAULT_BREWFATHER_DISCOVERY_STATUSES,
+  type Beverage,
+  type BeverageActorOptions,
+  type BeverageDeletionImpact,
+  type DeleteBeverageInput,
+  type BeverageListQuery,
+  type BeverageListRecord,
+  type BeverageUsage,
+  type BeverageCurrentFill,
+  type BeverageOwnershipType,
+  type BeverageSensoryOverrides,
+  type BeverageSettings,
+  type BeverageSourceRecipeSnapshot,
+  type BeverageType,
+  type BrewfatherAccount,
+  type BrewfatherBeverageLink,
+  type BrewfatherCandidate,
+  type BrewfatherCompletionPolicy,
+  type BrewfatherPresentationOverrides,
+  type BrewfatherSourceProfile,
+  type BrewfatherSyncState,
+  type CustomBeverageProfile,
+  type CustomRecipe,
+  type CustomRecipeIngredient,
+  type CustomRecipeStep,
+  type EffectiveBeveragePresentation,
+  type RecipeSnapshotState,
 } from "./types.ts";
 
 interface BeverageRow {
@@ -1162,21 +1164,11 @@ export function readSensoryOverrides(
   return row ? mapSensoryOverrides(row) : undefined;
 }
 
-export function upsertBrewfatherAccount(
+export function upsertBrewfatherAccountIdentity(
   database: DatabaseExecutor,
-  account: {
-    readonly id: string;
-    readonly userId: string;
-    readonly enabled?: boolean;
-    readonly discoveryStatuses?: readonly string[];
-  },
+  userId: string,
   now: string,
 ): BrewfatherAccount {
-  const enabled = account.enabled !== undefined ? (account.enabled ? 1 : 0) : 1;
-  const discoveryJson = JSON.stringify(
-    account.discoveryStatuses ?? ["Planning", "Brewing", "Fermenting", "Conditioning", "Completed"],
-  );
-
   database
     .prepare<[string, string, number, string, string, string]>(
       `INSERT INTO brewfather_accounts
@@ -1184,38 +1176,99 @@ export function upsertBrewfatherAccount(
        VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
          user_id = excluded.user_id,
-         enabled = excluded.enabled,
-         discovery_statuses_json = excluded.discovery_statuses_json,
          updated_at = excluded.updated_at`,
     )
-    .run(account.id, account.userId, enabled, discoveryJson, now, now);
+    .run(
+      DEFAULT_BREWFATHER_ACCOUNT_ID,
+      userId,
+      1,
+      JSON.stringify(DEFAULT_BREWFATHER_DISCOVERY_STATUSES),
+      now,
+      now,
+    );
 
-  return readBrewfatherAccount(database, account.id)!;
+  return readBrewfatherAccount(database)!;
 }
 
-export function readBrewfatherAccount(
+export function updateBrewfatherAccountEnabled(
   database: DatabaseExecutor,
-  id: string = "default",
+  enabled: boolean,
+  now: string,
 ): BrewfatherAccount | undefined {
+  const result = database
+    .prepare<[number, string, string]>(
+      `UPDATE brewfather_accounts
+       SET enabled = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(enabled ? 1 : 0, now, DEFAULT_BREWFATHER_ACCOUNT_ID);
+
+  return result.changes > 0 ? readBrewfatherAccount(database) : undefined;
+}
+
+export function updateBrewfatherAccountDiscoveryStatuses(
+  database: DatabaseExecutor,
+  discoveryStatuses: readonly string[],
+  now: string,
+): BrewfatherAccount | undefined {
+  const result = database
+    .prepare<[string, string, string]>(
+      `UPDATE brewfather_accounts
+       SET discovery_statuses_json = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(JSON.stringify(discoveryStatuses), now, DEFAULT_BREWFATHER_ACCOUNT_ID);
+
+  return result.changes > 0 ? readBrewfatherAccount(database) : undefined;
+}
+
+export function readBrewfatherStatusStats(database: DatabaseExecutor): {
+  readonly totalCandidates: number;
+  readonly totalLinkedBeverages: number;
+  readonly lastDataUpdateAt: string | null;
+} {
+  const candidates = database
+    .prepare<[string], { readonly count: number; readonly latest_synced_at: string | null }>(
+      `SELECT COUNT(*) AS count, MAX(synced_at) AS latest_synced_at
+       FROM brewfather_candidate_cache
+       WHERE account_id = ?`,
+    )
+    .get(DEFAULT_BREWFATHER_ACCOUNT_ID)!;
+
+  const links = database
+    .prepare<[string], { readonly count: number; readonly latest_synced_at: string | null }>(
+      `SELECT COUNT(*) AS count, MAX(last_synced_at) AS latest_synced_at
+       FROM brewfather_beverage_links
+       WHERE account_id = ?`,
+    )
+    .get(DEFAULT_BREWFATHER_ACCOUNT_ID)!;
+
+  let lastDataUpdateAt: string | null = null;
+  if (candidates.latest_synced_at !== null && links.latest_synced_at !== null) {
+    lastDataUpdateAt =
+      Date.parse(candidates.latest_synced_at) >= Date.parse(links.latest_synced_at)
+        ? candidates.latest_synced_at
+        : links.latest_synced_at;
+  } else {
+    lastDataUpdateAt = candidates.latest_synced_at ?? links.latest_synced_at;
+  }
+
+  return {
+    totalCandidates: candidates.count,
+    totalLinkedBeverages: links.count,
+    lastDataUpdateAt,
+  };
+}
+
+export function readBrewfatherAccount(database: DatabaseExecutor): BrewfatherAccount | undefined {
   const row = database
     .prepare<[string], BrewfatherAccountRow>(
       `SELECT id, user_id, enabled, discovery_statuses_json, created_at, updated_at
        FROM brewfather_accounts
        WHERE id = ?`,
     )
-    .get(id);
+    .get(DEFAULT_BREWFATHER_ACCOUNT_ID);
   return row ? mapBrewfatherAccount(row) : undefined;
-}
-
-export function listBrewfatherAccounts(database: DatabaseExecutor): readonly BrewfatherAccount[] {
-  const rows = database
-    .prepare<[], BrewfatherAccountRow>(
-      `SELECT id, user_id, enabled, discovery_statuses_json, created_at, updated_at
-       FROM brewfather_accounts
-       ORDER BY id ASC`,
-    )
-    .all();
-  return rows.map(mapBrewfatherAccount);
 }
 
 export function upsertCandidate(
@@ -1303,7 +1356,6 @@ export function upsertCandidate(
 
 export function readCandidate(
   database: DatabaseExecutor,
-  accountId: string,
   sourceBatchId: string,
 ): BrewfatherCandidate | undefined {
   const row = database
@@ -1315,14 +1367,11 @@ export function readCandidate(
        FROM brewfather_candidate_cache
        WHERE account_id = ? AND source_batch_id = ?`,
     )
-    .get(accountId, sourceBatchId);
+    .get(DEFAULT_BREWFATHER_ACCOUNT_ID, sourceBatchId);
   return row ? mapCandidate(row) : undefined;
 }
 
-export function listCandidates(
-  database: DatabaseExecutor,
-  accountId: string = "default",
-): readonly BrewfatherCandidate[] {
+export function listCandidates(database: DatabaseExecutor): readonly BrewfatherCandidate[] {
   const rows = database
     .prepare<[string], BrewfatherCandidateRow>(
       `SELECT id, account_id, source_batch_id, batch_name, batch_number, status,
@@ -1333,20 +1382,16 @@ export function listCandidates(
        WHERE account_id = ?
        ORDER BY synced_at DESC`,
     )
-    .all(accountId);
+    .all(DEFAULT_BREWFATHER_ACCOUNT_ID);
   return rows.map(mapCandidate);
 }
 
-export function deleteCandidate(
-  database: DatabaseExecutor,
-  accountId: string,
-  sourceBatchId: string,
-): void {
+export function deleteCandidate(database: DatabaseExecutor, sourceBatchId: string): void {
   database
     .prepare<[string, string]>(
       `DELETE FROM brewfather_candidate_cache WHERE account_id = ? AND source_batch_id = ?`,
     )
-    .run(accountId, sourceBatchId);
+    .run(DEFAULT_BREWFATHER_ACCOUNT_ID, sourceBatchId);
 }
 
 export function insertBeverageLink(database: DatabaseExecutor, link: BrewfatherBeverageLink): void {
@@ -1386,7 +1431,6 @@ export function readBeverageLink(
 
 export function readBeverageLinkByBatch(
   database: DatabaseExecutor,
-  accountId: string,
   sourceBatchId: string,
 ): BrewfatherBeverageLink | undefined {
   const row = database
@@ -1396,7 +1440,7 @@ export function readBeverageLinkByBatch(
        FROM brewfather_beverage_links
        WHERE account_id = ? AND source_batch_id = ?`,
     )
-    .get(accountId, sourceBatchId);
+    .get(DEFAULT_BREWFATHER_ACCOUNT_ID, sourceBatchId);
   return row ? mapBrewfatherLink(row) : undefined;
 }
 
@@ -1415,16 +1459,19 @@ export function listBeverageLinks(database: DatabaseExecutor): readonly Brewfath
 export function hasUnsyncedBrewfatherLinks(database: DatabaseExecutor): boolean {
   return (
     database
-      .prepare<[], { unhealthy: number }>(
+      .prepare<[string], { unhealthy: number }>(
         `SELECT 1 AS unhealthy
          FROM beverages AS beverage
          LEFT JOIN brewfather_beverage_links AS link ON link.beverage_id = beverage.id
          LEFT JOIN brewfather_accounts AS account ON account.id = link.account_id
          WHERE beverage.ownership_type = 'brewfather'
-           AND (link.beverage_id IS NULL OR (account.enabled = 1 AND link.sync_state <> 'synced'))
+           AND (
+             link.beverage_id IS NULL OR
+             (link.account_id = ? AND account.enabled = 1 AND link.sync_state <> 'synced')
+           )
          LIMIT 1`,
       )
-      .get() !== undefined
+      .get(DEFAULT_BREWFATHER_ACCOUNT_ID) !== undefined
   );
 }
 

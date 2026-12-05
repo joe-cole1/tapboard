@@ -65,7 +65,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
       },
     },
     beverageService: {
-      configureBrewfatherAccount: () => {
+      setBrewfatherAccount: () => {
         calls++;
         throw error;
       },
@@ -114,7 +114,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   const location = (response: Response) =>
     decodeURIComponent(response.headers.get("location") ?? "");
 
-  let response = await post("/admin/integrations/brewfather");
+  let response = await post("/admin/integrations/brewfather", `_csrf=${csrf}&userId=brewer`);
   assert.match(location(response), /Configure TAPBOARD_SECRET_KEY/);
   assert.match(location(response), /Reference:/);
   assert.equal(logs.length, 1);
@@ -225,7 +225,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     assert.equal(logs[autosaveLogsBefore]!.includes(marker), false, marker);
   }
   const prior = logs.length;
-  response = await post("/admin/integrations/brewfather");
+  response = await post("/admin/integrations/brewfather", `_csrf=${csrf}&userId=brewer`);
   assert.match(location(response), /The change could not be completed.*Reference:/);
   assert.doesNotMatch(location(response), new RegExp(sentinel));
   assert.equal(logs.length, prior + 1);

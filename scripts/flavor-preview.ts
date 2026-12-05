@@ -57,12 +57,12 @@ const beverages = createBeverageService(database, {
   secretsService: secrets,
   syncCoordinator: coordinator,
 });
-beverages.configureBrewfatherAccount({
+beverages.setBrewfatherAccount({
   userId: "offline-preview",
   apiKey: "offline-fixture-key",
-  discoveryStatuses: [],
-  enabled: true,
 });
+beverages.setBrewfatherDiscoveryStatuses([]);
+beverages.setBrewfatherSyncEnabled(true);
 const detector = new DetectorService(database);
 const taps = createTapService(database, { extensionPort: detector });
 const kegs = createKegService(database);
@@ -128,7 +128,7 @@ for (const [index, item] of selected.entries()) {
 }
 await beverages.syncBrewfather();
 // The fixture fetcher is discarded; the running application has no enabled provider.
-beverages.configureBrewfatherAccount({ userId: "offline-preview", enabled: false });
+beverages.setBrewfatherSyncEnabled(false);
 beverages.dispose();
 database.close();
 writeFileSync(

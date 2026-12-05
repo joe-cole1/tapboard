@@ -26,10 +26,8 @@ import {
   insertBeverage,
   insertBeverageLink,
   insertCustomProfile,
-  listBeverageLinks,
   listBeveragePage,
   listBeverages,
-  listBrewfatherAccounts,
   listCandidates,
   readBeverage,
   readBeverageLink,
@@ -38,6 +36,7 @@ import {
   readCurrentBeverageFills,
   readBeverageSettings,
   readBrewfatherAccount,
+  readBrewfatherStatusStats,
   readCandidate,
   readCurrentRecipeSnapshot,
   countImportedRecipeBeverages,
@@ -53,50 +52,49 @@ import {
   touchBeverageIfUpdatedAt,
   unlinkBeverageTransaction,
   updateBeverageSettings,
+  updateBrewfatherAccountDiscoveryStatuses,
+  updateBrewfatherAccountEnabled,
   updateCustomProfile,
-  upsertBrewfatherAccount,
+  upsertBrewfatherAccountIdentity,
   upsertPresentationOverrides,
   upsertSensoryOverrides,
   upsertSourceProfile,
 } from "./repository.ts";
-import {
-  validateConfigureBrewfatherAccountInput,
-  validateCreateCustomBeverageInput,
-  validateDeleteBeverageInput,
-  validateLinkBrewfatherCandidateInput,
-  validateUpdateBeverageSettingsInput,
-  validateUpdateCustomBeverageInput,
-  validateUpdateBeverageSensoryOverridesInput,
-  validateUpdatePresentationOverridesInput,
-} from "./beverage-validation.ts";
+import { BREWFATHER_BATCH_STATUSES, sourceProfileFromCandidate } from "./brewfather/sanitizer.ts";
 import { BrewfatherSyncCoordinator, type SyncOptions, type SyncResult } from "./brewfather/sync.ts";
 import { BrewfatherError } from "./brewfather/adapter.ts";
-import { BEVERAGE_SENSORY_AXES, BEVERAGE_TYPES } from "./types.ts";
-import type {
-  Beverage,
-  BeverageActorOptions,
-  BeverageDensityExtensionPort,
-  BeverageDeletionImpact,
-  BeverageListPage,
-  BeverageListQuery,
-  BeverageUsage,
-  BeverageCurrentFill,
-  DeleteBeverageInput,
-  BeverageSensoryOverrides,
-  BeverageSettings,
-  BeverageSourceRecipeSnapshot,
-  BeverageType,
-  BrewfatherAccount,
-  BrewfatherBeverageLink,
-  BrewfatherCandidate,
-  BrewfatherPresentationOverrides,
-  BrewfatherSourceProfile,
-  CustomBeverageProfile,
-  CustomRecipe,
-  DensityResolution,
-  EffectiveBeveragePresentation,
-  UpdateBeverageSensoryOverridesResult,
-  UpdatePresentationOverridesInput,
+import {
+  BEVERAGE_SENSORY_AXES,
+  DEFAULT_BREWFATHER_ACCOUNT_ID,
+  type Beverage,
+  type BeverageActorOptions,
+  type BeverageDensityExtensionPort,
+  type BeverageDeletionImpact,
+  type BeverageListPage,
+  type BeverageListQuery,
+  type BeverageUsage,
+  type BeverageCurrentFill,
+  type DeleteBeverageInput,
+  type BeverageSensoryOverrides,
+  type BeverageSettings,
+  type BeverageSourceRecipeSnapshot,
+  type BrewfatherAccount,
+  type BrewfatherBeverageLink,
+  type BrewfatherCandidate,
+  type BrewfatherPresentationOverrides,
+  type BrewfatherSourceProfile,
+  type CreateCustomBeverageInput,
+  type CustomBeverageProfile,
+  type CustomRecipe,
+  type DensityResolution,
+  type EffectiveBeveragePresentation,
+  type LinkBrewfatherCandidateInput,
+  type SetBrewfatherAccountInput,
+  type UpdateBeverageSensoryOverridesInput,
+  type UpdateBeverageSensoryOverridesResult,
+  type UpdateBeverageSettingsInput,
+  type UpdateCustomBeverageInput,
+  type UpdatePresentationOverridesInput,
 } from "./types.ts";
 
 export interface BeverageDetailResult {
@@ -144,14 +142,10 @@ export interface BrewfatherStatus {
   readonly account?: BrewfatherAccount;
   readonly apiKeyConfigured: boolean;
   readonly connectionState: BrewfatherConnectionState;
+  readonly hasUnsyncedLinks: boolean;
   readonly totalCandidates: number;
   readonly totalLinkedBeverages: number;
   readonly lastDataUpdateAt: string | null;
-}
-
-export interface BrewfatherSyncHealth {
-  readonly accounts: readonly Pick<BrewfatherStatus, "apiKeyConfigured" | "connectionState">[];
-  readonly hasUnsyncedLinks: boolean;
 }
 
 interface BrewfatherConnectionEvidence {
@@ -200,6 +194,53 @@ function sameSensoryOverrides(
   return BEVERAGE_SENSORY_AXES.every((axis) => left[axis] === right[axis]);
 }
 
+function sameCustomRecipe(
+  current: CustomRecipe | undefined,
+  incoming: NonNullable<UpdateCustomBeverageInput["recipe"]> | null,
+): boolean {
+  if (incoming === null) return current === undefined;
+  if (current === undefined) return false;
+  if ((incoming.notes ?? null) !== current.notes) return false;
+  const ingredients = incoming.ingredients ?? [];
+  if (ingredients.length !== current.ingredients.length) return false;
+  for (let i = 0; i < ingredients.length; i += 1) {
+    const a = ingredients[i]!;
+    const b = current.ingredients[i]!;
+    if (
+      a.name !== b.name ||
+      (a.amount ?? null) !== b.amount ||
+      (a.unit ?? null) !== b.unit ||
+      (a.note ?? null) !== b.note
+    ) {
+      return false;
+    }
+  }
+  const steps = incoming.steps ?? [];
+  if (steps.length !== current.steps.length) return false;
+  for (let i = 0; i < steps.length; i += 1) {
+    const a = steps[i]!;
+    const b = current.steps[i]!;
+    if (
+      a.name !== b.name ||
+      (a.temperatureC ?? null) !== b.temperatureC ||
+      (a.timeMinutes ?? null) !== b.timeMinutes ||
+      (a.note ?? null) !== b.note
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameSensoryInput(
+  current: BeverageSensoryOverrides | undefined,
+  incoming: NonNullable<UpdateCustomBeverageInput["sensoryOverrides"]> | null,
+): boolean {
+  return BEVERAGE_SENSORY_AXES.every(
+    (axis) => (incoming === null ? null : (incoming[axis] ?? null)) === (current?.[axis] ?? null),
+  );
+}
+
 export class BeverageService {
   readonly #database: DatabaseExecutor;
   readonly #secretsService?: SecretsService | undefined;
@@ -208,8 +249,8 @@ export class BeverageService {
   readonly #now: () => Date;
   readonly #idFactory: () => string;
   readonly #onSyncCompleted?: ((results: readonly SyncResult[]) => void) | undefined;
-  // Rebuilt from completed syncs; retain only one result for each current account configuration.
-  readonly #brewfatherConnections = new Map<string, BrewfatherConnectionEvidence>();
+  // Rebuilt from completed syncs; retains only one result for the current account configuration.
+  #brewfatherConnection?: BrewfatherConnectionEvidence | undefined;
   #inFlightBrewfatherSync?: Promise<readonly SyncResult[]> | undefined;
   #startupTimer?: NodeJS.Timeout | undefined;
   #periodicTimer?: NodeJS.Timeout | undefined;
@@ -342,14 +383,16 @@ export class BeverageService {
     return readBeverageSettings(this.#database);
   }
 
-  updateSettings(input: unknown, actorOptions: BeverageActorOptions = {}): BeverageSettings {
-    const validated = validateUpdateBeverageSettingsInput(input);
+  updateSettings(
+    input: UpdateBeverageSettingsInput,
+    actorOptions: BeverageActorOptions = {},
+  ): BeverageSettings {
     const now = (actorOptions.now ?? this.#now)().toISOString();
 
     return this.#database.withTransaction(() => {
       const previousSettings = readBeverageSettings(this.#database);
       const previousDensities = this.#effectiveDensities(previousSettings.fallbackFg);
-      const updated = updateBeverageSettings(this.#database, validated, now);
+      const updated = updateBeverageSettings(this.#database, input, now);
 
       appendActivity(this.#database, {
         category: "admin",
@@ -378,11 +421,10 @@ export class BeverageService {
   }
 
   createCustomBeverage(
-    input: unknown,
+    input: CreateCustomBeverageInput,
     actorOptions: BeverageActorOptions = {},
   ): BeverageDetailResult {
-    const validated = validateCreateCustomBeverageInput(input);
-    const id = validated.id ?? this.#idFactory();
+    const id = input.id ?? this.#idFactory();
     const now = (actorOptions.now ?? this.#now)().toISOString();
 
     return this.#database.withTransaction(() => {
@@ -396,36 +438,31 @@ export class BeverageService {
 
       const customProfile: CustomBeverageProfile = {
         beverageId: id,
-        name: validated.name,
-        beverageType: validated.beverageType ?? "beer",
-        style: validated.style ?? null,
-        abv: validated.abv ?? null,
-        ibu: validated.ibu ?? null,
-        og: validated.og ?? null,
-        fg: validated.fg ?? null,
-        srm: validated.srm ?? null,
-        displayColor: validated.displayColor ?? null,
-        description: validated.description ?? null,
-        fillGlass: validated.fillGlass ?? null,
-        manualDensityOverride: validated.manualDensityOverride ?? null,
+        name: input.name,
+        beverageType: input.beverageType ?? "beer",
+        style: input.style ?? null,
+        abv: input.abv ?? null,
+        ibu: input.ibu ?? null,
+        og: input.og ?? null,
+        fg: input.fg ?? null,
+        srm: input.srm ?? null,
+        displayColor: input.displayColor ?? null,
+        description: input.description ?? null,
+        fillGlass: input.fillGlass ?? null,
+        manualDensityOverride: input.manualDensityOverride ?? null,
         createdAt: now,
         updatedAt: now,
       };
       insertCustomProfile(this.#database, customProfile);
 
       let customRecipe: CustomRecipe | undefined;
-      if (validated.recipe) {
-        customRecipe = saveCustomRecipe(this.#database, id, validated.recipe, now, this.#idFactory);
+      if (input.recipe) {
+        customRecipe = saveCustomRecipe(this.#database, id, input.recipe, now, this.#idFactory);
       }
 
       let sensoryOverrides: BeverageSensoryOverrides | undefined;
-      if (validated.sensoryOverrides) {
-        sensoryOverrides = upsertSensoryOverrides(
-          this.#database,
-          id,
-          validated.sensoryOverrides,
-          now,
-        );
+      if (input.sensoryOverrides) {
+        sensoryOverrides = upsertSensoryOverrides(this.#database, id, input.sensoryOverrides, now);
       }
 
       appendActivity(this.#database, {
@@ -461,10 +498,10 @@ export class BeverageService {
 
   updateCustomBeverage(
     id: string,
-    input: unknown,
+    expectedUpdatedAt: string,
+    input: UpdateCustomBeverageInput,
     actorOptions: BeverageActorOptions = {},
   ): BeverageDetailResult {
-    const validated = validateUpdateCustomBeverageInput(input);
     const now = (actorOptions.now ?? this.#now)().toISOString();
 
     return this.#database.withTransaction(() => {
@@ -485,43 +522,98 @@ export class BeverageService {
         });
       }
 
+      if (beverage.updatedAt !== expectedUpdatedAt) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "beverage.settings_changed",
+          clientMessage: "This Beverage changed elsewhere. Reload before saving again.",
+        });
+      }
+
       const settings = readBeverageSettings(this.#database);
-      const previousProfile = readCustomProfile(this.#database, id);
-      if (previousProfile === undefined) {
+      const current = readCustomProfile(this.#database, id);
+      if (current === undefined) {
         throw new ApplicationError({
           category: "internal",
           code: "beverage.corrupted",
           clientMessage: "Custom beverage profile is missing.",
         });
       }
+
+      const desired = {
+        name: input.name ?? current.name,
+        beverageType: input.beverageType ?? current.beverageType,
+        style: input.style !== undefined ? input.style : current.style,
+        abv: input.abv !== undefined ? input.abv : current.abv,
+        ibu: input.ibu !== undefined ? input.ibu : current.ibu,
+        og: input.og !== undefined ? input.og : current.og,
+        fg: input.fg !== undefined ? input.fg : current.fg,
+        srm: input.srm !== undefined ? input.srm : current.srm,
+        displayColor: input.displayColor !== undefined ? input.displayColor : current.displayColor,
+        description: input.description !== undefined ? input.description : current.description,
+        fillGlass: input.fillGlass !== undefined ? input.fillGlass : current.fillGlass,
+        manualDensityOverride:
+          input.manualDensityOverride !== undefined
+            ? input.manualDensityOverride
+            : current.manualDensityOverride,
+      };
+      const profileChanged = (
+        [
+          "name",
+          "beverageType",
+          "style",
+          "abv",
+          "ibu",
+          "og",
+          "fg",
+          "srm",
+          "displayColor",
+          "description",
+          "fillGlass",
+          "manualDensityOverride",
+        ] as const
+      ).some((field) => desired[field] !== current[field]);
+      const currentRecipe = readCustomRecipe(this.#database, id);
+      const recipeChanged =
+        input.recipe !== undefined && !sameCustomRecipe(currentRecipe, input.recipe);
+      const currentSensory = readSensoryOverrides(this.#database, id);
+      const sensoryChanged =
+        input.sensoryOverrides !== undefined &&
+        !sameSensoryInput(currentSensory, input.sensoryOverrides);
+
+      if (!profileChanged && !recipeChanged && !sensoryChanged) {
+        return this.getBeverage(id);
+      }
+
+      if (!touchBeverageIfUpdatedAt(this.#database, id, expectedUpdatedAt, now)) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "beverage.settings_changed",
+          clientMessage: "This Beverage changed elsewhere. Reload before saving again.",
+        });
+      }
+
       const previousDensity = resolveBeverageDensity(
-        resolveCustomPresentation(previousProfile),
+        resolveCustomPresentation(current),
         settings.fallbackFg,
       );
-      const customProfile = updateCustomProfile(this.#database, id, validated, now);
+      const customProfile = profileChanged
+        ? updateCustomProfile(this.#database, id, desired, now)
+        : current;
 
-      let customRecipe: CustomRecipe | undefined = readCustomRecipe(this.#database, id);
-      if (validated.recipe !== undefined) {
-        if (validated.recipe === null) {
+      let customRecipe: CustomRecipe | undefined = currentRecipe;
+      if (recipeChanged) {
+        if (input.recipe === null) {
           deleteCustomRecipe(this.#database, id);
           customRecipe = undefined;
-        } else {
-          customRecipe = saveCustomRecipe(
-            this.#database,
-            id,
-            validated.recipe,
-            now,
-            this.#idFactory,
-          );
+        } else if (input.recipe !== undefined) {
+          customRecipe = saveCustomRecipe(this.#database, id, input.recipe, now, this.#idFactory);
         }
       }
 
-      let sensoryOverrides: BeverageSensoryOverrides | undefined = readSensoryOverrides(
-        this.#database,
-        id,
-      );
-      if (validated.sensoryOverrides !== undefined) {
-        if (validated.sensoryOverrides === null) {
+      let sensoryOverrides: BeverageSensoryOverrides | undefined = currentSensory;
+      if (sensoryChanged) {
+        if (input.sensoryOverrides === null) {
           sensoryOverrides = upsertSensoryOverrides(
             this.#database,
             id,
@@ -537,11 +629,11 @@ export class BeverageService {
             },
             now,
           );
-        } else {
+        } else if (input.sensoryOverrides !== undefined) {
           sensoryOverrides = upsertSensoryOverrides(
             this.#database,
             id,
-            validated.sensoryOverrides,
+            input.sensoryOverrides,
             now,
           );
         }
@@ -562,15 +654,16 @@ export class BeverageService {
       const effectivePresentation = resolveCustomPresentation(customProfile);
       const density = resolveBeverageDensity(effectivePresentation, settings.fallbackFg);
 
-      touchBeverage(this.#database, id, now);
       this.#notifyDensityChanged(id, previousDensity, density, now);
 
+      const recipeSnapshot = readCurrentRecipeSnapshot(this.#database, id);
       return {
         beverage: { ...beverage, updatedAt: now },
         effectivePresentation,
         density,
         customProfile,
         ...(customRecipe ? { customRecipe } : {}),
+        ...(recipeSnapshot ? { recipeSnapshot } : {}),
         ...(sensoryOverrides ? { sensoryOverrides } : {}),
       };
     });
@@ -578,10 +671,9 @@ export class BeverageService {
 
   updateSensoryOverrides(
     beverageId: string,
-    input: unknown,
+    input: UpdateBeverageSensoryOverridesInput,
     actorOptions: BeverageActorOptions = {},
   ): UpdateBeverageSensoryOverridesResult {
-    const validated = validateUpdateBeverageSensoryOverridesInput(input);
     const now = (actorOptions.now ?? this.#now)().toISOString();
 
     return this.#database.withTransaction(() => {
@@ -610,14 +702,14 @@ export class BeverageService {
         } satisfies BeverageSensoryOverrides);
       const desired: BeverageSensoryOverrides = {
         ...current,
-        ...validated,
+        ...input,
       };
 
       if (sameSensoryOverrides(current, desired)) {
         return { sensoryOverrides: current, changed: false };
       }
 
-      const sensoryOverrides = upsertSensoryOverrides(this.#database, beverageId, validated, now);
+      const sensoryOverrides = upsertSensoryOverrides(this.#database, beverageId, input, now);
       touchBeverage(this.#database, beverageId, now);
       appendActivity(this.#database, {
         category: "domain",
@@ -636,17 +728,16 @@ export class BeverageService {
   }
 
   linkBrewfatherCandidate(
-    input: unknown,
+    input: LinkBrewfatherCandidateInput,
     actorOptions: BeverageActorOptions = {},
   ): BeverageDetailResult {
-    const validated = validateLinkBrewfatherCandidateInput(input);
-    const accountId = validated.accountId ?? "default";
-    const id = validated.id ?? this.#idFactory();
+    const accountId = DEFAULT_BREWFATHER_ACCOUNT_ID;
+    const id = input.id ?? this.#idFactory();
     const now = (actorOptions.now ?? this.#now)().toISOString();
 
     return this.#database.withTransaction(() => {
       // 1. Verify candidate exists in cache
-      const candidate = readCandidate(this.#database, accountId, validated.sourceBatchId);
+      const candidate = readCandidate(this.#database, input.sourceBatchId);
       if (candidate === undefined) {
         throw new ApplicationError({
           category: "not_found",
@@ -656,17 +747,13 @@ export class BeverageService {
         });
       }
 
-      // 2. Verify account/sourceBatchId is not already linked to another beverage
-      const existingLink = readBeverageLinkByBatch(
-        this.#database,
-        accountId,
-        validated.sourceBatchId,
-      );
+      // 2. Verify sourceBatchId is not already linked to another beverage
+      const existingLink = readBeverageLinkByBatch(this.#database, input.sourceBatchId);
       if (existingLink !== undefined) {
         throw new ApplicationError({
           category: "conflict",
           code: "brewfather.already_linked",
-          clientMessage: `Brewfather batch '${validated.sourceBatchId}' is already linked to another beverage.`,
+          clientMessage: `Brewfather batch '${input.sourceBatchId}' is already linked to another beverage.`,
         });
       }
 
@@ -683,7 +770,7 @@ export class BeverageService {
       const link: BrewfatherBeverageLink = {
         beverageId: id,
         accountId,
-        sourceBatchId: validated.sourceBatchId,
+        sourceBatchId: input.sourceBatchId,
         syncState: "pending",
         lastSyncedAt: null,
         lastErrorMessage: null,
@@ -692,58 +779,36 @@ export class BeverageService {
       };
       insertBeverageLink(this.#database, link);
 
-      // 5. Populate initial source profile directly from candidate summary
-      let parsedSummary: Record<string, unknown> = {};
-      if (candidate.rawSummaryJson) {
-        try {
-          const parsed: unknown = JSON.parse(candidate.rawSummaryJson);
-          if (parsed !== null && typeof parsed === "object") {
-            parsedSummary = parsed as Record<string, unknown>;
-          }
-        } catch {
-          parsedSummary = {};
-        }
-      }
-      const rawType =
-        typeof parsedSummary.beverageType === "string" ? parsedSummary.beverageType : "beer";
-      const beverageType: BeverageType = (BEVERAGE_TYPES as readonly string[]).includes(rawType)
-        ? (rawType as BeverageType)
-        : "beer";
-
+      // 5. Populate initial source profile using the same mapping as batch sync
+      const mapped = sourceProfileFromCandidate(candidate);
       const sourceProfile: BrewfatherSourceProfile = {
         beverageId: id,
-        name: candidate.batchName || candidate.recipeName || "Brewfather Batch",
-        beverageType,
-        style: candidate.style,
-        abv: candidate.estimatedAbv,
-        ibu: candidate.estimatedIbu,
-        og: candidate.estimatedOg,
-        fg: candidate.estimatedFg,
-        srm: candidate.estimatedSrm,
-        displayColor: null,
-        description:
-          typeof parsedSummary.description === "string" ? parsedSummary.description : null,
-        rawSourceJson: candidate.rawSummaryJson,
-        sourceFingerprint: candidate.summaryFingerprint,
+        name: mapped.name,
+        beverageType: mapped.beverageType,
+        style: mapped.style,
+        abv: mapped.abv,
+        ibu: mapped.ibu,
+        og: mapped.og,
+        fg: mapped.fg,
+        srm: mapped.srm,
+        displayColor: mapped.displayColor,
+        description: mapped.description,
+        rawSourceJson: mapped.rawSourceJson,
+        sourceFingerprint: mapped.sourceFingerprint,
         updatedAt: now,
       };
       upsertSourceProfile(this.#database, sourceProfile);
 
       // 6. Handle optional initial presentation overrides
       let presentationOverrides: BrewfatherPresentationOverrides | undefined;
-      if (validated.overrides) {
-        presentationOverrides = this.#applyOverridesToDatabase(id, validated.overrides, now);
+      if (input.overrides) {
+        presentationOverrides = this.#applyOverridesToDatabase(id, input.overrides, now);
       }
 
       // 7. Handle optional sensory overrides
       let sensoryOverrides: BeverageSensoryOverrides | undefined;
-      if (validated.sensoryOverrides) {
-        sensoryOverrides = upsertSensoryOverrides(
-          this.#database,
-          id,
-          validated.sensoryOverrides,
-          now,
-        );
+      if (input.sensoryOverrides) {
+        sensoryOverrides = upsertSensoryOverrides(this.#database, id, input.sensoryOverrides, now);
       }
 
       appendActivity(this.#database, {
@@ -758,7 +823,7 @@ export class BeverageService {
           change: "linked",
           name: sourceProfile.name,
           ownershipType: "brewfather",
-          source_batch_id: validated.sourceBatchId,
+          source_batch_id: input.sourceBatchId,
         },
         occurredAt: now,
       });
@@ -779,216 +844,13 @@ export class BeverageService {
     });
   }
 
-  updatePresentationOverrides(
-    beverageId: string,
-    input: unknown,
-    actorOptions: BeverageActorOptions = {},
-  ): BeverageDetailResult {
-    const validated = validateUpdatePresentationOverridesInput(input);
-    const now = (actorOptions.now ?? this.#now)().toISOString();
-
-    return this.#database.withTransaction(() => {
-      const beverage = readBeverage(this.#database, beverageId);
-      if (beverage === undefined) {
-        throw new ApplicationError({
-          category: "not_found",
-          code: "beverage.not_found",
-          clientMessage: "Beverage was not found.",
-        });
-      }
-
-      if (beverage.ownershipType !== "brewfather") {
-        throw new ApplicationError({
-          category: "conflict",
-          code: "beverage.not_linked",
-          clientMessage: "Cannot modify presentation overrides on a Custom beverage.",
-        });
-      }
-
-      const sourceProfile = readSourceProfile(this.#database, beverageId);
-      if (sourceProfile === undefined) {
-        throw new ApplicationError({
-          category: "internal",
-          code: "beverage.corrupted",
-          clientMessage: "Linked source profile is missing.",
-        });
-      }
-      const settings = readBeverageSettings(this.#database);
-      const previousDensity = resolveBeverageDensity(
-        resolveLinkedPresentation(
-          sourceProfile,
-          readPresentationOverrides(this.#database, beverageId),
-        ),
-        settings.fallbackFg,
-      );
-      const overrides = this.#applyOverridesToDatabase(beverageId, validated, now);
-
-      appendActivity(this.#database, {
-        category: "domain",
-        action: "entity_changed",
-        actorType: actorOptions.actorType ?? "admin",
-        ...(actorOptions.actorId !== undefined ? { actorId: actorOptions.actorId } : {}),
-        ...(actorOptions.sessionId !== undefined ? { sessionId: actorOptions.sessionId } : {}),
-        entityType: "beverage",
-        entityId: beverageId,
-        details: { change: "overrides_updated", beverage_id: beverageId },
-        occurredAt: now,
-      });
-
-      const effectivePresentation = resolveLinkedPresentation(sourceProfile, overrides);
-      const density = resolveBeverageDensity(effectivePresentation, settings.fallbackFg);
-      const link = readBeverageLink(this.#database, beverageId);
-      const recipeSnapshot = readCurrentRecipeSnapshot(this.#database, beverageId);
-      const sensoryOverrides = readSensoryOverrides(this.#database, beverageId);
-
-      touchBeverage(this.#database, beverageId, now);
-      this.#notifyDensityChanged(beverageId, previousDensity, density, now);
-
-      return {
-        beverage: { ...beverage, updatedAt: now },
-        effectivePresentation,
-        density,
-        brewfatherLink: link,
-        brewfatherSourceProfile: sourceProfile,
-        presentationOverrides: overrides,
-        ...(recipeSnapshot ? { recipeSnapshot } : {}),
-        ...(sensoryOverrides ? { sensoryOverrides } : {}),
-      };
-    });
-  }
-
-  /**
-   * Autosave the presentation fields and manual density override of a Custom
-   * Beverage. The caller supplies the whole resource revision that was
-   * rendered in the form; no recipe, sensory, lifecycle, or assignment field
-   * is accepted here. A density change notifies the density extension, as an
-   * FG change does.
-   */
-  autosaveCustomPresentation(
+  /** Updates Brewfather presentation overrides with a parent revision CAS check. */
+  updatePresentation(
     beverageId: string,
     expectedUpdatedAt: string,
-    input: unknown,
+    input: UpdatePresentationOverridesInput,
     actorOptions: BeverageActorOptions = {},
   ): BeverageDetailResult {
-    const validated = validateUpdateCustomBeverageInput(input);
-    if (validated.recipe !== undefined || validated.sensoryOverrides !== undefined) {
-      throw new ApplicationError({
-        category: "validation",
-        code: "beverage.autosave_unsafe_field",
-        clientMessage: "Only public presentation fields can be autosaved.",
-      });
-    }
-    const now = (actorOptions.now ?? this.#now)().toISOString();
-    return this.#database.withTransaction(() => {
-      const beverage = readBeverage(this.#database, beverageId);
-      const current = readCustomProfile(this.#database, beverageId);
-      if (beverage === undefined || current === undefined) {
-        throw new ApplicationError({
-          category: "not_found",
-          code: "beverage.not_found",
-          clientMessage: "Beverage was not found.",
-        });
-      }
-      if (beverage.ownershipType !== "custom") {
-        throw new ApplicationError({
-          category: "conflict",
-          code: "beverage.not_custom",
-          clientMessage: "Only Custom Beverages support direct presentation autosave.",
-        });
-      }
-      if (beverage.updatedAt !== expectedUpdatedAt) {
-        throw new ApplicationError({
-          category: "conflict",
-          code: "beverage.settings_changed",
-          clientMessage: "This Beverage changed elsewhere. Reload before saving again.",
-        });
-      }
-      const desired = {
-        name: validated.name ?? current.name,
-        beverageType: validated.beverageType ?? current.beverageType,
-        style: validated.style !== undefined ? validated.style : current.style,
-        abv: validated.abv !== undefined ? validated.abv : current.abv,
-        ibu: validated.ibu !== undefined ? validated.ibu : current.ibu,
-        og: validated.og !== undefined ? validated.og : current.og,
-        fg: validated.fg !== undefined ? validated.fg : current.fg,
-        srm: validated.srm !== undefined ? validated.srm : current.srm,
-        displayColor:
-          validated.displayColor !== undefined ? validated.displayColor : current.displayColor,
-        description:
-          validated.description !== undefined ? validated.description : current.description,
-        fillGlass: validated.fillGlass !== undefined ? validated.fillGlass : current.fillGlass,
-        manualDensityOverride:
-          validated.manualDensityOverride !== undefined
-            ? validated.manualDensityOverride
-            : current.manualDensityOverride,
-      };
-      const changed = (
-        [
-          "name",
-          "beverageType",
-          "style",
-          "abv",
-          "ibu",
-          "og",
-          "fg",
-          "srm",
-          "displayColor",
-          "description",
-          "fillGlass",
-          "manualDensityOverride",
-        ] as const
-      ).some((field) => desired[field] !== current[field]);
-      if (!changed) return this.getBeverage(beverageId);
-      if (!touchBeverageIfUpdatedAt(this.#database, beverageId, expectedUpdatedAt, now)) {
-        throw new ApplicationError({
-          category: "conflict",
-          code: "beverage.settings_changed",
-          clientMessage: "This Beverage changed elsewhere. Reload before saving again.",
-        });
-      }
-      const previousDensity = resolveBeverageDensity(
-        resolveCustomPresentation(current),
-        readBeverageSettings(this.#database).fallbackFg,
-      );
-      const profile = updateCustomProfile(this.#database, beverageId, desired, now);
-      const settings = readBeverageSettings(this.#database);
-      const effectivePresentation = resolveCustomPresentation(profile);
-      const density = resolveBeverageDensity(effectivePresentation, settings.fallbackFg);
-      appendActivity(this.#database, {
-        category: "domain",
-        action: "entity_changed",
-        actorType: actorOptions.actorType ?? "admin",
-        ...(actorOptions.actorId === undefined ? {} : { actorId: actorOptions.actorId }),
-        ...(actorOptions.sessionId === undefined ? {} : { sessionId: actorOptions.sessionId }),
-        entityType: "beverage",
-        entityId: beverageId,
-        details: { change: "presentation_autosaved", name: profile.name },
-        occurredAt: now,
-      });
-      this.#notifyDensityChanged(beverageId, previousDensity, density, now);
-      return {
-        beverage: { ...beverage, updatedAt: now },
-        effectivePresentation,
-        density,
-        customProfile: profile,
-        ...(readCustomRecipe(this.#database, beverageId)
-          ? { customRecipe: readCustomRecipe(this.#database, beverageId) }
-          : {}),
-        ...(readSensoryOverrides(this.#database, beverageId)
-          ? { sensoryOverrides: readSensoryOverrides(this.#database, beverageId) }
-          : {}),
-      };
-    });
-  }
-
-  /** Autosave the Brewfather override fields, density included, with a parent CAS. */
-  autosavePresentationOverrides(
-    beverageId: string,
-    expectedUpdatedAt: string,
-    input: unknown,
-    actorOptions: BeverageActorOptions = {},
-  ): BeverageDetailResult {
-    const validated = validateUpdatePresentationOverridesInput(input);
     const now = (actorOptions.now ?? this.#now)().toISOString();
     return this.#database.withTransaction(() => {
       const beverage = readBeverage(this.#database, beverageId);
@@ -1004,7 +866,7 @@ export class BeverageService {
         throw new ApplicationError({
           category: "conflict",
           code: "beverage.not_linked",
-          clientMessage: "Only Brewfather-linked Beverages support override autosave.",
+          clientMessage: "Cannot modify presentation overrides on a Custom beverage.",
         });
       }
       if (beverage.updatedAt !== expectedUpdatedAt) {
@@ -1038,7 +900,7 @@ export class BeverageService {
         fieldNames.map((field) => [
           field,
           mergeOverrideField(
-            validated[field],
+            input[field],
             current?.[
               `override${field[0]!.toUpperCase()}${field.slice(1)}Present` as keyof typeof current
             ] as boolean | undefined,
@@ -1062,35 +924,7 @@ export class BeverageService {
           clientMessage: "This Beverage changed elsewhere. Reload before saving again.",
         });
       }
-      const overrides = {
-        beverageId,
-        overrideNamePresent: desiredFields.name.present,
-        name: desiredFields.name.value as string | null,
-        overrideBeverageTypePresent: desiredFields.beverageType.present,
-        beverageType: desiredFields.beverageType.value as BeverageType | null,
-        overrideStylePresent: desiredFields.style.present,
-        style: desiredFields.style.value as string | null,
-        overrideAbvPresent: desiredFields.abv.present,
-        abv: desiredFields.abv.value as number | null,
-        overrideIbuPresent: desiredFields.ibu.present,
-        ibu: desiredFields.ibu.value as number | null,
-        overrideOgPresent: desiredFields.og.present,
-        og: desiredFields.og.value as number | null,
-        overrideFgPresent: desiredFields.fg.present,
-        fg: desiredFields.fg.value as number | null,
-        overrideSrmPresent: desiredFields.srm.present,
-        srm: desiredFields.srm.value as number | null,
-        overrideDisplayColorPresent: desiredFields.displayColor.present,
-        displayColor: desiredFields.displayColor.value as string | null,
-        overrideDescriptionPresent: desiredFields.description.present,
-        description: desiredFields.description.value as string | null,
-        overrideFillGlassPresent: desiredFields.fillGlass.present,
-        fillGlass: desiredFields.fillGlass.value as string | null,
-        overrideManualDensityOverridePresent: desiredFields.manualDensityOverride.present,
-        manualDensityOverride: desiredFields.manualDensityOverride.value as number | null,
-        updatedAt: now,
-      } satisfies BrewfatherPresentationOverrides;
-      upsertPresentationOverrides(this.#database, overrides);
+      const overrides = this.#applyOverridesToDatabase(beverageId, input, now);
       appendActivity(this.#database, {
         category: "domain",
         action: "entity_changed",
@@ -1099,12 +933,14 @@ export class BeverageService {
         ...(actorOptions.sessionId === undefined ? {} : { sessionId: actorOptions.sessionId }),
         entityType: "beverage",
         entityId: beverageId,
-        details: { change: "presentation_override_autosaved" },
+        details: { change: "overrides_updated", beverage_id: beverageId },
         occurredAt: now,
       });
       const effectivePresentation = resolveLinkedPresentation(sourceProfile, overrides);
       const density = resolveBeverageDensity(effectivePresentation, settings.fallbackFg);
       this.#notifyDensityChanged(beverageId, previousDensity, density, now);
+      const recipeSnapshot = readCurrentRecipeSnapshot(this.#database, beverageId);
+      const sensoryOverrides = readSensoryOverrides(this.#database, beverageId);
       return {
         beverage: { ...beverage, updatedAt: now },
         effectivePresentation,
@@ -1112,12 +948,8 @@ export class BeverageService {
         brewfatherLink: readBeverageLink(this.#database, beverageId),
         brewfatherSourceProfile: sourceProfile,
         presentationOverrides: overrides,
-        ...(readCurrentRecipeSnapshot(this.#database, beverageId)
-          ? { recipeSnapshot: readCurrentRecipeSnapshot(this.#database, beverageId) }
-          : {}),
-        ...(readSensoryOverrides(this.#database, beverageId)
-          ? { sensoryOverrides: readSensoryOverrides(this.#database, beverageId) }
-          : {}),
+        ...(recipeSnapshot ? { recipeSnapshot } : {}),
+        ...(sensoryOverrides ? { sensoryOverrides } : {}),
       };
     });
   }
@@ -1643,34 +1475,28 @@ export class BeverageService {
     input: DeleteBeverageInput = {},
     actorOptions: BeverageActorOptions = {},
   ): BeverageDeletionImpact {
-    const validated = validateDeleteBeverageInput(input);
-    return deleteBeverageWithAudit(this.#database, id, validated, actorOptions);
+    return deleteBeverageWithAudit(this.#database, id, input, actorOptions);
   }
 
-  configureBrewfatherAccount(
-    input: unknown,
+  setBrewfatherAccount(
+    input: SetBrewfatherAccountInput,
     actorOptions: BeverageActorOptions = {},
   ): BrewfatherAccount {
-    const validated = validateConfigureBrewfatherAccountInput(input);
-    const accountId = validated.accountId ?? "default";
+    const accountId = DEFAULT_BREWFATHER_ACCOUNT_ID;
     const now = (actorOptions.now ?? this.#now)().toISOString();
 
     const account = this.#database.withTransaction(() => {
-      const account = upsertBrewfatherAccount(
-        this.#database,
-        {
-          id: accountId,
-          userId: validated.userId,
-          ...(validated.enabled !== undefined ? { enabled: validated.enabled } : {}),
-          ...(validated.discoveryStatuses !== undefined
-            ? { discoveryStatuses: validated.discoveryStatuses }
-            : {}),
-        },
-        now,
-      );
+      const saved = upsertBrewfatherAccountIdentity(this.#database, input.userId, now);
 
-      if (validated.apiKey && this.#secretsService) {
-        this.#secretsService.upsert("brewfather", accountId, "api_key", validated.apiKey, {
+      if (input.apiKey !== undefined) {
+        if (!this.#secretsService) {
+          throw new ApplicationError({
+            category: "unavailable",
+            code: "secrets.unavailable",
+            clientMessage: "Secret storage is unavailable.",
+          });
+        }
+        this.#secretsService.upsert("brewfather", accountId, "api_key", input.apiKey, {
           ...(actorOptions.now ? { now: actorOptions.now } : {}),
         });
       }
@@ -1686,22 +1512,99 @@ export class BeverageService {
         details: {
           change: "configured",
           account_id: accountId,
-          user_id: account.userId,
-          enabled: account.enabled,
+          user_id: saved.userId,
+          enabled: saved.enabled,
         },
         occurredAt: now,
       });
 
-      return account;
+      return saved;
     });
-    this.#brewfatherConnections.delete(accountId);
+    this.#brewfatherConnection = undefined;
     return account;
   }
 
-  removeBrewfatherApiKey(
-    accountId: string = "default",
+  setBrewfatherSyncEnabled(
+    enabled: boolean,
     actorOptions: BeverageActorOptions = {},
-  ): boolean {
+  ): BrewfatherAccount {
+    const now = (actorOptions.now ?? this.#now)().toISOString();
+    const account = this.#database.withTransaction(() => {
+      const current = readBrewfatherAccount(this.#database);
+      if (current === undefined) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "brewfather.not_configured",
+          clientMessage: "Save the Brewfather account first.",
+        });
+      }
+      if (current.enabled === enabled) {
+        return current;
+      }
+      const updated = updateBrewfatherAccountEnabled(this.#database, enabled, now)!;
+      appendActivity(this.#database, {
+        category: "admin",
+        action: "configuration_changed",
+        actorType: actorOptions.actorType ?? "admin",
+        ...(actorOptions.actorId !== undefined ? { actorId: actorOptions.actorId } : {}),
+        ...(actorOptions.sessionId !== undefined ? { sessionId: actorOptions.sessionId } : {}),
+        entityType: "brewfather_account",
+        entityId: DEFAULT_BREWFATHER_ACCOUNT_ID,
+        details: {
+          change: "sync_enabled_changed",
+          enabled: updated.enabled,
+        },
+        occurredAt: now,
+      });
+      return updated;
+    });
+    this.#brewfatherConnection = undefined;
+    return account;
+  }
+
+  setBrewfatherDiscoveryStatuses(
+    statuses: readonly string[],
+    actorOptions: BeverageActorOptions = {},
+  ): BrewfatherAccount {
+    const canonical = BREWFATHER_BATCH_STATUSES.filter((status) => statuses.includes(status));
+    const now = (actorOptions.now ?? this.#now)().toISOString();
+    const account = this.#database.withTransaction(() => {
+      const current = readBrewfatherAccount(this.#database);
+      if (current === undefined) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "brewfather.not_configured",
+          clientMessage: "Save the Brewfather account first.",
+        });
+      }
+      if (
+        current.discoveryStatuses.length === canonical.length &&
+        current.discoveryStatuses.every((value, index) => value === canonical[index])
+      ) {
+        return current;
+      }
+      const updated = updateBrewfatherAccountDiscoveryStatuses(this.#database, canonical, now)!;
+      appendActivity(this.#database, {
+        category: "admin",
+        action: "configuration_changed",
+        actorType: actorOptions.actorType ?? "admin",
+        ...(actorOptions.actorId !== undefined ? { actorId: actorOptions.actorId } : {}),
+        ...(actorOptions.sessionId !== undefined ? { sessionId: actorOptions.sessionId } : {}),
+        entityType: "brewfather_account",
+        entityId: DEFAULT_BREWFATHER_ACCOUNT_ID,
+        details: {
+          change: "discovery_statuses_changed",
+          discovery_statuses: updated.discoveryStatuses.join(","),
+        },
+        occurredAt: now,
+      });
+      return updated;
+    });
+    this.#brewfatherConnection = undefined;
+    return account;
+  }
+
+  removeBrewfatherApiKey(actorOptions: BeverageActorOptions = {}): boolean {
     if (!this.#secretsService) {
       throw new ApplicationError({
         category: "unavailable",
@@ -1709,38 +1612,34 @@ export class BeverageService {
         clientMessage: "Secret storage is unavailable.",
       });
     }
-    const removed = this.#secretsService.remove("brewfather", accountId, "api_key", {
-      ...(actorOptions.now ? { now: actorOptions.now } : {}),
-    });
-    this.#brewfatherConnections.delete(accountId);
+    const removed = this.#secretsService.remove(
+      "brewfather",
+      DEFAULT_BREWFATHER_ACCOUNT_ID,
+      "api_key",
+      {
+        ...(actorOptions.now ? { now: actorOptions.now } : {}),
+      },
+    );
+    this.#brewfatherConnection = undefined;
     return removed;
   }
 
-  getBrewfatherStatus(accountId: string = "default"): BrewfatherStatus {
-    const account = readBrewfatherAccount(this.#database, accountId);
-    const candidates = listCandidates(this.#database, accountId);
-    const links = listBeverageLinks(this.#database).filter((l) => l.accountId === accountId);
-    const dataUpdateTimes = [
-      ...candidates.map((candidate) => candidate.syncedAt),
-      ...links.flatMap((link) => (link.lastSyncedAt === null ? [] : [link.lastSyncedAt])),
-    ];
-    const lastDataUpdateAt =
-      dataUpdateTimes.length === 0
-        ? null
-        : dataUpdateTimes.reduce((latest, current) =>
-            Date.parse(current) > Date.parse(latest) ? current : latest,
-          );
+  getBrewfatherStatus(): BrewfatherStatus {
+    const account = readBrewfatherAccount(this.#database);
+    const stats = readBrewfatherStatusStats(this.#database);
 
+    const secrets = this.#refreshBrewfatherConnection(account);
     return {
       ...(typeof this.#secretsService?.status === "function"
         ? { credentialStorage: this.#secretsService.status() }
         : {}),
       configured: account !== undefined,
       ...(account ? { account } : {}),
-      ...this.#brewfatherConnectionStatus(accountId, account, this.#refreshBrewfatherConnections()),
-      totalCandidates: candidates.length,
-      totalLinkedBeverages: links.length,
-      lastDataUpdateAt,
+      ...this.#brewfatherConnectionStatus(account, secrets),
+      hasUnsyncedLinks: account?.enabled === true && hasUnsyncedBrewfatherLinks(this.#database),
+      totalCandidates: stats.totalCandidates,
+      totalLinkedBeverages: stats.totalLinkedBeverages,
+      lastDataUpdateAt: stats.lastDataUpdateAt,
     };
   }
 
@@ -1749,30 +1648,17 @@ export class BeverageService {
     return countImportedRecipeBeverages(this.#database, OFFLINE_RECIPE_ACCOUNT_ID);
   }
 
-  getBrewfatherSyncHealth(): BrewfatherSyncHealth {
-    const accounts = listBrewfatherAccounts(this.#database);
-    const secrets = this.#refreshBrewfatherConnections(accounts);
-    const enabled = accounts.filter((account) => account.enabled);
-    return {
-      accounts: enabled.map((account) =>
-        this.#brewfatherConnectionStatus(account.id, account, secrets),
-      ),
-      hasUnsyncedLinks: enabled.length > 0 && hasUnsyncedBrewfatherLinks(this.#database),
-    };
-  }
-
   #brewfatherConnectionStatus(
-    accountId: string,
     account: BrewfatherAccount | undefined,
     secrets: readonly SecretDescriptor[],
   ): Pick<BrewfatherStatus, "apiKeyConfigured" | "connectionState"> {
-    const evidence = this.#brewfatherConnections.get(accountId);
+    const evidence = this.#brewfatherConnection;
     const apiKeyConfigured =
       evidence?.apiKeyConfigured ??
       secrets.some(
         (secret) =>
           secret.integrationType === "brewfather" &&
-          secret.recordId === accountId &&
+          secret.recordId === DEFAULT_BREWFATHER_ACCOUNT_ID &&
           secret.fieldName === "api_key" &&
           secret.configured,
       );
@@ -1791,14 +1677,8 @@ export class BeverageService {
     return { apiKeyConfigured, connectionState };
   }
 
-  listBrewfatherStatuses(): readonly BrewfatherStatus[] {
-    return listBrewfatherAccounts(this.#database).map((account) =>
-      this.getBrewfatherStatus(account.id),
-    );
-  }
-
-  listCandidates(accountId: string = "default"): readonly BrewfatherCandidate[] {
-    return listCandidates(this.#database, accountId);
+  listCandidates(): readonly BrewfatherCandidate[] {
+    return listCandidates(this.#database);
   }
 
   async syncBrewfather(options: SyncOptions = {}): Promise<readonly SyncResult[]> {
@@ -1821,8 +1701,8 @@ export class BeverageService {
     return this.#inFlightBrewfatherSync;
   }
 
-  #refreshBrewfatherConnections(
-    accounts = listBrewfatherAccounts(this.#database),
+  #refreshBrewfatherConnection(
+    account = readBrewfatherAccount(this.#database),
   ): readonly SecretDescriptor[] {
     let secrets: readonly SecretDescriptor[] = [];
     try {
@@ -1830,49 +1710,40 @@ export class BeverageService {
     } catch {
       // Unavailable credentials cannot establish a working connection.
     }
-    const accountIds = new Set(accounts.map((account) => account.id));
-    for (const accountId of this.#brewfatherConnections.keys()) {
-      if (!accountIds.has(accountId)) this.#brewfatherConnections.delete(accountId);
+    if (account === undefined) {
+      this.#brewfatherConnection = undefined;
+      return secrets;
     }
-    for (const account of accounts) {
-      const apiKey = secrets.find(
-        (secret) =>
-          secret.integrationType === "brewfather" &&
-          secret.recordId === account.id &&
-          secret.fieldName === "api_key",
-      );
-      const configurationFingerprint = JSON.stringify([
-        account.userId,
-        account.enabled,
-        account.discoveryStatuses,
-        account.updatedAt,
-        apiKey?.id,
-        apiKey?.revision,
-        apiKey?.configured,
-        apiKey?.available,
-      ]);
-      if (
-        this.#brewfatherConnections.get(account.id)?.configurationFingerprint !==
-        configurationFingerprint
-      ) {
-        this.#brewfatherConnections.set(account.id, {
-          configurationFingerprint,
-          apiKeyConfigured: apiKey?.configured === true,
-          apiKeyAvailable: apiKey?.available === true,
-        });
-      }
+    const apiKey = secrets.find(
+      (secret) =>
+        secret.integrationType === "brewfather" &&
+        secret.recordId === DEFAULT_BREWFATHER_ACCOUNT_ID &&
+        secret.fieldName === "api_key",
+    );
+    const configurationFingerprint = JSON.stringify([
+      account.userId,
+      account.enabled,
+      account.discoveryStatuses,
+      account.updatedAt,
+      apiKey?.id,
+      apiKey?.revision,
+      apiKey?.configured,
+      apiKey?.available,
+    ]);
+    if (this.#brewfatherConnection?.configurationFingerprint !== configurationFingerprint) {
+      this.#brewfatherConnection = {
+        configurationFingerprint,
+        apiKeyConfigured: apiKey?.configured === true,
+        apiKeyAvailable: apiKey?.available === true,
+      };
     }
     return secrets;
   }
 
   async #executeBrewfatherSync(options: SyncOptions): Promise<readonly SyncResult[]> {
-    this.#refreshBrewfatherConnections();
-    const accounts = listBrewfatherAccounts(this.#database).filter((account) =>
-      options.accountId === undefined ? account.enabled : account.id === options.accountId,
-    );
-    const startedWith = new Map(
-      accounts.map((account) => [account.id, this.#brewfatherConnections.get(account.id)!]),
-    );
+    const account = readBrewfatherAccount(this.#database);
+    this.#refreshBrewfatherConnection(account);
+    const startedWith = account?.enabled ? this.#brewfatherConnection : undefined;
     let results: readonly SyncResult[];
     try {
       results = await this.#syncCoordinator.sync(this.#database, this.#secretsService!, {
@@ -1893,38 +1764,40 @@ export class BeverageService {
   }
 
   #recordBrewfatherSyncEvidence(
-    startedWith: ReadonlyMap<string, BrewfatherConnectionEvidence>,
+    startedWith: BrewfatherConnectionEvidence | undefined,
     results?: readonly SyncResult[],
   ): void {
     if (this.#disposed) return;
-    this.#refreshBrewfatherConnections();
+    this.#refreshBrewfatherConnection();
     const now = this.#now().getTime();
-    for (const [accountId, evidence] of startedWith) {
-      // Identity also detects a reset that kept the same values and clock timestamp.
-      if (this.#brewfatherConnections.get(accountId) !== evidence || !evidence.apiKeyAvailable) {
-        continue;
-      }
-      const result = results?.find((entry) => entry.accountId === accountId);
-      if (results !== undefined && result === undefined) continue;
-      const accountFailed =
-        result === undefined || result.error !== undefined || result.authenticationFailed === true;
-      if (!accountFailed && result.linkedErrors === 0 && result.connectionVerified !== true) {
-        // A run without a successful request proves neither connectivity nor recovery.
-        if (evidence.result?.partial !== true) delete evidence.result;
-        continue;
-      }
-      evidence.result = {
-        partial: accountFailed || result.linkedErrors > 0,
-        authenticationFailed:
-          (accountFailed || result.connectionVerified !== true) &&
-          (result?.authenticationFailed === true || evidence.result?.authenticationFailed === true),
-        failureSince: accountFailed
-          ? (evidence.result?.failureSince ?? now)
-          : result.connectionVerified === true
-            ? null
-            : (evidence.result?.failureSince ?? null),
-      };
+    if (
+      startedWith === undefined ||
+      this.#brewfatherConnection !== startedWith ||
+      !startedWith.apiKeyAvailable
+    ) {
+      return;
     }
+    const result = results?.find((entry) => entry.accountId === DEFAULT_BREWFATHER_ACCOUNT_ID);
+    if (results !== undefined && result === undefined) return;
+    const accountFailed =
+      result === undefined || result.error !== undefined || result.authenticationFailed === true;
+    if (!accountFailed && result.linkedErrors === 0 && result.connectionVerified !== true) {
+      // A run without a successful request proves neither connectivity nor recovery.
+      if (startedWith.result?.partial !== true) delete startedWith.result;
+      return;
+    }
+    startedWith.result = {
+      partial: accountFailed || result.linkedErrors > 0,
+      authenticationFailed:
+        (accountFailed || result.connectionVerified !== true) &&
+        (result?.authenticationFailed === true ||
+          startedWith.result?.authenticationFailed === true),
+      failureSince: accountFailed
+        ? (startedWith.result?.failureSince ?? now)
+        : result.connectionVerified === true
+          ? null
+          : (startedWith.result?.failureSince ?? null),
+    };
   }
 
   async completeBrewfatherBatch(

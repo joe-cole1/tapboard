@@ -49,6 +49,32 @@
         <button class="button button--primary" type="submit">Save Brewfather account</button>
       </form>
   </section>
+  <% if (it.brewfather.configured) { %>
+  <section aria-labelledby="brewfather-discovery-heading">
+    <%~ include("/partials/section-heading", {
+      id: "brewfather-discovery-heading",
+      title: "Batch discovery",
+      intro: "Choose which Brewfather batch statuses appear as import candidates. Already-linked beverages keep syncing regardless.",
+    }) %>
+    <form class="form" <%~ include("/partials/autosave-attributes", it.discoveryForm) %>>
+      <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
+      <input type="hidden" name="updatedAt" value="<%= it.brewfather.updatedAt %>" />
+      <fieldset class="fieldset">
+        <legend>Batch statuses</legend>
+        <div class="auto-grid auto-grid--sm">
+          <% for (const field of it.discoveryFields) { %>
+            <label class="switch"><input class="switch__control" role="switch" type="checkbox"
+              name="<%= field.name %>" value="on"<% if
+              (it.brewfather.discoveryStatuses.includes(field.status)) { %> checked<% } %> /> <%= field.label %></label>
+          <% } %>
+        </div>
+      </fieldset>
+      <div class="form-actions"><button class="button button--primary button--small" type="submit"
+        data-autosave-fallback>Save discovery statuses</button><output class="autosave-status" data-autosave-status
+        aria-live="polite"></output></div>
+    </form>
+  </section>
+  <% } %>
   <section aria-labelledby="brewfather-actions-heading">
     <%~ include("/partials/section-heading", {
       id: "brewfather-actions-heading",
