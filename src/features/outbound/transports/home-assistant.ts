@@ -10,6 +10,7 @@ import {
 } from "../transport-types.ts";
 
 const WEBSOCKET_OPEN = 1;
+const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_AUTH_TIMEOUT_MS = 10_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_RECONNECT_DELAY_MS = 1_000;
@@ -39,12 +40,22 @@ export interface WebSocketLike {
   close(code?: number, reason?: string): void;
 }
 
-export type WebSocketFactory = (url: string) => WebSocketLike;
+export type WebSocketFactory = (
+  url: string,
+  headers: Readonly<Record<string, string>>,
+) => WebSocketLike;
 
-/** Adapter for Node 24's native EventTarget-style WebSocket. */
-export const nativeWebSocketFactory: WebSocketFactory = (url) => {
-  const socket = new WebSocket(url);
-  return socket;
+/**
+ * Adapter for Node 24's native EventTarget-style WebSocket. It sends the headers on the upgrade
+ * request only, and refuses redirects, so they never reach another address.
+ */
+export const nativeWebSocketFactory: WebSocketFactory = (url, headers) => {
+  // The browser typings Playwright brings in don't know Node's options argument.
+  const NodeWebSocket = WebSocket as unknown as new (
+    url: string,
+    options: { readonly headers: Readonly<Record<string, string>> },
+  ) => WebSocketLike;
+  return new NodeWebSocket(url, { headers });
 };
 
 export interface HomeAssistantDestination {
@@ -55,6 +66,8 @@ export interface HomeAssistantDestination {
   readonly baseUrl?: string;
   readonly url?: string;
   readonly token: string;
+  /** Extra headers for the connection request, such as a reverse proxy's login. */
+  readonly headers?: Readonly<Record<string, string>>;
   /** Explicit logical binding generation supplied by the caller. */
   readonly bindingGeneration?: string | number | null;
   /** Changes when a secret is replaced, even when the URL is unchanged. */
@@ -68,6 +81,7 @@ export interface HomeAssistantDestination {
 export interface HomeAssistantTransportOptions {
   readonly webSocketFactory?: WebSocketFactory;
   readonly createWebSocket?: WebSocketFactory;
+  readonly connectTimeoutMs?: number;
   readonly authTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   readonly reconnectDelayMs?: number;
@@ -96,6 +110,7 @@ interface BoundDestination {
   readonly baseUrl: string;
   readonly wsUrl: string;
   readonly token: string;
+  readonly headers: Readonly<Record<string, string>>;
   readonly bindingGeneration?: string;
   readonly bindingKey: string;
 }
@@ -117,7 +132,8 @@ interface Connection {
   connectPromise: Promise<void> | undefined;
   connectResolve: (() => void) | undefined;
   connectReject: ((error: ConnectionFailure) => void) | undefined;
-  authTimer: TimerHandle | undefined;
+  /** Bounds connecting, then signing in. */
+  setupTimer: TimerHandle | undefined;
   reconnectTimer: TimerHandle | undefined;
   reconnectAttempts: number;
   reconnectExponent: number;
@@ -301,8 +317,10 @@ function sanitizeResult(result: TransportAttemptResult): TransportAttemptResult 
     : failureResult(result.outcome, result.errorCode, result.status);
 }
 
-function credentialFingerprint(secret: string): string {
-  return createHash("sha256").update(secret, "utf8").digest("hex");
+function credentialFingerprint(secret: string, headers: Readonly<Record<string, string>>): string {
+  return createHash("sha256")
+    .update(JSON.stringify([secret, Object.entries(headers)]), "utf8")
+    .digest("hex");
 }
 
 function resolveDestination(input: HomeAssistantDestination): BoundDestination {
@@ -315,6 +333,7 @@ function resolveDestination(input: HomeAssistantDestination): BoundDestination {
   const baseUrl = normalizeHomeAssistantBaseUrl(urlInput(input));
   const wsUrl = deriveHomeAssistantWebSocketUrl(baseUrl);
   const secret = token(input.token);
+  const headers = input.headers ?? {};
   const generation = bindingGeneration(
     input.bindingGeneration ?? input.tokenGeneration ?? input.tokenVersion,
   );
@@ -325,17 +344,19 @@ function resolveDestination(input: HomeAssistantDestination): BoundDestination {
     baseUrl,
     wsUrl,
     token: secret,
+    headers,
     ...(generation === undefined ? {} : { bindingGeneration: generation }),
     // Historical destination versions intentionally do not create separate
-    // sockets.  Only an actual endpoint or credential binding change does.
-    // Keep the token out of the in-memory binding identifier; the token is
-    // retained only on the bound destination because authentication requires it.
-    bindingKey: `${wsUrl}\u0000${normalizedGeneration}\u0000${credentialFingerprint(secret)}`,
+    // sockets.  Only an actual endpoint, header or credential binding change does.
+    // Keep the token and headers out of the in-memory binding identifier; they are
+    // retained only on the bound destination because connecting requires them.
+    bindingKey: `${wsUrl}\u0000${normalizedGeneration}\u0000${credentialFingerprint(secret, headers)}`,
   };
 }
 
 export class HomeAssistantConnectionManager {
   readonly #webSocketFactory: WebSocketFactory;
+  readonly #connectTimeoutMs: number;
   readonly #authTimeoutMs: number;
   readonly #requestTimeoutMs: number;
   readonly #reconnectDelayMs: number;
@@ -350,6 +371,7 @@ export class HomeAssistantConnectionManager {
   constructor(options: HomeAssistantTransportOptions = {}) {
     this.#webSocketFactory =
       options.webSocketFactory ?? options.createWebSocket ?? nativeWebSocketFactory;
+    this.#connectTimeoutMs = boundedDuration(options.connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
     this.#authTimeoutMs = boundedDuration(options.authTimeoutMs, DEFAULT_AUTH_TIMEOUT_MS);
     this.#requestTimeoutMs = boundedDuration(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
     this.#reconnectDelayMs = boundedDuration(options.reconnectDelayMs, DEFAULT_RECONNECT_DELAY_MS);
@@ -451,7 +473,7 @@ export class HomeAssistantConnectionManager {
     connection.connectPromise = undefined;
     connection.connectResolve = undefined;
     connection.connectReject = undefined;
-    connection.authTimer = undefined;
+    connection.setupTimer = undefined;
     connection.reconnectTimer = undefined;
     connection.reconnectAttempts = 0;
     connection.reconnectExponent = 0;
@@ -497,9 +519,10 @@ export class HomeAssistantConnectionManager {
 
     let socket: WebSocketLike;
     try {
-      socket = this.#webSocketFactory(connection.destination.wsUrl);
+      socket = this.#webSocketFactory(connection.destination.wsUrl, connection.destination.headers);
       connection.socket = socket;
       this.#listen(connection, socket);
+      this.#armSetupTimer(connection, this.#connectTimeoutMs, "ha_connect_timeout");
       if (socket.readyState === WEBSOCKET_OPEN) this.#onOpen(connection, {});
     } catch {
       this.#onSocketFailure(connection, "ha_connect_failed");
@@ -526,7 +549,7 @@ export class HomeAssistantConnectionManager {
     connection.phase = "authenticating";
     connection.authRequired = false;
     connection.authSent = false;
-    this.#armAuthTimer(connection);
+    this.#armSetupTimer(connection, this.#authTimeoutMs, "ha_auth_timeout");
   }
 
   #onMessage(connection: Connection, event: WebSocketEventLike): void {
@@ -551,7 +574,7 @@ export class HomeAssistantConnectionManager {
     if (message.type === "auth_ok") {
       if (connection.phase !== "authenticating" || !connection.authRequired || !connection.authSent)
         return;
-      this.#clearAuthTimer(connection);
+      this.#clearSetupTimer(connection);
       connection.phase = "ready";
       connection.reconnectAttempts = 0;
       connection.reconnectExponent = 0;
@@ -564,7 +587,7 @@ export class HomeAssistantConnectionManager {
     if (message.type === "auth_invalid") {
       connection.invalidAuth = true;
       connection.phase = "closed";
-      this.#clearAuthTimer(connection);
+      this.#clearSetupTimer(connection);
       this.#finishConnectFailure(connection, permanent("ha_auth_invalid"));
       this.#rejectPending(connection, failureResult("permanent_failure", "ha_auth_invalid"));
       this.#emitState(connection, failureResult("permanent_failure", "ha_auth_invalid"));
@@ -593,7 +616,7 @@ export class HomeAssistantConnectionManager {
       return;
     }
     const hadSocket = connection.socket !== undefined;
-    this.#clearAuthTimer(connection);
+    this.#clearSetupTimer(connection);
     connection.phase = "idle";
     this.#finishConnectFailure(connection, failure(errorCode));
     this.#rejectPending(connection, failureResult("retryable_failure", errorCode));
@@ -644,18 +667,18 @@ export class HomeAssistantConnectionManager {
     reject?.(error);
   }
 
-  #armAuthTimer(connection: Connection): void {
-    this.#clearAuthTimer(connection);
-    connection.authTimer = this.#schedule(() => {
+  #armSetupTimer(connection: Connection, timeoutMs: number, errorCode: string): void {
+    this.#clearSetupTimer(connection);
+    connection.setupTimer = this.#schedule(() => {
       if (connection.phase !== "ready" && !connection.closed) {
-        this.#onSocketFailure(connection, "ha_auth_timeout");
+        this.#onSocketFailure(connection, errorCode);
       }
-    }, this.#authTimeoutMs);
+    }, timeoutMs);
   }
 
-  #clearAuthTimer(connection: Connection): void {
-    if (connection.authTimer !== undefined) this.#cancel(connection.authTimer);
-    connection.authTimer = undefined;
+  #clearSetupTimer(connection: Connection): void {
+    if (connection.setupTimer !== undefined) this.#cancel(connection.setupTimer);
+    connection.setupTimer = undefined;
   }
 
   #clearReconnectTimer(connection: Connection): void {
@@ -780,7 +803,7 @@ export class HomeAssistantConnectionManager {
     if (connection.closed) return;
     connection.closed = true;
     connection.phase = "closed";
-    this.#clearAuthTimer(connection);
+    this.#clearSetupTimer(connection);
     this.#clearReconnectTimer(connection);
     this.#finishConnectFailure(connection, failure(errorCode));
     this.#rejectPending(connection, failureResult("retryable_failure", errorCode));

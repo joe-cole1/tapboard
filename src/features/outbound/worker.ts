@@ -7,6 +7,7 @@ import {
   listDestinations,
   markTokenMissing,
   readClaimConfiguration,
+  readDestination,
   readDestinationCredentialRevision,
   readDestinationProfile,
   recordFailure,
@@ -28,13 +29,23 @@ import type {
   OutboundWorkerClock,
   OutboundWorkerOptions,
 } from "./types.ts";
-import { HA_TOKEN_SLOT, WEBHOOK_ENDPOINT_SLOT, credentialOrigin } from "./outbound-validation.ts";
+import {
+  HA_TOKEN_SLOT,
+  MAX_OUTBOUND_DESTINATIONS,
+  WEBHOOK_ENDPOINT_SLOT,
+  credentialOrigin,
+} from "./outbound-validation.ts";
 import { boundedErrorCode, type TransportAttemptResult } from "./transport-types.ts";
 import type { HomeAssistantConnectionStateEvent } from "./transports/home-assistant.ts";
 
 const DEFAULT_OWNER = "outbound-worker";
-const DEFAULT_LEASE_TTL_MS = 30_000;
-const DEFAULT_CONCURRENCY = 8;
+/**
+ * Longer than the longest send, so a late success still counts: a webhook may take 40 s (10 s for
+ * DNS, then 30 s) and Home Assistant 30 s (10 s each to connect, sign in and confirm the event).
+ */
+const DEFAULT_LEASE_TTL_MS = 60_000;
+/** One send at a time for every destination, so slow ones never use up the others' turn. */
+const DEFAULT_CONCURRENCY = MAX_OUTBOUND_DESTINATIONS;
 const DEFAULT_POLL_INTERVAL_MS = 1_000;
 
 function now(clock: OutboundWorkerClock | undefined): Date {
@@ -94,6 +105,19 @@ function promiseLike<T>(value: T | PromiseLike<T>): Promise<T> {
   return Promise.resolve(value);
 }
 
+type MissingSecret = "token" | "endpoint" | "header";
+
+/** A destination's stored secrets can't supply what its configuration needs. */
+class MissingSecretError extends Error {
+  readonly missing: MissingSecret;
+
+  constructor(missing: MissingSecret) {
+    super("An outbound secret is missing");
+    this.name = "MissingSecretError";
+    this.missing = missing;
+  }
+}
+
 export class OutboundWorker {
   readonly #database: DatabaseExecutor;
   readonly #transports: OutboundTransportRouter;
@@ -109,7 +133,6 @@ export class OutboundWorker {
   #running = false;
   #stopRequested = false;
   #generation = 0;
-  #pollingGeneration: number | undefined;
   #timer: unknown = undefined;
 
   constructor(options: OutboundWorkerOptions) {
@@ -140,16 +163,11 @@ export class OutboundWorker {
     this.#stopRequested = false;
     this.#running = true;
     const generation = this.#generation;
-    this.#timer = this.#setInterval(() => {
-      if (!this.#isCurrent(generation) || !this.#running) return;
-      void this.#pollOnce(generation).catch((error: unknown) =>
-        this.#reportError(error, generation),
-      );
-    }, this.#pollIntervalMs);
+    this.#timer = this.#setInterval(() => this.#poll(generation), this.#pollIntervalMs);
     void this.#probeEnabledHomeAssistant(generation).catch((error: unknown) =>
       this.#reportError(error, generation),
     );
-    void this.#pollOnce(generation).catch((error: unknown) => this.#reportError(error, generation));
+    this.#poll(generation);
   }
 
   stop(): void {
@@ -161,7 +179,6 @@ export class OutboundWorker {
     this.#generation += 1;
     const timer = this.#timer;
     this.#timer = undefined;
-    this.#pollingGeneration = undefined;
     this.#inFlightDestinations.clear();
     let failure: { readonly error: unknown } | undefined;
     try {
@@ -177,44 +194,59 @@ export class OutboundWorker {
     if (failure) throw failure.error;
   }
 
-  pollOnce(): Promise<number> {
-    return this.#pollOnce(this.#generation);
+  /** Send what is due now, at most one delivery per destination, and wait for the results. */
+  async pollOnce(): Promise<number> {
+    const sends = this.#sendDue(this.#generation);
+    await Promise.all(sends);
+    return sends.length;
   }
 
-  async #pollOnce(generation: number): Promise<number> {
-    if (!this.#isCurrent(generation) || this.#pollingGeneration === generation) return 0;
-    this.#pollingGeneration = generation;
+  /**
+   * Start what is due without waiting for it. Each delivered event polls again, so every
+   * destination works through its own queue at its own speed.
+   */
+  #poll(generation: number): void {
+    if (!this.#isCurrent(generation) || !this.#running) return;
     try {
-      const current = now(this.#clock);
-      const availableCapacity = this.#concurrency - this.#inFlightDestinations.size;
-      if (availableCapacity < 1) return 0;
-      const claims = claimDue(
-        this.#database,
-        this.#owner,
-        current.toISOString(),
-        this.#leaseTtlMs,
-        availableCapacity,
-      );
-      const tasks: Promise<void>[] = [];
-      for (const claim of claims) {
-        if (!this.#isCurrent(generation)) break;
-        if (this.#inFlightDestinations.has(claim.destinationId)) {
-          releaseClaim(this.#database, claim, current.toISOString());
-          continue;
-        }
-        this.#inFlightDestinations.set(claim.destinationId, generation);
-        tasks.push(
-          this.#processClaim(claim, generation).finally(() => {
-            if (this.#inFlightDestinations.get(claim.destinationId) === generation)
-              this.#inFlightDestinations.delete(claim.destinationId);
-          }),
+      for (const send of this.#sendDue(generation)) {
+        void send.then(
+          (delivered) => {
+            // Anything else waits for the timer, so a destination that is down isn't hammered.
+            if (delivered) this.#poll(generation);
+          },
+          (error: unknown) => this.#reportError(error, generation),
         );
       }
-      await Promise.all(tasks);
-      return tasks.length;
-    } finally {
-      if (this.#pollingGeneration === generation) this.#pollingGeneration = undefined;
+    } catch (error) {
+      this.#reportError(error, generation);
     }
+  }
+
+  /** Claim what is due for idle destinations and start sending it; each resolves to whether it arrived. */
+  #sendDue(generation: number): readonly Promise<boolean>[] {
+    if (!this.#isCurrent(generation)) return [];
+    const availableCapacity = this.#concurrency - this.#inFlightDestinations.size;
+    if (availableCapacity < 1) return [];
+    const timestamp = now(this.#clock).toISOString();
+    const claims = claimDue(
+      this.#database,
+      this.#owner,
+      timestamp,
+      this.#leaseTtlMs,
+      availableCapacity,
+      [...this.#inFlightDestinations.keys()],
+    );
+    const sends: Promise<boolean>[] = [];
+    for (const claim of claims) {
+      this.#inFlightDestinations.set(claim.destinationId, generation);
+      sends.push(
+        this.#processClaim(claim, generation).finally(() => {
+          if (this.#inFlightDestinations.get(claim.destinationId) === generation)
+            this.#inFlightDestinations.delete(claim.destinationId);
+        }),
+      );
+    }
+    return sends;
   }
 
   /** Lifecycle callback used by the application when a destination is enabled. */
@@ -248,10 +280,7 @@ export class OutboundWorker {
     if (!this.#isCurrent(generation)) return;
     this.#database.withTransaction(() => {
       const timestamp = now(this.#clock).toISOString();
-      const destination = listDestinations(this.#database, {
-        secrets: descriptors(this.#secrets),
-        now: new Date(timestamp),
-      }).find((item) => item.id === event.destinationId);
+      const destination = this.#readDestination(event.destinationId, timestamp);
       if (
         destination === undefined ||
         !destination.enabled ||
@@ -282,8 +311,9 @@ export class OutboundWorker {
     });
   }
 
-  async #processClaim(claim: DeliveryClaim, generation: number): Promise<void> {
-    if (!this.#isCurrent(generation)) return;
+  /** Resolves to whether the event was delivered. */
+  async #processClaim(claim: DeliveryClaim, generation: number): Promise<boolean> {
+    if (!this.#isCurrent(generation)) return false;
     const timestamp = now(this.#clock).toISOString();
     const config = readClaimConfiguration(this.#database, claim, descriptors(this.#secrets));
     if (
@@ -293,41 +323,28 @@ export class OutboundWorker {
       config.destination.disabledAt !== null
     ) {
       releaseClaim(this.#database, claim, timestamp);
-      return;
+      return false;
     }
     // Destination-scoped secrets are the current ones, so a claim pinned to an
     // older version may only send them to the origin they were entered for.
     if (!this.#pinnedOriginIsCurrent(config.destination, config.version)) {
       dismissClaim(this.#database, claim, "origin_changed", timestamp);
-      return;
+      return false;
     }
     let input: OutboundTransportSendInput;
     try {
       input = this.#transportInput(config.destination, config.version, claim.envelope);
     } catch (error) {
-      if (!this.#isCurrent(generation)) return;
-      const message = error instanceof Error ? error.message : "missing outbound secret";
-      if (message === "missing token") {
-        markTokenMissing(this.#database, claim.destinationId, timestamp);
-        setEnabledState(this.#database, claim.destinationId, false, timestamp, "token_missing");
-      }
-      if (message === "missing header token" || message === "missing endpoint") {
-        recordFailure(
-          this.#database,
-          claim.destinationId,
-          message === "missing endpoint" ? "endpoint_missing" : "header_secret_missing",
-          "authentication",
-          timestamp,
-        );
-        setEnabledState(this.#database, claim.destinationId, false, timestamp, "secret_missing");
+      if (error instanceof MissingSecretError) {
+        // Disabling pauses every unfinished delivery, this claim included.
+        this.#disableForMissingSecret(claim.destinationId, error.missing, timestamp);
+        return false;
       }
       releaseClaim(this.#database, claim, timestamp);
-      this.#transports.closeDestination?.(claim.destinationId);
-      return;
+      throw error;
     }
 
     let result: TransportAttemptResult | OutboundTransportOutcome;
-    if (!this.#isCurrent(generation)) return;
     try {
       result = await promiseLike(this.#transports.send(input));
     } catch {
@@ -336,7 +353,7 @@ export class OutboundWorker {
     // Graceful shutdown deliberately leaves an unresolved lease for normal
     // expiry/reclaim. Transport teardown is not evidence of a delivery
     // failure and must not consume retry horizon or terminalize work.
-    if (!this.#isCurrent(generation)) return;
+    if (!this.#isCurrent(generation)) return false;
     const normalized = normalizeResult(result);
     this.#database.withTransaction(() => {
       // Sample time only after SQLite grants the write transaction. A wait on
@@ -369,6 +386,36 @@ export class OutboundWorker {
     ) {
       await this.#probeHomeAssistant(claim.destinationId, generation);
     }
+    return normalized.outcome === "success";
+  }
+
+  /** Stop a destination that can't be sent as configured, and say so like any other status change. */
+  #disableForMissingSecret(destinationId: string, missing: MissingSecret, timestamp: string): void {
+    const reason = missing === "token" ? "token_missing" : "secret_missing";
+    this.#database.withTransaction(() => {
+      const before = this.#integrationStatus(destinationId, timestamp);
+      if (missing === "token") markTokenMissing(this.#database, destinationId, timestamp);
+      else {
+        recordFailure(
+          this.#database,
+          destinationId,
+          missing === "endpoint" ? "endpoint_missing" : "header_secret_missing",
+          "authentication",
+          timestamp,
+        );
+      }
+      setEnabledState(this.#database, destinationId, false, timestamp, reason);
+      if (before === undefined || before.state === "disabled") return;
+      this.#onStatusChanged?.(this.#database, {
+        destinationId,
+        integrationType: before.transport,
+        previousState: before.state,
+        state: "disabled",
+        reasonCode: reason,
+        occurredAt: timestamp,
+      });
+    });
+    this.#transports.closeDestination?.(destinationId);
   }
 
   /** Claims on the current version skip this; an origin that can't be read fails closed. */
@@ -409,53 +456,59 @@ export class OutboundWorker {
     envelope: EventEnvelope,
   ): OutboundTransportSendInput {
     const config = version.config;
-    const bindingGeneration = readDestinationCredentialRevision(this.#database, destination.id);
-    const secretHeaders: Record<string, string> = {};
-    for (const header of config.secretHeaders) {
-      if (!header.configured || header.available !== true) throw new Error("missing header token");
-      if (this.#secrets === undefined) throw new Error("missing header token");
-      secretHeaders[header.name] = this.#secrets.revealPrivileged(
-        "outbound",
-        destination.id,
-        header.slot,
-      );
-    }
-    const headers: Record<string, string> = {};
-    for (const header of config.staticHeaders) headers[header.name] = header.value;
-    Object.assign(headers, secretHeaders);
     if (config.transport === "home_assistant") {
-      if (!config.authConfigured || !config.authAvailable || this.#secrets === undefined)
-        throw new Error("missing token");
-      const token = this.#secrets.revealPrivileged("outbound", destination.id, HA_TOKEN_SLOT);
-      return {
-        destination,
-        version,
-        envelope,
-        token,
-        bindingGeneration,
-        secretHeaders,
-        headers,
-        endpoint: config.baseUrl,
-      };
+      // One connection carries every event, so it is always made with the current settings.
+      const current = destination.currentVersion ?? version;
+      return { ...this.#connectionInput(destination, current), version, envelope };
     }
+    const connection = this.#connectionInput(destination, version);
     if (!config.endpointConfigured || !config.endpointAvailable || this.#secrets === undefined)
-      throw new Error("missing endpoint");
+      throw new MissingSecretError("endpoint");
     const endpoint = this.#secrets.revealPrivileged("outbound", version.id, WEBHOOK_ENDPOINT_SLOT);
     // Opting out applies at once: an older version's opt-in counts only while the current one agrees.
     const current = destination.currentVersion?.config;
     return {
-      destination,
-      version,
+      ...connection,
       envelope,
-      bindingGeneration,
-      secretHeaders,
-      headers,
       endpoint,
       payloadFormat: config.payloadFormat,
       allowPrivateNetwork:
         config.allowPrivateNetwork &&
         current?.transport === "webhook" &&
         current.allowPrivateNetwork,
+    };
+  }
+
+  /** What every connection to a destination needs: its headers and, for Home Assistant, its token. */
+  #connectionInput(
+    destination: OutboundDestination,
+    version: OutboundDestinationVersion,
+  ): Omit<OutboundTransportSendInput, "envelope"> {
+    const config = version.config;
+    const headers: Record<string, string> = {};
+    for (const header of config.staticHeaders) headers[header.name] = header.value;
+    for (const header of config.secretHeaders) {
+      if (!header.configured || header.available !== true || this.#secrets === undefined)
+        throw new MissingSecretError("header");
+      headers[header.name] = this.#secrets.revealPrivileged(
+        "outbound",
+        destination.id,
+        header.slot,
+      );
+    }
+    const connection = {
+      destination,
+      version,
+      headers,
+      bindingGeneration: readDestinationCredentialRevision(this.#database, destination.id),
+    };
+    if (config.transport !== "home_assistant") return connection;
+    if (!config.authConfigured || !config.authAvailable || this.#secrets === undefined)
+      throw new MissingSecretError("token");
+    return {
+      ...connection,
+      token: this.#secrets.revealPrivileged("outbound", destination.id, HA_TOKEN_SLOT),
+      endpoint: config.baseUrl,
     };
   }
 
@@ -480,10 +533,8 @@ export class OutboundWorker {
   async #probeHomeAssistant(destinationId: string, generation: number): Promise<void> {
     if (!this.#isCurrent(generation)) return;
     if (this.#transports.ensureHealthy === undefined) return;
-    const destination = listDestinations(this.#database, {
-      secrets: descriptors(this.#secrets),
-      now: now(this.#clock),
-    }).find((item) => item.id === destinationId);
+    const timestamp = now(this.#clock).toISOString();
+    const destination = this.#readDestination(destinationId, timestamp);
     if (
       destination === undefined ||
       !destination.enabled ||
@@ -493,47 +544,34 @@ export class OutboundWorker {
     )
       return;
     const version = destination.currentVersion;
-    if (version.config.transport !== "home_assistant") return;
     const profileRevision = readDestinationProfile(this.#database, destinationId)?.profile_revision;
     if (profileRevision === undefined) return;
-    const bindingGeneration = readDestinationCredentialRevision(this.#database, destinationId);
-    if (
-      this.#secrets === undefined ||
-      !version.config.authConfigured ||
-      !version.config.authAvailable
-    ) {
-      const timestamp = now(this.#clock).toISOString();
-      markTokenMissing(this.#database, destinationId, timestamp);
-      setEnabledState(this.#database, destinationId, false, timestamp, "token_missing");
-      this.#transports.closeDestination?.(destinationId);
+    let input: Omit<OutboundTransportSendInput, "envelope">;
+    try {
+      input = this.#connectionInput(destination, version);
+    } catch (error) {
+      if (!(error instanceof MissingSecretError)) throw error;
+      this.#disableForMissingSecret(destinationId, error.missing, timestamp);
       return;
     }
     let result: TransportAttemptResult | OutboundTransportOutcome;
     try {
-      const input = {
-        destination,
-        version,
-        token: this.#secrets.revealPrivileged("outbound", destinationId, HA_TOKEN_SLOT),
-        bindingGeneration,
-        secretHeaders: {},
-        endpoint: version.config.baseUrl,
-      };
       result = await promiseLike(this.#transports.ensureHealthy(input));
     } catch {
       result = { outcome: "retryable_failure", errorCode: "ha_probe_failed" };
     }
     if (!this.#isCurrent(generation)) return;
     const normalized = normalizeResult(result);
-    const timestamp = now(this.#clock).toISOString();
+    const completedAt = now(this.#clock).toISOString();
     this.#database.withTransaction(() => {
       this.#recordTransportStatus(
         destinationId,
         normalized,
-        timestamp,
+        completedAt,
         generation,
         profileRevision,
         version.id,
-        bindingGeneration,
+        input.bindingGeneration,
       );
     });
   }
@@ -587,6 +625,14 @@ export class OutboundWorker {
     });
   }
 
+  /** Only this destination, so a fault in another one's configuration can't affect it. */
+  #readDestination(destinationId: string, timestamp: string): OutboundDestination | undefined {
+    return readDestination(this.#database, destinationId, {
+      secrets: descriptors(this.#secrets),
+      now: new Date(timestamp),
+    });
+  }
+
   #integrationStatus(
     destinationId: string,
     timestamp: string,
@@ -596,10 +642,7 @@ export class OutboundWorker {
         readonly transport: OutboundDestination["transport"];
       }
     | undefined {
-    const destination = listDestinations(this.#database, {
-      secrets: descriptors(this.#secrets),
-      now: new Date(timestamp),
-    }).find((item) => item.id === destinationId);
+    const destination = this.#readDestination(destinationId, timestamp);
     if (destination === undefined) return undefined;
     const state =
       destination.state === "disabled"

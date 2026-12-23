@@ -374,7 +374,8 @@ void test("HA disconnect before ACK is retryable and retry keeps the canonical e
   assert.equal(scheduler.size, 1, "only one bounded reconnect timer should be scheduled");
 
   const retry = manager.sendEvent(destination(), EVENT);
-  assert.equal(scheduler.size, 0, "an explicit send cancels the stale reconnect timer");
+  assert.equal(scheduler.size, 1, "an explicit send cancels the stale reconnect timer");
+  assert.equal(scheduler.delays.at(-1), 10_000, "and only the connecting limit is running");
   const secondSocket = sockets.at(-1)!;
   assert.notEqual(secondSocket, firstSocket);
   secondSocket.open();
@@ -444,4 +445,46 @@ void test("HA auth invalid, close, and request timeout are sanitized and retryab
   assert.equal(timedOut.outcome, "retryable_failure");
   assert.equal(timedOut.errorCode, "ha_request_timeout");
   timeoutManager.stop();
+});
+
+void test("HA sends its headers when connecting, and reconnects when one changes", async () => {
+  const sockets: FakeSocket[] = [];
+  const requested: Readonly<Record<string, string>>[] = [];
+  const manager = new HomeAssistantConnectionManager({
+    webSocketFactory: (_url, headers) => {
+      requested.push(headers);
+      const socket = new FakeSocket();
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  const first = destination({ headers: { "X-Proxy-Key": "fake-one" } });
+  const second = destination({ headers: { "X-Proxy-Key": "fake-two" } });
+  await authenticated(manager, sockets, first);
+  assert.deepEqual(await manager.ensureAuthenticated(first), { outcome: "success" });
+  assert.equal(sockets.length, 1);
+  await authenticated(manager, sockets, second);
+  assert.equal(sockets[0]!.closed, true);
+  assert.deepEqual(requested, [first.headers, second.headers]);
+  manager.stop();
+});
+
+void test("an HA send has a limit at every step, together well under the delivery lease", async () => {
+  const limits: number[] = [];
+  const socket = new FakeSocket();
+  const manager = new HomeAssistantConnectionManager({
+    webSocketFactory: () => socket,
+    schedule: (_handler, timeoutMs) => limits.push(timeoutMs),
+    cancel: () => undefined,
+  });
+  const send = manager.sendEvent(destination(), EVENT);
+  socket.open();
+  socket.message({ type: "auth_required" });
+  socket.message({ type: "auth_ok" });
+  await Promise.resolve();
+  const frame = parseObject(socket.sent.at(-1)!);
+  socket.message({ type: "result", id: numberField(frame, "id"), success: true });
+  assert.deepEqual(await send, { outcome: "success" });
+  assert.deepEqual(limits, [10_000, 10_000, 10_000]); // connect, sign in, confirm
+  manager.stop();
 });

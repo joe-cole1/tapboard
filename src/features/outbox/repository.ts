@@ -577,6 +577,20 @@ function recordCapacityIncident(
   }
 }
 
+function destinationHasRoom(
+  current: ReturnType<typeof usage>,
+  quota: Required<OutboxQuotaOptions>,
+  eventBytes: number,
+  target: OutboxTarget,
+): boolean {
+  const item = current.destination.get(target.destinationId) ?? { rows: 0, bytes: 0 };
+  return (
+    item.rows + 1 <= quota.destinationMaxRows &&
+    item.bytes + eventBytes <= quota.destinationMaxBytes
+  );
+}
+
+/** Targets are distinct destinations (see normalizeTargets). */
 function validateCapacity(
   current: ReturnType<typeof usage>,
   quota: Required<OutboxQuotaOptions>,
@@ -586,19 +600,7 @@ function validateCapacity(
   const projectedRows = current.rows + 1 + targets.length;
   const projectedBytes = current.bytes + eventBytes * (targets.length + 1);
   if (projectedRows > quota.globalMaxRows || projectedBytes > quota.globalMaxBytes) return false;
-  const additions = new Map<string, number>();
-  for (const target of targets) {
-    additions.set(target.destinationId, (additions.get(target.destinationId) ?? 0) + 1);
-  }
-  for (const [destinationId, count] of additions) {
-    const item = current.destination.get(destinationId) ?? { rows: 0, bytes: 0 };
-    if (
-      item.rows + count > quota.destinationMaxRows ||
-      item.bytes + eventBytes * count > quota.destinationMaxBytes
-    )
-      return false;
-  }
-  return true;
+  return targets.every((target) => destinationHasRoom(current, quota, eventBytes, target));
 }
 
 export function createDestination(
@@ -821,9 +823,17 @@ export function mutateAndAdmit(
       }
     }
     const current = pruned === 0 && !coalesced ? before : usage(database);
-    if (!validateCapacity(current, quota, built.bytes, targets)) {
+    // A destination whose own queue is full misses the event; the others still get it.
+    const admitted = targets.filter((target) =>
+      destinationHasRoom(current, quota, built.bytes, target),
+    );
+    if (admitted.length === 0 || !validateCapacity(current, quota, built.bytes, admitted)) {
       recordCapacityIncident(database, built.envelope, targets, admissionNow);
       return { status: "not_queued_capacity", pruned, coalesced } as const;
+    }
+    if (admitted.length < targets.length) {
+      const full = targets.filter((target) => !admitted.includes(target));
+      recordCapacityIncident(database, built.envelope, full, admissionNow);
     }
     database
       .prepare<[string, string, string, string, number, string | null, string]>(
@@ -847,7 +857,7 @@ export function mutateAndAdmit(
        (id, event_id, destination_id, destination_version_id, state, attempt_count, next_attempt_at, revision, envelope_bytes, created_at, updated_at)
        VALUES (?, ?, ?, ?, 'pending', 0, ?, 0, ?, ?, ?)`,
     );
-    for (const target of targets) {
+    for (const target of admitted) {
       insert.run(
         randomUUID(),
         built.envelope.event_id,
@@ -932,12 +942,27 @@ function validateLease(owner: string, ttlMs: number, limit: number): void {
     throw invalid("limit", "must be between 1 and 100");
 }
 
+/** The stored envelope, or undefined when this release can't read it (such as after a rollback). */
+function readStoredEnvelope(json: string): EventEnvelope | undefined {
+  try {
+    const envelope = JSON.parse(json) as EventEnvelope;
+    return serializeEventEnvelope(envelope) === json ? envelope : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Lease the oldest due delivery of each destination that has none in flight. `busyDestinationIds`
+ * are still sending although their lease is gone, as after a pause. A stored event that can't be read ends its own delivery (terminal, `event_unreadable`) and the next one is claimed.
+ */
 export function claimDue(
   database: DatabaseExecutor,
   owner: string,
   now: Date | string = new Date(),
   ttlMs = 30_000,
   limit = 10,
+  busyDestinationIds: readonly string[] = [],
 ): DeliveryClaim[] {
   validateLease(owner, ttlMs, limit);
   const timestamp = canonicalTime(now, () => new Date());
@@ -988,92 +1013,106 @@ export function claimDue(
         )
         .run(timestamp, errorCode, timestamp, row.id, row.revision, timestamp);
     }
-    const rows = database
-      .prepare<
-        [number, string, string, string, number],
-        {
-          readonly id: string;
-          readonly event_id: string;
-          readonly destination_id: string;
-          readonly destination_version_id: string;
-          readonly attempt_count: number;
-          readonly cycle_attempt_count: number;
-          readonly revision: number;
-          readonly envelope_json: string;
-          readonly active_failure_started_at: string | null;
-          readonly last_attempt_at: string | null;
-        }
-      >(
-        `WITH candidates AS (
-          SELECT d.id, d.event_id, d.destination_id, d.destination_version_id,
-                 d.attempt_count, d.cycle_attempt_count, d.revision,
-                 d.active_failure_started_at, d.last_attempt_at, e.envelope_json,
-                 CASE WHEN d.state = 'leased' THEN d.lease_expires_at ELSE d.next_attempt_at END AS due_at,
-                 row_number() OVER (
-                   PARTITION BY d.destination_id
-                   ORDER BY CASE WHEN d.state = 'leased' THEN d.lease_expires_at ELSE d.next_attempt_at END ASC, d.id ASC
-                 ) AS destination_rank
-          FROM outbound_deliveries d
-          JOIN outbound_events e ON e.id = d.event_id
-          JOIN outbound_destinations destination ON destination.id = d.destination_id
-          WHERE destination.enabled = 1
-            AND d.cycle_attempt_count < ?
-            AND (
-              (d.state IN ('pending', 'retry') AND d.next_attempt_at <= ?)
-              OR (d.state = 'leased' AND d.lease_expires_at <= ?)
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM outbound_deliveries active
-              WHERE active.destination_id = d.destination_id
-                AND active.state = 'leased'
-                AND active.lease_expires_at > ?
-                AND active.id <> d.id
-            )
-        )
-        SELECT id, event_id, destination_id, destination_version_id, attempt_count,
-               cycle_attempt_count, revision, envelope_json, active_failure_started_at, last_attempt_at
-        FROM candidates
-        WHERE destination_rank = 1
-        ORDER BY due_at ASC, id ASC
-        LIMIT ?`,
-      )
-      .all(MAX_CYCLE_ATTEMPTS, timestamp, timestamp, timestamp, limit);
-    const result: DeliveryClaim[] = [];
-    for (const row of rows) {
-      const changed = database
-        .prepare<[string, string, string, string, string, number, string]>(
-          `UPDATE outbound_deliveries
-           SET state = 'leased', attempt_count = attempt_count + 1,
-               cycle_attempt_count = cycle_attempt_count + 1,
-               revision = revision + 1, lease_owner = ?, lease_expires_at = ?,
-               last_attempt_at = ?, updated_at = ?
-           WHERE id = ? AND revision = ?
-             AND (state IN ('pending', 'retry') OR (state = 'leased' AND lease_expires_at <= ?))`,
-        )
-        .run(owner, expires, timestamp, timestamp, row.id, row.revision, timestamp);
-      if (changed.changes !== 1) continue;
-      const parsed: unknown = JSON.parse(row.envelope_json);
-      const envelope = parsed as EventEnvelope;
-      if (serializeEventEnvelope(envelope) !== row.envelope_json) {
-        throw new Error("Stored outbound event envelope is invalid");
+    const due = database.prepare<
+      [string, number, string, string, string, number],
+      {
+        readonly id: string;
+        readonly event_id: string;
+        readonly destination_id: string;
+        readonly destination_version_id: string;
+        readonly attempt_count: number;
+        readonly cycle_attempt_count: number;
+        readonly revision: number;
+        readonly envelope_json: string;
+        readonly active_failure_started_at: string | null;
       }
-      result.push({
-        deliveryId: row.id,
-        eventId: row.event_id,
-        destinationId: row.destination_id,
-        destinationVersionId: row.destination_version_id,
-        state: "leased",
-        attemptCount: row.attempt_count + 1,
-        cycleAttemptCount: row.cycle_attempt_count + 1,
-        activeFailureStartedAt: row.active_failure_started_at,
-        lastAttemptAt: timestamp,
-        revision: row.revision + 1,
-        leaseOwner: owner,
-        leaseExpiresAt: expires,
-        envelope,
-        envelopeJson: row.envelope_json,
-      });
-    }
+    >(
+      `WITH candidates AS (
+        SELECT d.id, d.event_id, d.destination_id, d.destination_version_id,
+               d.attempt_count, d.cycle_attempt_count, d.revision,
+               d.active_failure_started_at, e.envelope_json,
+               CASE WHEN d.state = 'leased' THEN d.lease_expires_at ELSE d.next_attempt_at END AS due_at,
+               row_number() OVER (
+                 PARTITION BY d.destination_id ORDER BY d.created_at ASC, d.rowid ASC
+               ) AS destination_rank
+        FROM outbound_deliveries d
+        JOIN outbound_events e ON e.id = d.event_id
+        JOIN outbound_destinations destination ON destination.id = d.destination_id
+        WHERE destination.enabled = 1
+          AND d.destination_id NOT IN (SELECT value FROM json_each(?))
+          AND d.cycle_attempt_count < ?
+          AND (
+            (d.state IN ('pending', 'retry') AND d.next_attempt_at <= ?)
+            OR (d.state = 'leased' AND d.lease_expires_at <= ?)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM outbound_deliveries active
+            WHERE active.destination_id = d.destination_id
+              AND active.state = 'leased'
+              AND active.lease_expires_at > ?
+              AND active.id <> d.id
+          )
+      )
+      SELECT id, event_id, destination_id, destination_version_id, attempt_count,
+             cycle_attempt_count, revision, envelope_json, active_failure_started_at
+      FROM candidates
+      WHERE destination_rank = 1
+      ORDER BY due_at ASC, id ASC
+      LIMIT ?`,
+    );
+    const lease = database.prepare<[string, string, string, string, string, number]>(
+      `UPDATE outbound_deliveries
+       SET state = 'leased', attempt_count = attempt_count + 1,
+           cycle_attempt_count = cycle_attempt_count + 1,
+           revision = revision + 1, lease_owner = ?, lease_expires_at = ?,
+           last_attempt_at = ?, updated_at = ?
+       WHERE id = ? AND revision = ?`,
+    );
+    const failUnreadable = database.prepare<[string, string, string, number]>(
+      `UPDATE outbound_deliveries
+       SET state = 'terminal', lease_owner = NULL, lease_expires_at = NULL,
+           terminal_at = ?, last_error_code = 'event_unreadable',
+           updated_at = ?, revision = revision + 1
+       WHERE id = ? AND revision = ?`,
+    );
+    const result: DeliveryClaim[] = [];
+    let skipped: boolean;
+    do {
+      skipped = false;
+      if (result.length === limit) break;
+      for (const row of due.all(
+        JSON.stringify(busyDestinationIds),
+        MAX_CYCLE_ATTEMPTS,
+        timestamp,
+        timestamp,
+        timestamp,
+        limit - result.length,
+      )) {
+        const envelope = readStoredEnvelope(row.envelope_json);
+        if (envelope === undefined) {
+          failUnreadable.run(timestamp, timestamp, row.id, row.revision);
+          skipped = true;
+          continue;
+        }
+        lease.run(owner, expires, timestamp, timestamp, row.id, row.revision);
+        result.push({
+          deliveryId: row.id,
+          eventId: row.event_id,
+          destinationId: row.destination_id,
+          destinationVersionId: row.destination_version_id,
+          state: "leased",
+          attemptCount: row.attempt_count + 1,
+          cycleAttemptCount: row.cycle_attempt_count + 1,
+          activeFailureStartedAt: row.active_failure_started_at,
+          lastAttemptAt: timestamp,
+          revision: row.revision + 1,
+          leaseOwner: owner,
+          leaseExpiresAt: expires,
+          envelope,
+          envelopeJson: row.envelope_json,
+        });
+      }
+    } while (skipped);
     return result;
   });
 }
