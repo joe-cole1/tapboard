@@ -20,6 +20,7 @@ import {
   deleteTapById,
   deleteAssignmentMysteryConfig,
   findAssignmentMysteryConfig,
+  findFillMysteryConfig,
   findActiveAssignmentByFillId,
   findActiveAssignmentByTapId,
   findAdminTapViewById,
@@ -531,6 +532,14 @@ export class TapService {
     });
   }
 
+  /** Opens an assignment with the Fill's Mystery settings, before any extension can publish it. */
+  #openAssignment(lifecycle: TapAssignmentLifecycle): void {
+    const mystery = findFillMysteryConfig(this.#database, lifecycle.fillId);
+    insertAssignmentLifecycle(this.#database, lifecycle);
+    if (mystery.enabled)
+      upsertAssignmentMysteryConfig(this.#database, lifecycle.id, mystery, lifecycle.assignedAt);
+  }
+
   assignFill(
     tapId: unknown,
     input: unknown,
@@ -632,7 +641,7 @@ export class TapService {
         createdAt: nowIso,
       };
 
-      insertAssignmentLifecycle(this.#database, lifecycle);
+      this.#openAssignment(lifecycle);
       registerTapFirstUse(this.#database, validatedTapId, nowIso);
 
       assertSynchronousCompletion(
@@ -855,7 +864,7 @@ export class TapService {
         createdAt: nowIso,
       };
 
-      insertAssignmentLifecycle(this.#database, newLifecycle);
+      this.#openAssignment(newLifecycle);
       registerTapFirstUse(this.#database, validated.targetTapId, nowIso);
 
       assertSynchronousCompletion(

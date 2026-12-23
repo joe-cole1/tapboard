@@ -882,7 +882,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(createdKeyHtml, new RegExp(CREATED_TELEMETRY_TOKEN));
   assert.match(createdKeyHtml, /http:\/\/127\.0\.0\.1:3000\/api\/v1\/telemetry\/taps\/1/);
   assert.match(createdKeyHtml, /client_sample_id/);
-  assert.match(createdKeyHtml, /total_weight/);
+  // The sample must not put a made-up level on a Tap in use.
+  assert.match(createdKeyHtml, /temperature/);
+  assert.doesNotMatch(createdKeyHtml, /total_weight/);
   assert.doesNotMatch(createdKeyHtml, new RegExp(`Location[^\n]*${CREATED_TELEMETRY_TOKEN}`));
   assert.equal(tokenInAttribute(createdKeyHtml, CREATED_TELEMETRY_TOKEN), false);
 

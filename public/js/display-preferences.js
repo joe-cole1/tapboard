@@ -122,8 +122,10 @@ export function stylesheetHref(values = {}) {
   const accent = readValue("accent");
   // A page that loads every font face (the Admin display pages' font cards) keeps them all.
   const font = rendered?.get("font") === "all" ? "all" : readValue("font");
-  if (!theme || !accent || !font) return undefined;
-  return `/assets/css/display.css?v=4&theme=${encodeURIComponent(theme)}&accent=${encodeURIComponent(accent)}&font=${encodeURIComponent(font)}`;
+  // The server's link carries the stylesheet version, so it is never repeated here.
+  const version = rendered?.get("v");
+  if (!version || !theme || !accent || !font) return undefined;
+  return `/assets/css/display.css?v=${encodeURIComponent(version)}&theme=${encodeURIComponent(theme)}&accent=${encodeURIComponent(accent)}&font=${encodeURIComponent(font)}`;
 }
 
 export function syncStylesheet(values = {}) {

@@ -133,6 +133,21 @@ export function findAssignmentMysteryConfig(
   };
 }
 
+/** Mystery follows a Fill between assignments, so its latest one, open or closed, decides. */
+export function findFillMysteryConfig(
+  database: DatabaseExecutor,
+  fillId: string,
+): TapAssignmentMysteryConfig {
+  const latest = database
+    .prepare<[string], { readonly id: string }>(
+      `SELECT id FROM tap_assignment_lifecycles WHERE fill_id = ? ORDER BY assigned_at DESC, rowid DESC LIMIT 1`,
+    )
+    .get(fillId);
+  return latest === undefined
+    ? DEFAULT_MYSTERY_CONFIG
+    : findAssignmentMysteryConfig(database, latest.id);
+}
+
 export function upsertAssignmentMysteryConfig(
   database: DatabaseExecutor,
   assignmentId: string,

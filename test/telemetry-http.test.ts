@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Agent, request as httpRequest } from "node:http";
 import { test } from "node:test";
@@ -12,11 +13,13 @@ import {
   MAX_BATCH_JSON_BODY_BYTES,
   MAX_JSON_BODY_BYTES,
 } from "../src/infrastructure/http/security/body.ts";
+import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { createLogger } from "../src/shared/logging.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { registerTelemetryRoutes } from "../src/features/telemetry/routes.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
+import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
 
 const CANONICAL_ORIGIN = "http://127.0.0.1:3000";
 const quietLogger = createLogger({ sink: () => undefined });
@@ -102,6 +105,44 @@ function postWithAgent(
     request.end(body);
   });
 }
+
+void test("the machine-key page's sample command is accepted and sends no keg level", (context) => {
+  const database = openDatabase(":memory:");
+  context.after(() => database.close());
+  const tap = createTapService(database).createTap({ tapNumber: 1 });
+  const telemetryService = new TelemetryService({
+    database,
+    machineKeyService: createMachineKeyService(database),
+  });
+  const { source } = telemetryService.createSource({ name: "Sample" });
+  telemetryService.setTapAuthority(tap.id, {
+    levelSourceId: null,
+    conditionSourceId: source.id,
+    flowSourceId: null,
+  });
+
+  const html = createRenderer().render("/admin/machine-key", {
+    page: { title: "Telemetry key created", breadcrumbs: [], themeColors: [] },
+    nav: { groups: [] },
+    source: { name: "Sample" },
+    machineKey: "test-key",
+    endpointUrl: `${CANONICAL_ORIGIN}/api/v1/telemetry/taps/1`,
+  });
+  const command = /<pre><code>([\s\S]*?)<\/code><\/pre>/u.exec(html)?.[1];
+  assert.ok(command);
+  // The shell expands the command as it would for the operator; only curl is replaced.
+  const body = execFileSync("sh", [
+    "-c",
+    `curl() { for last; do :; done; printf %s "$last"; }\n${command}`,
+  ]).toString();
+  const sample = validateExternalTelemetryPayload(JSON.parse(body));
+  const result = telemetryService.ingestSingle(source, 1, sample);
+  assert.equal(result.outcome, "accepted");
+  assert.deepEqual(
+    sample.readings.map((reading) => reading.metric),
+    ["temperature"],
+  );
+});
 
 void test("telemetry HTTP is Bearer-only, strict, and maps durable outcomes", async (context) => {
   let now = new Date("2026-08-14T12:00:00.000Z");

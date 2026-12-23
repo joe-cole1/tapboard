@@ -19,6 +19,7 @@ import {
 import { resolveCustomPresentation, resolveLinkedPresentation } from "../beverages/presentation.ts";
 import type { BeverageService } from "../beverages/service.ts";
 import { findKegById } from "../kegs/repository.ts";
+import { findFillMysteryConfig } from "../taps/repository.ts";
 import {
   countActiveFillsByBeverageId,
   countFillsByBeverageId,
@@ -620,13 +621,13 @@ export class FillService {
       if (this.#assignmentPort.hasActiveAssignment(fill.id)) {
         continue;
       }
+      const order = fill.onDeckOrder ?? 0;
+      if (findFillMysteryConfig(this.#database, fill.id).enabled) {
+        publicItems.push({ fillId: fill.id, order, name: "Mystery beer", style: null });
+        continue;
+      }
       const pres = this.#resolveBeveragePresentation(fill.beverageId);
-      publicItems.push({
-        fillId: fill.id,
-        order: fill.onDeckOrder ?? 0,
-        name: pres.name,
-        style: pres.style,
-      });
+      publicItems.push({ fillId: fill.id, order, name: pres.name, style: pres.style });
     }
 
     return publicItems;

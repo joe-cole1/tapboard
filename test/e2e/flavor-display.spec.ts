@@ -2,6 +2,11 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
+import {
+  DISPLAY_ACCENTS,
+  DISPLAY_FONTS,
+  DISPLAY_THEMES,
+} from "../../src/features/display/types.ts";
 import { saveLive } from "./helpers.ts";
 async function noOverflow(page: Page) {
   expect(
@@ -36,6 +41,44 @@ test("flavor guidance renders eight accessible rows with compact phone bars", as
   const summary = json.flavor?.summary;
   expect(typeof summary).toBe("string");
   await expect(page.getByText(summary!, { exact: true })).toHaveCount(0);
+});
+test("a Story opens with this device's own theme, accent and font", async ({ page }) => {
+  const dashboard = (await (await page.request.get("/api/public/dashboard")).json()) as {
+    taps: { tapNumber: number; storyPath: string | null }[];
+  };
+  const story = dashboard.taps.find((tap) => tap.tapNumber === 1)?.storyPath;
+  if (!story) throw new Error("Missing normal fixture Story.");
+  await page.goto(story);
+  // Every choice the server offers must survive the browser's own checks.
+  for (const [name, choices] of [
+    ["theme", DISPLAY_THEMES],
+    ["accent", DISPLAY_ACCENTS],
+    ["font", DISPLAY_FONTS],
+  ] as const) {
+    for (const choice of choices) {
+      await page.evaluate(
+        (overrides) =>
+          localStorage.setItem(
+            "tapboard.v2.display-preferences.v1",
+            JSON.stringify({ version: 1, overrides }),
+          ),
+        { [name]: choice },
+      );
+      const stylesheet = page.waitForResponse(
+        (response) => new URL(response.url()).searchParams.get(name) === choice,
+      );
+      await page.reload();
+      expect((await stylesheet).ok(), `${name} ${choice}`).toBe(true);
+    }
+  }
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "tapboard.v2.display-preferences.v1",
+      JSON.stringify({ version: 1, overrides: { theme: "copper_kettle" } }),
+    ),
+  );
+  await page.reload();
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(246, 239, 226)");
 });
 test("isolated corpus preview displays privacy-safe fixture guidance and captures representative layouts", async ({
   browser,

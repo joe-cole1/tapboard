@@ -13,11 +13,12 @@
     <h3>Send Tap 1 measurements</h3>
     <p>Endpoint</p>
     <p><code><%= it.endpointUrl %></code></p>
-    <p>Use the full machine key as the Bearer token. The example uses a valid <code>total_weight</code> measurement in grams.</p>
+    <p>First choose this source as Tap 1's condition source on that Tap's Sensors page. For another Tap, change the number at the end of the endpoint.</p>
+    <p>The example uses the full machine key as the Bearer token and sends one test temperature of 4 °C, which the Tap shows until its next reading. It never changes the keg level.</p>
     <pre><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
   --header "Authorization: Bearer <%= it.machineKey %>" \
   --header "Content-Type: application/json" \
-  --data '{"client_sample_id":"sample-001","measured_at":"2026-08-17T12:00:00Z","measurement":{"kind":"total_weight","value":10000,"unit":"g"},"temperature":{"value":4,"unit":"c"}}'</code></pre>
+  --data "{\"client_sample_id\":\"curl-$(date -u +%s)\",\"measured_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"readings\":[{\"metric\":\"temperature\",\"value\":4,\"unit\":\"c\"}]}"</code></pre>
     <p>To replace this key later, return to the source and rotate it. Rotation revokes the previous key immediately.</p>
     <p><a class="button button--secondary button--small" href="<%= it.page.returnPath || "/admin/integrations/telemetry" %>">Return to Telemetry</a></p>
   </section>
