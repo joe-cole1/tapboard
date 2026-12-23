@@ -352,9 +352,9 @@ void test("Brewfather pruning preserves links created during discovery", async (
       const url = new URL(
         typeof input === "string" ? input : input instanceof URL ? input : input.url,
       );
-      return url.pathname === `/v2/batches/${INITIAL_BATCH._id}`
-        ? Promise.resolve(upstreamResponse(200))
-        : discovery.fetchFn(input, init);
+      return url.pathname === "/v2/batches"
+        ? discovery.fetchFn(input, init)
+        : Promise.resolve(upstreamResponse(200));
     },
   });
   const pending = coordinator.sync(race.database, race.secretsService, race.syncOptions);
@@ -365,11 +365,12 @@ void test("Brewfather pruning preserves links created during discovery", async (
   discovery.respond(new Response("[]", { status: 200 }));
   const results = await pending;
 
-  assert.equal(results[0]?.linkedSynced, 1);
+  // Links are read after discovery, so this run already reads the new one.
+  assert.equal(results[0]?.linkedSynced, 2);
   assert.equal(results[0]?.linkedErrors, 0);
   assert.equal(results[0]?.candidatesFound, 0);
   assert.ok(readCandidate(race.database, INITIAL_BATCH._id));
   assert.deepEqual(readCandidate(race.database, "newly-linked"), newCandidate);
-  assert.equal(readBeverageLink(race.database, newLinked.beverage.id)?.syncState, "pending");
+  assert.equal(readBeverageLink(race.database, newLinked.beverage.id)?.syncState, "synced");
   assert.equal(readCandidate(race.database, "unlinked-stale"), undefined);
 });

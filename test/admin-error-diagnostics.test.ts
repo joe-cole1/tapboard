@@ -79,6 +79,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
           connectionState,
           totalCandidates: 0,
           totalLinkedBeverages: 0,
+          links: { refreshed: 0, waiting: 0, failed: 0, oldestRefreshAt: null },
           lastDataUpdateAt: null,
           credentialStorage: { configured: false, available: false, count: 0 },
         };

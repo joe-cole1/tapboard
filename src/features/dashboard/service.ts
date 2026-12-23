@@ -94,7 +94,7 @@ export class DashboardService {
               ? "healthy"
               : "degraded",
         );
-        if (brewfather.hasUnsyncedLinks) checks.push("degraded");
+        if (brewfather.hasFailedLinks) checks.push("degraded");
       }
     } catch {
       checks.push("disconnected");

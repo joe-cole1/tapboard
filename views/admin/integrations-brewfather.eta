@@ -23,6 +23,12 @@
       <div><dt>Account</dt><dd><%= it.brewfather.configured ? "Configured" : "Not configured" %></dd></div>
       <div><dt>API key</dt><dd><%= it.brewfather.apiKeyConfigured ? "Stored" : "Not stored" %></dd></div>
       <div><dt>Linked beverages</dt><dd><%= it.brewfather.linkedBeverages %></dd></div>
+      <% if (it.brewfather.linkedBeverages > 0) { %>
+      <div><dt>Refreshed</dt><dd><%= it.brewfather.links.refreshed %></dd></div>
+      <div><dt>Waiting for a refresh</dt><dd><%= it.brewfather.links.waiting %></dd></div>
+      <div><dt>Failed</dt><dd><%= it.brewfather.links.failed %></dd></div>
+      <div><dt>Oldest refresh</dt><dd><%= it.brewfather.links.oldestRefreshAtLabel %></dd></div>
+      <% } %>
       <div><dt>Import candidates</dt><dd><%= it.brewfather.candidates %></dd></div>
     </dl>
     <% if (it.brewfather.configured) { %>
@@ -81,6 +87,7 @@
       title: "Maintenance",
       intro: "Refresh imported data or remove the stored credential.",
     }) %>
+    <p class="muted">Each hour, Tapboard refreshes beers in kegs and batches that are new, changed or failed. The others take turns, so a large library is spread over several hours.</p>
     <p class="status-line"><strong>Last data update:</strong> <% if (it.brewfather.lastDataUpdateAt) { %><time
       datetime="<%= it.brewfather.lastDataUpdateAt %>"><%= it.brewfather.lastDataUpdateAtLabel %></time><% } else { %>Never<% } %></p>
     <% if (it.brewfather.configured) { %>

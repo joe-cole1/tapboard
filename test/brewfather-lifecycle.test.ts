@@ -367,9 +367,10 @@ for (const outcome of LATE_OUTCOMES) {
   void test(`service disposal prevents linked ${outcome.label} from touching closed SQLite or callbacks`, async (context) => {
     const transport = deferredTransport();
     const lifecycle = createLifecycleContext(context, transport.fetchFn);
-    const expected = lifecycle.snapshot();
     const settled = assert.rejects(lifecycle.beverageService.syncBrewfather(), isDisposed);
     await transport.started;
+    // Discovery has already finished here, so its own changes are part of the starting point.
+    const expected = lifecycle.snapshot();
     lifecycle.disposeAndClose();
     await settled;
     assert.equal(transport.requests[0]?.signal.aborted, true);
@@ -388,11 +389,7 @@ for (const outcome of LATE_OUTCOMES) {
     assert.deepEqual(lifecycle.snapshot(), expected);
     assert.deepEqual(lifecycle.completed, []);
     assert.deepEqual(lifecycle.densityEvents, []);
-    assert.equal(
-      transport.requests.length,
-      1,
-      "no discovery, next link, or next account may start",
-    );
+    assert.equal(transport.requests.length, 1, "no next link or next account may start");
     await assert.rejects(() => lifecycle.beverageService.syncBrewfather(), isDisposed);
     await assert.rejects(
       () => lifecycle.syncCoordinator.sync(lifecycle.tracked.executor, lifecycle.secretsService),
@@ -456,9 +453,9 @@ for (const status of [200, 404, 401]) {
     const fetchFn: typeof fetch = () =>
       Promise.resolve(new Response(JSON.stringify(UPDATED_BATCH), { status }));
     const lifecycle = createLifecycleContext(context, fetchFn);
-    const expected = lifecycle.snapshot();
     const settled = assert.rejects(lifecycle.beverageService.syncBrewfather(), isDisposed);
     await received.promise;
+    const expected = lifecycle.snapshot();
     lifecycle.disposeAndClose();
     delivered.resolve();
     await settled;
@@ -501,13 +498,13 @@ void test("disposal cancels replaced in-flight adapters and stops completeBatch 
   const completionTransport = deferredTransport();
   const syncTransport = deferredTransport();
   const lifecycle = createLifecycleContext(context, syncTransport.fetchFn);
-  const expected = lifecycle.snapshot();
   const completion = lifecycle.beverageService.completeBrewfatherBatch(lifecycle.beverageId!, {
     fetchFn: completionTransport.fetchFn,
   });
   await completionTransport.started;
   const syncSettled = assert.rejects(lifecycle.beverageService.syncBrewfather(), isDisposed);
   await syncTransport.started;
+  const expected = lifecycle.snapshot();
   lifecycle.disposeAndClose();
   await syncSettled;
   assert.deepEqual(await completion, {

@@ -227,6 +227,20 @@ void test("every failed 5xx attempt is disposed and retries consume the local re
   assert.equal(calls, 2);
 });
 
+void test("a server error stays the reported error when no request is left for its retry", async () => {
+  let calls = 0;
+  const adapter = createAdapter(
+    () => {
+      calls++;
+      return Promise.resolve(new Response("unavailable", { status: 500 }));
+    },
+    { maxRetries: 1, requestBudget: 1 },
+  );
+
+  await assert.rejects(() => adapter.getBatch("batch"), hasCategory("transient"));
+  assert.equal(calls, 1);
+});
+
 void test(
   "a stalled body read times out, cancels, and retries with a fresh deadline",
   { timeout: 2000 },

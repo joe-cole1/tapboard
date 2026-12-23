@@ -508,6 +508,64 @@ void test("overflow uses fifteen keyed slots plus a fixed catch-all and coalesce
   }
 });
 
+void test("a full queue recovers once its events are delivered, and the next overflow is logged again", () => {
+  const { database, destinationId } = setup();
+  const quota = { destinationMaxRows: 10 };
+  let added = 0;
+  const admit = () => {
+    added += 1;
+    const id = `33333333-3333-4333-8333-${String(added).padStart(12, "0")}`;
+    return mutateAndAdmit(database, () => undefined, intent(id, `integration-${added}`), {
+      ...quota,
+      now: () => new Date(NOW),
+    }).status;
+  };
+  const deliver = (count: number) => {
+    for (let index = 0; index < count; index += 1) {
+      const [claim] = claimDue(database, "worker", NOW, 5_000, 1);
+      assert.ok(claim);
+      applyDeliveryResult(database, {
+        deliveryId: claim.deliveryId,
+        owner: "worker",
+        revision: claim.revision,
+        outcome: "success",
+        now: NOW,
+      });
+    }
+  };
+  const logged = (action: string) =>
+    scalar(
+      database,
+      `SELECT count(*) AS count FROM activity_log WHERE action = '${action}'`,
+      "count",
+    );
+  try {
+    assert.equal(recoverCapacity(database, NOW, quota), false);
+    for (let index = 0; index < 10; index += 1) assert.equal(admit(), "queued");
+    assert.equal(admit(), "not_queued_capacity");
+    assert.equal(logged("capacity_degraded"), 1);
+
+    // Nine of ten still waiting is not recovered; delivered history must not count as waiting.
+    deliver(1);
+    assert.equal(recoverCapacity(database, NOW, quota), false);
+    deliver(1);
+    assert.equal(recoverCapacity(database, NOW, quota), true);
+    assert.equal(getCapacityStatus(database).state, "healthy");
+    assert.equal(logged("capacity_recovered"), 1);
+    assert.equal(recoverCapacity(database, NOW, quota), false);
+
+    while (admit() === "queued");
+    assert.equal(logged("capacity_degraded"), 2);
+
+    // A disabled destination receives no new events, so its full queue loses nothing.
+    assert.equal(recoverCapacity(database, NOW, quota), false);
+    setDestinationEnabled(database, destinationId, false, NOW);
+    assert.equal(recoverCapacity(database, NOW, quota), true);
+  } finally {
+    database.close();
+  }
+});
+
 void test("coalescing replaces only an unattempted supersedable event", () => {
   const { database } = setup();
   try {

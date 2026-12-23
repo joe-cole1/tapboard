@@ -43,17 +43,24 @@ export class BrewfatherError extends Error {
   readonly category: BrewfatherErrorCategory;
   readonly status: number | null;
   readonly retryAfterMs: number | null;
+  /** Tapboard's own hourly request limit is used up; Brewfather reported no problem. */
+  readonly requestLimitReached: boolean;
 
   constructor(
     category: BrewfatherErrorCategory,
     message: string,
-    options: { readonly status?: number | null; readonly retryAfterMs?: number | null } = {},
+    options: {
+      readonly status?: number | null;
+      readonly retryAfterMs?: number | null;
+      readonly requestLimitReached?: boolean;
+    } = {},
   ) {
     super(message);
     this.name = "BrewfatherError";
     this.category = category;
     this.status = options.status ?? null;
     this.retryAfterMs = options.retryAfterMs ?? null;
+    this.requestLimitReached = options.requestLimitReached ?? false;
   }
 }
 
@@ -73,7 +80,12 @@ export interface BrewfatherAdapterOptions {
   readonly retryDelayMs?: number | ((attempt: number) => number);
 }
 
-interface BrewfatherRequestOptions {
+interface RequestLimitOptions {
+  /** Refuse the request rather than use one of this many last requests of the hour. */
+  readonly leaveRequests?: number;
+}
+
+interface BrewfatherRequestOptions extends RequestLimitOptions {
   readonly query?: Record<string, string | number | undefined>;
   readonly body?: unknown;
   readonly notFoundAsNull?: boolean;
@@ -203,7 +215,7 @@ export class BrewfatherAdapter {
     });
   }
 
-  #consumeBudget(): void {
+  #consumeBudget(leaveRequests: number): void {
     this.#assertActive();
     const current = this.#now();
     if (current < this.#blockedUntil) {
@@ -215,13 +227,13 @@ export class BrewfatherAdapter {
     }
     const cutoff = current - this.#budgetWindowMs;
     this.#requestTimes = this.#requestTimes.filter((time) => time > cutoff);
-    if (this.#requestTimes.length >= this.#requestBudget) {
+    if (this.#requestTimes.length >= this.#requestBudget - leaveRequests) {
       const earliest = this.#requestTimes[0] ?? current;
       const retryIn = Math.max(1, earliest + this.#budgetWindowMs - current);
       throw new BrewfatherError(
         "rate_limited",
         "Brewfather request budget exceeded for the current window.",
-        { retryAfterMs: retryIn },
+        { retryAfterMs: retryIn, requestLimitReached: true },
       );
     }
     this.#requestTimes.push(current);
@@ -233,8 +245,15 @@ export class BrewfatherAdapter {
     options: BrewfatherRequestOptions = {},
   ): Promise<unknown> {
     let attempt = 0;
+    let retriedError: BrewfatherError | undefined;
     while (true) {
-      this.#consumeBudget();
+      try {
+        this.#consumeBudget(options.leaveRequests ?? 0);
+      } catch (error: unknown) {
+        this.#assertActive();
+        // No request left for a retry: report what went wrong, not the limit.
+        throw retriedError ?? error;
+      }
       try {
         const result = await this.#requestAttempt(method, path, options);
         this.#assertActive();
@@ -249,6 +268,7 @@ export class BrewfatherAdapter {
         if (!retryable || attempt >= this.#maxRetries) {
           throw error;
         }
+        retriedError = error;
         attempt += 1;
         const delay =
           typeof this.#retryDelayMs === "function"
@@ -409,11 +429,14 @@ export class BrewfatherAdapter {
     }
   }
 
-  async listBatches(options: {
-    readonly status: string;
-    readonly startAfter?: string;
-  }): Promise<readonly Record<string, unknown>[]> {
+  async listBatches(
+    options: {
+      readonly status: string;
+      readonly startAfter?: string;
+    } & RequestLimitOptions,
+  ): Promise<readonly Record<string, unknown>[]> {
     const result = await this.request("GET", "/v2/batches", {
+      leaveRequests: options.leaveRequests ?? 0,
       query: {
         status: options.status,
         limit: 50,
@@ -435,7 +458,10 @@ export class BrewfatherAdapter {
     return result;
   }
 
-  async listBatchesByStatuses(statuses: readonly string[]): Promise<{
+  async listBatchesByStatuses(
+    statuses: readonly string[],
+    options: RequestLimitOptions = {},
+  ): Promise<{
     readonly batches: readonly Record<string, unknown>[];
     readonly failures: readonly { readonly status: string; readonly error: BrewfatherError }[];
     readonly complete: boolean;
@@ -456,6 +482,7 @@ export class BrewfatherAdapter {
           }
           statusPages += 1;
           const page = await this.listBatches({
+            ...options,
             status,
             ...(startAfter !== undefined ? { startAfter } : {}),
           });
@@ -503,8 +530,12 @@ export class BrewfatherAdapter {
     return { batches, failures, complete };
   }
 
-  async getBatch(batchId: string): Promise<Record<string, unknown> | null> {
+  async getBatch(
+    batchId: string,
+    options: RequestLimitOptions = {},
+  ): Promise<Record<string, unknown> | null> {
     const result = await this.request("GET", `/v2/batches/${encodeURIComponent(batchId)}`, {
+      ...options,
       notFoundAsNull: true,
     });
     this.#assertActive();

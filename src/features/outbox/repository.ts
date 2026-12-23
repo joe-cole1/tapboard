@@ -886,6 +886,35 @@ function assertCanonicalTarget(target: OutboxTarget): void {
     throw invalid("target", "must use canonical UUIDs");
 }
 
+/** Only unfinished deliveries hold room: admission prunes finished ones when it needs space. */
+function hasRoomAgain(database: DatabaseExecutor, quota: Required<OutboxQuotaOptions>): boolean {
+  const unfinished = database
+    .prepare<[], { readonly enabled: number; readonly rows: number; readonly bytes: number }>(
+      `SELECT destination.enabled, count(*) AS rows,
+              coalesce(sum(delivery.envelope_bytes), 0) AS bytes
+       FROM outbound_deliveries delivery
+       JOIN outbound_destinations destination ON destination.id = delivery.destination_id
+       WHERE delivery.terminal_at IS NULL
+       GROUP BY delivery.destination_id`,
+    )
+    .all();
+  // Every delivery may hold its own stored event, so count each one twice against the total.
+  const rows = unfinished.reduce((sum, item) => sum + item.rows * 2, 0);
+  const bytes = unfinished.reduce((sum, item) => sum + item.bytes * 2, 0);
+  return (
+    rows <= quota.globalMaxRows * 0.8 &&
+    bytes <= quota.globalMaxBytes * 0.8 &&
+    // A disabled destination receives no new events, so its own full queue loses nothing.
+    unfinished.every(
+      (item) =>
+        item.enabled === 0 ||
+        (item.rows <= quota.destinationMaxRows * 0.8 &&
+          item.bytes <= quota.destinationMaxBytes * 0.8),
+    )
+  );
+}
+
+/** End a "queue full" state once there is room again, so the next overflow is logged. */
 export function recoverCapacity(
   database: DatabaseExecutor,
   now: Date | string = new Date(),
@@ -894,26 +923,8 @@ export function recoverCapacity(
   const quota = normalizeQuota(options);
   const timestamp = canonicalTime(now, () => new Date());
   return database.withTransaction(() => {
-    const current = usage(database);
-    if (current.rows > quota.globalMaxRows * 0.8 || current.bytes > quota.globalMaxBytes * 0.8)
+    if (getCapacityStatus(database).state !== "degraded" || !hasRoomAgain(database, quota))
       return false;
-    for (const item of current.destination.values()) {
-      if (
-        item.rows > quota.destinationMaxRows * 0.8 ||
-        item.bytes > quota.destinationMaxBytes * 0.8
-      )
-        return false;
-    }
-    const open =
-      database
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM outbox_overflow_incidents WHERE state = 'open'",
-        )
-        .get()?.count ?? 0;
-    const degradation = database
-      .prepare<[], { readonly state: string }>("SELECT state FROM outbox_degradation WHERE id = 1")
-      .get();
-    if (open === 0 || degradation?.state !== "degraded") return false;
     database
       .prepare<[string]>(
         "UPDATE outbox_overflow_incidents SET state = 'recovered', last_at = ? WHERE state = 'open'",
