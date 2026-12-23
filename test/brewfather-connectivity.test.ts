@@ -18,6 +18,7 @@ const SUCCESS: SyncResult = {
   accountId: "default",
   linkedSynced: 0,
   linkedErrors: 0,
+  linkedWaiting: 0,
   candidatesFound: 0,
   durationMs: 0,
   connectionVerified: true,

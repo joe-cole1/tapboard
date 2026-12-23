@@ -495,6 +495,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
         apiKeyConfigured: true,
         account: { enabled: true },
         totalLinkedBeverages: 1,
+        links: { refreshed: 1, waiting: 0, failed: 0, oldestRefreshAt: "2026-08-03T00:00:00.000Z" },
         totalCandidates: 0,
         lastDataUpdateAt: "2026-08-03T00:00:00.000Z",
       }),

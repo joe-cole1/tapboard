@@ -19,6 +19,7 @@ import type {
   OutboundSettingsInput,
   OutboundTransport,
 } from "../../outbound/types.ts";
+import type { SyncResult } from "../../beverages/brewfather/sync.ts";
 import type { BrewfatherStatus } from "../../beverages/service.ts";
 import { BREWFATHER_BATCH_STATUSES } from "../../beverages/types.ts";
 import {
@@ -235,6 +236,10 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
           badge: brewfatherConnectionBadge(brewfather),
           apiKeyConfigured: brewfather.apiKeyConfigured,
           linkedBeverages: brewfather.totalLinkedBeverages,
+          links: {
+            ...brewfather.links,
+            oldestRefreshAtLabel: timestampLabel(brewfather.links.oldestRefreshAt, timeZone),
+          },
           candidates: brewfather.totalCandidates,
           lastDataUpdateAt: brewfather.lastDataUpdateAt,
           lastDataUpdateAtLabel: timestampLabel(brewfather.lastDataUpdateAt, timeZone),
@@ -778,12 +783,22 @@ export function registerIntegrationMutations(
             : {}),
         });
       }
-      if (results.length === 0 || results.some((result) => result.connectionVerified !== true)) {
+      const [result] = results;
+      if (
+        result === undefined ||
+        (result.connectionVerified !== true && result.requestLimitReached !== true)
+      ) {
         return {
           notice:
             "Brewfather was not verified. Enable a configured account and try the refresh again.",
         };
       }
+      return {
+        notice: brewfatherRefreshNotice(
+          result,
+          dependencies.beverageService.getBrewfatherStatus().totalLinkedBeverages,
+        ),
+      };
     },
     "Brewfather refresh completed.",
   );
@@ -1109,6 +1124,22 @@ function telemetryPageNavigation(
     page.page > 1 ? href(page.page - 1) : null,
     page.page < page.pageCount ? href(page.page + 1) : null,
   );
+}
+
+/** What one refresh did, and what is left for later ones. */
+export function brewfatherRefreshNotice(result: SyncResult, linkedBeverages: number): string {
+  const parts = [
+    result.requestLimitReached
+      ? "Tapboard reached its hourly request limit for Brewfather."
+      : "Brewfather refresh completed.",
+  ];
+  if (linkedBeverages > 0) {
+    parts.push(`Refreshed ${result.linkedSynced} of ${linkedBeverages} linked beverages.`);
+    if (result.linkedWaiting > 0)
+      parts.push(`${result.linkedWaiting} due for a refresh are waiting for a later sync.`);
+    else if (result.linkedSynced < linkedBeverages) parts.push("The others follow in later syncs.");
+  }
+  return parts.join(" ");
 }
 
 /**

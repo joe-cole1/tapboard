@@ -115,9 +115,10 @@ function harness(
             : {}),
           apiKeyConfigured: signals.brewfatherApiKeyConfigured,
           connectionState: signals.brewfatherConnection,
-          hasUnsyncedLinks:
+          hasFailedLinks:
             signals.brewfatherEnabled &&
-            signals.brewfatherLinks.some((state) => state === null || state !== "synced"),
+            signals.brewfatherLinks.some((state) => state !== "synced" && state !== "pending"),
+          links: { refreshed: 0, waiting: 0, failed: 0, oldestRefreshAt: null },
           totalCandidates: 0,
           totalLinkedBeverages: signals.brewfatherLinks.length,
           lastDataUpdateAt: null,
@@ -268,10 +269,13 @@ void test("Brewfather needs current connection evidence and every enabled link t
   assertHeader(service, "disconnected");
   signals.brewfatherConnection = "healthy";
   assertHeader(service, "healthy");
-  for (const link of ["pending", "stale", "error", null] as const) {
+  for (const link of ["stale", "error", null] as const) {
     signals.brewfatherLinks = ["synced", link];
     assertHeader(service, "degraded");
   }
+  // Waiting for its turn is not a problem.
+  signals.brewfatherLinks = ["synced", "pending"];
+  assertHeader(service, "healthy");
   signals.brewfatherLinks = ["synced"];
   assertHeader(service, "healthy");
   signals.brewfatherEnabled = false;
@@ -357,10 +361,12 @@ void test("the header reads bounded Brewfather sync health without hydrating pro
   for (let index = 0; index < 40; index += 1) addLink("default", "synced");
   assert.equal(countHeaderQueries(), smallQueryCount, "query count must not grow with beverages");
 
-  for (const state of ["pending", "error", "stale"] as const) {
+  for (const state of ["error", "stale"] as const) {
     updateBeverageLinkState(database, first, state, "Fixture failure", NOW);
     assertHeader(service, "degraded");
   }
+  updateBeverageLinkState(database, first, "pending", null, NOW);
+  assertHeader(service, "healthy");
   updateBeverageLinkState(database, first, "synced", null, NOW);
   assertHeader(service, "healthy");
   const missingLink = randomUUID();
@@ -380,7 +386,7 @@ void test("the header reads bounded Brewfather sync health without hydrating pro
   updateBeverageLinkState(database, first, "stale", null, NOW);
   const statusAfterDisable = beverage.getBrewfatherStatus();
   assert.equal(statusAfterDisable.account?.enabled, false);
-  assert.equal(statusAfterDisable.hasUnsyncedLinks, false);
+  assert.equal(statusAfterDisable.hasFailedLinks, false);
   assertHeader(service, "healthy");
   signals.taps = [];
   assertHeader(service, "disconnected");

@@ -174,27 +174,29 @@ void test("an open write transaction neither blocks the backup nor reaches the c
   assert.deepEqual(kegNumbers(application), [1, 2]);
 });
 
-void test("backup refuses, instead of copying, while uncommitted pages are in the database file", (context) => {
+void test("a large open transaction spilled to disk never reaches the copy", (context) => {
   const ws = workspace(context);
   const application = openDatabase(ws.databasePath);
   context.after(() => application.close());
-  const committedSize = statSync(ws.databasePath).size;
-  // A tiny page cache makes the open transaction spill its uncommitted pages into the file.
+  const kegs = createKegService(application);
+  kegs.createKeg({ kegNumber: 1_000, capacityMl: 19_500 });
+  const logSize = () => statSync(`${ws.databasePath}-wal`).size;
+  const committedSize = logSize();
+  // A tiny page cache makes the open transaction spill its uncommitted pages into the log.
   application.pragma("cache_size = 2");
   application.execute("BEGIN IMMEDIATE");
-  const kegs = createKegService(application);
   for (let kegNumber = 1; kegNumber <= 200; kegNumber += 1) {
     kegs.createKeg({ kegNumber, capacityMl: 19_500 });
   }
-  assert.ok(statSync(ws.databasePath).size > committedSize);
+  assert.ok(logSize() > committedSize);
 
-  // The read-only snapshot waits out its 5-second busy timeout rather than read a torn file.
   const result = backup(ws.databasePath);
   application.execute("ROLLBACK");
 
-  assert.deepEqual(result, failed("the database stayed locked for 5 seconds"));
-  assert.deepEqual(readdirSync(ws.backups), []);
-  assert.deepEqual(kegNumbers(application), []);
+  assert.equal(result.code, 0);
+  const [copy] = copiesIn(result.stdout);
+  assert.deepEqual(withDatabase(copy ?? "", kegNumbers), [1_000]);
+  assert.deepEqual(kegNumbers(application), [1_000]);
 });
 
 void test("backup includes the saved Simulation database only when it exists", (context) => {

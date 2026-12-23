@@ -20,6 +20,7 @@ import {
   claimDue,
   createDestination,
   createDestinationVersion,
+  getCapacityStatus,
   mutateAndAdmit,
   pruneTerminalOutbox,
 } from "../src/features/outbox/repository.ts";
@@ -854,6 +855,40 @@ void test("System outbox maintenance has a shared bounded budget and never drain
     for (const limit of [0, 101, 1.5])
       assert.throws(() => pruneTerminalOutbox(h.database, OLD, limit));
     assert.throws(() => pruneTerminalOutbox(h.database, "2026-01-01"));
+  } finally {
+    h.close();
+  }
+});
+
+void test("System maintenance clears a queue-full state once the queue has room", () => {
+  const h = harness();
+  try {
+    const destination = createDestination(h.database, { label: "Queue", createdAt: OLD });
+    const version = createDestinationVersion(h.database, {
+      destinationId: destination.id,
+      versionNumber: 1,
+      createdAt: OLD,
+    });
+    h.setNow(NOW);
+    const rejected = mutateAndAdmit(
+      h.database,
+      () => undefined,
+      {
+        event: {
+          event_type: "integration.status_changed",
+          event_id: id(700_001),
+          occurred_at: NOW,
+          coalescing_key: "integration-a",
+          data: { integration_type: "ha", state: "degraded", reason_code: "timeout" },
+        },
+        targets: [{ destinationId: destination.id, destinationVersionId: version.id }],
+      },
+      { destinationMaxBytes: 1 },
+    );
+    assert.equal(rejected.status, "not_queued_capacity");
+    assert.equal(getCapacityStatus(h.database).state, "degraded");
+    h.system.runRetention();
+    assert.equal(getCapacityStatus(h.database).state, "healthy");
   } finally {
     h.close();
   }

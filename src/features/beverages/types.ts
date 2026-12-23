@@ -188,6 +188,14 @@ export interface BrewfatherBeverageLink {
   readonly updatedAt: string;
 }
 
+/** Where the linked beverages stand; `waiting` ones are new, or changed since their last refresh. */
+export interface BrewfatherLinkCounts {
+  readonly refreshed: number;
+  readonly waiting: number;
+  readonly failed: number;
+  readonly oldestRefreshAt: string | null;
+}
+
 export interface BrewfatherSourceProfile {
   readonly beverageId: string;
   readonly name: string;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -177,6 +177,8 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   assert.equal(restored.sensors.find((s) => s.tapId === sample.tapId)!.online, false);
   const noConfirmation = await h.post("/admin/simulation/reset");
   assert.match(noConfirmation.headers.get("location") ?? "", /error=/);
+  // The running sample database uses write-ahead logging; a reset must not replay the old log.
+  assert.ok(existsSync(`${h.path}.simulation.sqlite3-wal`));
   const reset = await h.post("/admin/simulation/reset", { confirm: "yes" });
   assert.match(reset.headers.get("location") ?? "", /notice=/);
   const resetStatus = (await (await h.request("/api/admin/simulation")).json()) as SimulationStatus;

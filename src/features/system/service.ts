@@ -2,6 +2,7 @@ import { ApplicationError } from "../../shared/errors.ts";
 import {
   pruneTerminalOutbox,
   readOutboxRetentionSettings,
+  recoverCapacity,
   updateOutboxRetentionSettings,
 } from "../outbox/repository.ts";
 import { readSystemActivityPageRows, readSystemDiagnostics } from "./repository.ts";
@@ -222,6 +223,7 @@ export class SystemService {
           Date.parse(at) - outboxSettings.retentionDays * 86_400_000,
         ).toISOString();
         const outbox = pruneTerminalOutbox(this.#dependencies.database, cutoff);
+        recoverCapacity(this.#dependencies.database, at);
         const sessions =
           this.#dependencies.authService?.pruneExpiredSessions({ now: () => new Date(at) }) ?? 0;
         return {

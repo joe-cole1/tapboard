@@ -21,6 +21,7 @@ import {
   type BeverageType,
   type BrewfatherAccount,
   type BrewfatherBeverageLink,
+  type BrewfatherLinkCounts,
   type BrewfatherCandidate,
   type BrewfatherCompletionPolicy,
   type BrewfatherPresentationOverrides,
@@ -672,6 +673,16 @@ export function readBeverageUsage(database: DatabaseExecutor, beverageId: string
   };
 }
 
+/** Beverages in a keg now, on a Tap or On Deck. */
+export function listBeverageIdsInKegs(database: DatabaseExecutor): ReadonlySet<string> {
+  const rows = database
+    .prepare<[], { readonly beverage_id: string }>(
+      "SELECT DISTINCT beverage_id FROM fills WHERE ended_at IS NULL",
+    )
+    .all();
+  return new Set(rows.map((row) => row.beverage_id));
+}
+
 interface CurrentBeverageFillRow {
   readonly id: string;
   readonly keg_id: string;
@@ -1225,6 +1236,7 @@ export function updateBrewfatherAccountDiscoveryStatuses(
 export function readBrewfatherStatusStats(database: DatabaseExecutor): {
   readonly totalCandidates: number;
   readonly totalLinkedBeverages: number;
+  readonly links: BrewfatherLinkCounts;
   readonly lastDataUpdateAt: string | null;
 } {
   const candidates = database
@@ -1236,8 +1248,21 @@ export function readBrewfatherStatusStats(database: DatabaseExecutor): {
     .get(DEFAULT_BREWFATHER_ACCOUNT_ID)!;
 
   const links = database
-    .prepare<[string], { readonly count: number; readonly latest_synced_at: string | null }>(
-      `SELECT COUNT(*) AS count, MAX(last_synced_at) AS latest_synced_at
+    .prepare<
+      [string],
+      {
+        readonly count: number;
+        readonly refreshed: number;
+        readonly waiting: number;
+        readonly oldest_synced_at: string | null;
+        readonly latest_synced_at: string | null;
+      }
+    >(
+      `SELECT COUNT(*) AS count,
+              COUNT(*) FILTER (WHERE sync_state = 'synced') AS refreshed,
+              COUNT(*) FILTER (WHERE sync_state = 'pending') AS waiting,
+              MIN(last_synced_at) AS oldest_synced_at,
+              MAX(last_synced_at) AS latest_synced_at
        FROM brewfather_beverage_links
        WHERE account_id = ?`,
     )
@@ -1256,6 +1281,12 @@ export function readBrewfatherStatusStats(database: DatabaseExecutor): {
   return {
     totalCandidates: candidates.count,
     totalLinkedBeverages: links.count,
+    links: {
+      refreshed: links.refreshed,
+      waiting: links.waiting,
+      failed: links.count - links.refreshed - links.waiting,
+      oldestRefreshAt: links.oldest_synced_at,
+    },
     lastDataUpdateAt,
   };
 }
@@ -1455,8 +1486,11 @@ export function listBeverageLinks(database: DatabaseExecutor): readonly Brewfath
   return rows.map(mapBrewfatherLink);
 }
 
-/** Link health only: the public header must not hydrate beverage profiles or recipes. */
-export function hasUnsyncedBrewfatherLinks(database: DatabaseExecutor): boolean {
+/**
+ * Link health only: the public header must not hydrate beverage profiles or recipes. A link that is
+ * waiting for its turn is healthy.
+ */
+export function hasFailedBrewfatherLinks(database: DatabaseExecutor): boolean {
   return (
     database
       .prepare<[string], { unhealthy: number }>(
@@ -1467,12 +1501,25 @@ export function hasUnsyncedBrewfatherLinks(database: DatabaseExecutor): boolean 
          WHERE beverage.ownership_type = 'brewfather'
            AND (
              link.beverage_id IS NULL OR
-             (link.account_id = ? AND account.enabled = 1 AND link.sync_state <> 'synced')
+             (link.account_id = ? AND account.enabled = 1 AND link.sync_state IN ('error', 'stale'))
            )
          LIMIT 1`,
       )
       .get(DEFAULT_BREWFATHER_ACCOUNT_ID) !== undefined
   );
+}
+
+/**
+ * Queue a refreshed link again because its batch changed. `updated_at` stays the time of the last
+ * attempt, which decides whose turn it is; a failed link is already queued.
+ */
+export function markBeverageLinkChanged(database: DatabaseExecutor, beverageId: string): void {
+  database
+    .prepare<[string]>(
+      `UPDATE brewfather_beverage_links SET sync_state = 'pending'
+       WHERE beverage_id = ? AND sync_state = 'synced'`,
+    )
+    .run(beverageId);
 }
 
 export function updateBeverageLinkState(

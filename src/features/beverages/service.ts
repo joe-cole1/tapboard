@@ -22,7 +22,7 @@ import {
   countBeverages,
   deleteBeverageWithAudit,
   deleteCustomRecipe,
-  hasUnsyncedBrewfatherLinks,
+  hasFailedBrewfatherLinks,
   insertBeverage,
   insertBeverageLink,
   insertCustomProfile,
@@ -81,6 +81,7 @@ import {
   type BrewfatherAccount,
   type BrewfatherBeverageLink,
   type BrewfatherCandidate,
+  type BrewfatherLinkCounts,
   type BrewfatherPresentationOverrides,
   type BrewfatherSourceProfile,
   type CreateCustomBeverageInput,
@@ -142,7 +143,8 @@ export interface BrewfatherStatus {
   readonly account?: BrewfatherAccount;
   readonly apiKeyConfigured: boolean;
   readonly connectionState: BrewfatherConnectionState;
-  readonly hasUnsyncedLinks: boolean;
+  readonly hasFailedLinks: boolean;
+  readonly links: BrewfatherLinkCounts;
   readonly totalCandidates: number;
   readonly totalLinkedBeverages: number;
   readonly lastDataUpdateAt: string | null;
@@ -1636,7 +1638,8 @@ export class BeverageService {
       configured: account !== undefined,
       ...(account ? { account } : {}),
       ...this.#brewfatherConnectionStatus(account, secrets),
-      hasUnsyncedLinks: account?.enabled === true && hasUnsyncedBrewfatherLinks(this.#database),
+      hasFailedLinks: account?.enabled === true && hasFailedBrewfatherLinks(this.#database),
+      links: stats.links,
       totalCandidates: stats.totalCandidates,
       totalLinkedBeverages: stats.totalLinkedBeverages,
       lastDataUpdateAt: stats.lastDataUpdateAt,
@@ -1782,6 +1785,8 @@ export class BeverageService {
     const accountFailed =
       result === undefined || result.error !== undefined || result.authenticationFailed === true;
     if (!accountFailed && result.linkedErrors === 0 && result.connectionVerified !== true) {
+      // Tapboard sent nothing because of its own request limit, so the last evidence still stands.
+      if (result.requestLimitReached) return;
       // A run without a successful request proves neither connectivity nor recovery.
       if (startedWith.result?.partial !== true) delete startedWith.result;
       return;

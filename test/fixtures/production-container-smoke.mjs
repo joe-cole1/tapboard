@@ -225,6 +225,8 @@ function verifyRuntime(credentials) {
     check(readFileSync(path, "utf8") === "writable", "writable-mount");
     unlinkSync(path);
   }
+  // Byte 18 of the header is 2 for write-ahead logging, which needs shared memory on the volume.
+  check(readFileSync("/app/data/tapboard-v2.sqlite3")[18] === 2, "write-ahead-logging");
   const require = createRequire("/app/package.json");
   check(
     typeof require("better-sqlite3") === "function" && typeof require("eta").Eta === "function",

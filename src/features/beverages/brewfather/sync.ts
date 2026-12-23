@@ -6,13 +6,16 @@ import type { SecretsService } from "../../secrets/service.ts";
 import { appendActivity } from "../../activity/operations.ts";
 import {
   deleteCandidate,
+  listBeverageIdsInKegs,
   listBeverageLinks,
   listCandidates,
   readBeverage,
   readBeverageLink,
+  markBeverageLinkChanged,
   readBrewfatherAccount,
   readBeverageSettings,
   readBeverageUsage,
+  readCandidate,
   readCurrentRecipeSnapshot,
   readPresentationOverrides,
   readSourceProfile,
@@ -45,12 +48,68 @@ export interface SyncResult {
   readonly accountId: string;
   readonly linkedSynced: number;
   readonly linkedErrors: number;
+  /** Links in a keg, new, changed or failed that this run did not reach; a later run reads them. */
+  readonly linkedWaiting: number;
   readonly candidatesFound: number;
   readonly durationMs: number;
   readonly error?: string;
   readonly authenticationFailed?: boolean;
   /** True only when this run received a successful response from Brewfather. */
   readonly connectionVerified?: boolean;
+  /** The run stopped at Tapboard's own hourly request limit. That is not a failure. */
+  readonly requestLimitReached?: boolean;
+}
+
+/** Beers in kegs, then new, changed and failed links. */
+const PRIORITY_LINKS_PER_SYNC = 60;
+/** The links tried longest ago, so every link gets a turn whatever else is due. */
+const ROUTINE_LINKS_PER_SYNC = 20;
+/** Requests a sync leaves unused each hour, so finishing a keg can still complete its batch. */
+const REQUESTS_LEFT_BY_SYNC = 5;
+
+/** The stored recipe predates the current snapshot format. A batch may also have no recipe. */
+function hasOutdatedRecipe(database: DatabaseExecutor, link: BrewfatherBeverageLink): boolean {
+  const snapshot = readCurrentRecipeSnapshot(database, link.beverageId);
+  if (!snapshot) return false;
+  try {
+    return (
+      (JSON.parse(snapshot.recipeJson) as { snapshotSchemaVersion?: unknown })
+        .snapshotSchemaVersion !== 2
+    );
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Order this run's reads. `wanted` holds every link that should not wait for its turn, also the
+ * ones that did not fit. Stored state decides the order, so a restart continues where it stopped.
+ */
+function planLinkReads(database: DatabaseExecutor): {
+  readonly links: readonly BrewfatherBeverageLink[];
+  readonly wanted: readonly BrewfatherBeverageLink[];
+} {
+  const inKegs = listBeverageIdsInKegs(database);
+  const oldestFirst = listBeverageLinks(database)
+    .filter((link) => link.accountId === DEFAULT_BREWFATHER_ACCOUNT_ID)
+    .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
+  const wanted = [
+    ...oldestFirst.filter((link) => inKegs.has(link.beverageId)),
+    ...oldestFirst.filter(
+      (link) =>
+        !inKegs.has(link.beverageId) &&
+        (link.syncState !== "synced" || hasOutdatedRecipe(database, link)),
+    ),
+  ];
+  const priority = new Set(wanted.slice(0, PRIORITY_LINKS_PER_SYNC));
+  const routine = oldestFirst
+    .filter((link) => !priority.has(link))
+    .slice(0, ROUTINE_LINKS_PER_SYNC);
+  return { links: [...priority, ...routine], wanted };
+}
+
+function isRequestLimit(error: unknown): boolean {
+  return error instanceof BrewfatherError && error.requestLimitReached;
 }
 
 function isAuthenticationFailure(error: unknown): boolean {
@@ -58,6 +117,11 @@ function isAuthenticationFailure(error: unknown): boolean {
     error instanceof BrewfatherError &&
     (error.category === "auth" || error.category === "forbidden")
   );
+}
+
+/** Brewfather itself refused further requests (429). */
+function isRateLimit(error: unknown): boolean {
+  return error instanceof BrewfatherError && error.category === "rate_limited";
 }
 
 /** Recheck within the persistence transaction after external I/O has completed. */
@@ -260,6 +324,7 @@ export class BrewfatherSyncCoordinator {
         accountId: account.id,
         linkedSynced: 0,
         linkedErrors: 0,
+        linkedWaiting: 0,
         candidatesFound: 0,
         durationMs: Date.now() - start,
         connectionVerified: false,
@@ -329,28 +394,112 @@ export class BrewfatherSyncCoordinator {
     const currentLink = (link: BrewfatherBeverageLink): boolean =>
       isCurrentBeverageLink(database, link, account) && currentAccount();
 
-    // 2. LINKED BATCHES PRIORITY: Synchronize all active linked beverages
-    const needsEnrichment = (link: BrewfatherBeverageLink): boolean => {
-      const snapshot = readCurrentRecipeSnapshot(database, link.beverageId);
-      if (!snapshot) return true;
-      try {
-        return (
-          (JSON.parse(snapshot.recipeJson) as { snapshotSchemaVersion?: unknown })
-            .snapshotSchemaVersion !== 2
-        );
-      } catch {
-        return true;
-      }
-    };
-    const allLinks = listBeverageLinks(database)
-      .filter((l) => l.accountId === account.id)
-      .sort((a, b) => Number(needsEnrichment(b)) - Number(needsEnrichment(a)));
-
-    for (const link of allLinks) {
+    // 2. CANDIDATE DISCOVERY: one summary per batch, which also shows what changed
+    let candidatesFound = 0;
+    let accountError: string | undefined;
+    let rateLimited = false;
+    let requestLimitReached = false;
+    try {
+      const {
+        batches,
+        failures: stopped,
+        complete,
+      } = await adapter.listBatchesByStatuses(account.discoveryStatuses, {
+        leaveRequests: REQUESTS_LEFT_BY_SYNC,
+      });
       this.#assertActive();
+      const failures = stopped.filter((failure) => !isRequestLimit(failure.error));
+      requestLimitReached = failures.length < stopped.length;
+      if (failures.length > 0) {
+        authenticationFailed = failures.some((failure) => isAuthenticationFailure(failure.error));
+        rateLimited = failures.some((failure) => isRateLimit(failure.error));
+        accountError = failures
+          .map((failure) => captureFailure(failure.error).message)
+          .filter((message, index, messages) => messages.indexOf(message) === index)
+          .join("; ");
+      }
+      const summaries = batches
+        .map((batch) => sanitizeBatchSummary(batch))
+        .filter((summary) => summary !== null);
+      const stored = database.withTransaction(() => {
+        if (!currentAccount()) return false;
+        const links = new Map(
+          listBeverageLinks(database)
+            .filter((link) => link.accountId === account.id)
+            .map((link) => [link.sourceBatchId, link]),
+        );
+        for (const summary of summaries) {
+          const link = links.get(summary.batchId);
+          const previous = link && readCandidate(database, summary.batchId);
+          if (link && previous && previous.summaryFingerprint !== summary.summaryFingerprint)
+            markBeverageLinkChanged(database, link.beverageId);
+          upsertCandidate(database, {
+            accountId: account.id,
+            sourceBatchId: summary.batchId,
+            batchName: summary.batchName,
+            batchNumber: summary.batchNumber,
+            status: summary.status,
+            brewer: summary.brewer,
+            recipeName: summary.recipeName,
+            style: summary.style,
+            brewDate: summary.brewDate,
+            estimatedOg: summary.estimatedOg,
+            estimatedFg: summary.estimatedFg,
+            estimatedAbv: summary.estimatedAbv,
+            estimatedIbu: summary.estimatedIbu,
+            estimatedSrm: summary.estimatedSrm,
+            rawSummaryJson: summary.rawSummaryJson,
+            summaryFingerprint: summary.summaryFingerprint,
+            syncedAt: nowIso,
+          });
+        }
+        // Prune only after known-complete discovery; a linked batch keeps its summary.
+        if (complete) {
+          const discovered = new Set(
+            batches.map((batch) => batch._id ?? batch.id).filter((id) => Boolean(id)),
+          );
+          for (const candidate of listCandidates(database)) {
+            if (!discovered.has(candidate.sourceBatchId) && !links.has(candidate.sourceBatchId))
+              deleteCandidate(database, candidate.sourceBatchId);
+          }
+        }
+        return true;
+      });
+      if (!stored)
+        return {
+          accountId: account.id,
+          linkedSynced: 0,
+          linkedErrors: 0,
+          linkedWaiting: 0,
+          candidatesFound: 0,
+          durationMs: Date.now() - start,
+          connectionVerified: false,
+        };
+      candidatesFound = summaries.length;
+      connectionVerified = account.discoveryStatuses.length > 0 && stopped.length === 0;
+    } catch (error: unknown) {
+      this.#assertActive();
+      accountError = captureFailure(error).message;
+    }
+
+    // 3. LINKED BATCHES: beers in kegs, then what is new, changed or failed, then a turn for others
+    const plan = planLinkReads(database);
+    const attempted = new Set<BrewfatherBeverageLink>();
+    // After a rejected key or a rate limit, every further request would fail the same way.
+    const links = authenticationFailed || rateLimited ? [] : plan.links;
+    for (const link of links) {
+      this.#assertActive();
+      // Unlinked, or the account changed, during an earlier request: don't ask for it any more.
+      if (!currentLink(link)) {
+        attempted.add(link);
+        continue;
+      }
       try {
-        const batchData = await adapter.getBatch(link.sourceBatchId);
+        const batchData = await adapter.getBatch(link.sourceBatchId, {
+          leaveRequests: REQUESTS_LEFT_BY_SYNC,
+        });
         this.#assertActive();
+        attempted.add(link);
         if (batchData === null) {
           // Source batch not found / 404
           const applied = database.withTransaction(() => {
@@ -456,6 +605,15 @@ export class BrewfatherSyncCoordinator {
         if (applied) linkedSynced += 1;
       } catch (error: unknown) {
         this.#assertActive();
+        if (isRequestLimit(error)) {
+          requestLimitReached = true;
+          break;
+        }
+        if (isRateLimit(error)) {
+          accountError = captureFailure(error).message;
+          break;
+        }
+        attempted.add(link);
         // Authentication is account evidence even when the requested link became obsolete.
         authenticationFailed ||= isAuthenticationFailure(error);
         const errorMessage = captureFailure(error).message;
@@ -465,91 +623,13 @@ export class BrewfatherSyncCoordinator {
           return true;
         });
         if (applied) linkedErrors += 1;
+        // A rejected key fails every request; a refusal (403) may concern one batch only.
+        if (error instanceof BrewfatherError && error.category === "auth") break;
       }
     }
+    const linkedWaiting = plan.wanted.filter((link) => !attempted.has(link)).length;
 
-    // 3. CANDIDATE DISCOVERY: Fetch batches matching discovery status filter
-    let candidatesFound = 0;
-    let candidateError: string | undefined;
-    try {
-      const { batches, failures, complete } = await adapter.listBatchesByStatuses(
-        account.discoveryStatuses,
-      );
-      this.#assertActive();
-      if (!currentAccount())
-        return {
-          accountId: account.id,
-          linkedSynced,
-          linkedErrors,
-          candidatesFound: 0,
-          durationMs: Date.now() - start,
-          connectionVerified,
-        };
-      connectionVerified ||= account.discoveryStatuses.length > 0 && failures.length === 0;
-      if (failures.length > 0) {
-        authenticationFailed ||= failures.some((failure) => isAuthenticationFailure(failure.error));
-        candidateError = failures
-          .map((failure) => captureFailure(failure.error).message)
-          .filter((message, index, messages) => messages.indexOf(message) === index)
-          .join("; ");
-      }
-      for (const rawBatch of batches) {
-        const summary = sanitizeBatchSummary(rawBatch);
-        if (summary !== null) {
-          upsertCandidate(database, {
-            accountId: account.id,
-            sourceBatchId: summary.batchId,
-            batchName: summary.batchName,
-            batchNumber: summary.batchNumber,
-            status: summary.status,
-            brewer: summary.brewer,
-            recipeName: summary.recipeName,
-            style: summary.style,
-            brewDate: summary.brewDate,
-            estimatedOg: summary.estimatedOg,
-            estimatedFg: summary.estimatedFg,
-            estimatedAbv: summary.estimatedAbv,
-            estimatedIbu: summary.estimatedIbu,
-            estimatedSrm: summary.estimatedSrm,
-            rawSummaryJson: summary.rawSummaryJson,
-            summaryFingerprint: summary.summaryFingerprint,
-            syncedAt: nowIso,
-          });
-          candidatesFound += 1;
-        }
-      }
-
-      // Candidate pruning may occur ONLY after known-complete discovery (no failures and complete === true)
-      if (complete && failures.length === 0) {
-        const discoveredBatchIds = new Set(
-          batches
-            .map((b) => (b as { _id?: string; id?: string })?._id ?? (b as { id?: string })?.id)
-            .filter(Boolean),
-        );
-        database.withTransaction(() => {
-          const existingCandidates = listCandidates(database);
-          const linkedBatchIds = new Set(
-            listBeverageLinks(database)
-              .filter((link) => link.accountId === account.id)
-              .map((link) => link.sourceBatchId),
-          );
-          for (const candidate of existingCandidates) {
-            if (
-              !discoveredBatchIds.has(candidate.sourceBatchId) &&
-              !linkedBatchIds.has(candidate.sourceBatchId)
-            ) {
-              deleteCandidate(database, candidate.sourceBatchId);
-            }
-          }
-        });
-      }
-    } catch (error: unknown) {
-      this.#assertActive();
-      authenticationFailed ||= isAuthenticationFailure(error);
-      candidateError = captureFailure(error).message;
-    }
-
-    const safeCandidateError = candidateError?.slice(0, 255);
+    const safeAccountError = accountError?.slice(0, 255);
 
     this.#assertActive();
     appendActivity(database, {
@@ -562,8 +642,10 @@ export class BrewfatherSyncCoordinator {
         change: "synced",
         linked_synced: linkedSynced,
         linked_errors: linkedErrors,
+        linked_waiting: linkedWaiting,
         candidates_found: candidatesFound,
-        ...(safeCandidateError ? { error: safeCandidateError } : {}),
+        ...(requestLimitReached ? { request_limit_reached: true } : {}),
+        ...(safeAccountError ? { error: safeAccountError } : {}),
       },
       occurredAt: nowIso,
     });
@@ -573,11 +655,13 @@ export class BrewfatherSyncCoordinator {
       accountId: account.id,
       linkedSynced,
       linkedErrors,
+      linkedWaiting,
       candidatesFound,
       durationMs: Date.now() - start,
       connectionVerified,
-      ...(safeCandidateError !== undefined ? { error: safeCandidateError } : {}),
+      ...(safeAccountError !== undefined ? { error: safeAccountError } : {}),
       ...(authenticationFailed ? { authenticationFailed: true } : {}),
+      ...(requestLimitReached ? { requestLimitReached: true } : {}),
     };
   }
 

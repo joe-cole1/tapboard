@@ -109,9 +109,12 @@ export function assertSynchronousCompletion(value: unknown, boundary: string): v
   }
 }
 
-function verifyForeignKeys(database: DatabaseExecutor): void {
+function configureConnection(database: DatabaseExecutor): void {
   database.pragma("foreign_keys = ON");
   database.pragma("busy_timeout = 5000");
+  // Explicit because better-sqlite3 defaults to NORMAL for a database already in WAL mode, where
+  // a power cut could undo changes that were already confirmed.
+  database.pragma("synchronous = FULL");
   const enabled = database.pragma<number>("foreign_keys", { simple: true });
 
   if (enabled !== 1) {
@@ -120,6 +123,21 @@ function verifyForeignKeys(database: DatabaseExecutor): void {
   const busyTimeout = database.pragma<number>("busy_timeout", { simple: true });
   if (busyTimeout !== 5_000) {
     throw new Error("SQLite busy timeout could not be configured");
+  }
+}
+
+/**
+ * Write-ahead logging makes each commit wait for one disk sync instead of several. The mode is
+ * stored in the file, so an existing database switches once.
+ */
+function useWriteAheadLog(database: DatabaseExecutor): void {
+  try {
+    database.pragma("journal_mode = WAL");
+  } catch (error) {
+    // Another connection, such as a running backup, holds the file. The rollback journal is just
+    // as safe, so keep it and switch at the next start.
+    if (!(error instanceof BetterSqlite3.SqliteError && error.code.startsWith("SQLITE_BUSY")))
+      throw error;
   }
 }
 
@@ -173,10 +191,12 @@ export function openDatabase(path: string, options: OpenDatabaseOptions = {}): D
 
   try {
     connection = new ControlledDatabaseConnection(new BetterSqlite3(path));
-    verifyForeignKeys(connection);
+    configureConnection(connection);
     verifyDatabaseIntegrity(connection);
     initializeSchema(connection, options.migrations ?? MIGRATIONS);
     verifyDatabaseIntegrity(connection);
+    // Last, so a database that is refused above is never changed.
+    useWriteAheadLog(connection);
     return connection;
   } catch (error) {
     connection?.close();
