@@ -5,6 +5,7 @@ import {
   mergeDetectorConfig,
   type DetectorConfig,
   type DetectorConfigOverride,
+  typedDetectorFields,
 } from "../detector-config.ts";
 import { waitingDetectorState } from "../detector.ts";
 import type {
@@ -115,6 +116,7 @@ export function resolveEffectiveDetectorConfig(
     config: mergeDetectorConfig(global.config, override?.override),
     globalConfigRevision: global.revision,
     tapOverrideRevision: override?.revision ?? null,
+    typedFields: typedDetectorFields(global.config, override?.override),
   };
 }
 export function insertDetectorArbitrationGroup(
@@ -485,17 +487,24 @@ export function listTelemetryEpochSamples(
       interpretedVolumeMl: r.interpreted_volume_ml,
     }));
 }
+/** Prunes samples older than `beforeMs`, but always keeps the epoch's latest `keep` of them. */
 export function pruneTelemetryEpochSamples(
   db: DatabaseExecutor,
   epochId: string,
   beforeMs: number,
+  keep = 0,
   limit = 500,
 ): number {
   return db
-    .prepare<[string, number, number]>(
-      "DELETE FROM telemetry_epoch_samples WHERE rowid IN (SELECT rowid FROM telemetry_epoch_samples WHERE epoch_id=? AND measured_at_epoch_ms<? ORDER BY measured_at_epoch_ms LIMIT ?)",
+    .prepare<[string, number, string, number, number]>(
+      `DELETE FROM telemetry_epoch_samples WHERE rowid IN (
+         SELECT rowid FROM telemetry_epoch_samples
+         WHERE epoch_id=? AND measured_at_epoch_ms<? AND rowid NOT IN (
+           SELECT rowid FROM telemetry_epoch_samples WHERE epoch_id=?
+           ORDER BY measured_at_epoch_ms DESC LIMIT ?)
+         ORDER BY measured_at_epoch_ms LIMIT ?)`,
     )
-    .run(epochId, beforeMs, limit).changes;
+    .run(epochId, beforeMs, epochId, keep, limit).changes;
 }
 const due = (r: Record<string, unknown>): DueDetectorState => {
   const e = epoch(r);
@@ -516,10 +525,10 @@ const due = (r: Record<string, unknown>): DueDetectorState => {
 const dueSelect = `SELECT e.${epochCols.split(",").join(",e.")},s.${stateCols.split(",").join(",s.")},g.id AS group_id_joined,g.name AS group_name,g.created_at AS group_created_at,g.updated_at AS group_updated_at FROM telemetry_epochs e JOIN telemetry_epoch_state s ON s.epoch_id=e.id LEFT JOIN detector_arbitration_groups g ON g.id=e.arbitration_group_id`;
 export function listDueDetectorStates(db: DatabaseExecutor, nowMs: number): DueDetectorState[] {
   return db
-    .prepare<[number, number, number], Record<string, unknown>>(
-      `${dueSelect} WHERE e.ended_at IS NULL AND ((s.phase='candidate' AND s.arbitration_deadline_epoch_ms IS NOT NULL AND s.arbitration_deadline_epoch_ms<=?) OR (s.phase='pouring' AND ((s.timeout_at_epoch_ms IS NOT NULL AND s.timeout_at_epoch_ms<=?) OR (s.last_meaningful_flow_at_epoch_ms IS NOT NULL AND s.last_meaningful_flow_at_epoch_ms+e.quiet_period_ms<=?)))) ORDER BY CASE s.phase WHEN 'candidate' THEN s.arbitration_deadline_epoch_ms WHEN 'pouring' THEN CASE WHEN s.timeout_at_epoch_ms IS NULL THEN s.last_meaningful_flow_at_epoch_ms+e.quiet_period_ms WHEN s.last_meaningful_flow_at_epoch_ms IS NULL OR s.timeout_at_epoch_ms<=s.last_meaningful_flow_at_epoch_ms+e.quiet_period_ms THEN s.timeout_at_epoch_ms ELSE s.last_meaningful_flow_at_epoch_ms+e.quiet_period_ms END END,CASE WHEN s.phase='pouring' THEN 0 ELSE 1 END,e.id COLLATE BINARY LIMIT 500`,
+    .prepare<[number, number], Record<string, unknown>>(
+      `${dueSelect} WHERE e.ended_at IS NULL AND ((s.phase='candidate' AND s.arbitration_deadline_epoch_ms<=?) OR (s.phase='pouring' AND s.last_meaningful_flow_at_epoch_ms+e.quiet_period_ms<=?)) ORDER BY CASE s.phase WHEN 'candidate' THEN s.arbitration_deadline_epoch_ms ELSE s.last_meaningful_flow_at_epoch_ms+e.quiet_period_ms END,CASE WHEN s.phase='pouring' THEN 0 ELSE 1 END,e.id COLLATE BINARY LIMIT 500`,
     )
-    .all(nowMs, nowMs, nowMs)
+    .all(nowMs, nowMs)
     .map(due);
 }
 export function listOpenCandidateDetectorStatesForGroup(

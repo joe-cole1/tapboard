@@ -199,7 +199,7 @@ void test("real-file restart preserves a mid-candidate epoch and emits one immut
   }
 });
 
-void test("overdue persisted deadline uses its logical deadline and cancels without a pour", () => {
+void test("a pour interrupted by a restart waits for its level to settle and is recorded once", () => {
   const f = temp();
   let h = harness(f.path);
   try {
@@ -213,24 +213,20 @@ void test("overdue persisted deadline uses its logical deadline and cancels with
     h.close();
     h = harness(f.path, h.sequence);
     h.detector.processDue(new Date(origin + 5000));
-    const state = h.detector.diagnostics(tap.id).detector!;
-    assert.equal(state.phase, "cooldown");
-    assert.equal(
-      h.database
-        .prepare<[string], { readonly last_cancellation_reason: string | null }>(
-          "SELECT last_cancellation_reason FROM telemetry_epoch_state WHERE epoch_id=?",
-        )
-        .get(epochId)!.last_cancellation_reason,
-      "timeout",
-    );
+    // Far past the time limit, but the last readings were still falling.
+    assert.equal(h.detector.diagnostics(tap.id).detector!.phase, "pouring");
     assert.equal(count(h.database, "pours"), 0);
+    for (const at of [6000, 6050, 6100]) sample(h, source, at, 960, `settled-${at}`);
+    h.detector.processDue(new Date(origin + 6200));
+    assert.equal(h.detector.diagnostics(tap.id).detector!.phase, "cooldown");
+    assert.equal(count(h.database, "pours"), 1);
     assert.equal(
       h.database
         .prepare<[], { readonly n: number }>(
           "SELECT count(*) AS n FROM activity_log WHERE entity_type='pour' AND details_json LIKE '%\"transition\":\"completed\"%'",
         )
         .get()!.n,
-      0,
+      1,
     );
     assert.equal(
       h.database

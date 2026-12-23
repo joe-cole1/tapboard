@@ -124,6 +124,9 @@ requirements.
   GitHub merges once CI passes; don't wait on or poll CI. A PR that falls behind (another PR
   merged first) waits until `gh pr update-branch <number>` brings it up to date and its rerun
   passes. A failing check blocks the merge and gets fixed on the same PR.
+- Always turn on Auto-fix after opening a PR (standing authorization), and fix CI failures, merge
+  conflicts, and valid review comments on that PR without asking. If the session can't turn it
+  on, say so and ask the operator to.
 
 ## Operator workstation (WSL): only when `/home/joeadmin/.local/bin/tapboard-dev` exists
 

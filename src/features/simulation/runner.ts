@@ -20,7 +20,16 @@ export const SIMULATION_OUNCE_ML = 29.5735295625;
 const SCHEDULER_MS = 100;
 const IDLE_SAMPLE_MS = 500;
 const FLOW_TAIL_MS = 600;
+/** Sample Tap 5's scale reports on a fixed, slow schedule, as many real devices do. */
+const SLOW_SCALE_TAP = 5;
+const SLOW_SAMPLE_MS = 10_000;
+/** An ordinary faucet: 2 US fl oz a second, however large the serving. */
+const FLOW_ML_PER_SECOND = 2 * SIMULATION_OUNCE_ML;
+/** A growler, which takes 32 seconds to fill. */
+export const SIMULATION_MAX_POUR_OUNCES = 64;
 const JITTER = [0, 1, 0, -1, 0, -0.5, 0, 0.5] as const;
+
+const isSlowScale = (tapNumber: number): boolean => tapNumber === SLOW_SCALE_TAP;
 
 /** Each sample Tap's gauge serving pressure: 11 to 13 psi. */
 function servingPressurePsi(tapNumber: number): number {
@@ -38,7 +47,6 @@ interface PourPlan {
   readonly assignmentId: string;
   readonly epochId: string;
   readonly remainingToPourMl: number;
-  readonly rateMlPerSecond: number;
   readonly lastFlowAtMs: number;
   readonly flowEndedAtMs: number | null;
 }
@@ -175,11 +183,16 @@ export class SimulationRunner {
   }
 
   pour(tapId: string, ounces: number): SimulationSensorView {
-    if (typeof ounces !== "number" || !Number.isFinite(ounces) || ounces < 1 || ounces > 32) {
+    if (
+      typeof ounces !== "number" ||
+      !Number.isFinite(ounces) ||
+      ounces < 1 ||
+      ounces > SIMULATION_MAX_POUR_OUNCES
+    ) {
       throw new ApplicationError({
         category: "validation",
         code: "simulation.pour_size",
-        clientMessage: "Choose a pour between 1 and 32 US fluid ounces.",
+        clientMessage: `Choose a pour between 1 and ${SIMULATION_MAX_POUR_OUNCES} US fluid ounces.`,
       });
     }
     this.#requireSensor(tapId);
@@ -202,13 +215,11 @@ export class SimulationRunner {
       assignmentId: diagnostics.epoch.assignmentId,
       epochId: diagnostics.epoch.id,
       remainingToPourMl: requestedMl,
-      // Standard pours flow at 2 oz/sec. Large custom servings use a faster realistic
-      // pour so flow plus the real quiet period stays inside the default hard timeout.
-      rateMlPerSecond: Math.max(2, ounces / 8) * SIMULATION_OUNCE_ML,
       lastFlowAtMs: now,
       flowEndedAtMs: null,
     });
-    this.#nextSampleAt.set(tapId, now + SCHEDULER_MS);
+    // A slow scale keeps its own schedule and only sees the pour at its next readings.
+    if (!isSlowScale(view.tapNumber)) this.#nextSampleAt.set(tapId, now + SCHEDULER_MS);
     return this.listSensors().find((item) => item.tapId === tapId)!;
   }
 
@@ -282,11 +293,16 @@ export class SimulationRunner {
           const { plan: nextPlan, dispensedMl, flowMeter } = this.#ingest(sensor, tap, plan, now);
           accepted += 1;
           this.#dispensedMl.set(tap.id, dispensedMl);
+          const slow = isSlowScale(tap.tapNumber);
           const fast =
+            !slow &&
             nextPlan !== undefined &&
             (nextPlan.remainingToPourMl > 0 ||
               (nextPlan.flowEndedAtMs !== null && at - nextPlan.flowEndedAtMs < FLOW_TAIL_MS));
-          this.#nextSampleAt.set(tap.id, at + (fast ? SCHEDULER_MS : IDLE_SAMPLE_MS));
+          this.#nextSampleAt.set(
+            tap.id,
+            at + (slow ? SLOW_SAMPLE_MS : fast ? SCHEDULER_MS : IDLE_SAMPLE_MS),
+          );
           if (nextPlan !== undefined) {
             const current = detectorService.diagnostics(tap.id);
             // A flow pour closes after the quiet period without new flow. A flow-only Tap's
@@ -349,12 +365,13 @@ export class SimulationRunner {
       let remainingMl = this.#physicalVolume(currentTap, currentSensor);
       let dispensedMl = this.#dispensedMl.get(currentSensor.tapId) ?? 0;
       if (currentPlan !== undefined && currentPlan.remainingToPourMl > 0) {
+        const longestGapMs = isSlowScale(currentTap.tapNumber) ? SLOW_SAMPLE_MS : IDLE_SAMPLE_MS;
         const elapsedSeconds =
-          Math.max(0, Math.min(IDLE_SAMPLE_MS, at - currentPlan.lastFlowAtMs)) / 1000;
+          Math.max(0, Math.min(longestGapMs, at - currentPlan.lastFlowAtMs)) / 1000;
         const loss = Math.min(
           currentPlan.remainingToPourMl,
           remainingMl,
-          currentPlan.rateMlPerSecond * elapsedSeconds,
+          FLOW_ML_PER_SECOND * elapsedSeconds,
         );
         remainingMl = Math.max(0, remainingMl - loss);
         dispensedMl += loss;

@@ -43,6 +43,16 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   await display.goto("/");
   await expect(display.locator(".workspace-banner")).toContainText("SIMULATION");
   await expect(display.locator("html")).toHaveAttribute("data-theme", "cyberpunk");
+  // The latest reading may still be one from before Noise was turned off.
+  await expect
+    .poll(async () => {
+      const view = (await (
+        await context.request.get("/api/public/dashboard")
+      ).json()) as PublicDashboardView;
+      const tap = view.taps.find((candidate) => candidate.id === first.tapId)!;
+      return Math.abs(tap.remainingVolumeMl! - first.remainingMl);
+    })
+    .toBeLessThan(0.3);
   const before = (await (
     await context.request.get("/api/public/dashboard")
   ).json()) as PublicDashboardView;

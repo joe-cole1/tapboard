@@ -27,7 +27,9 @@ import type { CompletedPourEventContext } from "../outbound/types.ts";
 import {
   DETECTOR_CONFIG_FIELDS,
   detectorConfigsEqual,
+  detectorWindowConflict,
   type DetectorConfig,
+  type DetectorConfigField,
   type DetectorConfigOverride,
 } from "./detector-config.ts";
 import {
@@ -38,11 +40,19 @@ import {
   reduceDetector,
   suppressCandidate,
   type DetectorEffect,
+  type DetectorSample,
 } from "./detector.ts";
+import {
+  measureScale,
+  TUNING_SAMPLES,
+  tuneDetectorConfig,
+  type ScaleMeasurement,
+} from "./detector-tuning.ts";
 import type {
   DetectorArbitrationGroup,
   DetectorGlobalConfig,
   DetectorTapOverride,
+  DueDetectorState,
   TelemetryEpoch,
   TelemetryEpochCloseReason,
   TelemetryEpochFlowState,
@@ -124,6 +134,15 @@ export interface DetectorActorOptions {
   readonly actorId?: string;
   readonly sessionId?: string;
   readonly now?: () => Date;
+}
+
+/** How the scale detector reads one Tap right now. */
+export interface ScaleDetection {
+  /** Null while the Tap has no scale readings to measure yet. */
+  readonly scale: ScaleMeasurement | null;
+  /** The settings in use: typed values, and the rest fitted to the scale. */
+  readonly config: DetectorConfig;
+  readonly typedFields: ReadonlySet<DetectorConfigField>;
 }
 
 export interface DetectorDiagnostics {
@@ -231,20 +250,17 @@ function assertDetectorConfig(config: DetectorConfig): void {
   if (config.arbitrationDominanceRatio < 1) {
     throw new RangeError("Detector arbitration dominance ratio must be at least 1");
   }
-  if (config.candidateSampleWindowMs > config.candidateLookbackMs) {
+  const conflict = detectorWindowConflict(config);
+  if (conflict === "candidateSampleWindowMs") {
     throw new RangeError("Detector candidate window cannot exceed lookback");
   }
   if (config.quietPeriodMs > config.hardTimeoutMs) {
     throw new RangeError("Detector quiet period cannot exceed hard timeout");
   }
   if (
+    conflict === "historyMs" ||
     config.historyMs <
-    Math.max(
-      config.candidateLookbackMs,
-      config.baselineSpanMs,
-      config.settledSpanMs,
-      config.jumpStableSpanMs,
-    )
+      Math.max(config.baselineSpanMs, config.settledSpanMs, config.jumpStableSpanMs)
   ) {
     throw new RangeError("Detector history cannot be shorter than a retained detector span");
   }
@@ -401,11 +417,12 @@ export class DetectorService
       updatedAt: event.receivedAt,
     };
     if (interpreted.diagnosticCode !== "ok") {
+      const history = this.#history(database, epoch.id);
       const invalidTransition = reduceDetector(
         { ...state, tapId: epoch.tapId },
         { atMs: measuredAt, volumeMl: interpreted.interpretedVolumeMl },
-        this.#history(database, epoch.id),
-        epoch.config,
+        history,
+        this.#tuned(database, epoch, history),
         this.#ids(),
       );
       if (invalidTransition.state.phase === "warning") {
@@ -437,12 +454,18 @@ export class DetectorService
       measuredAtEpochMs: measuredAt,
       interpretedVolumeMl: interpreted.interpretedVolumeMl,
     });
-    pruneTelemetryEpochSamples(database, epoch.id, measuredAt - epoch.config.historyMs);
+    pruneTelemetryEpochSamples(
+      database,
+      epoch.id,
+      measuredAt - epoch.config.historyMs,
+      TUNING_SAMPLES,
+    );
+    const history = this.#history(database, epoch.id);
     const transition = reduceDetector(
       { ...state, tapId: epoch.tapId },
       { atMs: measuredAt, volumeMl: interpreted.interpretedVolumeMl },
-      this.#history(database, epoch.id),
-      epoch.config,
+      history,
+      this.#tuned(database, epoch, history),
       this.#ids(),
     );
     this.#persist(
@@ -508,15 +531,7 @@ export class DetectorService
     }
     for (let transitions = 0; transitions < 500; transitions += 1) {
       const next = listDueDetectorStates(this.#database, nowMs)
-        .map((item) => ({
-          item,
-          dueAt: nextDetectorDueAt(
-            item.state,
-            this.#history(this.#database, item.epoch.id),
-            item.epoch.config,
-            nowMs,
-          ),
-        }))
+        .map((item) => ({ item, dueAt: this.#nextDueAt(this.#database, item, nowMs) }))
         .filter((item): item is typeof item & { readonly dueAt: number } => item.dueAt !== null)
         .sort(
           (a, b) =>
@@ -543,7 +558,14 @@ export class DetectorService
     return this.#database.withTransaction(() => {
       let opened = 0;
       for (const assignment of listActiveAssignments(this.#database)) {
-        if (readOpenTelemetryEpochForTap(this.#database, assignment.tapId) !== undefined) continue;
+        const epoch = readOpenTelemetryEpochForTap(this.#database, assignment.tapId);
+        if (epoch !== undefined) {
+          // An upgrade can change the settings under an open epoch, whose snapshot is immutable.
+          const { config } = resolveEffectiveDetectorConfig(this.#database, assignment.tapId);
+          if (!detectorConfigsEqual(epoch.config, config))
+            this.#transition(this.#database, epoch, "detector_config_changed", startedAt);
+          continue;
+        }
         this.#open(this.#database, assignment.tapId, assignment.fillId, assignment.id, startedAt);
         opened += 1;
       }
@@ -780,6 +802,19 @@ export class DetectorService
               publicVolumeMl: state.lastPublicVolumeMl,
               diagnosticCode: state.lastDiagnosticCode,
             },
+    };
+  }
+
+  /** The measured scale and the detector settings in use on a Tap, for its Sensors tab. */
+  scaleDetection(tapId: string): ScaleDetection {
+    this.#requireTap(tapId);
+    const { config, typedFields } = resolveEffectiveDetectorConfig(this.#database, tapId);
+    const epoch = readOpenTelemetryEpochForTap(this.#database, tapId);
+    const history = epoch === undefined ? [] : this.#history(this.#database, epoch.id);
+    return {
+      scale: measureScale(history),
+      config: tuneDetectorConfig(config, typedFields, history),
+      typedFields,
     };
   }
 
@@ -1057,6 +1092,26 @@ export class DetectorService
     }));
   }
 
+  /** The epoch's settings fitted to its scale. Flow meters use `epoch.config` as it is. */
+  #tuned(
+    database: DatabaseExecutor,
+    epoch: TelemetryEpoch,
+    history: readonly DetectorSample[],
+  ): DetectorConfig {
+    const { typedFields } = resolveEffectiveDetectorConfig(database, epoch.tapId);
+    return tuneDetectorConfig(epoch.config, typedFields, history);
+  }
+
+  #nextDueAt(database: DatabaseExecutor, item: DueDetectorState, nowMs: number): number | null {
+    const history = this.#history(database, item.epoch.id);
+    return nextDetectorDueAt(
+      item.state,
+      history,
+      this.#tuned(database, item.epoch, history),
+      nowMs,
+    );
+  }
+
   #advanceEpoch(database: DatabaseExecutor, epoch: TelemetryEpoch, now: number): void {
     if (readOpenTelemetryEpochForTap(database, epoch.tapId)?.id !== epoch.id) return;
     let state = readTelemetryEpochState(database, epoch.id);
@@ -1071,13 +1126,10 @@ export class DetectorService
       if (!affected.includes(epoch.id)) return;
       state = readTelemetryEpochState(database, epoch.id)!;
     }
+    const history = this.#history(database, epoch.id);
+    const config = this.#tuned(database, epoch, history);
     for (let iteration = 0; iteration < 4; iteration += 1) {
-      const transition = advanceDetector(
-        state,
-        this.#history(database, epoch.id),
-        epoch.config,
-        now,
-      );
+      const transition = advanceDetector(state, history, config, now);
       if (transition.effects.length === 0 && transition.state.phase === state.phase) return;
       this.#persist(
         database,
@@ -1105,19 +1157,28 @@ export class DetectorService
     const coordinator = due[0]!;
     const decisionAt = coordinator.state.arbitrationDeadlineMs!;
     for (const item of listOpenPouringDetectorStatesForGroup(database, groupId)) {
-      const terminalAt = nextDetectorDueAt(
-        item.state,
-        this.#history(database, item.epoch.id),
-        item.epoch.config,
-        decisionAt,
-      );
+      const terminalAt = this.#nextDueAt(database, item, decisionAt);
       if (terminalAt !== null) this.#advanceEpoch(database, item.epoch, terminalAt);
     }
     const eligible = listOpenCandidateDetectorStatesForGroup(database, groupId).filter(
       (item) =>
         item.state.candidateStartedAtMs !== null && item.state.candidateStartedAtMs <= decisionAt,
     );
-    const groupAlreadyPouring = listOpenPouringDetectorStatesForGroup(database, groupId).length > 0;
+    // A pour whose scale has gone silent stays open until its readings return, and must not hold
+    // back its neighbours until then.
+    const groupAlreadyPouring = listOpenPouringDetectorStatesForGroup(database, groupId).some(
+      (item) => {
+        const history = this.#history(database, item.epoch.id);
+        const { quietPeriodMs, candidateSampleWindowMs } = this.#tuned(
+          database,
+          item.epoch,
+          history,
+        );
+        return (
+          decisionAt - (item.state.lastMeasuredAtMs ?? 0) <= quietPeriodMs + candidateSampleWindowMs
+        );
+      },
+    );
     const decision = groupAlreadyPouring
       ? {
           winnerTapId: null,

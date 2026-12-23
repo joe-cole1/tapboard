@@ -9,7 +9,7 @@ export class InMemoryTelemetryRateLimiter implements TelemetryRateLimiter {
   private readonly buckets = new Map<string, BucketState>();
 
   consume(
-    sourceId: string,
+    key: string,
     count: number,
     nowMs: number,
     settings: {
@@ -24,13 +24,13 @@ export class InMemoryTelemetryRateLimiter implements TelemetryRateLimiter {
     const burstCapacity = settings.rateLimitBurstSamples;
     const refillRatePerMs = settings.rateLimitSamplesPerMinute / 60_000;
 
-    let state = this.buckets.get(sourceId);
+    let state = this.buckets.get(key);
     if (!state) {
       state = {
         tokens: burstCapacity,
         lastRefillTimeMs: nowMs,
       };
-      this.buckets.set(sourceId, state);
+      this.buckets.set(key, state);
     } else {
       // Wall-clock time can move backwards (for example after NTP correction).
       // Keep the bucket's effective clock monotonic so a later forward jump
@@ -49,9 +49,9 @@ export class InMemoryTelemetryRateLimiter implements TelemetryRateLimiter {
     return false;
   }
 
-  reset(sourceId?: string): void {
-    if (sourceId !== undefined) {
-      this.buckets.delete(sourceId);
+  reset(key?: string): void {
+    if (key !== undefined) {
+      this.buckets.delete(key);
     } else {
       this.buckets.clear();
     }

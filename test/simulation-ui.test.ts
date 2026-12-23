@@ -221,7 +221,7 @@ void test("Simulator mutations reject Origin, session, CSRF, unknown fields and 
 
 void test("Simulator validates bounded pours and booleans while retaining no-JavaScript redirects", async (context) => {
   const f = await fixture(context);
-  for (const ounces of ["0", "33", "Infinity", "1e1", "12.345", "", "-1"]) {
+  for (const ounces of ["0", "65", "Infinity", "1e1", "12.345", "", "-1"]) {
     const result = await f.request(
       "/admin/simulation/pour",
       { tapId: SENSOR_ID, ounces },
@@ -241,7 +241,7 @@ void test("Simulator validates bounded pours and booleans while retaining no-Jav
     assert.equal(result.status, 400);
   }
   assert.equal(f.calls.length, 0);
-  for (const ounces of ["1", "12", "16.25", "32"]) {
+  for (const ounces of ["1", "12", "16.25", "64"]) {
     const result = await f.request("/admin/simulation/pour", { tapId: SENSOR_ID, ounces });
     assert.equal(result.status, 303);
     assert.match(String(result.headers.location), /^\/admin\/simulator\?notice=/u);

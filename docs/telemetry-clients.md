@@ -10,7 +10,7 @@ device or bridge side. The machine contract is [`openapi/telemetry-v1.json`](../
 1. In Admin, open **Integrations → Telemetry** and choose **Add source**. Give it a name (for
    example `Keg scale 1`); its key is labelled with that name. The machine key (`tbk_…`) is shown
    **once**; store it in the device or bridge configuration, not in a shared document.
-2. Open the Tap in Admin (**Taps → the Tap → Telemetry authority**), choose a **Level source**
+2. Open the Tap in Admin (**Taps → the Tap → Sensors**), choose a **Level source**
    (the scale: keg level, and pours unless the Tap has a flow source), a **Condition source**
    (temperature, pressure) and a **Flow source** (a flow meter: pours), and save. Each role is
    optional. One device can hold several roles; a separate probe can hold the condition role for
@@ -99,6 +99,36 @@ Pressure bounds apply in whichever unit is sent, so the range is loose for `psi`
 Values are rounded to six decimal places after conversion. An unregistered metric or a unit the
 metric does not accept is a 400 whose `details.reason` names the metric.
 
+### Scales
+
+Send readings on a fixed schedule, whether or not the weight has changed. Tapboard measures how
+often the scale reports and how noisy it is, and fits pour detection to both, so there is nothing
+to tune. Pours are recorded at any interval from 100 ms to 60 s.
+
+| Reports every | What to expect                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 100 ms to 2 s | Best. Pours about 8 seconds or more apart are recorded separately.                                                                                          |
+| 2 to 60 s     | Every pour's beer is counted, but pours less than about three readings apart can be recorded as one: 30 seconds on a 10 s scale, 3 minutes on a 60 s scale. |
+| Over 60 s     | Not recommended, and the Tap's **Sensors** tab says so. Pours are still recorded where possible.                                                            |
+
+- A new keg needs five settled readings before its first pour can be recorded, and more on a
+  noisy fast scale. On a very noisy scale, small pours can be missed during the first 30 readings.
+- A pour is recorded once the level settles, however long the pour lasted.
+- The smallest pour recorded is 1 US fl oz (30 ml) on a steady scale and grows with noise. The
+  **Sensors** tab shows the measured interval and that smallest pour, and warns when the scale is
+  too slow or too noisy.
+- Send at least 10 g (0.02 lb) resolution. Weights rounded to about 50 g can record a rare pour
+  that did not happen.
+- If the device was offline during a pour, sending the stored readings afterwards records it.
+  Without them, a lower level still counts as a pour after a silence of up to 3 minutes (or five
+  readings, if that is longer). After that, or if the level fell by more than 30 US fl oz (887 ml;
+  more on a scale slower than 12 s), it is a new starting level.
+- The suspected-leak check needs a scale that reports at least every 10 seconds. On a slower one a
+  steady loss can look like a pour.
+- When you change kegs, assign the new one in Tapboard. On a scale that reports every 60 s, an
+  unannounced swap to a keg with up to 4.5 L less looks like a pour.
+- Values typed under **Advanced settings** on the **Sensors** tab stay fixed until you clear them.
+
 ### Flow meters
 
 A flow meter sends `dispensed_volume`: the total volume it has dispensed since it last reset,
@@ -146,7 +176,8 @@ each result carries its own `outcome` and `code`.
 | `telemetry.idempotency_conflict` | The same `client_sample_id` (or, without one, the same Tap and `measured_at`) was sent with different values       |
 
 Retries are safe: an identical sample with the same identity returns the original outcome with
-`"duplicate": true`. By default each source may send 600 samples per minute, with a burst of 100.
+`"duplicate": true`. By default each source may send 1,200 samples per
+minute for each Tap, with a burst of 600, so one device can report several Taps every 200 ms.
 
 ## 6. Examples
 
@@ -221,7 +252,7 @@ bool postSample(float weightKg, float temperatureC) {
 
 void loop() {
   postSample(readScaleKg(), readProbeC());  // your sensor code
-  delay(10000);
+  delay(2000);  // every 1 or 2 seconds is best for a scale
 }
 ```
 
@@ -258,8 +289,12 @@ automation:
   - alias: "Forward keg 1 to Tapboard"
     mode: queued
     triggers:
-      - trigger: state
-        entity_id: sensor.keg1_weight
+      # On a schedule, not on a state change: a scale that goes quiet looks offline.
+      - trigger: time_pattern
+        seconds: "/5"
+    conditions:
+      - condition: template
+        value_template: "{{ has_value('sensor.keg1_weight') and has_value('sensor.keg1_temperature') }}"
     actions:
       - action: rest_command.tapboard_tap1
         data:
@@ -314,7 +349,7 @@ while True:
             print(response.status, response.read().decode())
     except urllib.error.HTTPError as error:
         print(error.code, error.read().decode())
-    time.sleep(30)
+    time.sleep(5)
 ```
 
 A reading that has no registered metric (humidity, CO₂) can't be sent yet. Registering a
@@ -333,4 +368,5 @@ migration; see [the architecture guide](architecture.md#telemetry).
 | 409 `telemetry.idempotency_conflict`                  | `client_sample_id` is unique per sample, not reused for new values                                                      |
 | 400 naming a metric or unit                           | The metric and unit are in the table above, spelled exactly (lowercase)                                                 |
 | 400 "must use either 'measurement' … or 'readings'"   | The body uses one form only                                                                                             |
+| Pours are missing or merged                           | The Tap's **Sensors** tab shows how often the scale reports, the smallest pour it can record, and any warning           |
 | Accepted but the volume doesn't move                  | The Tap has a Fill assigned, and the sample carries a keg-level reading; temperature-only samples never move the volume |

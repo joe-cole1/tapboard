@@ -136,6 +136,12 @@ function warm(h: ReturnType<typeof harness>) {
   h.seed();
   h.runner.start();
   h.advance(2_500);
+  // Tap 5's scale reports every 10 s, so its first five readings take 40 s.
+  assert.deepEqual(
+    h.runner.listSensors().map((sensor) => sensor.status),
+    ["ready", "ready", "ready", "ready", "settling"],
+  );
+  h.advance(38_000);
   assert.deepEqual(
     h.runner.listSensors().map((sensor) => sensor.status),
     Array<string>(5).fill("ready"),
@@ -303,12 +309,13 @@ void test("default detector records each sized pour once through real ingestion 
   try {
     warm(h);
     const before = h.runner.listSensors();
-    const ounces = [4, 12, 16, 1, 32];
+    // A 64 oz growler takes 32 seconds; Tap 5 pours past a scale that reports every 10 s.
+    const ounces = [64, 12, 16, 1, 32];
     for (const [index, sensor] of before.entries()) h.runner.pour(sensor.tapId, ounces[index]!);
     assert.throws(() => h.runner.pour(before[0]!.tapId, 4), /ready/);
-    assert.throws(() => h.runner.pour(before[0]!.tapId, 0), /between 1 and 32/);
+    assert.throws(() => h.runner.pour(before[0]!.tapId, 0), /between 1 and 64/);
     // A delayed scheduler need not hit perfectly spaced 100/200 ms boundaries.
-    h.advance(25_000, 125);
+    h.advance(60_000, 125);
     assert.equal(h.errors.length, 0);
     const pours = h.database
       .prepare<
@@ -564,7 +571,8 @@ void test("sample notifications observe a committed physical state from a separa
     h.faults.tapId = failed.tapId;
     notifications = 0;
     h.advance(500);
-    assert.equal(notifications, 4);
+    // Tap 5's scale reports every 10 s, so only Taps 2 to 4 do in this half second.
+    assert.equal(notifications, 3);
     assert.equal(h.errors.length, 1);
   } finally {
     reader?.close();
@@ -663,7 +671,7 @@ void test("Fill volume follows moves and replacement switches, and survives a ru
   try {
     warm(h);
     const original = h.runner.listSensors()[0]!;
-    const destination = h.runner.listSensors()[4]!;
+    const destination = h.runner.listSensors()[1]!;
     const assignment = h.tapService.getTap(original.tapId).activeAssignment!;
     h.runner.pour(original.tapId, 4);
     h.advance(15_000);

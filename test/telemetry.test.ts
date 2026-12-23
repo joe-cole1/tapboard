@@ -760,8 +760,8 @@ void test("telemetry settings enforce default values and cross-field invariants"
     assert.equal(defaultSettings.reconnectHorizonSeconds, 21600);
     assert.equal(defaultSettings.rawRetentionSeconds, 21600);
     assert.equal(defaultSettings.receiptRetentionSeconds, 86400);
-    assert.equal(defaultSettings.rateLimitSamplesPerMinute, 600);
-    assert.equal(defaultSettings.rateLimitBurstSamples, 100);
+    assert.equal(defaultSettings.rateLimitSamplesPerMinute, 1200);
+    assert.equal(defaultSettings.rateLimitBurstSamples, 600);
 
     // Valid update
     const updated = harness.telemetryService.updateSettings({
