@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { reportFailure } from "../../../shared/diagnostics.ts";
 import { tapDeletionConfirmationLabel, type TapService } from "../../taps/service.ts";
 import type { AdminTapView } from "../../taps/types.ts";
-import { DETECTOR_CONFIG_FIELDS, mergeDetectorConfig } from "../../telemetry/detector-config.ts";
+import { DETECTOR_CONFIG_FIELDS } from "../../telemetry/detector-config.ts";
 import { TELEMETRY_METRICS } from "../../telemetry/metrics.ts";
 import { HEALTH_CHECK_IDS } from "../../health/types.ts";
 import { type AdminContext, requestUrl } from "./context.ts";
@@ -13,6 +13,7 @@ import {
   formatAdminConfigValue,
   DETECTOR_GROUPS,
   humanizeAdminIdentifier,
+  scaleDetectionPresentation,
 } from "./detector-presentation.ts";
 import { HEALTH_SECTION_PRESENTATION } from "./health-presentation.ts";
 import { tapDeletionBlockers, tapRetireBlockers } from "./blockers.ts";
@@ -386,20 +387,25 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
   }
 
   let detectorFields: readonly Record<string, unknown>[] = [];
+  let scale: ReturnType<typeof scaleDetectionPresentation> | null = null;
   try {
-    const detectorGlobal = dependencies.detectorService.getGlobalConfig();
+    const detection = dependencies.detectorService.scaleDetection(id);
     const detectorOverride = dependencies.detectorService.getTapOverride(id)?.override ?? {};
-    const detectorEffective = mergeDetectorConfig(detectorGlobal.config, detectorOverride);
-    detectorFields = DETECTOR_CONFIG_FIELDS.map((field) => ({
-      name: field,
-      ...DETECTOR_FIELD_PRESENTATION[field],
-      effective: detectorEffective[field],
-      override: detectorOverride[field] ?? null,
-      effectiveLabel: formatAdminConfigValue(
-        detectorEffective[field],
+    detectorFields = DETECTOR_CONFIG_FIELDS.map((field) => {
+      const value = formatAdminConfigValue(
+        detection.config[field],
         DETECTOR_FIELD_PRESENTATION[field].unit,
-      ),
-    }));
+      );
+      return {
+        name: field,
+        ...DETECTOR_FIELD_PRESENTATION[field],
+        override: detectorOverride[field] ?? null,
+        placeholder: `${detection.typedFields.has(field) ? "Global" : "Automatic"}: ${value}`,
+      };
+    });
+    // With a flow source the meter records the pours, so the scale's limits do not matter.
+    if (levelSourceId !== "" && flowSourceId === "")
+      scale = scaleDetectionPresentation(detection, metric ? "metric" : "us");
   } catch (error) {
     report("admin.tap.detector_config", error);
     detectorFields = [];
@@ -467,7 +473,7 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
       sources: telemetrySources,
     },
     detector: {
-      fields: detectorFields,
+      scale,
       groups: detectorGroups,
       autosaveFields: detectorFields.map((field) => `detector.${String(field.name)}`).join(","),
     },

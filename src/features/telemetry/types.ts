@@ -416,7 +416,7 @@ export interface AcceptedTelemetryExtensionPort {
 
 export interface TelemetryRateLimiter {
   consume(
-    sourceId: string,
+    key: string,
     count: number,
     nowMs: number,
     settings: {
@@ -424,5 +424,5 @@ export interface TelemetryRateLimiter {
       readonly rateLimitBurstSamples: number;
     },
   ): boolean;
-  reset?(sourceId?: string): void;
+  reset?(key?: string): void;
 }

@@ -2,6 +2,7 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { rejectUnknownKeys, requirePlainObject } from "../../shared/validation.ts";
 import {
   DETECTOR_CONFIG_FIELDS,
+  detectorWindowConflict,
   type DetectorConfig,
   type DetectorConfigOverride,
 } from "./detector-config.ts";
@@ -82,17 +83,17 @@ export function validateCompleteDetectorConfig(config: DetectorConfig): void {
   }
   if (config.arbitrationDominanceRatio < 1)
     invalid("arbitrationDominanceRatio", "must be at least 1");
-  if (config.candidateSampleWindowMs > config.candidateLookbackMs)
+  const conflict = detectorWindowConflict(config);
+  if (conflict === "candidateSampleWindowMs")
     invalid("candidateSampleWindowMs", "must not exceed candidateLookbackMs");
   if (config.quietPeriodMs > config.hardTimeoutMs)
     invalid("quietPeriodMs", "must not exceed hardTimeoutMs");
   const requiredHistoryMs = Math.max(
-    config.candidateLookbackMs,
     config.baselineSpanMs,
     config.settledSpanMs,
     config.jumpStableSpanMs,
   );
-  if (config.historyMs < requiredHistoryMs)
+  if (conflict === "historyMs" || config.historyMs < requiredHistoryMs)
     invalid(
       "historyMs",
       "must not be less than candidateLookbackMs, baselineSpanMs, settledSpanMs, or jumpStableSpanMs",

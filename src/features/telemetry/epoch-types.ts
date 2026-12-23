@@ -1,4 +1,8 @@
-import type { DetectorConfig, DetectorConfigOverride } from "./detector-config.ts";
+import type {
+  DetectorConfig,
+  DetectorConfigField,
+  DetectorConfigOverride,
+} from "./detector-config.ts";
 import type { DetectorRuntimeState } from "./detector.ts";
 import type { FlowDetectorState } from "./flow-detector.ts";
 import type { TelemetryPrimaryKind } from "./types.ts";
@@ -104,6 +108,7 @@ export interface EffectiveDetectorConfig {
   readonly config: DetectorConfig;
   readonly globalConfigRevision: number;
   readonly tapOverrideRevision: number | null;
+  readonly typedFields: ReadonlySet<DetectorConfigField>;
 }
 export interface DueDetectorState {
   readonly epoch: TelemetryEpoch;

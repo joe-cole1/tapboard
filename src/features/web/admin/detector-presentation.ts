@@ -1,4 +1,8 @@
 import type { HealthService } from "../../health/service.ts";
+import { ML_PER_US_FL_OZ } from "../../forecasting/forecast.ts";
+import type { ScaleDetection } from "../../telemetry/detector-service.ts";
+import { canMergePours, SLOWEST_SUITABLE_INTERVAL_MS } from "../../telemetry/detector-tuning.ts";
+import { pourVolume } from "./presentation.ts";
 import {
   DETECTOR_CONFIG_FIELDS,
   type DetectorConfigOverride,
@@ -70,7 +74,7 @@ export const DETECTOR_FIELD_PRESENTATION = {
   },
   hardTimeoutMs: {
     label: "Hard timeout (ms)",
-    help: "Maximum time a single pour candidate may remain open.",
+    help: "Longest a flow meter's pour may last before the next one starts. Scale pours end when the level settles.",
     unit: "ms",
     group: "pour-completion",
   },
@@ -171,7 +175,7 @@ export const DETECTOR_GROUPS = [
   {
     id: "pour-completion",
     title: "Pour completion",
-    description: "These settings decide when a pour is recorded or safely timed out.",
+    description: "These settings decide when a pour ends and whether it is recorded.",
   },
   {
     id: "stability-recovery",
@@ -189,6 +193,59 @@ export function formatAdminConfigValue(value: unknown, unit?: string): string {
   const seconds = value / 1000;
   const secondsLabel = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(seconds);
   return `${formatted} ms (${secondsLabel} s)`;
+}
+
+function interval(ms: number): string {
+  if (ms < 1_000) return `${Math.round(ms)} ms`;
+  if (ms < 120_000) {
+    const seconds = Number((ms / 1_000).toFixed(ms < 10_000 ? 1 : 0));
+    return seconds === 1 ? "second" : `${seconds} seconds`;
+  }
+  return `${Math.round(ms / 60_000)} minutes`;
+}
+
+/** What a Tap's scale can detect, in words: how often it reports, a note, and any warnings. */
+export function scaleDetectionPresentation(
+  { scale, config, typedFields }: ScaleDetection,
+  unitSystem: string,
+): { readonly summary: string; readonly warnings: readonly string[] } {
+  if (scale === null)
+    return {
+      summary: "Waiting for enough scale readings on this keg to measure how often it reports.",
+      warnings: [],
+    };
+  const { intervalMs, noiseMl } = scale;
+  const every = interval(intervalMs);
+  const smallest = pourVolume(config.minimumPourMl, unitSystem);
+  const summary = [
+    `The scale reports about every ${every}. The smallest pour it can record is ${smallest}.`,
+    ...(canMergePours(intervalMs)
+      ? [`Pours less than about ${interval(3 * intervalMs)} apart can be recorded as one.`]
+      : []),
+  ].join(" ");
+  const warnings: string[] = [];
+  if (intervalMs > SLOWEST_SUITABLE_INTERVAL_MS)
+    warnings.push(
+      "This scale reports too slowly for dependable pour detection. Set it to report at least once a minute; every 1 or 2 seconds is best.",
+    );
+  if (
+    scale.settled &&
+    !typedFields.has("minimumPourMl") &&
+    config.minimumPourMl > 4 * ML_PER_US_FL_OZ
+  )
+    warnings.push(
+      "The readings are noisy, so smaller pours are not recorded. Check that the scale is level and that nothing touches the keg.",
+    );
+  if (
+    typedFields.size > 0 &&
+    (config.candidateSampleWindowMs < (config.candidateSamples - 1) * intervalMs ||
+      config.candidateLookbackMs < 2 * intervalMs ||
+      Math.min(config.baselineBandMl, config.settledBandMl) < 3 * noiseMl)
+  )
+    warnings.push(
+      "Values typed under Advanced settings do not suit this scale, so pours may be missed. Clear them to use automatic values.",
+    );
+  return { summary, warnings };
 }
 
 export function healthCheckPresentation(checkId: string): {

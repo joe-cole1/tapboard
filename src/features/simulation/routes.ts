@@ -16,8 +16,11 @@ import { adminFailureMessage, reportFailure } from "../../shared/diagnostics.ts"
 import type { Logger } from "../../shared/logging.ts";
 import type { AuthService, AuthenticatedSession, SessionMaterial } from "../auth/service.ts";
 import { adminBreadcrumbs, adminNav } from "../web/admin/layout.ts";
+import { SIMULATION_MAX_POUR_OUNCES } from "./runner.ts";
 import type { SimulationController, SimulationStatus } from "./ui-types.ts";
 import { ADMIN_THEME_COLORS } from "../display/palette.ts";
+
+const POUR_SIZE_MESSAGE = `Enter a pour from 1 to ${SIMULATION_MAX_POUR_OUNCES} US fl oz.`;
 
 export interface SimulationRouteDependencies {
   readonly router: Router;
@@ -259,6 +262,7 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
           workspace,
           simulation: {
             ...state,
+            maximumPourOunces: SIMULATION_MAX_POUR_OUNCES,
             sensors: state.sensors.map((sensor) => ({
               ...sensor,
               statusLabel: SENSOR_STATUS_LABELS[sensor.status] ?? "Unavailable",
@@ -372,10 +376,10 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
       requireRunning(controller);
       const raw = form.ounces;
       if (raw === undefined || !/^\d{1,2}(?:\.\d{1,2})?$/u.test(raw)) {
-        throw validation("Enter a pour from 1 to 32 US fl oz.");
+        throw validation(POUR_SIZE_MESSAGE);
       }
       const ounces = Number(raw);
-      if (ounces < 1 || ounces > 32) throw validation("Enter a pour from 1 to 32 US fl oz.");
+      if (ounces < 1 || ounces > SIMULATION_MAX_POUR_OUNCES) throw validation(POUR_SIZE_MESSAGE);
       controller.pour(sensorId(form), ounces);
     },
   });

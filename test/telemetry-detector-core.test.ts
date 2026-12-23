@@ -174,12 +174,10 @@ void test("quiet plateau completes an activated pour with canonical tenth-ounce 
   assert.equal(result.effects[0]?.type, "pour_completed");
   assert.equal(result.state.phase, "cooldown");
 });
-void test("cooldown rebaseline requires a post-boundary measurement plateau", () => {
+void test("without a known level, cooldown ends only on a plateau after its boundary", () => {
   let s: DetectorRuntimeState = {
     ...waitingDetectorState(),
     phase: "cooldown",
-    baselineVolumeMl: 1000,
-    baselineAtMs: 0,
     cooldownUntilMs: 100,
   };
   let history = [sample(900, 0), sample(900, 50), sample(900, 99)];
@@ -196,6 +194,30 @@ void test("cooldown rebaseline requires a post-boundary measurement plateau", ()
   assert.equal(result.state.baselineVolumeMl, 870);
   assert.equal(result.state.baselineAtMs, 1100);
   assert.equal(result.effects[0]?.type, "baseline_established");
+});
+void test("the level that ended a pour is the next baseline, so a pour in the cooldown counts", () => {
+  const pouring = {
+    ...waitingDetectorState(),
+    phase: "pouring" as const,
+    candidateSessionId: "first",
+    candidateBaselineVolumeMl: 1000,
+    lastMeaningfulFlowAtMs: 0,
+    timeoutAtMs: 5000,
+  };
+  let history = [sample(900, 900), sample(900, 950), sample(900, 1000)];
+  let { state } = advanceDetector(pouring, history, config, 1000);
+  assert.equal(state.phase, "cooldown");
+  assert.equal(state.baselineVolumeMl, 900);
+  // The second pour starts and ends before the cooldown does, at 1500.
+  const effects: string[] = [];
+  for (const item of [sample(850, 1200), sample(800, 1400), sample(800, 1500), sample(800, 1600)]) {
+    history = [...history, item];
+    const result = reduceDetector(state, item, history, config, "second");
+    state = result.state;
+    effects.push(...result.effects.map((effect) => effect.type));
+  }
+  assert.deepEqual(effects, ["candidate_started", "candidate_updated"]);
+  assert.equal(state.candidateBaselineVolumeMl, 900);
 });
 void test("stale baseline cannot start a candidate", () => {
   const c = { ...config, candidateLookbackMs: 10 };
@@ -257,17 +279,42 @@ void test("minimum pour is evaluated after canonical tenth-ounce rounding", () =
     29.5735295625,
   );
 });
-void test("hard timeout cancels and enters cooldown", () => {
+void test("a pour past the time limit keeps going until its level settles, then is recorded", () => {
   const s = {
     ...waitingDetectorState(),
     phase: "pouring" as const,
     candidateSessionId: "s",
     candidateBaselineVolumeMl: 1000,
-    timeoutAtMs: 100,
+    lastMeaningfulFlowAtMs: 9000,
+    timeoutAtMs: 3000,
   };
-  const r = advanceDetector(s, [], config, 100);
+  const flowing = [sample(600, 8000), sample(550, 9000)];
+  assert.equal(advanceDetector(s, flowing, config, 9500).state.phase, "pouring");
+  const settled = [...flowing, sample(500, 9900), sample(500, 9950), sample(500, 10_000)];
+  const r = advanceDetector(s, settled, config, 10_000);
   assert.equal(r.state.phase, "cooldown");
-  assert.equal(r.effects[0]?.type, "candidate_cancelled");
+  assert.equal(r.effects[0]?.type, "pour_completed");
+});
+void test("a level too noisy for a typed band still ends the pour, three minutes after the flow", () => {
+  const c = { ...config, settledBandMl: 1 };
+  const s = {
+    ...waitingDetectorState(),
+    phase: "pouring" as const,
+    candidateSessionId: "s",
+    candidateBaselineVolumeMl: 1000,
+    lastMeaningfulFlowAtMs: 0,
+    timeoutAtMs: 3000,
+  };
+  const noisy = (until: number) =>
+    Array.from({ length: 20 }, (_, index) =>
+      sample(700 + (index % 2 ? 5 : -5), until - (19 - index) * 1000),
+    );
+  assert.equal(advanceDetector(s, noisy(179_000), c, 179_000).state.phase, "pouring");
+  const ended = advanceDetector(s, noisy(180_000), c, 180_000);
+  assert.equal(ended.effects[0]?.type, "pour_completed");
+  assert.equal(ended.state.baselineVolumeMl, 700);
+  // Readings from before the silence say nothing about where the level ended.
+  assert.equal(advanceDetector(s, [sample(800, 0)], c, 400_000).state.phase, "pouring");
 });
 void test("logical due time reflects settled completion rather than maintenance wake time", () => {
   const s = {
@@ -283,7 +330,7 @@ void test("logical due time reflects settled completion rather than maintenance 
     1000,
   );
 });
-void test("quiet completion wins when quiet and timeout share a deadline", () => {
+void test("quiet completion is unaffected by a time limit at the same moment", () => {
   const s = {
     ...waitingDetectorState(),
     phase: "pouring" as const,

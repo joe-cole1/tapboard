@@ -326,6 +326,43 @@ void test("group arbitration excludes future candidates and suppresses them whil
   }
 });
 
+void test("a scale that goes silent mid-pour does not hold back the rest of its group", () => {
+  const h = harness();
+  try {
+    const source = h.telemetryService.createSource({ name: "scale" }).source;
+    // Tap 1 needs three agreeing readings to finish, which never arrive.
+    const a = setupTap(h, 1, source, { ...fast(100), settledSamples: 3 });
+    const b = setupTap(h, 2, source, fast(100));
+    h.detector.createArbitrationGroup("shared scale", [a.tap.id, b.tap.id]);
+    for (const [at, volume] of [
+      [200, 1_000],
+      [250, 1_000],
+      [300, 970],
+      [350, 950],
+    ] as const)
+      sample(h, source, 1, at, volume, `a${at}`);
+    h.set(60_000);
+    h.detector.processDue();
+    assert.equal(h.detector.diagnostics(a.tap.id).detector?.phase, "pouring");
+    for (const [at, volume] of [
+      [60_000, 1_000],
+      [60_050, 1_000],
+      [60_100, 970],
+      [60_150, 950],
+      [60_200, 950],
+      [60_250, 950],
+    ] as const)
+      sample(h, source, 2, at, volume, `b${at}`);
+    h.set(62_000);
+    h.detector.processDue();
+    assert.deepEqual(h.database.prepare<[], { tap_id: string }>("SELECT tap_id FROM pours").all(), [
+      { tap_id: b.tap.id },
+    ]);
+  } finally {
+    h.close();
+  }
+});
+
 for (const scenario of [
   {
     name: "terminal before arbitration with reversed epoch creation",

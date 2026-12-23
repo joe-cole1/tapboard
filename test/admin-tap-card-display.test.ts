@@ -243,7 +243,11 @@ void test(TEST_NAME, async (context) => {
     },
     telemetryService: { listSources: () => [], getTapAuthority: () => undefined },
     detectorService: {
-      getGlobalConfig: () => ({ config: DEFAULT_DETECTOR_CONFIG }),
+      scaleDetection: () => ({
+        scale: null,
+        config: DEFAULT_DETECTOR_CONFIG,
+        typedFields: new Set(),
+      }),
       getTapOverride: () => undefined,
     },
     healthService: {

@@ -675,7 +675,11 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       },
     },
     detectorService: {
-      getGlobalConfig: () => ({ config: DEFAULT_DETECTOR_CONFIG }),
+      scaleDetection: () => ({
+        scale: null,
+        config: DEFAULT_DETECTOR_CONFIG,
+        typedFields: new Set(),
+      }),
       getTapOverride: () => undefined,
     },
     healthService: {
@@ -1032,7 +1036,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(tapDetailHtml, /Detection start/);
   assert.match(tapDetailHtml, /Candidate loss \(mL\)/);
   assert.match(tapDetailHtml, /Low keg level/);
-  assert.match(tapDetailHtml, /Inherited: 23\.66 mL/);
+  assert.match(tapDetailHtml, /Automatic: 23\.66 mL/);
   assert.doesNotMatch(tapDetailHtml, />candidateLossMl</u);
   assert.doesNotMatch(tapDetailHtml, />low_keg</u);
   assert.match(tapDetailHtml, /href="\/assets\/css\/dashboard\.css"/);

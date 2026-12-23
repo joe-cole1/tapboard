@@ -39,7 +39,7 @@ export type DetectorEffect =
   | {
       readonly type: "candidate_cancelled";
       readonly sessionId: string;
-      readonly reason: "rebound" | "timeout" | "jump" | "arbitration";
+      readonly reason: "rebound" | "jump" | "arbitration";
     }
   | {
       readonly type: "pour_completed";
@@ -83,11 +83,29 @@ function med(v: readonly number[]) {
 function last(h: readonly DetectorSample[], n: number) {
   return [...h].sort((a, b) => a.atMs - b.atMs).slice(-n);
 }
+/** The median of the shortest run of latest samples with at least n of them over at least span. */
 function flat(h: readonly DetectorSample[], n: number, span: number, band: number) {
-  const x = last(h, n);
-  if (x.length !== n || x[n - 1]!.atMs - x[0]!.atMs < span) return null;
-  const v = x.map((s) => s.volumeMl);
+  const x = last(h, h.length),
+    end = x.at(-1)?.atMs ?? 0;
+  let from = x.length - n;
+  while (from > 0 && end - x[from]!.atMs < span) from -= 1;
+  if (from < 0 || end - x[from]!.atMs < span) return null;
+  const v = x.slice(from).map((s) => s.volumeMl);
   return Math.max(...v) - Math.min(...v) <= band ? med(v) : null;
+}
+/** How long a level must hold to count as higher than before, at most. */
+const RISE_SPAN_MS = 5_000;
+/** Beer only leaves a keg, so a rise may be a hand on it: it must hold for longer than a fall. */
+function baselineLevel(h: readonly DetectorSample[], c: DetectorConfig, previous: number | null) {
+  const level = flat(h, c.baselineSamples, c.baselineSpanMs, c.baselineBandMl);
+  return level === null || previous === null || level <= previous + c.baselineBandMl
+    ? level
+    : flat(
+        h,
+        c.baselineSamples,
+        Math.max(c.baselineSpanMs, Math.min(RISE_SPAN_MS, 0.8 * c.historyMs)),
+        c.baselineBandMl,
+      );
 }
 function cooldown(
   s: DetectorRuntimeState,
@@ -115,11 +133,18 @@ export function suppressCandidate(
   s: DetectorRuntimeState,
   c: DetectorConfig,
   at: number,
-  reason: "rebound" | "timeout" | "jump" | "arbitration",
+  reason: "rebound" | "arbitration",
 ): DetectorTransition {
   const id = s.candidateSessionId;
   return {
-    state: cooldown(s, c, at, reason),
+    // A Tap that lost arbitration was moved by its neighbour's pour, so its level is unknown
+    // until it settles again.
+    state: cooldown(
+      reason === "arbitration" ? { ...s, baselineVolumeMl: null, baselineAtMs: null } : s,
+      c,
+      at,
+      reason,
+    ),
     effects: id ? [{ type: "candidate_cancelled", sessionId: id, reason }] : [],
   };
 }
@@ -224,25 +249,30 @@ export function reduceDetector(
   if (s.phase === "cooldown") {
     const cooldownUntilMs = s.cooldownUntilMs;
     if (cooldownUntilMs === null || cur.atMs < cooldownUntilMs) return { state: s, effects };
-    const fresh = h.filter((x) => x.atMs >= cooldownUntilMs),
-      v = flat(fresh, c.baselineSamples, c.baselineSpanMs, c.baselineBandMl);
-    return v === null
-      ? { state: s, effects }
-      : {
-          state: {
-            ...s,
-            phase: "ready",
-            cooldownUntilMs: null,
-            baselineVolumeMl: v,
-            baselineAtMs: cur.atMs,
-            lastStabilizedVolumeMl: v,
-            lastCancellationReason: null,
-          },
-          effects: [{ type: "baseline_established", volumeMl: v }],
-        };
+    if (s.baselineVolumeMl === null) {
+      const fresh = h.filter((x) => x.atMs >= cooldownUntilMs),
+        v = flat(fresh, c.baselineSamples, c.baselineSpanMs, c.baselineBandMl);
+      return v === null
+        ? { state: s, effects }
+        : {
+            state: {
+              ...s,
+              phase: "ready",
+              cooldownUntilMs: null,
+              baselineVolumeMl: v,
+              baselineAtMs: cur.atMs,
+              lastStabilizedVolumeMl: v,
+              lastCancellationReason: null,
+            },
+            effects: [{ type: "baseline_established", volumeMl: v }],
+          };
+    }
+    // The level that ended the last pour is the baseline, so a pour that began during the
+    // cooldown is measured from it.
+    s = { ...s, phase: "ready", cooldownUntilMs: null, lastCancellationReason: null };
   }
-  const base = flat(h, c.baselineSamples, c.baselineSpanMs, c.baselineBandMl);
   if (s.phase === "ready") {
+    const base = baselineLevel(h, c, s.baselineVolumeMl);
     if (base !== null)
       s = { ...s, baselineVolumeMl: base, baselineAtMs: cur.atMs, lastStabilizedVolumeMl: base };
     const samples = h.filter((x) => x.atMs >= cur.atMs - c.candidateSampleWindowMs),
@@ -271,15 +301,19 @@ export function reduceDetector(
       effects: [{ type: "candidate_started", sessionId: id, lossMl: loss }],
     };
   }
-  const robust = med(last(h, 3).map((x) => x.volumeMl)),
+  // Smooth over three readings, unless one is enough to open a pour: on a slow scale the other two
+  // would still be from before it.
+  const robust = med(last(h, c.candidateSamples === 1 ? 1 : 3).map((x) => x.volumeMl)),
     loss = s.candidateBaselineVolumeMl! - robust;
   const flow = (s.lowestFlowVolumeMl ?? robust) - robust;
   s = {
     ...s,
     candidateLossMl: loss,
-    lowestFlowVolumeMl: Math.min(s.lowestFlowVolumeMl ?? robust, robust),
     lastStabilizedVolumeMl: robust,
-    ...(flow >= c.meaningfulFlowMl ? { lastMeaningfulFlowAtMs: cur.atMs } : {}),
+    // The reference moves only with meaningful flow, so a slow pour adds up until it counts.
+    ...(flow >= c.meaningfulFlowMl
+      ? { lowestFlowVolumeMl: robust, lastMeaningfulFlowAtMs: cur.atMs }
+      : {}),
   };
   if (s.phase === "candidate")
     effects.push({ type: "candidate_updated", sessionId: s.candidateSessionId!, lossMl: loss });
@@ -297,15 +331,22 @@ export function activateCandidate(
           ...s,
           phase: "pouring",
           lastMeaningfulFlowAtMs: at,
+          // The schema requires a time limit on an open pour, but only flow meters have one: a
+          // scale pour ends when its level settles, however long that takes.
           timeoutAtMs: at + (c?.hardTimeoutMs ?? 0),
         },
         effects: [{ type: "candidate_activated", sessionId: s.candidateSessionId }],
       };
 }
+/**
+ * How long after its last flow a pour may wait for a level that never looks settled, because a
+ * typed band is narrower than the scale's noise.
+ */
+const UNSETTLED_LIMIT_MS = 180_000;
+
 type DetectorDueDecision =
   | { readonly type: "activate"; readonly atMs: number }
-  | { readonly type: "complete"; readonly atMs: number; readonly endVolumeMl: number }
-  | { readonly type: "timeout"; readonly atMs: number };
+  | { readonly type: "complete"; readonly atMs: number; readonly endVolumeMl: number };
 
 function detectorDueDecision(
   s: DetectorRuntimeState,
@@ -318,36 +359,34 @@ function detectorDueDecision(
       ? { type: "activate", atMs: s.arbitrationDeadlineMs }
       : null;
   }
-  if (s.phase !== "pouring") return null;
-  const quietDeadline =
-      s.lastMeaningfulFlowAtMs === null ? null : s.lastMeaningfulFlowAtMs + c.quietPeriodMs,
-    timeout = s.timeoutAtMs;
-  if (
-    quietDeadline !== null &&
-    quietDeadline <= now &&
-    (timeout === null || quietDeadline <= timeout)
-  ) {
-    const checkpoints = [
-      quietDeadline,
-      ...h
-        .filter((sample) => sample.atMs > quietDeadline && sample.atMs <= now)
-        .map((sample) => sample.atMs),
-    ]
-      .filter((atMs, index, values) => values.indexOf(atMs) === index)
-      .sort((a, b) => a - b);
-    for (const checkpoint of checkpoints) {
-      if (timeout !== null && checkpoint > timeout) break;
-      const eligible = h.filter((sample) => sample.atMs <= checkpoint),
-        endVolumeMl = flat(eligible, c.settledSamples, c.settledSpanMs, c.settledBandMl);
-      if (endVolumeMl === null) continue;
-      const atMs = Math.max(
-        quietDeadline,
-        last(eligible, c.settledSamples).at(-1)?.atMs ?? quietDeadline,
-      );
-      if (timeout === null || atMs <= timeout) return { type: "complete", atMs, endVolumeMl };
-    }
+  if (s.phase !== "pouring" || s.lastMeaningfulFlowAtMs === null) return null;
+  const flowEndedAt = s.lastMeaningfulFlowAtMs;
+  const quietDeadline = flowEndedAt + c.quietPeriodMs;
+  if (quietDeadline > now) return null;
+  const checkpoints = [
+    quietDeadline,
+    ...h
+      .filter((sample) => sample.atMs > quietDeadline && sample.atMs <= now)
+      .map((sample) => sample.atMs),
+  ]
+    .filter((atMs, index, values) => values.indexOf(atMs) === index)
+    .sort((a, b) => a - b);
+  for (const checkpoint of checkpoints) {
+    const eligible = h.filter((sample) => sample.atMs <= checkpoint),
+      quiet = eligible.filter((sample) => sample.atMs > flowEndedAt),
+      endVolumeMl =
+        flat(eligible, c.settledSamples, c.settledSpanMs, c.settledBandMl) ??
+        (checkpoint - flowEndedAt >= UNSETTLED_LIMIT_MS && quiet.length >= c.settledSamples
+          ? med(quiet.map((sample) => sample.volumeMl))
+          : null);
+    if (endVolumeMl !== null)
+      return {
+        type: "complete",
+        atMs: Math.max(quietDeadline, last(eligible, 1)[0]!.atMs),
+        endVolumeMl,
+      };
   }
-  return timeout !== null && timeout <= now ? { type: "timeout", atMs: timeout } : null;
+  return null;
 }
 
 export function advanceDetector(
@@ -358,14 +397,19 @@ export function advanceDetector(
 ): DetectorTransition {
   const decision = detectorDueDecision(s, h, c, now);
   if (decision?.type === "activate") return activateCandidate(s, decision.atMs, c);
-  if (decision?.type === "timeout") return suppressCandidate(s, c, decision.atMs, "timeout");
   if (decision?.type === "complete") {
     const raw = Math.max(0, s.candidateBaselineVolumeMl! - decision.endVolumeMl),
-      volumeMl = (Math.round((raw / 29.5735295625) * 10) / 10) * 29.5735295625;
-    if (volumeMl < c.minimumPourMl) return suppressCandidate(s, c, decision.atMs, "rebound");
+      volumeMl = (Math.round((raw / 29.5735295625) * 10) / 10) * 29.5735295625,
+      settled = {
+        ...s,
+        baselineVolumeMl: decision.endVolumeMl,
+        baselineAtMs: decision.atMs,
+        lastStabilizedVolumeMl: decision.endVolumeMl,
+      };
+    if (volumeMl < c.minimumPourMl) return suppressCandidate(settled, c, decision.atMs, "rebound");
     const startedAtMs = s.candidateStartedAtMs ?? decision.atMs;
     return {
-      state: cooldown(s, c, decision.atMs, null),
+      state: cooldown(settled, c, decision.atMs, null),
       effects: [
         {
           type: "pour_completed",

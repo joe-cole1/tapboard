@@ -99,6 +99,12 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
       assert.equal(timeZone, "UTC");
       return rest;
     });
+    // v33 raises only the untouched rate-limit defaults.
+    after.telemetry_settings = after.telemetry_settings!.map((row) => ({
+      ...(row as Record<string, unknown>),
+      rate_limit_samples_per_minute: 600,
+      rate_limit_burst_samples: 100,
+    }));
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);
 

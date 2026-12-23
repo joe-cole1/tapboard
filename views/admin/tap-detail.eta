@@ -240,6 +240,10 @@
       title: "Sensors",
     }) %>
     <p class="muted"><%= it.tap.telemetry.authoritySummary %>. Latest pressure: <%= it.tap.telemetry.pressureLabel %>.</p>
+    <% if (it.tap.detector.scale) { %>
+      <p class="muted"><%= it.tap.detector.scale.summary %></p>
+      <% for (const warning of it.tap.detector.scale.warnings) { %><p class="notice"><%= warning %></p><% } %>
+    <% } %>
     <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/authority" method="post" data-autosave="blur"
       data-autosave-resource="tap:<%= it.tap.identity.id %>" data-autosave-revision="updatedAt"
       data-autosave-fields="levelSourceId,conditionSourceId,flowSourceId"><input type="hidden" name="_csrf"
@@ -272,14 +276,14 @@
 
   <section aria-labelledby="advanced-heading">
     <details class="disclosure">
-      <summary id="advanced-heading">Advanced settings<small>Pour detector and health rules. Leave a field blank to use the global default.</small></summary>
+      <summary id="advanced-heading">Advanced settings<small>Pour detector and health rules. Blank pour-detector fields follow the scale; blank health fields use the global default.</small></summary>
       <h3>Pour detector</h3>
       <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/detector-config" method="post"
         data-autosave="blur" data-autosave-resource="tap:<%= it.tap.identity.id %>" data-autosave-revision="updatedAt"
         data-autosave-fields="<%= it.tap.detector.autosaveFields %>"><input
         type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt"
         value="<%= it.tap.identity.updatedAt %>" />
-        <p class="muted">Detection starts with measured volume loss, confirms the Tap during arbitration, records a meaningful pour, and waits for stability before recovery.</p>
+        <p class="muted">Tapboard fits these to how often the scale reports and how noisy it is. A value you type here stays fixed until you clear it.</p>
         <div class="stack stack--loose">
           <% for (const group of it.tap.detector.groups) { %>
             <fieldset class="fieldset">
@@ -289,7 +293,7 @@
                 for="detector-field-<%= field.name %>"><span><%= field.label %></span><input
                 id="detector-field-<%= field.name %>" name="detector.<%= field.name %>" type="number" step="any"
                 value="<%= field.override === null ? "" : field.override %>"
-                placeholder="Inherited: <%= field.effectiveLabel %>" aria-describedby="detector-help-<%= field.name %>"
+                placeholder="<%= field.placeholder %>" aria-describedby="detector-help-<%= field.name %>"
                 /><small id="detector-help-<%= field.name %>"
                 class="field__help"><%= field.help %></small></label><% } %></div>
             </fieldset>

@@ -25,6 +25,8 @@ export const DETECTOR_CONFIG_FIELDS = [
   "historyMs",
 ] as const;
 
+export type DetectorConfigField = (typeof DETECTOR_CONFIG_FIELDS)[number];
+
 export interface DetectorConfig {
   readonly candidateLossMl: number;
   readonly candidateSamples: number;
@@ -93,6 +95,41 @@ export function mergeDetectorConfig(
   }
   return result;
 }
+
+/**
+ * The fields the operator set: anything filled in on the Tap, and a global value that differs from
+ * the shipped default. The scale detector fits every other field to the scale it is reading.
+ */
+export function typedDetectorFields(
+  global: DetectorConfig,
+  override: DetectorConfigOverride | null | undefined,
+): ReadonlySet<DetectorConfigField> {
+  return new Set(
+    DETECTOR_CONFIG_FIELDS.filter(
+      (field) =>
+        (override?.[field] ?? null) !== null || global[field] !== DEFAULT_DETECTOR_CONFIG[field],
+    ),
+  );
+}
+
+/**
+ * Whether the candidate window, lookback and history contradict each other. A lookback or history
+ * at its shipped value is automatic, and the fitted one is long enough for any scale.
+ */
+export function detectorWindowConflict(
+  config: DetectorConfig,
+): "candidateSampleWindowMs" | "historyMs" | null {
+  const { candidateLookbackMs, candidateSampleWindowMs, historyMs } = config;
+  if (
+    candidateLookbackMs !== DEFAULT_DETECTOR_CONFIG.candidateLookbackMs &&
+    candidateSampleWindowMs > candidateLookbackMs
+  )
+    return "candidateSampleWindowMs";
+  if (historyMs !== DEFAULT_DETECTOR_CONFIG.historyMs && historyMs < candidateLookbackMs)
+    return "historyMs";
+  return null;
+}
+
 export function detectorConfigsEqual(left: DetectorConfig, right: DetectorConfig): boolean {
   return DETECTOR_CONFIG_FIELDS.every((field) => left[field] === right[field]);
 }

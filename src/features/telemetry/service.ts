@@ -1062,8 +1062,9 @@ export class TelemetryService {
       };
     }
 
-    // 2. Check Rate Limit (consumes 1 token)
-    const allowed = this.rateLimiter.consume(source.id, 1, receivedAtMs, {
+    // 2. Check Rate Limit (consumes 1 token). Each Tap has its own allowance, so one device can
+    // serve any number of Taps at a pour-detecting rate.
+    const allowed = this.rateLimiter.consume(`${source.id}:${tapId}`, 1, receivedAtMs, {
       rateLimitSamplesPerMinute: settings.rateLimitSamplesPerMinute,
       rateLimitBurstSamples: settings.rateLimitBurstSamples,
     });

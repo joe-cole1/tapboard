@@ -64,7 +64,9 @@ export const HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION = 31;
 export const HEALTH_THRESHOLD_CHECKS_MIGRATION_NAME = "health-threshold-checks";
 export const DISPLAY_TIME_ZONE_SCHEMA_VERSION = 32;
 export const DISPLAY_TIME_ZONE_MIGRATION_NAME = "display-time-zone";
-export const CURRENT_SCHEMA_VERSION = DISPLAY_TIME_ZONE_SCHEMA_VERSION;
+export const SCALE_POUR_DETECTION_SCHEMA_VERSION = 33;
+export const SCALE_POUR_DETECTION_MIGRATION_NAME = "scale-pour-detection";
+export const CURRENT_SCHEMA_VERSION = SCALE_POUR_DETECTION_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4691,6 +4693,86 @@ export const DISPLAY_TIME_ZONE_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v33 moves every database to automatic pour detection; it changes data only. The rate limit now
+ * counts per source and Tap, and its defaults rise where the operator never changed them. A Tap
+ * stopped mid-cooldown holds the level from before its last pour, which would count that pour
+ * again now that cooldown keeps its baseline, so it is cleared. Detector settings the operator
+ * typed are reset, by their decision, to the shipped values, written out here so that a later
+ * change of defaults cannot alter this migration. Open epochs keep their immutable snapshot, and
+ * startup reconciliation restarts the ones that no longer match.
+ */
+export const SCALE_POUR_DETECTION_MIGRATION: MigrationDefinition = {
+  version: SCALE_POUR_DETECTION_SCHEMA_VERSION,
+  name: SCALE_POUR_DETECTION_MIGRATION_NAME,
+  apply(database) {
+    database.execute(`
+      UPDATE telemetry_settings SET rate_limit_samples_per_minute = 1200
+      WHERE id = 1 AND rate_limit_samples_per_minute = 600;
+      UPDATE telemetry_settings SET rate_limit_burst_samples = 600
+      WHERE id = 1 AND rate_limit_burst_samples = 100;
+
+      UPDATE telemetry_epoch_state
+      SET baseline_volume_ml = NULL, baseline_at_epoch_ms = NULL
+      WHERE phase = 'cooldown';
+
+      DELETE FROM detector_tap_overrides;
+
+      UPDATE detector_global_config SET
+        revision = revision + 1,
+        candidate_loss_ml = 23.65882365,
+        candidate_samples = 3,
+        candidate_sample_window_ms = 400,
+        candidate_lookback_ms = 3000,
+        arbitration_ms = 400,
+        arbitration_minimum_ml = 14.78676478125,
+        arbitration_dominance_ratio = 1.5,
+        meaningful_flow_ml = 5.9147059125,
+        quiet_period_ms = 5000,
+        hard_timeout_ms = 15000,
+        minimum_pour_ml = 29.5735295625,
+        implausible_jump_ml = 887.205886875,
+        jump_stable_samples = 5,
+        jump_stable_span_ms = 3000,
+        jump_band_ml = 14.78676478125,
+        baseline_samples = 5,
+        baseline_span_ms = 800,
+        baseline_band_ml = 8.87205886875,
+        settled_samples = 5,
+        settled_span_ms = 800,
+        settled_band_ml = 8.87205886875,
+        cooldown_ms = 5000,
+        history_ms = 6000,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE
+        candidate_loss_ml <> 23.65882365
+        OR candidate_samples <> 3
+        OR candidate_sample_window_ms <> 400
+        OR candidate_lookback_ms <> 3000
+        OR arbitration_ms <> 400
+        OR arbitration_minimum_ml <> 14.78676478125
+        OR arbitration_dominance_ratio <> 1.5
+        OR meaningful_flow_ml <> 5.9147059125
+        OR quiet_period_ms <> 5000
+        OR hard_timeout_ms <> 15000
+        OR minimum_pour_ml <> 29.5735295625
+        OR implausible_jump_ml <> 887.205886875
+        OR jump_stable_samples <> 5
+        OR jump_stable_span_ms <> 3000
+        OR jump_band_ml <> 14.78676478125
+        OR baseline_samples <> 5
+        OR baseline_span_ms <> 800
+        OR baseline_band_ml <> 8.87205886875
+        OR settled_samples <> 5
+        OR settled_span_ms <> 800
+        OR settled_band_ml <> 8.87205886875
+        OR cooldown_ms <> 5000
+        OR history_ms <> 6000;
+    `);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -4725,6 +4807,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   TELEMETRY_ROLLUPS_MIGRATION,
   HEALTH_THRESHOLD_CHECKS_MIGRATION,
   DISPLAY_TIME_ZONE_MIGRATION,
+  SCALE_POUR_DETECTION_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -4770,7 +4853,8 @@ function applyMigration(
         migration.version === TELEMETRY_FLOW_SCHEMA_VERSION ||
         migration.version === TELEMETRY_ROLLUPS_SCHEMA_VERSION ||
         migration.version === HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION ||
-        migration.version === DISPLAY_TIME_ZONE_SCHEMA_VERSION)
+        migration.version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
+        migration.version === SCALE_POUR_DETECTION_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -4911,7 +4995,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     validateTelemetryRollupsSchema(database);
   } else if (
     version === HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION ||
-    version === DISPLAY_TIME_ZONE_SCHEMA_VERSION
+    version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
+    version === SCALE_POUR_DETECTION_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {
