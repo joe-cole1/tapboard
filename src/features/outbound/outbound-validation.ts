@@ -53,11 +53,19 @@ export function validateHomeAssistantToken(value: unknown): string {
   return value;
 }
 
-export function validateHeaderSecretValue(value: unknown): string {
+function headerValue(value: unknown, field: string): string {
   if (typeof value !== "string" || /[\u0000-\u001f\u007f]/u.test(value)) {
-    fail("header secret", "must not contain control characters");
+    fail(field, "must not contain control characters");
   }
-  return bounded(value, "header secret", MAX_HEADER_VALUE_BYTES);
+  // HTTP carries header values as Latin-1; anything else fails on every send.
+  if (/[^\u0000-\u00ff]/u.test(value)) {
+    fail(field, "has a character that HTTP headers can't carry, such as € or an emoji");
+  }
+  return bounded(value, field, MAX_HEADER_VALUE_BYTES);
+}
+
+export function validateHeaderSecretValue(value: unknown): string {
+  return headerValue(value, "header secret");
 }
 
 export function configuredHeaderBytes(
@@ -169,10 +177,7 @@ export function validateStaticHeaders(value: unknown): readonly OutboundHeader[]
     }
     const item = raw as Record<string, unknown>;
     const name = headerName(item.name, `staticHeaders[${index}].name`);
-    if (typeof item.value !== "string" || /[\u0000-\u001f\u007f]/u.test(item.value)) {
-      fail(`staticHeaders[${index}].value`, "must not contain control characters");
-    }
-    const text = bounded(item.value, `staticHeaders[${index}].value`, MAX_HEADER_VALUE_BYTES);
+    const text = headerValue(item.value, `staticHeaders[${index}].value`);
     const key = name.toLowerCase();
     if (key === "authorization") {
       fail(`staticHeaders[${index}].name`, "must use a secret header value");
@@ -338,6 +343,11 @@ export function normalizeDestinationConfig(
   if (transport === "home_assistant") {
     // Home Assistant already accepts the LAN address it is configured with.
     if (allowPrivateNetwork) fail("allowPrivateNetwork", "applies only to webhooks");
+    // The connection's own handshake headers; a second value would break it.
+    for (const header of [...staticHeaders, ...secretHeaders]) {
+      if (header.name.toLowerCase().startsWith("sec-websocket-"))
+        fail("headers", `can't include ${header.name}, which the connection sets itself`);
+    }
     const parsed = parseOutboundUrl(baseUrl, "baseUrl");
     const parsedBase = new URL(parsed.url);
     if (parsedBase.search !== "") fail("baseUrl", "must not contain a query");

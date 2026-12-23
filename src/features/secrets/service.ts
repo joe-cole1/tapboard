@@ -95,6 +95,7 @@ function descriptor(row: SecretRow, configured: boolean): SecretDescriptor {
   };
 }
 
+/** Secrets are saved and removed only by an operator in Admin, so Activity names Admin. */
 export class SecretsService {
   readonly #database: DatabaseExecutor;
   readonly #options: SecretsServiceOptions;
@@ -176,7 +177,7 @@ export class SecretsService {
       appendActivity(this.#database, {
         category: "integration",
         action: "secret_configured",
-        actorType: "system",
+        actorType: "admin",
         entityType: "secret",
         entityId: row.id,
         occurredAt: now,
@@ -213,7 +214,7 @@ export class SecretsService {
         appendActivity(this.#database, {
           category: "integration",
           action: "secret_removed",
-          actorType: "system",
+          actorType: "admin",
           entityType: "secret",
           entityId: existing.id,
           occurredAt: now,

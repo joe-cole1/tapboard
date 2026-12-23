@@ -160,8 +160,55 @@ interface ConfigChange {
   readonly secretHeaders?: readonly OutboundSecretHeaderInput[];
 }
 
+/** Something the operator can correct, shown to them as it is written here. */
+function operatorError(
+  category: "validation" | "not_found" | "conflict" | "unavailable",
+  code: string,
+  clientMessage: string,
+): ApplicationError {
+  return new ApplicationError({ category, code: `outbound.${code}`, clientMessage });
+}
+
+function tokenNotSupported(): ApplicationError {
+  return operatorError(
+    "validation",
+    "token_not_supported",
+    "Only Home Assistant destinations have tokens",
+  );
+}
+
+function headerSlotNotConfigured(): ApplicationError {
+  return operatorError(
+    "validation",
+    "header_slot_not_configured",
+    "Header secret slot is not configured",
+  );
+}
+
+function headerSlotReused(): ApplicationError {
+  return operatorError(
+    "validation",
+    "header_slot_reused",
+    "A secret header slot cannot be reused for another header",
+  );
+}
+
+function headersTooLarge(): ApplicationError {
+  return operatorError(
+    "validation",
+    "headers_too_large",
+    "Configured outbound headers exceed 4096 total bytes",
+  );
+}
+
 function requireSecretStore(secrets: OutboundSecretStore | undefined): OutboundSecretStore {
-  if (secrets === undefined) throw new Error("Outbound secret storage is unavailable");
+  if (secrets === undefined) {
+    throw operatorError(
+      "unavailable",
+      "secret_storage_unavailable",
+      "Outbound secret storage is unavailable",
+    );
+  }
   return secrets;
 }
 
@@ -176,12 +223,19 @@ function headerValuesBySlot(
     const header = headers.find(
       (candidate) => candidate.name.toLowerCase() === row.name.trim().toLowerCase(),
     );
-    if (header === undefined) throw new Error("The submitted secret header is not configured");
+    if (header === undefined) {
+      throw operatorError(
+        "validation",
+        "header_not_configured",
+        "The submitted secret header is not configured",
+      );
+    }
     result.set(header.slot, validateHeaderSecretValue(row.value));
   }
   return result;
 }
 
+/** Configuration changes only ever come from an operator in Admin; the rest is Tapboard's own. */
 function appendOutboundActivity(
   database: DatabaseExecutor,
   action: string,
@@ -189,10 +243,11 @@ function appendOutboundActivity(
   occurredAt: string,
   details: Record<string, string | number | boolean | null> = {},
 ): void {
+  const byOperator = action === "configuration_changed";
   appendActivity(database, {
-    category: action === "configuration_changed" ? "admin" : "integration",
+    category: byOperator ? "admin" : "integration",
     action,
-    actorType: "system",
+    actorType: byOperator ? "admin" : "system",
     entityType: "outbound_destination",
     entityId: destinationId,
     details,
@@ -331,7 +386,11 @@ export class OutboundService implements OutboundAdmissionPort {
         (row) => row.retired_at === null,
       ).length;
       if (activeCount >= MAX_OUTBOUND_DESTINATIONS)
-        throw new Error("Outbound destination limit reached");
+        throw operatorError(
+          "conflict",
+          "destination_limit",
+          `Outbound destination limit reached (${MAX_OUTBOUND_DESTINATIONS}). Retire one first.`,
+        );
       insertDestinationBase(this.#database, {
         id: destinationId,
         label: normalized.label,
@@ -395,7 +454,7 @@ export class OutboundService implements OutboundAdmissionPort {
       validateOutboundId(destinationId, "destinationId"),
     );
     if (input.token !== undefined && destination.transport !== "home_assistant") {
-      throw new Error("Only Home Assistant destinations have tokens");
+      throw tokenNotSupported();
     }
     return this.#reconfigure(
       destination.id,
@@ -477,8 +536,7 @@ export class OutboundService implements OutboundAdmissionPort {
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
       const destination = this.#requireMutableDestination(id);
-      if (destination.transport !== "home_assistant")
-        throw new Error("Only Home Assistant destinations have tokens");
+      if (destination.transport !== "home_assistant") throw tokenNotSupported();
       requireSecretStore(this.#options.secrets).upsert("outbound", id, HA_TOKEN_SLOT, token, {
         now: this.#now,
       });
@@ -497,8 +555,7 @@ export class OutboundService implements OutboundAdmissionPort {
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
       const destination = this.#requireMutableDestination(id);
-      if (destination.transport !== "home_assistant")
-        throw new Error("Only Home Assistant destinations have tokens");
+      if (destination.transport !== "home_assistant") throw tokenNotSupported();
       requireSecretStore(this.#options.secrets).remove("outbound", id, HA_TOKEN_SLOT, {
         now: this.#now,
       });
@@ -535,7 +592,7 @@ export class OutboundService implements OutboundAdmissionPort {
         currentVersion === null ||
         !currentVersion.config.secretHeaders.some((header) => header.slot === slot)
       )
-        throw new Error("Header secret slot is not configured");
+        throw headerSlotNotConfigured();
       const configuredHeaders = [...currentVersion.config.staticHeaders];
       for (const header of currentVersion.config.secretHeaders) {
         if (header.slot === slot) {
@@ -552,7 +609,7 @@ export class OutboundService implements OutboundAdmissionPort {
         }
       }
       if (configuredHeaderBytes(configuredHeaders) > MAX_HEADER_TOTAL_BYTES) {
-        throw new TypeError("Configured outbound headers exceed 4096 total bytes");
+        throw headersTooLarge();
       }
       requireSecretStore(this.#options.secrets).upsert("outbound", id, slot, secretValue, {
         now: this.#now,
@@ -579,7 +636,7 @@ export class OutboundService implements OutboundAdmissionPort {
         currentVersion === null ||
         !currentVersion.config.secretHeaders.some((header) => header.slot === slot)
       )
-        throw new Error("Header secret slot is not configured");
+        throw headerSlotNotConfigured();
       requireSecretStore(this.#options.secrets).remove("outbound", id, slot, { now: this.#now });
       setEnabledState(this.#database, id, false, now, "secret_missing");
       appendOutboundActivity(this.#database, "configuration_changed", id, now, {
@@ -1002,7 +1059,7 @@ export class OutboundService implements OutboundAdmissionPort {
         (candidate) => candidate.slot === header.slot,
       );
       if (previous !== undefined && previous.name.toLowerCase() !== header.name.toLowerCase()) {
-        throw new Error("A secret header slot cannot be reused for another header");
+        throw headerSlotReused();
       }
     }
     this.#assertHistoricalSecretSlots(id, config.secretHeaders);
@@ -1066,6 +1123,8 @@ export class OutboundService implements OutboundAdmissionPort {
     if (config?.secretHeaders.some((header) => !header.configured || header.available !== true)) {
       return "secret_missing";
     }
+    // Home Assistant's one connection uses the current headers for queued events too.
+    if (destination.transport === "home_assistant") return undefined;
     const pendingSlotMissing = listUnfinishedSecretSlots(this.#database, destination.id).some(
       (slot) => !secretAvailable(this.#options.secrets, destination.id, slot),
     );
@@ -1117,14 +1176,24 @@ export class OutboundService implements OutboundAdmissionPort {
 
   #requireDestination(destinationId: string): OutboundDestination {
     const result = this.get(destinationId);
-    if (result === undefined) throw new Error("Outbound destination was not found");
+    if (result === undefined) {
+      throw operatorError(
+        "not_found",
+        "destination_not_found",
+        "Outbound destination was not found",
+      );
+    }
     return result;
   }
 
   #requireMutableDestination(destinationId: string): OutboundDestination {
     const result = this.#requireDestination(destinationId);
     if (result.retiredAt !== null) {
-      throw new Error("Retired outbound destinations are read-only");
+      throw operatorError(
+        "conflict",
+        "destination_retired",
+        "Retired outbound destinations are read-only",
+      );
     }
     return result;
   }
@@ -1137,7 +1206,7 @@ export class OutboundService implements OutboundAdmissionPort {
         validateOutboundId(deliveryId, "deliveryId"),
       )
     ) {
-      throw new Error("Outbound delivery was not found");
+      throw operatorError("not_found", "delivery_not_found", "Outbound delivery was not found");
     }
   }
 
@@ -1154,7 +1223,7 @@ export class OutboundService implements OutboundAdmissionPort {
       }),
     ];
     if (configuredHeaderBytes(configured) > MAX_HEADER_TOTAL_BYTES) {
-      throw new TypeError("Configured outbound headers exceed 4096 total bytes");
+      throw headersTooLarge();
     }
   }
 
@@ -1276,7 +1345,7 @@ export class OutboundService implements OutboundAdmissionPort {
     for (const header of headers) {
       const previousName = namesBySlot.get(header.slot);
       if (previousName !== undefined && previousName !== header.name.toLowerCase()) {
-        throw new Error("A secret header slot cannot be reused for another header");
+        throw headerSlotReused();
       }
     }
   }

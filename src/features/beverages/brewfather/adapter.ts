@@ -228,7 +228,7 @@ export class BrewfatherAdapter {
   }
 
   async request(
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "PATCH",
     path: string,
     options: BrewfatherRequestOptions = {},
   ): Promise<unknown> {
@@ -260,7 +260,7 @@ export class BrewfatherAdapter {
   }
 
   async #requestAttempt(
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "PATCH",
     path: string,
     options: BrewfatherRequestOptions,
   ): Promise<unknown> {
@@ -510,15 +510,6 @@ export class BrewfatherAdapter {
     this.#assertActive();
     if (result === null || isRecord(result)) return result;
     throw new BrewfatherError("invalid_response", "Brewfather batch was not a record.");
-  }
-
-  async getRecipe(recipeId: string): Promise<Record<string, unknown> | null> {
-    const result = await this.request("GET", `/v2/recipes/${encodeURIComponent(recipeId)}`, {
-      notFoundAsNull: true,
-    });
-    this.#assertActive();
-    if (result === null || isRecord(result)) return result;
-    throw new BrewfatherError("invalid_response", "Brewfather recipe was not a record.");
   }
 
   async updateBatchStatus(

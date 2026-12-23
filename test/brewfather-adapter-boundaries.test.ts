@@ -101,7 +101,7 @@ void test("an oversized declared Content-Length rejects without reading the body
     maxResponseBytes: 12,
   });
 
-  await assert.rejects(() => adapter.getRecipe("recipe"), hasCategory("response_too_large"));
+  await assert.rejects(() => adapter.getBatch("batch"), hasCategory("response_too_large"));
   assert.equal(streamed.state.reads, 0);
   assert.equal(streamed.state.cancellations, 1);
 });
@@ -160,14 +160,12 @@ void test("unsuccessful responses cancel unread bodies and preserve HTTP categor
   }
 });
 
-void test("nullable 404 record lookups cancel their unread bodies", async () => {
-  for (const method of ["getBatch", "getRecipe"] as const) {
-    const streamed = trackedResponse([Buffer.from("not found")], { status: 404 });
-    const adapter = createAdapter(() => Promise.resolve(streamed.response));
-    assert.equal(await adapter[method]("missing"), null);
-    assert.equal(streamed.state.reads, 0);
-    assert.equal(streamed.state.cancellations, 1);
-  }
+void test("nullable 404 batch lookups cancel their unread bodies", async () => {
+  const streamed = trackedResponse([Buffer.from("not found")], { status: 404 });
+  const adapter = createAdapter(() => Promise.resolve(streamed.response));
+  assert.equal(await adapter.getBatch("missing"), null);
+  assert.equal(streamed.state.reads, 0);
+  assert.equal(streamed.state.cancellations, 1);
 });
 
 void test("5xx cancellation finishes before retry delay and the next attempt", async () => {
@@ -270,7 +268,7 @@ void test(
       maxRetries: 2,
     });
 
-    await assert.rejects(() => adapter.getRecipe("recipe"), hasCategory("timeout"));
+    await assert.rejects(() => adapter.getBatch("batch"), hasCategory("timeout"));
     assert.equal(calls, 3);
     for (const attempt of attempts) {
       assert.equal(attempt.state.cancellations, 1);
@@ -370,25 +368,23 @@ void test("fetch and body read failures retry within bounds and expose only a fi
   }
 });
 
-void test("batch and recipe methods accept records and nullable responses but reject scalar and array JSON", async () => {
-  for (const method of ["getBatch", "getRecipe"] as const) {
-    for (const value of [{ _id: "value", nested: { detail: 1 } }, {}]) {
-      const adapter = createAdapter(() => Promise.resolve(new Response(JSON.stringify(value))));
-      assert.deepEqual(await adapter[method]("value"), value);
-    }
-    for (const body of [null, "", " \n ", "null"]) {
-      const adapter = createAdapter(() =>
-        Promise.resolve(new Response(body, { status: body === null ? 204 : 200 })),
-      );
-      assert.equal(await adapter[method]("value"), null);
-    }
-    for (const value of [[], [{ _id: "value" }], "value", 1, true, false]) {
-      const adapter = createAdapter(() => Promise.resolve(new Response(JSON.stringify(value))));
-      await assert.rejects(() => adapter[method]("value"), hasCategory("invalid_response"));
-    }
-    const adapter = createAdapter(() => Promise.resolve(new Response("malformed JSON")));
-    await assert.rejects(() => adapter[method]("value"), hasCategory("invalid_response"));
+void test("batch lookups accept records and nullable responses but reject scalar and array JSON", async () => {
+  for (const value of [{ _id: "value", nested: { detail: 1 } }, {}]) {
+    const adapter = createAdapter(() => Promise.resolve(new Response(JSON.stringify(value))));
+    assert.deepEqual(await adapter.getBatch("value"), value);
   }
+  for (const body of [null, "", " \n ", "null"]) {
+    const adapter = createAdapter(() =>
+      Promise.resolve(new Response(body, { status: body === null ? 204 : 200 })),
+    );
+    assert.equal(await adapter.getBatch("value"), null);
+  }
+  for (const value of [[], [{ _id: "value" }], "value", 1, true, false]) {
+    const adapter = createAdapter(() => Promise.resolve(new Response(JSON.stringify(value))));
+    await assert.rejects(() => adapter.getBatch("value"), hasCategory("invalid_response"));
+  }
+  const adapter = createAdapter(() => Promise.resolve(new Response("malformed JSON")));
+  await assert.rejects(() => adapter.getBatch("value"), hasCategory("invalid_response"));
 });
 
 void test("batch lists accept only arrays of records, including empty lists", async () => {

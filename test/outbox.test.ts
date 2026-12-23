@@ -265,6 +265,50 @@ void test("quota rejection commits local mutation and records bounded degradatio
   }
 });
 
+void test("a full destination loses the event alone; the others still get it", () => {
+  const { database } = setup();
+  try {
+    const full = addIndexedDestination(database, 40);
+    const open = addIndexedDestination(database, 41);
+    const admit = (index: number, targets: readonly (typeof full)[], quota: OutboxQuotaOptions) =>
+      mutateAndAdmit(
+        database,
+        () => undefined,
+        {
+          event: { ...indexedIntent(index, 40).event },
+          targets: targets.map((target) => ({
+            destinationId: target.destinationId,
+            destinationVersionId: target.versionId,
+          })),
+        },
+        { now: () => new Date(NOW), ...quota },
+      ).status;
+    assert.equal(admit(40, [full], {}), "queued");
+    assert.equal(admit(41, [full, open], { destinationMaxRows: 1 }), "queued");
+    assert.deepEqual(
+      database
+        .prepare<[], { readonly event_id: string; readonly destination_id: string }>(
+          "SELECT event_id, destination_id FROM outbound_deliveries ORDER BY event_id",
+        )
+        .all(),
+      [
+        { event_id: eventId(40), destination_id: full.destinationId },
+        { event_id: eventId(41), destination_id: open.destinationId },
+      ],
+    );
+    const incidents = listOverflowIncidents(database).filter((item) => item.state === "open");
+    assert.deepEqual(
+      incidents.map((item) => [item.destinationId, item.omittedCount]),
+      [[full.destinationId, 1]],
+    );
+    assert.equal(getCapacityStatus(database).state, "degraded");
+    // The overall limit still refuses the event for everyone.
+    assert.equal(admit(42, [full, open], { globalMaxRows: 1 }), "not_queued_capacity");
+  } finally {
+    database.close();
+  }
+});
+
 void test("terminal pruning is bounded and runs before admission", () => {
   const { database } = setup();
   try {

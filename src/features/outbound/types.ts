@@ -295,8 +295,8 @@ export interface OutboundTransportSendInput {
   readonly destination: OutboundDestination;
   readonly version: OutboundDestinationVersion;
   readonly envelope: EventEnvelope;
-  readonly secretHeaders: Readonly<Record<string, string>>;
-  readonly headers?: Readonly<Record<string, string>>;
+  /** Every configured header, secret values included. */
+  readonly headers: Readonly<Record<string, string>>;
   readonly token?: string;
   /** Logical credential revision for persistent connection evidence. Contains no secret values. */
   readonly bindingGeneration?: string;

@@ -147,12 +147,13 @@ function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): O
             : { bindingGeneration: input.bindingGeneration }),
           baseUrl: input.endpoint ?? (config.transport === "home_assistant" ? config.baseUrl : ""),
           token: input.token ?? "",
+          headers: input.headers,
         };
         return homeAssistant.sendEvent(destination, input.envelope);
       }
       const destination: WebhookDestination = {
         endpoint: input.endpoint ?? "",
-        ...(input.headers === undefined ? {} : { headers: input.headers }),
+        headers: input.headers,
         payloadFormat: input.payloadFormat ?? "standard",
         allowPrivateNetwork: input.allowPrivateNetwork === true,
         publicContextResolver: options.publicContextResolver,
@@ -169,6 +170,7 @@ function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): O
           : { bindingGeneration: input.bindingGeneration }),
         baseUrl: input.endpoint ?? (config.transport === "home_assistant" ? config.baseUrl : ""),
         token: input.token ?? "",
+        headers: input.headers,
       };
       return homeAssistant.ensureAuthenticated(destination);
     },

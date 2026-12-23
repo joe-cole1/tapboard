@@ -74,7 +74,7 @@ export interface DestinationProfileRow {
   readonly disabled_at: string | null;
   readonly disabled_reason: string | null;
   readonly connectivity_state:
-    "unknown" | "healthy" | "failing" | "degraded" | "needs_attention" | "token_missing";
+    "unknown" | "healthy" | "failing" | "needs_attention" | "token_missing";
   readonly failure_started_at: string | null;
   readonly last_failure_at: string | null;
   readonly last_failure_code: string | null;
@@ -374,7 +374,7 @@ function destinationFailure(
       profile.connectivity_state === "needs_attention" ||
       profile.connectivity_state === "token_missing"
         ? "authentication"
-        : profile.connectivity_state === "failing" || profile.connectivity_state === "degraded"
+        : profile.connectivity_state === "failing"
           ? "connectivity"
           : "unknown",
     occurredAt: profile.last_failure_at,
@@ -406,8 +406,6 @@ function publicState(profile: DestinationProfileRow, now: Date): OutboundDestina
       ? "degraded"
       : "needs_attention";
   }
-  if (profile.connectivity_state === "degraded")
-    return profile.required === 1 ? "degraded" : "healthy";
   if (profile.connectivity_state === "failing") {
     return profile.required === 1 && age !== undefined && age >= 5 * 60_000
       ? "degraded"
