@@ -67,13 +67,13 @@
             <% if (it.labels.assigned) { %><dt>Assigned</dt><dd><%~ include("/partials/timestamp", it.labels.assigned) %></dd><% } %>
             <% if (current.fillPercent !== null) { %><dt>Remaining</dt><dd><%= current.fillPercent %>%</dd><% } %>
             <% if (current.remainingVolumeMl !== null && current.capacityMl !== null) { %><dt>Volume</dt><dd data-field="volume"><span data-unit="metric"><%= it.volume(current.remainingVolumeMl, "metric") %> / <%= it.volume(current.capacityMl, "metric") %></span><span data-unit="us"><%= it.volume(current.remainingVolumeMl, "us") %> / <%= it.volume(current.capacityMl, "us") %></span></dd><% } %>
-            <% if (current.servingsRemaining !== null) { %><dt>Servings</dt><dd><%= current.servingsRemaining %></dd><% } %>
-            <% if (current.daysRemaining !== null) { %><dt>Forecast</dt><dd><%= current.daysRemaining %> days</dd><% } %>
+            <% if (it.labels.servings) { %><dt>Servings</dt><dd><%= it.labels.servings %></dd><% } %>
+            <% if (it.labels.days) { %><dt>Forecast</dt><dd><%= it.labels.days %></dd><% } %>
             <% if (current.temperatureC !== null) { %><dt>Serving temperature</dt><dd class="temperature" data-field="temperature"><span data-unit="metric"><%= it.temperature(current.temperatureC, "metric") %></span><span data-unit="us"><%= it.temperature(current.temperatureC, "us") %></span></dd><% } %>
           </dl>
           <%~ include("/partials/fill-graphic", { tap: { id: it.tapId, tapNumber: story.tapNumber, title: story.title, accessibleLabel: story.accessibleLabel, graphic: story.vessel.graphic, displayColor: story.vessel.displayColor, fillPercent: current.fillPercent } }) %>
         </div>
-        <% if (current.waitingForMeasurement) { %><p>Waiting for a current measurement.</p><% } %>
+        <p data-story-status<% if (!current.statusMessage) { %> hidden<% } %>><%= current.statusMessage ?? "" %></p>
       </section>
       <% if (it.pourHistory) { %><section class="story-operations" aria-labelledby="story-history"><h2 id="story-history">Fill history</h2><% if (it.pourHistory.length === 0) { %><p>No pour history recorded.</p><% } else { %><ol><% for (const item of it.pourHistory) { %><li data-field="history-volume"><span data-unit="metric"><%= item.volumeLabels.metric %></span><span data-unit="us"><%= item.volumeLabels.us %></span> · <%= item.relativeLabel %> — <time datetime="<%= item.completedAt %>"><%= item.absoluteLabel %></time></li><% } %></ol><% } %></section><% } %>
     <% } %>

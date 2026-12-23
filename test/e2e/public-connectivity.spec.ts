@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test";
 import type { PublicHeaderView } from "../../src/features/dashboard/types.ts";
 import type { AdminTapView } from "../../src/features/taps/types.ts";
 
-test("SSE header refreshes show green Connected, yellow Partial, red Disconnected and recovery", async ({
+test("integration status refreshes stay out of the public header while Admin and the JSON keep them", async ({
   browser,
   page,
 }) => {
@@ -32,6 +32,7 @@ test("SSE header refreshes show green Connected, yellow Partial, red Disconnecte
     const headerResponse = await page.request.get("/api/public/dashboard/header");
     expect(headerResponse.ok()).toBe(true);
     let nextHeader = (await headerResponse.json()) as PublicHeaderView;
+    expect(["Connected", "Partial", "Disconnected"]).toContain(nextHeader.connectivityLabel);
     // Mock only the public projection. A normal fixture mutation below emits
     // the real SSE event and exercises the dashboard's targeted refresh path.
     await page.route("**/api/public/dashboard/header", (route) =>
@@ -45,15 +46,14 @@ test("SSE header refreshes show green Connected, yellow Partial, red Disconnecte
     await connected;
     const header = page.locator(".public-header");
     const settings = header.getByRole("link", { name: "Settings", exact: true });
-    const indicator = header.locator(".connectivity > span").first();
     const states = [
-      ["healthy", "Connected", "rgb(34, 197, 94)"],
-      ["degraded", "Partial", "rgb(245, 158, 11)"],
-      ["disconnected", "Disconnected", "rgb(239, 68, 68)"],
-      ["healthy", "Connected", "rgb(34, 197, 94)"],
+      ["healthy", "Connected"],
+      ["degraded", "Partial"],
+      ["disconnected", "Disconnected"],
+      ["healthy", "Connected"],
     ] as const;
     restoreTap = () => updateTapName(tap.name);
-    for (const [index, [connectivity, connectivityLabel, color]] of states.entries()) {
+    for (const [index, [connectivity, connectivityLabel]] of states.entries()) {
       nextHeader = { ...nextHeader, connectivity, connectivityLabel };
       const refreshed = page.waitForResponse(
         (response) =>
@@ -67,13 +67,17 @@ test("SSE header refreshes show green Connected, yellow Partial, red Disconnecte
       );
       await updateTapName(`Connectivity fixture ${index}`);
       await Promise.all([refreshed, tapRefreshed]);
-      await expect(header).toHaveAttribute("data-connectivity", connectivity);
-      await expect(header.locator("[data-connectivity-label]")).toHaveText(connectivityLabel);
-      await expect(indicator).toHaveCSS("background-color", color);
+      await expect(header).toHaveText(
+        new RegExp(`^\\s*${nextHeader.tapboardName}\\s*Settings\\s*$`, "u"),
+      );
+      await expect(header.locator("[data-offline-status]")).toBeEmpty();
       await expect(settings).toBeVisible();
       await expect(settings).toHaveAttribute("href", "/admin/system");
-      await expect(header.locator(".connectivity")).toHaveAttribute("href", "/admin");
     }
+    await admin.goto("/admin/overview");
+    await expect(
+      admin.getByRole("region", { name: "Connectivity and integrations" }).locator(".status-line"),
+    ).toHaveText(/Connected|Partial|Disconnected/u);
   } finally {
     try {
       await restoreTap?.();

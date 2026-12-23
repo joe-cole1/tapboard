@@ -66,7 +66,9 @@ export const DISPLAY_TIME_ZONE_SCHEMA_VERSION = 32;
 export const DISPLAY_TIME_ZONE_MIGRATION_NAME = "display-time-zone";
 export const SCALE_POUR_DETECTION_SCHEMA_VERSION = 33;
 export const SCALE_POUR_DETECTION_MIGRATION_NAME = "scale-pour-detection";
-export const CURRENT_SCHEMA_VERSION = SCALE_POUR_DETECTION_SCHEMA_VERSION;
+export const FILL_MYSTERY_SCHEMA_VERSION = 34;
+export const FILL_MYSTERY_MIGRATION_NAME = "fill-mystery";
+export const CURRENT_SCHEMA_VERSION = FILL_MYSTERY_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4578,6 +4580,19 @@ const HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS = [
   ["table", "health_threshold_tap_overrides"],
 ] as const;
 
+export const FILL_MYSTERY_SCHEMA_SQL = BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL.replace(
+  "CREATE TABLE tap_assignment_mystery",
+  "CREATE TABLE fill_mystery",
+).replace(
+  "assignment_id TEXT PRIMARY KEY REFERENCES tap_assignment_lifecycles(id) ON DELETE CASCADE",
+  "fill_id TEXT PRIMARY KEY REFERENCES fills(id) ON DELETE CASCADE",
+);
+
+const FILL_MYSTERY_SCHEMA_OBJECTS = [
+  ...HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS.filter(([, name]) => name !== "tap_assignment_mystery"),
+  ["table", "fill_mystery"],
+] as const;
+
 const thresholdColumnRows = (nullable: boolean) =>
   [
     ["enabled", "INTEGER"],
@@ -4599,10 +4614,11 @@ function validateHealthThresholdChecksSchema(
   version: number = HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION,
 ): void {
   const timeZone = version >= DISPLAY_TIME_ZONE_SCHEMA_VERSION;
+  const fillMystery = version >= FILL_MYSTERY_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}`,
+    fillMystery ? FILL_MYSTERY_SCHEMA_OBJECTS : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -4773,6 +4789,38 @@ export const SCALE_POUR_DETECTION_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v34 stores Mystery on the Fill instead of on each Tap assignment, so a Filled Keg can be a
+ * mystery before it has a Tap. The latest assignment decides, as it did when each new assignment
+ * copied the one before it.
+ */
+export const FILL_MYSTERY_MIGRATION: MigrationDefinition = {
+  version: FILL_MYSTERY_SCHEMA_VERSION,
+  name: FILL_MYSTERY_MIGRATION_NAME,
+  apply(database) {
+    database.execute(FILL_MYSTERY_SCHEMA_SQL);
+    database.execute(`
+      INSERT INTO fill_mystery (
+        fill_id, reveal_beverage_type, reveal_style, reveal_abv, reveal_ibu, reveal_og, reveal_fg,
+        reveal_srm, reveal_description, reveal_recipe, reveal_sensory, reveal_history, updated_at
+      )
+      SELECT
+        latest.fill_id, m.reveal_beverage_type, m.reveal_style, m.reveal_abv, m.reveal_ibu,
+        m.reveal_og, m.reveal_fg, m.reveal_srm, m.reveal_description, m.reveal_recipe,
+        m.reveal_sensory, m.reveal_history, m.updated_at
+      FROM tap_assignment_mystery m
+      JOIN (
+        SELECT id, fill_id, ROW_NUMBER() OVER (
+          PARTITION BY fill_id ORDER BY assigned_at DESC, rowid DESC
+        ) AS position
+        FROM tap_assignment_lifecycles
+      ) latest ON latest.id = m.assignment_id AND latest.position = 1;
+      DROP TABLE tap_assignment_mystery;
+    `);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -4808,6 +4856,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   HEALTH_THRESHOLD_CHECKS_MIGRATION,
   DISPLAY_TIME_ZONE_MIGRATION,
   SCALE_POUR_DETECTION_MIGRATION,
+  FILL_MYSTERY_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -4854,7 +4903,8 @@ function applyMigration(
         migration.version === TELEMETRY_ROLLUPS_SCHEMA_VERSION ||
         migration.version === HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION ||
         migration.version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
-        migration.version === SCALE_POUR_DETECTION_SCHEMA_VERSION)
+        migration.version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
+        migration.version === FILL_MYSTERY_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -4996,7 +5046,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
   } else if (
     version === HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION ||
     version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
-    version === SCALE_POUR_DETECTION_SCHEMA_VERSION
+    version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
+    version === FILL_MYSTERY_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

@@ -92,7 +92,7 @@ interface MysteryRow {
   readonly reveal_history: number;
 }
 
-const DEFAULT_MYSTERY_CONFIG: TapAssignmentMysteryConfig = {
+export const DEFAULT_MYSTERY_CONFIG: TapAssignmentMysteryConfig = {
   enabled: false,
   revealBeverageType: false,
   revealStyle: false,
@@ -107,15 +107,16 @@ const DEFAULT_MYSTERY_CONFIG: TapAssignmentMysteryConfig = {
   revealHistory: false,
 };
 
-export function findAssignmentMysteryConfig(
+/** Mystery belongs to a Fill: a row means it is on, with the fields guests may still see. */
+export function findFillMysteryConfig(
   database: DatabaseExecutor,
-  assignmentId: string,
+  fillId: string,
 ): TapAssignmentMysteryConfig {
   const row = database
     .prepare<[string], MysteryRow>(
-      `SELECT reveal_beverage_type, reveal_style, reveal_abv, reveal_ibu, reveal_og, reveal_fg, reveal_srm, reveal_description, reveal_recipe, reveal_sensory, reveal_history FROM tap_assignment_mystery WHERE assignment_id = ?`,
+      `SELECT reveal_beverage_type, reveal_style, reveal_abv, reveal_ibu, reveal_og, reveal_fg, reveal_srm, reveal_description, reveal_recipe, reveal_sensory, reveal_history FROM fill_mystery WHERE fill_id = ?`,
     )
-    .get(assignmentId);
+    .get(fillId);
   if (!row) return DEFAULT_MYSTERY_CONFIG;
   return {
     enabled: true,
@@ -133,24 +134,9 @@ export function findAssignmentMysteryConfig(
   };
 }
 
-/** Mystery follows a Fill between assignments, so its latest one, open or closed, decides. */
-export function findFillMysteryConfig(
+export function upsertFillMysteryConfig(
   database: DatabaseExecutor,
   fillId: string,
-): TapAssignmentMysteryConfig {
-  const latest = database
-    .prepare<[string], { readonly id: string }>(
-      `SELECT id FROM tap_assignment_lifecycles WHERE fill_id = ? ORDER BY assigned_at DESC, rowid DESC LIMIT 1`,
-    )
-    .get(fillId);
-  return latest === undefined
-    ? DEFAULT_MYSTERY_CONFIG
-    : findAssignmentMysteryConfig(database, latest.id);
-}
-
-export function upsertAssignmentMysteryConfig(
-  database: DatabaseExecutor,
-  assignmentId: string,
   config: TapAssignmentMysteryConfig,
   updatedAt: string,
 ): void {
@@ -172,10 +158,10 @@ export function upsertAssignmentMysteryConfig(
         string,
       ]
     >(
-      `INSERT INTO tap_assignment_mystery (assignment_id, reveal_beverage_type, reveal_style, reveal_abv, reveal_ibu, reveal_og, reveal_fg, reveal_srm, reveal_description, reveal_recipe, reveal_sensory, reveal_history, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(assignment_id) DO UPDATE SET reveal_beverage_type=excluded.reveal_beverage_type, reveal_style=excluded.reveal_style, reveal_abv=excluded.reveal_abv, reveal_ibu=excluded.reveal_ibu, reveal_og=excluded.reveal_og, reveal_fg=excluded.reveal_fg, reveal_srm=excluded.reveal_srm, reveal_description=excluded.reveal_description, reveal_recipe=excluded.reveal_recipe, reveal_sensory=excluded.reveal_sensory, reveal_history=excluded.reveal_history, updated_at=excluded.updated_at`,
+      `INSERT INTO fill_mystery (fill_id, reveal_beverage_type, reveal_style, reveal_abv, reveal_ibu, reveal_og, reveal_fg, reveal_srm, reveal_description, reveal_recipe, reveal_sensory, reveal_history, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(fill_id) DO UPDATE SET reveal_beverage_type=excluded.reveal_beverage_type, reveal_style=excluded.reveal_style, reveal_abv=excluded.reveal_abv, reveal_ibu=excluded.reveal_ibu, reveal_og=excluded.reveal_og, reveal_fg=excluded.reveal_fg, reveal_srm=excluded.reveal_srm, reveal_description=excluded.reveal_description, reveal_recipe=excluded.reveal_recipe, reveal_sensory=excluded.reveal_sensory, reveal_history=excluded.reveal_history, updated_at=excluded.updated_at`,
     )
     .run(
-      assignmentId,
+      fillId,
       +config.revealBeverageType,
       +config.revealStyle,
       +config.revealAbv,
@@ -191,13 +177,8 @@ export function upsertAssignmentMysteryConfig(
     );
 }
 
-export function deleteAssignmentMysteryConfig(
-  database: DatabaseExecutor,
-  assignmentId: string,
-): void {
-  database
-    .prepare<[string]>(`DELETE FROM tap_assignment_mystery WHERE assignment_id = ?`)
-    .run(assignmentId);
+export function deleteFillMysteryConfig(database: DatabaseExecutor, fillId: string): void {
+  database.prepare<[string]>(`DELETE FROM fill_mystery WHERE fill_id = ?`).run(fillId);
 }
 
 function mapTapRow(row: TapRow): Tap {

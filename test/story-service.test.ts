@@ -107,6 +107,11 @@ function fixture(
   let fillDate = "2026-08-02";
   let featured = false;
   let lowKeg: { readonly state: string; readonly severity: string } | null = null;
+  let reading: {
+    readonly waiting: boolean;
+    readonly volumeMl: number | null;
+    readonly staleMs: number | null;
+  } = { waiting: false, volumeMl: 12000, staleMs: null };
   let getAssignmentMysteryCalls = 0;
   let getBeverageCalls = 0;
   let getRecipeSnapshotsCalls = 0;
@@ -281,14 +286,14 @@ function fixture(
               detectorConfig: { secret: "private config" },
             },
           },
-          detector: { phase: "waiting_for_measurement", waitingForMeasurement: false },
+          detector: { phase: "waiting_for_measurement", waitingForMeasurement: reading.waiting },
           measurement: {
             id: "secret-measurement-id",
             measuredAt: "2026-08-03T00:00:00.000Z",
             canonical: { kind: "mass", value: 12000, temperatureC: 4.5 },
             interpretedVolumeMl: 12000,
             stabilizedVolumeMl: 12000,
-            publicVolumeMl: 12000,
+            publicVolumeMl: reading.volumeMl,
             diagnosticCode: null,
           },
         };
@@ -342,6 +347,7 @@ function fixture(
     },
     healthService: {
       servingTemperatureC: () => 4.5,
+      staleReadingAgeMs: () => reading.staleMs,
       getAdminOverview: () => {
         healthOverviewReads += 1;
         if (options.healthFailure !== undefined) throw options.healthFailure;
@@ -393,6 +399,9 @@ function fixture(
     healthOverviewReads: () => healthOverviewReads,
     setLowKeg: (state: string, severity: string) => {
       lowKeg = { state, severity };
+    },
+    setReading: (value: Partial<typeof reading>) => {
+      reading = { waiting: false, volumeMl: 12000, staleMs: null, ...value };
     },
     setNow: (value: Date) => {
       currentNow = value;
@@ -470,6 +479,49 @@ void test("public card badges derive actionable low, UTC new, and featured in ca
   assert.deepEqual(service.getCard(TAP_ID)?.badges, ["featured"]);
   setFillDate("2026-08-11");
   assert.deepEqual(service.getCard(TAP_ID)?.badges, ["new", "featured"]);
+});
+
+void test("a card has one status message, and only when guests need one", () => {
+  const { service, setReading, setTap } = fixture();
+  const status = () => {
+    const card = service.getCard(TAP_ID)?.statusMessage;
+    if (card !== "Nothing on this Tap")
+      assert.equal(service.getStory(TAP_ID)?.currentFill.statusMessage, card);
+    return card;
+  };
+  assert.equal(status(), null);
+
+  setReading({ waiting: true });
+  assert.equal(status(), "Waiting for measurement");
+  setReading({ volumeMl: null });
+  assert.equal(status(), "Measurement unavailable");
+
+  const minute = 60_000;
+  for (const [staleMs, label] of [
+    [10_000, "Last reading under a minute ago"],
+    [minute, "Last reading 1 minute ago"],
+    [59 * minute, "Last reading 59 minutes ago"],
+    [60 * minute, "Last reading 1 hour ago"],
+    [5 * 60 * minute + 59 * minute, "Last reading 5 hours ago"],
+    [24 * 60 * minute, "Last reading 1 day ago"],
+    [75 * 60 * minute, "Last reading 3 days ago"],
+  ] as const) {
+    setReading({ staleMs });
+    assert.equal(status(), label);
+  }
+  // The level and the numbers in the public JSON stay; the page leaves out the forecast.
+  const old = service.getCard(TAP_ID);
+  assert.equal(old?.fillPercent, 63.2);
+  assert.equal(old?.servingsRemaining, 33);
+  assert.equal(old?.daysRemaining, 4);
+
+  setReading({});
+  assert.equal(status(), null);
+
+  setTap({ activeAssignment: null });
+  const empty = service.getCard(TAP_ID);
+  assert.equal(empty?.statusMessage, "Nothing on this Tap");
+  assert.equal(empty?.title, "Empty Tap");
 });
 
 void test("each Tap card and Story reads health once (#228)", () => {

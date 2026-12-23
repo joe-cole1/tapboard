@@ -153,15 +153,6 @@
     gap: 0.15rem;
     text-align: center;
   }
-  /* Wider cards are often short: the vessel takes the full card height beside the title. */
-  @media (min-width: 40rem) {
-    .tap-title-row {
-      grid-column: 1;
-    }
-    .tap-visual {
-      grid-row: 1 / 4;
-    }
-  }
   .tap-card h2,
   .tap-card p {
     margin: var(--space-1) 0;
@@ -171,10 +162,16 @@
     min-width: 0;
     margin: 0;
     font-size: clamp(1.05rem, 1.5vw, 1.5rem);
-    line-height: 1.12;
+    line-height: 1.15;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    text-wrap: balance;
+  }
+  .tap-title-row h2[data-long-name] {
+    font-size: clamp(0.86rem, 1.2vw, 1.1rem);
   }
   .tap-number-badge {
     display: inline-grid;
@@ -203,13 +200,17 @@
     font-style: normal;
   }
   .tap-style-line {
+    min-width: 0;
+    overflow: hidden;
     margin: 0;
     color: var(--text);
     font-size: clamp(0.9rem, 1.05vw, 1.1rem);
     font-style: normal;
     font-weight: var(--weight-strong);
     letter-spacing: 0.01em;
-    line-height: 1.2;
+    line-height: 1.3;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .health-badge {
     display: inline-flex;
@@ -226,13 +227,7 @@
     width: 0.55rem;
     height: 0.55rem;
     border-radius: 50%;
-    background: var(--muted);
-  }
-  .tap-card[data-health="degraded"] .health-dot {
     background: var(--warning);
-  }
-  .tap-card[data-health="unknown"] .health-dot {
-    background: var(--unknown);
   }
   .tap-badge {
     display: inline-flex;
@@ -287,10 +282,10 @@
   .tap-metrics dt {
     overflow: hidden;
     color: var(--muted);
-    font-size: clamp(0.62rem, 0.9vw, 0.78rem);
+    font-size: clamp(0.7rem, 0.9vw, 0.78rem);
     font-weight: var(--weight-heavy);
     letter-spacing: 0.08em;
-    line-height: 1;
+    line-height: 1.25;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -299,13 +294,25 @@
     margin: 0.15rem 0 0;
     font-size: clamp(0.82rem, 1.15vw, 1.2rem);
     font-weight: var(--weight-heavy);
-    line-height: 1;
+    line-height: 1.25;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* The description gives up space first, and a one-column flow hides the lines that do not fit
+     whole: they move to a second column, outside the box. */
+  .tap-meta-row,
+  .tap-metrics,
+  .temperature {
+    flex: none;
+  }
   .description {
-    min-height: 2.6rem;
-    flex: 1;
+    min-height: 1.42em;
+    flex: 0 1 auto;
+    column-count: 1;
+    column-fill: auto;
+    column-gap: 0;
+    orphans: 1;
+    widows: 1;
     overflow: hidden;
     color: var(--muted);
     line-height: 1.42;
@@ -336,6 +343,7 @@
   }
   .forecast > span {
     display: block;
+    text-wrap: balance;
     min-height: 1.05em;
   }
   .forecast > span[hidden] {
@@ -345,6 +353,11 @@
   .glass,
   .rim {
     stroke-linejoin: round;
+  }
+  /* White foam needs an edge on a light card. */
+  .beer-cloud-foam path:first-child {
+    stroke: color-mix(in srgb, var(--text) 60%, transparent);
+    stroke-width: 1.2;
   }
   .glass-front,
   .beer-bubbles {
@@ -1099,21 +1112,43 @@
       justify-content: space-between;
     }
   }
-  @media (min-width: 150rem) {
-    .tap-grid {
-      grid-template-columns: repeat(6, minmax(0, 1fr));
-      grid-template-rows: minmax(0, 1fr);
-      grid-auto-rows: minmax(0, 1fr);
+  /* A TV is read from across the room: type grows with the screen, so 4K looks like 1080p. */
+  @media (min-width: 120rem) {
+    html:has(:is(main[data-dashboard], .story-page)) {
+      font-size: max(100%, min(0.8333vw, 1.4815vh));
     }
-    .tap-card {
-      grid-template-columns: minmax(0, 1fr);
+    /* Up to three Taps make one row; four make 2 x 2, five and six 3 x 2, nine 3 x 3. */
+    .tap-grid:not(:has(> .tap-card:nth-child(4))) {
+      grid-template-rows: minmax(0, 36rem);
+      align-content: center;
     }
-    .tap-visual {
-      grid-column: 1;
-      grid-row: auto;
+    .tap-grid:has(> .tap-card:only-child) {
+      grid-template-columns: minmax(0, 72rem);
+      justify-content: center;
     }
-    .tap-graphic {
-      max-height: 24vh;
+    .tap-grid:has(> .tap-card:nth-child(2):last-child),
+    .tap-grid:has(> .tap-card:nth-child(4):last-child) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    html[data-layout-mode="scroll"] .tap-grid:has(> .tap-card:nth-child(7)) {
+      grid-auto-rows: minmax(17rem, 1fr);
+      align-content: stretch;
+    }
+    html[data-layout-mode="scroll"]
+      .tap-grid:has(> .tap-card:nth-child(7)):not(:has(> .tap-card:nth-child(9):last-child)) {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .story-page {
+      max-width: 104rem;
+    }
+    .story-page:has(> .story-overview) {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--space-5);
+      align-items: start;
+    }
+    .story-page > :not(.story-overview, [aria-labelledby="story-sensory"]) {
+      grid-column: 1 / -1;
     }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -1144,7 +1179,7 @@
       padding-inline: var(--space-1);
     }
     .tap-metrics dt {
-      font-size: 0.62rem;
+      font-size: 0.7rem;
       letter-spacing: 0.04em;
     }
     .tap-metrics dd {

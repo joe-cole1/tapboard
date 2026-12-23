@@ -14,7 +14,7 @@
  *   60rem   tablets: the Admin sidebar becomes a drawer and the header stacks; wide tables
  *           stack (and, as a container query on Admin's <main>, below 48rem beside the sidebar)
  *           (min-width: 60.0625rem starts just past it)
- *   150rem  very large displays: a wider Tap grid
+ *   120rem  TVs and 4K displays: type scales with the screen, columns follow the Tap count
  * Component-fit widths, used by one layout each:
  *   30rem   the Admin key-value list stacks
  *   76rem   the simulator grid drops a column

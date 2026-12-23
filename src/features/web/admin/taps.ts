@@ -366,7 +366,11 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     "/admin/taps/:id/assign",
     (params) => tapPagePath(params.id ?? "", "identity"),
     (form, context, params) => {
-      dependencies.tapService.assignFill(params.id!, { fillId: form.fillId }, actor(context));
+      dependencies.tapService.assignFill(
+        params.id!,
+        { fillId: form.fillId, mystery: form.mystery === "true" },
+        actor(context),
+      );
     },
     "Fill assigned.",
   );

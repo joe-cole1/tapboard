@@ -259,6 +259,23 @@ export function updateVisibleCompetitorPublicTitleFallback(
   );
 }
 
+export function hideVisibleCompetitorTitle(
+  database: DatabaseExecutor,
+  fillId: string,
+  title: string,
+): void {
+  database
+    .prepare<[string, string]>(
+      `UPDATE tap_war_competitors SET public_title_fallback = ?
+       WHERE fill_id = ? AND war_id IN (
+         SELECT id FROM tap_wars
+         WHERE status IN ('active', 'paused')
+            OR (status = 'completed' AND published_at IS NOT NULL AND dismissed_at IS NULL)
+       )`,
+    )
+    .run(title, fillId);
+}
+
 export function incrementWarVote(database: DatabaseExecutor, warId: string, side: 1 | 2): boolean {
   return (
     database

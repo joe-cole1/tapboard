@@ -2,6 +2,11 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { validateUpdateCustomBeverageInput } from "../beverages/beverage-validation.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type { EffectiveBeveragePresentation } from "../beverages/types.ts";
+import { createMachineKeyService } from "../machine-keys/service.ts";
+import { createTapService } from "../taps/service.ts";
+import { DetectorService } from "../telemetry/detector-service.ts";
+import { TelemetryService } from "../telemetry/service.ts";
+import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validation.ts";
 import { HISTORY_BEERS } from "./history-beers.ts";
 import { LEGACY_BEERS, LEGACY_ON_DECK } from "./legacy-samples.ts";
 import { insertSensor, listSensors, readSettings, setFillVolume, setSeeded } from "./repository.ts";
@@ -95,11 +100,96 @@ function upgradeLegacy(dependencies: SimulationDependencies): void {
   }
 }
 
+/**
+ * Tap 7 pours a beer with a very long name, and its scale went quiet five hours ago: the services
+ * here run on a clock set back that far. Switching the sensor on in the simulator revives it.
+ */
+function seedQuietTap(dependencies: SimulationDependencies, startedAt: Date): void {
+  const { database, beverageService, kegService, fillService } = dependencies;
+  const actor = { actorType: "system" } as const;
+  let clock = startedAt.getTime() - 5 * 60 * 60_000 - 8 * 500;
+  const now = () => new Date(clock);
+  const detector = new DetectorService(database, { now });
+  const tapService = createTapService(database, { extensionPort: detector, now });
+  const telemetryService = new TelemetryService({
+    database,
+    machineKeyService: createMachineKeyService(database),
+    authorityExtensionPort: detector,
+    acceptedExtensionPort: detector,
+    clock: now,
+  });
+  const stout = beverageService.createCustomBeverage(
+    {
+      name: "Grandpa Ferdinand's Bourbon Barrel-Aged Russian Imperial Stout",
+      beverageType: "beer",
+      style: "Russian Imperial Stout / Specialty Wood-Aged Beer",
+      abv: 12.5,
+      ibu: 85,
+      og: 1.112,
+      fg: 1.024,
+      srm: 40,
+      fillGlass: "goblet",
+      description:
+        "Fictional sample beer for the built-in Simulation workspace, with a name, a style and a " +
+        "description that are longer than a Tap card can show in full.",
+    },
+    actor,
+  );
+  const keg = kegService.createKeg(
+    {
+      kegNumber: HISTORY_BEERS.length + 3,
+      label: "Sample Quiet Keg",
+      capacityMl: 19_000,
+      currentTareG: 4_200,
+    },
+    actor,
+  );
+  const fill = fillService.createFill({ beverageId: stout.beverage.id, kegId: keg.id }, actor);
+  const remainingMl = keg.capacityMl * 0.63;
+  setFillVolume(database, fill.id, remainingMl);
+  const tap = tapService.createTap({ tapNumber: 7, name: "Sample Quiet Tap" }, actor);
+  const { source } = telemetryService.createSource({ name: "Simulation sensor 7" }, actor);
+  telemetryService.setTapAuthority(
+    tap.id,
+    { levelSourceId: source.id, conditionSourceId: source.id, flowSourceId: null },
+    actor,
+  );
+  tapService.assignFill(tap.id, { fillId: fill.id }, actor);
+  const { tareG, densityGPerMl } = detector.diagnostics(tap.id).epoch!.snapshots;
+  for (let sample = 0; sample < 8; sample += 1) {
+    clock += 500;
+    telemetryService.ingestSingle(
+      source,
+      7,
+      validateExternalTelemetryPayload({
+        measured_at: now().toISOString(),
+        readings: [
+          { metric: "total_weight", value: tareG + remainingMl * densityGPerMl, unit: "g" },
+          { metric: "temperature", value: 5, unit: "c" },
+          { metric: "pressure", value: 12, unit: "psi" },
+        ],
+      }),
+    );
+  }
+  insertSensor(database, {
+    tapId: tap.id,
+    sourceId: source.id,
+    remainingMl,
+    temperatureC: 5,
+    online: false,
+    noiseEnabled: false,
+    sequence: 0,
+  });
+}
+
 /** Seed only a new, dedicated simulation database, through ordinary domain services. */
 /** The sample household's zone, so its Admin dates show a zone other than UTC. */
 export const SIMULATION_TIME_ZONE = "America/New_York";
 
-export function seedSimulation(dependencies: SimulationDependencies): readonly SimulationSensor[] {
+export function seedSimulation(
+  dependencies: SimulationDependencies,
+  now: () => Date = () => new Date(),
+): readonly SimulationSensor[] {
   const {
     database,
     tapService,
@@ -165,6 +255,9 @@ export function seedSimulation(dependencies: SimulationDependencies): readonly S
       const remainingMl = keg.capacityMl * FRACTIONS[index]!;
       setFillVolume(database, fill.id, remainingMl);
       if (index >= 5) {
+        // The last On Deck keg is a mystery before it is ever assigned.
+        if (index === HISTORY_BEERS.length - 1)
+          tapService.setFillMystery(fill.id, { mystery: true }, actor);
         fillService.markOnDeck(fill.id, actor);
         continue;
       }
@@ -232,7 +325,8 @@ export function seedSimulation(dependencies: SimulationDependencies): readonly S
       },
       actor,
     );
-    // The other side of every permanent action: a never-used Tap that can be deleted or retired,
+    // The other side of every permanent action: a never-used Tap that can be deleted or retired
+    // (switched on, it is the dashboard's empty Tap),
     // a kicked Filled Keg that can be deleted, and a sensor no Tap uses, which can be disabled.
     tapService.createTap({ tapNumber: 6, name: "Sample Spare Tap", enabled: false }, actor);
     const kickedKeg = kegService.createKeg(
@@ -255,6 +349,7 @@ export function seedSimulation(dependencies: SimulationDependencies): readonly S
       throw new Error("The sample kicked keg could not be ended.");
     }
     telemetryService.createSource({ name: "Simulation spare sensor" }, actor);
+    seedQuietTap(dependencies, now());
     setSeeded(database);
     return listSensors(database);
   });

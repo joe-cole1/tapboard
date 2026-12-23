@@ -114,7 +114,8 @@ function isHealthLeakSample(value: unknown): value is HealthLeakSample {
   );
 }
 
-function fallbackScaleDegradedMs(config: HealthConfig): number {
+/** How old a reading may be before it no longer counts as current. */
+export function readingFreshnessMs(config: HealthConfig): number {
   const value = finite(config.scale_availability.degradedAfterMs);
   return value === null ? SCALE_DEGRADED_FALLBACK_MS : value;
 }
@@ -351,7 +352,7 @@ export function evaluateLowKeg(
     );
   }
   const ageMs = input.nowMs - atMs;
-  if (ageMs < 0 || ageMs >= fallbackScaleDegradedMs(config)) {
+  if (ageMs < 0 || ageMs >= readingFreshnessMs(config)) {
     return result(
       id,
       "degraded",
@@ -543,7 +544,7 @@ export function temperatureIsFresh(
   config: HealthConfig,
 ): boolean {
   const ageMs = nowMs - measuredAtMs;
-  return ageMs >= 0 && ageMs < fallbackScaleDegradedMs(config);
+  return ageMs >= 0 && ageMs < readingFreshnessMs(config);
 }
 
 /**
@@ -692,8 +693,7 @@ function evaluateRange(
   }
   const previousMeasuredAt = timers[naming.lastTimer];
   const gap =
-    previousMeasuredAt !== null &&
-    measuredAtMs - previousMeasuredAt > fallbackScaleDegradedMs(config);
+    previousMeasuredAt !== null && measuredAtMs - previousMeasuredAt > readingFreshnessMs(config);
   const existingSince = timers[naming.sinceTimer];
   const since =
     !gap && existingSince !== null && existingSince <= input.nowMs ? existingSince : input.nowMs;
@@ -800,7 +800,7 @@ function leakEpochUsable(
   const atMs = epochMeasurementAtMs(input, epoch);
   if (atMs === null) return null;
   const ageMs = input.nowMs - atMs;
-  if (ageMs < 0 || ageMs >= fallbackScaleDegradedMs(config)) return null;
+  if (ageMs < 0 || ageMs >= readingFreshnessMs(config)) return null;
   return { epoch, atMs, ageMs };
 }
 

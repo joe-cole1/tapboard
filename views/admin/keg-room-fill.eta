@@ -66,6 +66,21 @@
       aria-hidden="true"></span>Featured</button><output class="autosave-status" data-autosave-status
       aria-live="polite"></output></form>
     </section>
+    <section aria-labelledby="filled-keg-mystery">
+    <%~ include("/partials/section-heading", {
+      id: "filled-keg-mystery",
+      title: "Mystery",
+      intro: "Guests see “Mystery beer” On Deck and “Mystery Tap” on a Tap, from the moment it is assigned. Turning it off shows the beer.",
+    }) %>
+    <form class="cluster" action="/admin/fills/<%= it.fill.id %>/mystery" method="post" data-autosave="submit"
+      data-autosave-fields="mystery" data-autosave-resource="fill:<%= it.fill.id %>"
+      data-autosave-revision="updatedAt"><input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>"
+      /><input type="hidden" name="updatedAt" value="<%= it.fillRecord.updatedAt %>" /><input type="hidden"
+      name="mystery" value="<%= it.mystery ? "false" : "true" %>" /><button type="submit"
+      class="switch" role="switch" aria-checked="<%= it.mystery %>"><span class="switch__control"
+      aria-hidden="true"></span>Keep it a mystery</button><output class="autosave-status" data-autosave-status
+      aria-live="polite"></output></form>
+    </section>
     <% } %>
     <% if (it.fill.state !== "ended") { %>
       <section aria-labelledby="assignment">

@@ -286,7 +286,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   await saveLive(nameForm, "Save name");
   await publicTapRefresh;
   await expect(nameForm.locator("[data-autosave-status]")).toHaveText("Saved");
-  await expect(article.locator('[data-field="tap-name"]')).toHaveText("Empty Tap");
+  await expect(article.locator('[data-field="tap-name"]')).toHaveText("Nothing on this Tap");
   await expect(article).toHaveAttribute("data-admin-pour-preview", "true");
   await expect(article).toHaveAttribute("tabindex", "0");
   await expect(article).toHaveAttribute("aria-keyshortcuts", "Shift+Space");

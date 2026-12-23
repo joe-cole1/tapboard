@@ -30,15 +30,16 @@ function tap(id: number, enabled = true): PublicTapCardView & { readonly enabled
     description: id === 3 ? hostile : null,
     storyPath: id === 1 ? `/taps/${id}/story` : null,
     ...(id === 1 ? { accessibleLabel: `Tap ${id}, Beverage ${id}` } : {}),
-    ...(id === 2 ? { accessibleLabel: `Tap ${id}, Empty Tap` } : {}),
+    ...(id === 2 ? { title: "Empty Tap", accessibleLabel: `Tap ${id}, Empty Tap` } : {}),
     fillId: null,
-    fillPercent: id * 10,
+    fillPercent: id === 2 ? null : id * 10,
     remainingVolumeMl: id === 2 ? null : 10_000,
     capacityMl: id === 2 ? null : 19_000,
     servingsRemaining: id === 2 ? null : 28,
     daysRemaining: null,
     temperatureC: id === 2 ? null : 4,
-    waitingForMeasurement: id === 2,
+    waitingForMeasurement: id === 4,
+    statusMessage: id === 2 ? "Nothing on this Tap" : id === 4 ? "Waiting for measurement" : null,
     health: "healthy",
     badges: [],
     enabled,
@@ -119,9 +120,10 @@ void test("public SSR is complete, ordered, null-safe, and escapes hostile text"
   assert.match(html, /<!doctype html>/);
   assert.equal((html.match(/class="tap-card"/gu) ?? []).length, 6);
   assert.ok(html.indexOf('data-tap-number="1"') < html.indexOf('data-tap-number="6"'));
-  assert.match(html, /Empty Tap/);
+  assert.match(html, /<h2 [^>]*>Nothing on this Tap<\/h2>/u);
+  assert.doesNotMatch(html, /Empty Tap/u);
   assert.match(html, /href="\/taps\/1\/story"/u);
-  assert.match(html, /data-tap-number="2"[^>]*aria-label="Tap 2, Empty Tap"/u);
+  assert.match(html, /data-tap-number="2"[^>]*aria-label="Tap 2, Nothing on this Tap"/u);
   assert.match(html, /data-fill-percent="10"/u);
   assert.match(html, /data-remaining-volume-ml="10000"/u);
   assert.match(html, /data-capacity-ml="19000"/u);
@@ -142,6 +144,79 @@ void test("public SSR is complete, ordered, null-safe, and escapes hostile text"
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/u);
   assert.doesNotMatch(html, /IBU: N\/A/u);
   assert.doesNotMatch(html, /Story/u);
+});
+
+/** The words a guest sees on one card: hidden parts and the graphic are left out. */
+function cardText(
+  patch: Partial<PublicTapCardView>,
+  remainingMode: "percent" | "pints" | "pours" | "volume" = "percent",
+): string {
+  const view = dashboard();
+  const html = createRenderer().render("/public/dashboard", {
+    ...view,
+    sharedDisplay: { ...view.sharedDisplay, remainingMode },
+    taps: [{ ...tap(1), title: "Porter", daysRemaining: 84.4, ...patch }],
+  });
+  const card = /<a class="tap-card"[\s\S]*?<\/a>/u.exec(html)?.[0];
+  assert.ok(card);
+  return card
+    .replace(/<svg[\s\S]*?<\/svg>/gu, "")
+    .replace(/<(\w+)\b[^>]*\shidden(?:="[^"]*")?>[\s\S]*?<\/\1>/gu, "")
+    .replace(/<[^>]*>/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+void test("a card shows one status message instead of a forecast it cannot support", () => {
+  assert.match(cardText({}), /10% remaining 28 servings 84 days$/u);
+
+  const waiting = cardText({
+    waitingForMeasurement: true,
+    remainingVolumeMl: null,
+    fillPercent: null,
+    statusMessage: "Waiting for measurement",
+  });
+  assert.equal(waiting.split("Waiting for measurement").length, 2);
+  assert.doesNotMatch(waiting, /unavailable|remaining|servings|days/u);
+
+  const missing = cardText({
+    remainingVolumeMl: null,
+    fillPercent: null,
+    servingsRemaining: null,
+    daysRemaining: null,
+    statusMessage: "Measurement unavailable",
+  });
+  assert.equal(missing.split("Measurement unavailable").length, 2);
+
+  // An old reading keeps its level. Pours are part of the forecast, so that readout falls back.
+  for (const mode of ["percent", "pours"] as const) {
+    const old = cardText({ statusMessage: "Last reading 5 hours ago" }, mode);
+    assert.match(old, /10% remaining Last reading 5 hours ago$/u);
+    assert.doesNotMatch(old, /servings|days|pours/u);
+  }
+  // A forecast that is missing on its own is no fault to report.
+  assert.match(
+    cardText({ servingsRemaining: null, daysRemaining: null }, "pours"),
+    /10% remaining$/u,
+  );
+});
+
+void test("forecasts count whole days", () => {
+  for (const [daysRemaining, label] of [
+    [0.4, "Under 1 day"],
+    [0.96, "1 day"],
+    [1.2, "1 day"],
+    [67.2, "67 days"],
+  ] as const) {
+    assert.match(cardText({ daysRemaining }), new RegExp(`servings ${label}$`, "u"));
+  }
+  assert.match(cardText({ servingsRemaining: 1.9 }), /1 serving 84 days/u);
+});
+
+void test("a health problem is written on the card, and unknown health adds nothing", () => {
+  assert.match(cardText({ health: "degraded" }), /Needs attention/u);
+  for (const health of ["healthy", "unknown"] as const)
+    assert.doesNotMatch(cardText({ health }), /attention|unknown|degraded|healthy/iu);
 });
 
 for (const [connectivity, connectivityLabel] of [
@@ -168,9 +243,9 @@ for (const [connectivity, connectivityLabel] of [
       const settings = header.match(/<a\b[^>]*href="\/admin\/system"[^>]*>[\s\S]*?<\/a>/gu);
       assert.equal(settings?.length, 1);
       assert.equal(settings[0].replace(/<[^>]*>/gu, "").trim(), "Settings");
-      assert.match(header, /<a\b[^>]*class="connectivity"[^>]*href="\/admin"/u);
-      assert.match(header, new RegExp(`data-connectivity="${connectivity}"`, "u"));
-      assert.match(header, new RegExp(`data-connectivity-label>${connectivityLabel}<`, "u"));
+      // Integration status stays in Admin; the server renders no Offline state of its own.
+      assert.doesNotMatch(header, new RegExp(`${connectivity}|${connectivityLabel}`, "u"));
+      assert.match(header, /<span\b[^>]*role="status"[^>]*data-offline-status><\/span>/u);
 
       const emptyState = html.match(
         /<([a-z][a-z0-9-]*)\b([^>]*\bdata-dashboard-empty\b[^>]*)>([\s\S]*?)<\/\1>/u,
@@ -251,16 +326,20 @@ void test("live Mystery patches refresh the SVG accessible name from the incomin
   const end = source.indexOf("const pourTimers", start);
   assert.ok(start >= 0 && end > start);
   const patch = source.slice(start, end);
-  const labelStart = source.indexOf("function publicTapLabel");
-  const labelEnd = source.indexOf("function isStoryCard", labelStart);
+  const labelStart = source.indexOf("const NOTHING_ON_TAP");
+  const labelEnd = source.indexOf("function plural", labelStart);
   assert.ok(labelStart >= 0 && labelEnd > labelStart);
-  const labelHelper = source.slice(labelStart, labelEnd);
-
-  assert.match(
-    labelHelper,
-    /return tap\.accessibleLabel \|\| tap\.title \|\| tap\.beverageName \|\| `Tap \$\{tap\.tapNumber\}`;/u,
+  const publicTapLabel = runInNewContext(`${source.slice(labelStart, labelEnd)}; publicTapLabel`, {
+    isStoryCard: (value: PublicTapCardView) => value.storyPath !== null,
+  }) as (value: PublicTapCardView) => string;
+  const secret = { ...tap(1), id: "SECRET id", tapName: "SECRET name", beverageName: null };
+  assert.equal(
+    publicTapLabel({ ...secret, title: "Mystery Tap", accessibleLabel: "Tap 1, Mystery Tap" }),
+    "Tap 1, Mystery Tap",
   );
-  assert.doesNotMatch(labelHelper, /tap\.(?:id|tapName)/u);
+  assert.doesNotMatch(publicTapLabel({ ...tap(3), ...secret }), /SECRET/u);
+  assert.equal(publicTapLabel(tap(2)), "Tap 2, Nothing on this Tap");
+
   assert.match(patch, /const graphicLabel = `\$\{publicTapLabel\(tap\)\} fill level`;/u);
   assert.match(
     patch,
@@ -335,7 +414,7 @@ void test("a card retagged during a pour preview keeps everything but the previe
   assert.deepEqual(article.children, [graphic]);
 });
 
-void test("live header patches preserve the public brand while updating nested connectivity text", async () => {
+void test("live header patches update the public brand and leave the Offline status to the live connection", async () => {
   const source = await readFile(new URL("../public/js/dashboard.js", import.meta.url), "utf8");
   const start = source.indexOf("function patchHeader(header)");
   const end = source.indexOf("function patchSharedDisplay", start);
@@ -346,11 +425,7 @@ void test("live header patches preserve the public brand while updating nested c
     patch,
     /text\(document\.querySelector\("\.public-brand"\), header\.tapboardName\);/u,
   );
-  assert.match(
-    patch,
-    /text\(\s*document\.querySelector\("\.public-header \[data-connectivity-label\]"\),\s*header\.connectivityLabel,?\s*\);/u,
-  );
-  assert.doesNotMatch(patch, /querySelector\("\[data-connectivity-label\]"\)/u);
+  assert.doesNotMatch(patch, /offline|connectivity/u);
   assert.doesNotMatch(patch, /replaceChildren|innerHTML/u);
 });
 

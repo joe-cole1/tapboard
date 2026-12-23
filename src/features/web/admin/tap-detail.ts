@@ -255,7 +255,7 @@ function identityTab(dependencies: RenderTapDetailDependencies, tap: AdminTapVie
         beverageName: fill.beverageName,
         kegNumber: fill.kegNumber,
         kegLabel: fill.kegLabel,
-        label: `${fill.beverageName} — Keg ${fill.kegNumber}${fill.kegLabel ? ` — ${fill.kegLabel}` : ""}`,
+        label: `${fill.beverageName} — Keg ${fill.kegNumber}${fill.kegLabel ? ` — ${fill.kegLabel}` : ""}${dependencies.tapService.getFillMystery(fill.id).enabled ? " (mystery)" : ""}`,
       }));
   } catch (error) {
     report("admin.tap.assignable_fills", error);

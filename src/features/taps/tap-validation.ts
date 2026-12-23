@@ -232,9 +232,18 @@ export function validateUpdateTapInput(input: unknown): UpdateTapInput {
 
 export function validateAssignTapInput(input: unknown): AssignTapInput {
   const object = requirePlainObject(input, "body");
-  rejectUnknownKeys(object, ["fillId"], "body");
+  rejectUnknownKeys(object, ["fillId", "mystery"], "body");
   const fillId = validateFillId(object.fillId, "fillId");
-  return { fillId };
+  if (object.mystery !== undefined && typeof object.mystery !== "boolean")
+    throw validationError("mystery", "must be a boolean");
+  return { fillId, mystery: object.mystery === true };
+}
+
+export function validateFillMysteryInput(input: unknown): { readonly mystery: boolean } {
+  const object = requirePlainObject(input, "body");
+  rejectUnknownKeys(object, ["mystery"], "body");
+  if (typeof object.mystery !== "boolean") throw validationError("mystery", "must be a boolean");
+  return { mystery: object.mystery };
 }
 
 export function validateMoveTapInput(input: unknown): MoveTapInput {

@@ -57,6 +57,8 @@ interface Client<C> {
   error: () => void;
 }
 
+/** A named event, because browsers never tell a page about an SSE comment. */
+const HEARTBEAT_FRAME = "event: heartbeat\ndata: {}\n\n";
 const EVENT_NAME = /^[A-Za-z][A-Za-z0-9_.-]*$/u;
 
 export class SseHub<C extends SseClientContext = SseClientContext> {
@@ -234,7 +236,7 @@ export class SseHub<C extends SseClientContext = SseClientContext> {
     for (const client of [...this.#clients])
       if (!client.blocked) {
         try {
-          if (!client.response.write(": ping\n\n")) client.blocked = true;
+          if (!client.response.write(HEARTBEAT_FRAME)) client.blocked = true;
         } catch {
           this.#remove(client);
         }

@@ -40,8 +40,15 @@ function storyPourHistory(
  */
 export function storyLabels(story: PublicStoryView, timeZone: string) {
   const { beverageType } = story.presentation;
-  const { assignedAt } = story.currentFill;
+  const { assignedAt, daysRemaining, servingsRemaining, statusMessage } = story.currentFill;
+  // An old or missing reading cannot support a forecast, as on the Tap's card.
+  const days = statusMessage === null && daysRemaining !== null ? Math.round(daysRemaining) : null;
   return {
+    servings:
+      statusMessage === null && servingsRemaining !== null
+        ? String(Math.max(0, Math.floor(servingsRemaining)))
+        : null,
+    days: days === null ? null : days < 1 ? "Under 1 day" : days === 1 ? "1 day" : `${days} days`,
     beverageType: beverageType === null ? null : beverageTypeLabel(beverageType),
     assigned:
       assignedAt === null

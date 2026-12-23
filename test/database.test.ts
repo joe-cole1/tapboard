@@ -211,6 +211,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "table", name: "display_settings" },
         { type: "table", name: "encrypted_secrets" },
         { type: "table", name: "fill_display_preferences" },
+        { type: "table", name: "fill_mystery" },
         { type: "table", name: "fill_settings" },
         { type: "table", name: "fills" },
         { type: "table", name: "forecast_settings" },
@@ -244,7 +245,6 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "table", name: "simulation_sensors" },
         { type: "table", name: "simulation_settings" },
         { type: "table", name: "tap_assignment_lifecycles" },
-        { type: "table", name: "tap_assignment_mystery" },
         { type: "table", name: "tap_card_display_overrides" },
         { type: "table", name: "tap_card_display_settings" },
         { type: "table", name: "tap_line_maintenance_records" },
@@ -453,9 +453,7 @@ void test("v12 upgrades to v22 without altering existing lifecycle rows", (conte
     );
     assert.equal(
       upgraded
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM tap_assignment_mystery",
-        )
+        .prepare<[], { readonly count: number }>("SELECT count(*) AS count FROM fill_mystery")
         .get()?.count,
       0,
     );
@@ -1028,6 +1026,7 @@ void test("an exact v1 database upgrades to v22 with all ledger entries", (conte
         { version: 31, name: "health-threshold-checks" },
         { version: 32, name: "display-time-zone" },
         { version: 33, name: "scale-pour-detection" },
+        { version: 34, name: "fill-mystery" },
       ],
     );
   } finally {

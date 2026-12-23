@@ -516,6 +516,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
           } satisfies PageHeader,
           fill: card,
           fillRecord: fill,
+          mystery: dependencies.tapService.getFillMystery(fill.id).enabled,
           deletion: {
             blockers: fillDeletionBlockers(fill.state === "ended", "#filled-keg-lifecycle"),
             impact: fill.state === "ended" ? fillDeletionImpact(dependencies, fill.id) : null,
@@ -803,6 +804,44 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
         return { current: { featured: fill.featured === true }, revision: fill.updatedAt };
       },
       validationFields: validationFieldsFor(["featured"]),
+    },
+  );
+  const saveMystery = (
+    form: Readonly<Record<string, string>>,
+    context: AdminContext,
+    params: Readonly<Record<string, string>>,
+  ): boolean => {
+    if (form.mystery !== "true" && form.mystery !== "false") {
+      invalidForm("Choose On or Off for the Mystery setting.", "mystery");
+    }
+    return dependencies.tapService.setFillMystery(
+      params.id!,
+      { mystery: form.mystery === "true" },
+      actor(context),
+    ).config.enabled;
+  };
+  registerAdminAction(
+    dependencies,
+    "/admin/fills/:id/mystery",
+    (params) => `/admin/keg-room/fills/${encodeURIComponent(params.id ?? "")}`,
+    (form, context, params) => {
+      saveMystery(form, context, params);
+    },
+    "Mystery setting updated.",
+    {},
+    {
+      handle: (body, context, params) => {
+        const mystery = saveMystery(autosaveFieldStrings(body, ["mystery"]), context, params);
+        return {
+          resource: { mystery },
+          revision: dependencies.fillService.getFill(params.id!).updatedAt,
+        };
+      },
+      current: (params) => ({
+        current: { mystery: dependencies.tapService.getFillMystery(params.id!).enabled },
+        revision: dependencies.fillService.getFill(params.id!).updatedAt,
+      }),
+      validationFields: validationFieldsFor(["mystery"]),
     },
   );
   registerAdminAction(

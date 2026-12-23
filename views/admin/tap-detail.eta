@@ -200,6 +200,8 @@
           <option value="<%= fill.id %>"><%= fill.label %></option>
         <% } %>
         </select></label>
+        <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="mystery" value="true" aria-describedby="assign-mystery-help" />Keep it a mystery</label>
+        <p id="assign-mystery-help" class="muted">Guests see “Mystery Tap” instead of the beer from the start. A Filled Keg marked “mystery” stays one either way.</p>
         <button class="button button--primary button--small" type="submit">Assign Fill</button>
       </form>
     <% } %>

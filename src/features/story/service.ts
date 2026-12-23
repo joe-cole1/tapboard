@@ -70,6 +70,8 @@ const DEFAULT_MYSTERY: TapAssignmentMysteryConfig = {
   revealHistory: false,
 };
 
+const NOTHING_ON_TAP = "Nothing on this Tap";
+
 export interface PublicStoryServiceDependencies {
   readonly tapService: TapService;
   readonly beverageService: BeverageService;
@@ -89,6 +91,7 @@ type DegradedOperation =
   | "story.display_settings"
   | "story.pour_history"
   | "story.recipe_snapshots"
+  | "story.reading_age"
   | "story.serving_temperature";
 
 type DegradedSubject = { readonly tapId: string } | { readonly beverageId: string };
@@ -108,6 +111,7 @@ interface RuntimeProjection {
   readonly capacityMl: number | null;
   readonly temperatureC: number | null;
   readonly waitingForMeasurement: boolean;
+  readonly statusMessage: string | null;
   readonly servingsRemaining: number | null;
   readonly daysRemaining: number | null;
   readonly fillPercent: number | null;
@@ -118,6 +122,19 @@ type SafeSnapshotState = "linked_current" | "detached" | "superseded";
 
 function finiteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/** Counts whole elapsed units, so it needs no time zone (which would reveal the household's). */
+function lastReadingLabel(ageMs: number): string {
+  const minutes = Math.floor(ageMs / 60_000);
+  if (minutes < 1) return "Last reading under a minute ago";
+  const [count, unit] =
+    minutes < 60
+      ? [minutes, "minute"]
+      : minutes < 1_440
+        ? [Math.floor(minutes / 60), "hour"]
+        : [Math.floor(minutes / 1_440), "day"];
+  return `Last reading ${count} ${unit}${count === 1 ? "" : "s"} ago`;
 }
 
 function clampedPercent(volumeMl: number | null, capacityMl: number | null): number | null {
@@ -602,6 +619,7 @@ export class PublicStoryService {
         capacityMl: null,
         temperatureC: null,
         waitingForMeasurement: false,
+        statusMessage: NOTHING_ON_TAP,
         servingsRemaining: null,
         daysRemaining: null,
         fillPercent: null,
@@ -613,11 +631,13 @@ export class PublicStoryService {
     let capacityMl: number | null = null;
     let temperatureC: number | null = null;
     let waitingForMeasurement = true;
+    let measuredAt: string | null = null;
     try {
       const diagnostics = this.#dependencies.detectorService.diagnostics(context.tap.id);
       remainingVolumeMl = finiteNumber(diagnostics.measurement?.publicVolumeMl);
       capacityMl = finiteNumber(diagnostics.epoch?.snapshots.capacityMl);
       waitingForMeasurement = diagnostics.detector?.waitingForMeasurement ?? true;
+      measuredAt = diagnostics.measurement?.measuredAt ?? null;
     } catch (error) {
       // Identity remains useful when telemetry enhancement is unavailable.
       this.#degraded("story.detector_diagnostics", { tapId: context.tap.id }, error);
@@ -630,6 +650,23 @@ export class PublicStoryService {
       );
     } catch (error) {
       this.#degraded("story.serving_temperature", { tapId: context.tap.id }, error);
+    }
+
+    let statusMessage: string | null = null;
+    if (waitingForMeasurement) statusMessage = "Waiting for measurement";
+    else if (remainingVolumeMl === null || measuredAt === null)
+      statusMessage = "Measurement unavailable";
+    else {
+      try {
+        const ageMs = this.#dependencies.healthService.staleReadingAgeMs(
+          context.tap.id,
+          measuredAt,
+          this.#now(),
+        );
+        if (ageMs !== null) statusMessage = lastReadingLabel(ageMs);
+      } catch (error) {
+        this.#degraded("story.reading_age", { tapId: context.tap.id }, error);
+      }
     }
 
     let servingsRemaining: number | null = null;
@@ -650,6 +687,7 @@ export class PublicStoryService {
       capacityMl,
       temperatureC,
       waitingForMeasurement,
+      statusMessage,
       servingsRemaining,
       daysRemaining,
       fillPercent: clampedPercent(remainingVolumeMl, capacityMl),
@@ -800,6 +838,7 @@ export class PublicStoryService {
         daysRemaining: null,
         temperatureC: null,
         waitingForMeasurement: false,
+        statusMessage: NOTHING_ON_TAP,
         health: this.#health(overview),
         badges: [],
       };
@@ -836,6 +875,7 @@ export class PublicStoryService {
       daysRemaining: runtime.daysRemaining,
       temperatureC: runtime.temperatureC,
       waitingForMeasurement: runtime.waitingForMeasurement,
+      statusMessage: runtime.statusMessage,
       health: runtime.health,
       badges: this.#badgesFor(context, policy, overview),
     };
@@ -889,6 +929,7 @@ export class PublicStoryService {
       daysRemaining: runtime.daysRemaining,
       temperatureC: runtime.temperatureC,
       waitingForMeasurement: runtime.waitingForMeasurement,
+      statusMessage: runtime.statusMessage,
     };
 
     return {

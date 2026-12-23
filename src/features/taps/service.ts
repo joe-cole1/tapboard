@@ -18,8 +18,8 @@ import {
   countActiveAssignmentsByTapId,
   countHistoricalAssignmentsByTapId,
   deleteTapById,
-  deleteAssignmentMysteryConfig,
-  findAssignmentMysteryConfig,
+  DEFAULT_MYSTERY_CONFIG,
+  deleteFillMysteryConfig,
   findFillMysteryConfig,
   findActiveAssignmentByFillId,
   findActiveAssignmentByTapId,
@@ -36,7 +36,7 @@ import {
   updateTap,
   touchTapIfUpdatedAt,
   updateTapName,
-  upsertAssignmentMysteryConfig,
+  upsertFillMysteryConfig,
 } from "./repository.ts";
 import {
   validateAssignTapInput,
@@ -45,6 +45,7 @@ import {
   validateCreateTapInput,
   validateDeleteTapInput,
   validateFillId,
+  validateFillMysteryInput,
   validateMoveTapInput,
   validateRetireTapInput,
   validateTapId,
@@ -451,22 +452,92 @@ export class TapService {
   getAssignmentMystery(tapId: unknown): TapAssignmentMysteryConfig {
     const validatedTapId = validateTapId(tapId);
     const assignment = findActiveAssignmentByTapId(this.#database, validatedTapId);
-    if (!assignment)
-      return {
-        enabled: false,
-        revealBeverageType: false,
-        revealStyle: false,
-        revealAbv: false,
-        revealIbu: false,
-        revealOg: false,
-        revealFg: false,
-        revealSrm: false,
-        revealDescription: false,
-        revealRecipe: false,
-        revealSensory: false,
-        revealHistory: false,
-      };
-    return findAssignmentMysteryConfig(this.#database, assignment.id);
+    return assignment
+      ? findFillMysteryConfig(this.#database, assignment.fillId)
+      : DEFAULT_MYSTERY_CONFIG;
+  }
+
+  getFillMystery(fillId: unknown): TapAssignmentMysteryConfig {
+    return findFillMysteryConfig(this.#database, validateFillId(fillId));
+  }
+
+  /**
+   * Writes a Fill's Mystery setting, whether or not it is on a Tap. The caller owns the
+   * transaction and the activity entry.
+   */
+  #saveMystery(
+    fillId: string,
+    requested: TapAssignmentMysteryConfig,
+    nowIso: string,
+  ): UpdateTapAssignmentMysteryResult {
+    const current = findFillMysteryConfig(this.#database, fillId);
+    const config = requested.enabled ? requested : DEFAULT_MYSTERY_CONFIG;
+    if (sameMysteryConfig(current, config)) return { config: current, changed: false };
+    if (config.enabled) upsertFillMysteryConfig(this.#database, fillId, config, nowIso);
+    else deleteFillMysteryConfig(this.#database, fillId);
+    if (config.enabled && !current.enabled)
+      assertSynchronousCompletion(
+        this.#extensionPort.onFillBecameMystery?.(this.#database, fillId),
+        "Tap assignment extensions",
+      );
+    const assignment = findActiveAssignmentByFillId(this.#database, fillId);
+    if (assignment)
+      assertSynchronousCompletion(
+        this.#extensionPort.onAssignmentMysteryChanged?.(this.#database, {
+          assignmentId: assignment.id,
+          tapId: assignment.tapId,
+          occurredAt: nowIso,
+        }),
+        "Tap assignment extensions",
+      );
+    return { config, changed: true };
+  }
+
+  /** Turns Mystery on or off for a Fill. Turning it on again keeps what it already reveals. */
+  setFillMystery(
+    fillId: unknown,
+    input: unknown,
+    options: TapActorOptions = {},
+  ): UpdateTapAssignmentMysteryResult {
+    const validatedFillId = validateFillId(fillId);
+    const { mystery } = validateFillMysteryInput(input);
+    const nowIso = timestamp(this.#now);
+    return this.#database.withTransaction(() => {
+      const fill = findFillById(this.#database, validatedFillId);
+      if (!fill)
+        throw new ApplicationError({
+          category: "not_found",
+          code: "fill.not_found",
+          clientMessage: "Fill was not found.",
+          details: { fillId: validatedFillId },
+        });
+      if (fill.endedAt !== null)
+        throw new ApplicationError({
+          category: "conflict",
+          code: "fill.already_ended",
+          clientMessage: "An ended fill's Mystery setting cannot change.",
+          details: { fillId: validatedFillId },
+        });
+      const current = findFillMysteryConfig(this.#database, validatedFillId);
+      if (current.enabled === mystery) return { config: current, changed: false };
+      const result = this.#saveMystery(
+        validatedFillId,
+        { ...DEFAULT_MYSTERY_CONFIG, enabled: mystery },
+        nowIso,
+      );
+      appendActivity(this.#database, {
+        category: "domain",
+        action: "entity_changed",
+        actorType: options.actorType ?? "operator",
+        ...(options.actorId !== undefined ? { actorId: options.actorId } : {}),
+        ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+        entityType: "fill",
+        entityId: validatedFillId,
+        details: { change: "mystery_updated", enabled: mystery },
+        occurredAt: nowIso,
+      });
+      return result;
+    });
   }
 
   updateAssignmentMystery(
@@ -487,36 +558,8 @@ export class TapService {
           clientMessage: "Tap is not currently assigned to any fill.",
           details: { tapId: validatedTapId },
         });
-      const current = findAssignmentMysteryConfig(this.#database, assignment.id);
-      const desired = requested.enabled
-        ? requested
-        : {
-            enabled: false,
-            revealBeverageType: false,
-            revealStyle: false,
-            revealAbv: false,
-            revealIbu: false,
-            revealOg: false,
-            revealFg: false,
-            revealSrm: false,
-            revealDescription: false,
-            revealRecipe: false,
-            revealSensory: false,
-            revealHistory: false,
-          };
-      if (sameMysteryConfig(current, desired)) return { config: current, changed: false };
-      if (desired.enabled)
-        upsertAssignmentMysteryConfig(this.#database, assignment.id, desired, nowIso);
-      else deleteAssignmentMysteryConfig(this.#database, assignment.id);
-      const config = desired;
-      assertSynchronousCompletion(
-        this.#extensionPort.onAssignmentMysteryChanged?.(this.#database, {
-          assignmentId: assignment.id,
-          tapId: validatedTapId,
-          occurredAt: nowIso,
-        }),
-        "Tap assignment extensions",
-      );
+      const result = this.#saveMystery(assignment.fillId, requested, nowIso);
+      if (!result.changed) return result;
       appendActivity(this.#database, {
         category: "domain",
         action: "entity_changed",
@@ -525,19 +568,11 @@ export class TapService {
         ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
         entityType: "tap",
         entityId: validatedTapId,
-        details: { change: "mystery_updated", enabled: config.enabled },
+        details: { change: "mystery_updated", enabled: result.config.enabled },
         occurredAt: nowIso,
       });
-      return { config, changed: true };
+      return result;
     });
-  }
-
-  /** Opens an assignment with the Fill's Mystery settings, before any extension can publish it. */
-  #openAssignment(lifecycle: TapAssignmentLifecycle): void {
-    const mystery = findFillMysteryConfig(this.#database, lifecycle.fillId);
-    insertAssignmentLifecycle(this.#database, lifecycle);
-    if (mystery.enabled)
-      upsertAssignmentMysteryConfig(this.#database, lifecycle.id, mystery, lifecycle.assignedAt);
   }
 
   assignFill(
@@ -641,7 +676,10 @@ export class TapService {
         createdAt: nowIso,
       };
 
-      this.#openAssignment(lifecycle);
+      // Before the assignment opens, so nothing can publish the name in between.
+      if (validated.mystery && !findFillMysteryConfig(this.#database, fill.id).enabled)
+        this.#saveMystery(fill.id, { ...DEFAULT_MYSTERY_CONFIG, enabled: true }, nowIso);
+      insertAssignmentLifecycle(this.#database, lifecycle);
       registerTapFirstUse(this.#database, validatedTapId, nowIso);
 
       assertSynchronousCompletion(
@@ -864,7 +902,7 @@ export class TapService {
         createdAt: nowIso,
       };
 
-      this.#openAssignment(newLifecycle);
+      insertAssignmentLifecycle(this.#database, newLifecycle);
       registerTapFirstUse(this.#database, validated.targetTapId, nowIso);
 
       assertSynchronousCompletion(

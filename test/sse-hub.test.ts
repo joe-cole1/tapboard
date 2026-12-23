@@ -100,7 +100,7 @@ void test("SSE enforces client and byte bounds without harming healthy clients",
   hub.stop();
 });
 
-void test("SSE emits heartbeat comments and revalidates authenticated clients", async () => {
+void test("SSE emits heartbeats a browser can hear and revalidates authenticated clients", async () => {
   let valid = true;
   const hub = new SseHub<{ readonly isAdmin: true; readonly session: string }>({
     heartbeatMs: 5,
@@ -111,7 +111,7 @@ void test("SSE emits heartbeat comments and revalidates authenticated clients", 
   const response = new Response();
   assert.equal(hub.connect(response, { isAdmin: true, session: "opaque" }), true);
   await new Promise((resolve) => setTimeout(resolve, 15));
-  assert.ok(response.writes.includes(": ping\n\n"));
+  assert.ok(response.writes.includes("event: heartbeat\ndata: {}\n\n"));
   valid = false;
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(response.ended, true);

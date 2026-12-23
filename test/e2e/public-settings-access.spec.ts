@@ -96,11 +96,8 @@ test("mobile Settings reaches PIN, System and simulation controls from an empty 
     const openSettingsLook = await colours(openSettings, ["--surface-raised"]);
     expect(openSettingsLook.background).toBe(openSettingsLook["--surface-raised"]);
     expect(openSettingsLook).toEqual(await colours(settings, ["--surface-raised"]));
-    await expect(page.locator(".connectivity")).toContainText("Disconnected");
-    await expect(page.locator(".public-header")).toHaveAttribute(
-      "data-connectivity",
-      "disconnected",
-    );
+    // Integrations are Admin's business; guests only learn when the display itself is offline.
+    await expect(page.locator(".public-header")).not.toContainText("Disconnected");
     await expect(settings).toBeVisible();
     await expect(settings).toBeInViewport();
     expect(
