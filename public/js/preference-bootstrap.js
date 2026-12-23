@@ -68,22 +68,12 @@
     }
     const link = document.querySelector("[data-display-stylesheet]");
     if (link instanceof HTMLLinkElement) {
-      const params = new URLSearchParams({
-        v: "3",
-        theme:
-          document.documentElement.dataset.theme ??
-          document.documentElement.dataset.sharedTheme ??
-          "modern_dark",
-        accent:
-          document.documentElement.dataset.accent ??
-          document.documentElement.dataset.sharedAccent ??
-          "theme",
-        font:
-          document.documentElement.dataset.font ??
-          document.documentElement.dataset.sharedFont ??
-          "system",
-      });
-      link.href = `/assets/css/display.css?${params.toString()}`;
+      // Change only this device's choices: the server's link carries the stylesheet version.
+      const url = new URL(link.href);
+      for (const name of ["theme", "accent", "font"]) {
+        if (typeof overrides[name] === "string") url.searchParams.set(name, overrides[name]);
+      }
+      if (link.href !== url.href) link.href = url.href;
     }
   } catch {
     // Server-rendered defaults remain authoritative.

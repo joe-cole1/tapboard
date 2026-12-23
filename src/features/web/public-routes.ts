@@ -5,7 +5,7 @@ import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
 import { requireMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { ApplicationError, isApplicationError } from "../../shared/errors.ts";
 import { errorStatus, reportFailure } from "../../shared/diagnostics.ts";
-import { displayThemeColors } from "../display/palette.ts";
+import { displayStylesheetHref, displayThemeColors } from "../display/palette.ts";
 import { buildSensoryRadar } from "../story/index.ts";
 import { adminContext, messageLocation } from "./admin/context.ts";
 import {
@@ -54,12 +54,14 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
   dependencies.router.get("/", (request, response) => {
     const isAdmin = adminContext(request, dependencies.authService) !== undefined;
     const dashboard = dependencies.dashboardService.getDashboard();
+    const { theme, accent, font } = dashboard.sharedDisplay;
     sendHtml(
       response,
       200,
       dependencies.renderer.render("/public/dashboard", {
         ...dashboard,
-        themeColors: displayThemeColors(dashboard.sharedDisplay.theme),
+        themeColors: displayThemeColors(theme),
+        displayStylesheetHref: displayStylesheetHref(theme, accent, font),
         adminPourPreview: isAdmin,
       }),
       { vary: "Cookie" },
@@ -70,6 +72,11 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
     const story = dependencies.storyService.getStory(params.tapId!);
     const sharedDisplay = dependencies.dashboardService.getDisplayDefaults();
     const themeColors = displayThemeColors(sharedDisplay.theme);
+    const stylesheetHref = displayStylesheetHref(
+      sharedDisplay.theme,
+      sharedDisplay.accent,
+      sharedDisplay.font,
+    );
     if (story === undefined) {
       sendHtml(
         response,
@@ -77,6 +84,7 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         dependencies.renderer.render("/public/story", {
           sharedDisplay,
           themeColors,
+          displayStylesheetHref: stylesheetHref,
           header: dependencies.dashboardService.getHeader(),
           story: undefined,
           isAdmin,
@@ -93,6 +101,7 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
       dependencies.renderer.render("/public/story", {
         sharedDisplay,
         themeColors,
+        displayStylesheetHref: stylesheetHref,
         header: dependencies.dashboardService.getHeader(),
         ssePath: isAdmin ? "/api/admin/events" : "/api/public/events",
         tapId: params.tapId,

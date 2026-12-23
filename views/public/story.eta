@@ -1,4 +1,4 @@
-<% layout("/layouts/public", { sharedDisplay: it.sharedDisplay, header: it.header, themeColors: it.themeColors }) %>
+<% layout("/layouts/public", { sharedDisplay: it.sharedDisplay, header: it.header, themeColors: it.themeColors, displayStylesheetHref: it.displayStylesheetHref }) %>
 <%~ include("/partials/public-header", { header: it.header, brandHeading: false }) %>
 <main id="main-content" class="story-page">
   <% if (!it.story) { %>

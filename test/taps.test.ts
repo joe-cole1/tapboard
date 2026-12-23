@@ -478,6 +478,54 @@ void test("assignment mystery is active-lifecycle scoped, canonical, and auditab
   );
 });
 
+void test("Mystery follows a Filled Keg through moves, take-off and On Deck until it is turned off", () => {
+  // What an outside observer (an outbound event, a live update) would see as each Tap opens.
+  const enabledWhenOpened: boolean[] = [];
+  const { kegService, beverageService, fillService, tapService } = setupTestEnvironment({
+    onAssignmentOpened: (_db, context) => {
+      enabledWhenOpened.push(tapService.getAssignmentMystery(context.tapId).enabled);
+    },
+    onAssignmentClosed: () => undefined,
+  });
+  const beverage = beverageService.createCustomBeverage({
+    name: "Secret Stout",
+    beverageType: "beer",
+    style: "Stout",
+  });
+  const fill = fillService.createFill({
+    beverageId: beverage.beverage.id,
+    kegId: kegService.createKeg({ kegNumber: 92, capacityMl: 19000 }).id,
+  });
+  const tap1 = tapService.createTap({ tapNumber: 1 });
+  const tap2 = tapService.createTap({ tapNumber: 2 });
+  tapService.assignFill(tap1.id, { fillId: fill.id });
+  const { config } = tapService.updateAssignmentMystery(tap1.id, {
+    ...tapService.getAssignmentMystery(tap1.id),
+    enabled: true,
+    revealAbv: true,
+  });
+
+  tapService.moveFill({ tapId: tap1.id }, { targetTapId: tap2.id });
+  assert.deepEqual(tapService.getAssignmentMystery(tap2.id), config);
+
+  tapService.unassign(tap2.id);
+  fillService.markOnDeck(fill.id);
+  assert.deepEqual(fillService.getPublicOnDeck(), [
+    { fillId: fill.id, order: 1, name: "Mystery beer", style: null },
+  ]);
+  tapService.assignFill(tap1.id, { fillId: fill.id });
+  assert.deepEqual(tapService.getAssignmentMystery(tap1.id), config);
+  assert.deepEqual(enabledWhenOpened, [false, true, true]);
+
+  // Turning it off is remembered the same way.
+  tapService.updateAssignmentMystery(tap1.id, { ...config, enabled: false });
+  tapService.moveFill({ tapId: tap1.id }, { targetTapId: tap2.id });
+  assert.equal(tapService.getAssignmentMystery(tap2.id).enabled, false);
+  tapService.unassign(tap2.id);
+  fillService.markOnDeck(fill.id);
+  assert.equal(fillService.getPublicOnDeck()[0]?.name, "Secret Stout");
+});
+
 void test("move rollback safety: if target tap fails or hook fails, source assignment remains open", () => {
   const extensionPort = new MockExtensionPort();
   const { kegService, beverageService, fillService, tapService } =
