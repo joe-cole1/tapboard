@@ -10,9 +10,11 @@ export type ConnectorId =
   | "home-assistant"
   | "webhook";
 
-/** Whether a connection's messages are the device's own JSON, which needs a mapping. */
+/** Whether a mapping says what its values mean: a device's own JSON, or Home Assistant's sensors. */
 export const hasMapping = (connectorId: ConnectorId): boolean =>
-  connectorId === "json-webhook" || connectorId === "json-polling";
+  connectorId === "json-webhook" ||
+  connectorId === "json-polling" ||
+  connectorId === "home-assistant";
 
 /** What produced a history entry. */
 export type ConnectionResultKind = "reading" | "sync" | "connect" | "delivery" | "test";

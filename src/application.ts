@@ -52,6 +52,7 @@ import { createMachineKeyService } from "./features/machine-keys/service.ts";
 import { TelemetryService, registerTelemetryRoutes } from "./features/telemetry/index.ts";
 import { DetectorService } from "./features/telemetry/detector-service.ts";
 import type { FetchJson } from "./features/signals/fetch-json.ts";
+import { HomeAssistantSensors, type HomeAssistantLink } from "./features/signals/home-assistant.ts";
 import { PollingService } from "./features/signals/polling.ts";
 import { registerSignalRoutes } from "./features/signals/routes.ts";
 import { SignalService } from "./features/signals/service.ts";
@@ -114,10 +115,14 @@ export interface OutboundRuntimeFactoryOptions {
   readonly outboundService: OutboundService;
   readonly publicContextResolver: PublicEventContextResolver;
   readonly transportRouter?: OutboundTransportRouter;
+  /** The Home Assistant entities a connection's mapping needs. */
+  readonly watchedEntities?: (connectionId: string) => readonly string[];
   readonly onError?: (error: unknown) => void;
 }
 
 export interface OutboundRuntime {
+  /** The open connections to Home Assistant, for reading its sensors. */
+  readonly homeAssistant?: HomeAssistantLink;
   readonly worker: Pick<OutboundWorker, "start" | "stop"> &
     Partial<
       Pick<
@@ -139,6 +144,7 @@ function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): O
   const workerRef: { current?: OutboundWorker } = {};
   const homeAssistant = new HomeAssistantConnectionManager({
     onConnectionStateChanged: (event) => workerRef.current?.onHomeAssistantConnectionState(event),
+    ...(options.watchedEntities === undefined ? {} : { watchedEntities: options.watchedEntities }),
   });
   const homeAssistantTests = new Set<HomeAssistantConnectionManager>();
   const webhook = new WebhookTransport({
@@ -211,6 +217,7 @@ function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): O
   workerRef.current = worker;
   return {
     worker,
+    homeAssistant,
     start: () => worker.start(),
     stop: () => worker.stop(),
   };
@@ -266,6 +273,7 @@ class FoundationApplication implements Application {
   #systemService: SystemService | undefined;
   #outboundRuntime: OutboundRuntime | undefined;
   #pollingService: PollingService | undefined;
+  #homeAssistantSensors: HomeAssistantSensors | undefined;
   #liveUpdates: LiveUpdateService | undefined;
   #stopConnectivityMonitor: (() => void) | undefined;
   #address: HttpServerAddress | undefined;
@@ -363,8 +371,13 @@ class FoundationApplication implements Application {
           ...(card.title === undefined ? {} : { title: card.title }),
         };
       };
+      const sensorsRef: { current?: HomeAssistantSensors } = {};
       const outboundService = new OutboundService(this.#database, {
         secrets: secretsService,
+        readings: {
+          renamed: (id, label) => sensorsRef.current?.renamed(id, label),
+          removed: (id) => sensorsRef.current?.removed(id),
+        },
         lifecycle: {
           onDisabled: (destinationId) =>
             this.#outboundRuntime?.worker.onDestinationDisabled?.(destinationId),
@@ -853,6 +866,21 @@ class FoundationApplication implements Application {
         onError: () => this.#logger.error("Reading a JSON address failed"),
       });
       this.#pollingService = pollingService;
+      const homeAssistantSensors = new HomeAssistantSensors({
+        database: this.#database,
+        telemetryService,
+        signalService,
+        link: {
+          entityStates: (id) => this.#outboundRuntime?.homeAssistant?.entityStates(id),
+          listEntities: (id) =>
+            this.#outboundRuntime?.homeAssistant?.listEntities(id) ?? Promise.resolve(undefined),
+          watchedEntitiesChanged: (id) =>
+            this.#outboundRuntime?.homeAssistant?.watchedEntitiesChanged(id),
+        },
+        onError: () => this.#logger.error("Reading Home Assistant sensors failed"),
+      });
+      sensorsRef.current = homeAssistantSensors;
+      this.#homeAssistantSensors = homeAssistantSensors;
       const forecastService = createForecastService(this.#database);
       const rawSystemService = new SystemService({
         database: this.#database,
@@ -923,6 +951,7 @@ class FoundationApplication implements Application {
             secrets: secretsService,
             outboundService,
             publicContextResolver,
+            watchedEntities: (id) => homeAssistantSensors.watchedEntities(id),
             ...(this.#outboundTransportRouter === undefined
               ? {}
               : { transportRouter: this.#outboundTransportRouter }),
@@ -987,6 +1016,7 @@ class FoundationApplication implements Application {
         telemetryService,
         signalService,
         pollingService,
+        homeAssistantSensors,
         detectorService,
         healthService,
         liveUpdates,
@@ -1139,6 +1169,7 @@ class FoundationApplication implements Application {
       if (!this.#workspaceHooks.simulation) {
         beverageService.startPeriodicSync();
         pollingService.start();
+        homeAssistantSensors.start();
       }
       return address;
     } catch (error) {
@@ -1194,6 +1225,7 @@ class FoundationApplication implements Application {
     const connectivity = this.#stopConnectivityMonitor;
     const outbound = this.#outboundRuntime;
     const polling = this.#pollingService;
+    const sensors = this.#homeAssistantSensors;
     const live = this.#liveUpdates;
     const beverages = this.#beverageService;
     const health = this.#healthService;
@@ -1204,6 +1236,7 @@ class FoundationApplication implements Application {
     this.#stopConnectivityMonitor = undefined;
     this.#outboundRuntime = undefined;
     this.#pollingService = undefined;
+    this.#homeAssistantSensors = undefined;
     this.#liveUpdates = undefined;
     this.#beverageService = undefined;
     this.#healthService = undefined;
@@ -1236,6 +1269,7 @@ class FoundationApplication implements Application {
       else outbound?.worker.stop();
     });
     stop("polling", () => polling?.stop());
+    stop("sensors", () => sensors?.stop());
     stop("live", () => live?.stop());
     stop("beverages", () => beverages?.dispose());
     stop("health", () => health?.stopMaintenance());

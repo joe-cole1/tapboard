@@ -38,7 +38,8 @@ export function decimalNumber(value: unknown): number | null {
   return typeof number === "number" && Number.isFinite(number) ? number : null;
 }
 
-function readField(value: unknown): MessageField {
+/** One value on its own, such as the state of a Home Assistant entity. */
+export function readField(value: unknown): MessageField {
   const number = decimalNumber(value);
   let timeMs: number | null = null;
   if (number !== null) {

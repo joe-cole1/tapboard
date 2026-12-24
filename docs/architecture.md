@@ -125,6 +125,14 @@ One timer looks each second for addresses that are due: at most one read per con
 
 `signals/fetch-json.ts` sends one GET with the address checks outbound webhooks use (`src/shared/network-address.ts`): the name is looked up for every read, every address it has must be allowed, and the connection goes to the one that was checked. Tapboard's own addresses, link-local and metadata addresses are always refused, private ones unless the operator allows them. Redirects aren't followed, certificates are checked, and a read ends after 10 seconds or 16 KiB. A change of scheme, host or port discards the header's value in the same transaction, so it only ever goes where it was entered for. The address is shown in Admin but never written to history or logs.
 
+### Home Assistant sensors
+
+The connection that sends events to Home Assistant can also give readings. Its first saved mapping makes it a telemetry source with the same ID, so `connections` keeps one row, and that source is renamed and removed with the destination in the same transaction. Its key is thrown away, as for a JSON address. Removing is refused while a Tap uses it.
+
+`HomeAssistantConnectionManager` subscribes with `subscribe_entities` to exactly the mapped entity IDs over the WebSocket that also carries events, and never with an empty list, which would mean every entity. It keeps their states in memory, forgets them when the connection drops, subscribes again after signing in or a changed mapping, and checks the connection with a `ping` every 30 seconds. Incoming messages may be up to 16 MiB, because `get_states`, which fills the list of sensors in Admin, returns every entity; that list is kept for a minute and never stored.
+
+Home Assistant sends only changes. `signals/home-assistant.ts` therefore looks once a second at what each connection shows and passes on what is due through `SignalService.receive`, with the entity ID as the field: levels, temperature and pressure every 5 seconds, a counter when it changes and otherwise once a minute, and a flow rate when it changes, every second while it isn't zero and otherwise every 5 seconds. A repeated count refreshes the Tap's freshness but never reaches the flow detector, because the time between readings tells it how slowly a meter reports. Before each message it reads the mapping again, and a connection that is off or removed has no states to pass on.
+
 ### Sources and keys
 
 Telemetry sources reuse the `machine_api_keys` primitive, but a source's identity (`telemetry_sources`) is distinct from its current key. Creating or rotating a source returns its Bearer token once; the key is labelled with the source name it has when issued, and neither action takes a label. Rotation revokes the old key and keeps the source UUID, its idempotency namespace, its rate-limit identity, and its Tap authority. A machine key not bound to a source cannot send telemetry.

@@ -387,7 +387,14 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     async (request: IncomingMessage, response: ServerResponse, params: Record<string, string>) => {
       const session = requireMutationAuth(request, authService);
       validateEmptyOptionalBody(await readOptionalJsonBody(request));
-      const source = telemetryService.disableSource(params.id ?? "", {
+      const sourceId = validateTelemetrySourceId(params.id ?? "");
+      if (telemetryService.isReadByTapboard(sourceId))
+        throw new ApplicationError({
+          category: "conflict",
+          code: "telemetry.source_is_connection",
+          clientMessage: "Remove this connection under Connections, with its saved secrets.",
+        });
+      const source = telemetryService.disableSource(sourceId, {
         actorType: "admin",
         actorId: session.id,
         sessionId: session.id,

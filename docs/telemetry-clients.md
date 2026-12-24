@@ -9,6 +9,8 @@ code. There are three ways in:
   [`openapi/json-webhook-v1.json`](../openapi/json-webhook-v1.json).
 - **The device answers with JSON at an address.** Add a **JSON address** and Tapboard reads it on a
   schedule; see [JSON addresses](#json-addresses).
+- **The device is already in Home Assistant.** Choose its sensors on your Home Assistant connection; see
+  [Home Assistant sensors](#home-assistant-sensors).
 - **You choose what the device sends.** Post registered metrics to the telemetry API, which the rest
   of this guide describes. The contract is
   [`openapi/telemetry-v1.json`](../openapi/telemetry-v1.json).
@@ -103,6 +105,29 @@ Many devices can't post, but show their readings as JSON at an address on your n
   or `X-API-Key`. Tapboard stores the value encrypted, never shows it again, and discards it when the
   address gets another scheme, host or port. Don't put it in the address, which Admin shows.
 - For a flow meter, read every 10 seconds or faster; see [Flow meters](#flow-meters).
+
+## Home Assistant sensors
+
+A sensor that is already in Home Assistant needs no key, automation or YAML. The connection that sends
+events to Home Assistant also reads from it.
+
+1. In Admin, open **Connections** and your Home Assistant connection, or add one with its address and a
+   long-lived access token. A user who isn't an administrator is enough for reading; sending events needs
+   an administrator's token. A connection can have every event switched off and only read.
+2. Under **Latest data**, choose **Choose sensors**. Type part of a sensor's name and pick it, choose what
+   it is and its unit, and the Tap. The preview shows its value now, and says so when Home Assistant's unit
+   is another one.
+
+- Tapboard asks Home Assistant for the chosen entities only and changes nothing there. It reads an
+  entity's state, not its attributes.
+- Home Assistant reports a value only when it changes, so Tapboard repeats what Home Assistant still shows:
+  every 5 seconds, or once a minute for a counter. A flow meter's changes count at once, and a flow rate
+  counts every second while beer flows.
+- `unavailable` and `unknown` are skipped, and nothing is repeated while Home Assistant can't be reached. A
+  device that dies while Home Assistant keeps showing its last value looks current to Tapboard; ESPHome and
+  most integrations say `unavailable` instead.
+- Detecting pours is only as good as the sensor's updates. In ESPHome, update a scale every 1 or 2 seconds
+  and a flow meter every 10 seconds or faster, and don't let a filter hold small changes back.
 
 ## 1. Create a source and select it for a Tap
 
@@ -362,50 +387,9 @@ Retry on network errors, 429, and 5xx with the same body. Don't retry 400, 401, 
 
 ### ESP32 → Home Assistant → Tapboard
 
-If the ESP32 already reports to Home Assistant (for example through ESPHome), Home Assistant can
-forward its sensors. Put the key in `secrets.yaml`:
-
-```yaml
-# secrets.yaml
-tapboard_tap1_authorization: "Bearer tbk_your_key_here"
-```
-
-```yaml
-# configuration.yaml
-rest_command:
-  tapboard_tap1:
-    url: "http://tapboard.local:3000/api/v1/telemetry/taps/1"
-    method: post
-    headers:
-      authorization: !secret tapboard_tap1_authorization
-    content_type: "application/json"
-    payload: >-
-      {"client_sample_id": "ha-tap1-{{ now().timestamp() | int }}",
-       "measured_at": "{{ now().isoformat() }}",
-       "readings": [
-         {"metric": "total_weight", "value": {{ weight_kg | float }}, "unit": "kg"},
-         {"metric": "temperature", "value": {{ temperature_c | float }}, "unit": "c"}
-       ]}
-
-automation:
-  - alias: "Forward keg 1 to Tapboard"
-    mode: queued
-    triggers:
-      # On a schedule, not on a state change: a scale that goes quiet looks offline.
-      - trigger: time_pattern
-        seconds: "/5"
-    conditions:
-      - condition: template
-        value_template: "{{ has_value('sensor.keg1_weight') and has_value('sensor.keg1_temperature') }}"
-    actions:
-      - action: rest_command.tapboard_tap1
-        data:
-          weight_kg: "{{ states('sensor.keg1_weight') }}"
-          temperature_c: "{{ states('sensor.keg1_temperature') }}"
-```
-
-`now().isoformat()` includes the local offset, which Tapboard accepts. To send temperature on its
-own schedule, add a second `rest_command` whose `readings` contains only `temperature`.
+If the ESP32 already reports to Home Assistant (for example through ESPHome), Tapboard reads its sensors
+from there; see [Home Assistant sensors](#home-assistant-sensors). An automation that posts to Tapboard
+with a `rest_command` keeps working, and is still the way to combine or filter values first.
 
 ## 7. Bridging an off-the-shelf device
 
@@ -413,8 +397,8 @@ Most devices that can post JSON need no code: add a [JSON webhook](#json-webhook
 its fields. One that shows JSON at an address needs a [JSON address](#json-addresses). Any other is connected by something outside Tapboard that reads it and posts
 readings:
 
-- **Home Assistant**: if Home Assistant already has an integration for the device, forward its
-  entities with a `rest_command` as above. This is the usual route.
+- **Home Assistant**: if Home Assistant already has an integration for the device, choose its
+  [sensors](#home-assistant-sensors) in Admin. This is the usual route.
 - **A small script** on any always-on machine: read the device with its own library or API, map
   the values to registered metrics and units, and post them. For example, in Python using only
   the standard library:

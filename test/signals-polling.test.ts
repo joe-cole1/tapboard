@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
-import { createBeverageService } from "../src/features/beverages/service.ts";
-import { ConnectionService } from "../src/features/connectors/service.ts";
-import { createFillService } from "../src/features/fills/service.ts";
-import { createHealthService } from "../src/features/health/service.ts";
-import { createKegService } from "../src/features/kegs/service.ts";
-import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
-import { createSecretsService } from "../src/features/secrets/service.ts";
 import type { FetchJsonResult, FetchJsonTarget } from "../src/features/signals/fetch-json.ts";
 import type { MappingRow } from "../src/features/signals/mapping.ts";
 import {
@@ -15,13 +8,8 @@ import {
   PollingService,
   type PollingInput,
 } from "../src/features/signals/polling.ts";
-import { SignalService } from "../src/features/signals/service.ts";
-import { createTapService } from "../src/features/taps/service.ts";
-import { DetectorService } from "../src/features/telemetry/detector-service.ts";
-import { TelemetryService } from "../src/features/telemetry/service.ts";
-import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { row, signalTaproom } from "./fixtures/signal-taproom.ts";
 
-const SECOND = 1000;
 const input = (values: Partial<PollingInput> = {}): PollingInput => ({
   url: "http://192.168.1.50/status",
   intervalSeconds: 10,
@@ -30,119 +18,48 @@ const input = (values: Partial<PollingInput> = {}): PollingInput => ({
   headerValue: "",
   ...values,
 });
-const row = (values: Partial<MappingRow>): MappingRow => ({
-  field: "weight",
-  metric: "total_weight",
-  unit: "kg",
-  scale: 1,
-  offset: 0,
-  tapNumber: 1,
-  ...values,
-});
-
-/** One Tap with a full keg and a fake device; time moves only when a test says so. */
+/** The taproom with JSON addresses that a fake device answers. */
 function taproom(context: TestContext) {
-  const database = openDatabase(":memory:");
-  context.after(() => database.close());
-  let time = Date.parse("2026-12-24T15:00:00.000Z");
-  const now = () => new Date(time);
-  const detector = new DetectorService(database, { now });
-  const health = createHealthService(database, { now });
-  const taps = createTapService(database, { extensionPort: detector, now });
-  const kegs = createKegService(database, { now });
-  const beverages = createBeverageService(database, { now });
-  const fills = createFillService(database, {
-    beverageService: beverages,
-    assignmentPort: taps.asFillAssignmentPort(),
-    now,
-  });
-  const telemetry = new TelemetryService({
-    database,
-    machineKeyService: createMachineKeyService(database),
-    authorityExtensionPort: detector,
-    acceptedExtensionPort: detector,
-    readingFreshnessMs: (tapId) => health.readingFreshnessMs(tapId),
-    clock: now,
-  });
-  const signals = new SignalService({
-    database,
-    telemetryService: telemetry,
-    detectorService: detector,
-    clock: now,
-  });
-  const secrets = createSecretsService(database, {
-    rootKey: Buffer.alloc(32, 7).toString("base64url"),
-  });
+  const room = signalTaproom(context, { testPolling: (id) => polling.test(id) });
   const reads: FetchJsonTarget[] = [];
   let answer: () => FetchJsonResult | Promise<FetchJsonResult> = () => ({ text: '{"weight":23}' });
   const polling = new PollingService({
-    database,
-    telemetryService: telemetry,
-    signalService: signals,
-    secretsService: secrets,
-    clock: now,
+    database: room.database,
+    telemetryService: room.telemetry,
+    signalService: room.signals,
+    secretsService: room.secrets,
+    clock: room.now,
     fetch: async (target) => {
       reads.push(target);
       return answer();
     },
   });
   context.after(() => polling.stop());
-  const connections = new ConnectionService({
-    database,
-    telemetryService: telemetry,
-    signalService: signals,
-    tapService: taps,
-    healthService: health,
-    beverageService: beverages,
-    outboundService: { list: () => [] },
-    testPolling: (id) => polling.test(id),
-    now,
-  });
-  const { beverage } = beverages.createCustomBeverage({ name: "Beer", beverageType: "beer" });
-  const tap = taps.createTap({ tapNumber: 1 });
-  const keg = kegs.createKeg({ kegNumber: 1, capacityMl: 19_000, currentTareG: 4_000 });
-  taps.assignFill(tap.id, {
-    fillId: fills.createFill({ beverageId: beverage.id, kegId: keg.id }).id,
-  });
   /** Lets every read that was started finish. */
   const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
   return {
-    database,
-    telemetry,
-    signals,
+    ...room,
     polling,
-    secrets,
-    connections,
     reads,
-    tapId: tap.id,
     settle,
     add: (values: Partial<PollingInput> = {}, name = "Kitchen scale") =>
       polling.create({ name, ...input(values) }).id,
     change: (id: string, values: Partial<PollingInput>) =>
       polling.change(id, input(values), polling.getSettings(id).revision),
     map: (id: string, ...rows: MappingRow[]) =>
-      signals.saveMapping(
+      room.signals.saveMapping(
         id,
         { timeField: null, rows },
-        { revision: signals.getInput(id).revision, replace: [] },
+        { revision: room.signals.getInput(id).revision, replace: [] },
       ),
     answers: (next: typeof answer) => {
       answer = next;
     },
-    /** Moves time on in the timer's own steps of a second. */
-    pass: async (seconds: number) => {
-      for (let step = 0; step < seconds; step += 1) {
-        time += SECOND;
+    pass: (seconds: number) =>
+      room.pass(seconds, async () => {
         polling.tick();
         await settle();
-        detector.processDue();
-      }
-    },
-    pours: () =>
-      database
-        .prepare<[], { ml: number }>("SELECT canonical_volume_ml AS ml FROM pours ORDER BY rowid")
-        .all()
-        .map(({ ml }) => Math.round(ml)),
+      }),
   };
 }
 

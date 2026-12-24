@@ -23,6 +23,7 @@ import type {
   AssignmentOpenedContext,
   TapAssignmentExtensionPort,
 } from "../taps/types.ts";
+import { readConnectorId } from "../connectors/repository.ts";
 import type { CompletedPourEventContext } from "../outbound/types.ts";
 import {
   DETECTOR_CONFIG_FIELDS,
@@ -272,7 +273,8 @@ interface CarriedFlowBaseline {
   readonly counterMl: number;
   readonly counterAtMs: number;
   readonly readingIntervalMs: number | null;
-  readonly measurementId: string | null;
+  /** The meter's newest reading, which says the same count. */
+  readonly measurement: { readonly id: string; readonly atMs: number } | null;
 }
 
 interface PourRecord {
@@ -913,9 +915,7 @@ export class DetectorService
           database,
           epoch,
           carried.counterAtMs,
-          carried.measurementId === null
-            ? null
-            : { id: carried.measurementId, atMs: carried.counterAtMs },
+          carried.measurement,
           epoch.startedAt,
           true,
         );
@@ -986,15 +986,17 @@ export class DetectorService
     const flow = readTelemetryEpochFlowState(database, epoch.id);
     if (flow === undefined || flow.counterMl === null || flow.counterAtMs === null)
       return undefined;
-    // The measurement is the meter's own reading that set the counter, never the scale's.
+    // The meter's own reading that set or repeated the counter, never the scale's.
     const reading = readSourceTapReading(database, flow.sourceId, epoch.tapId, "dispensed_volume");
     return {
       sourceId: flow.sourceId,
       counterMl: flow.counterMl,
       counterAtMs: flow.counterAtMs,
       readingIntervalMs: flow.readingIntervalMs,
-      measurementId:
-        reading?.measured_at_epoch_ms === flow.counterAtMs ? reading.measurement_id : null,
+      measurement:
+        reading?.measurement_id != null && reading.measured_at_epoch_ms >= flow.counterAtMs
+          ? { id: reading.measurement_id, atMs: reading.measured_at_epoch_ms }
+          : null,
     };
   }
 
@@ -1014,17 +1016,24 @@ export class DetectorService
     // across a transition takes any reading newer than itself (the reducer ignores older ones),
     // so a meter whose clock runs behind the server keeps counting across the transition.
     if (flow.counterAtMs === null && measuredAt < epoch.startedAtEpochMs) return;
+    // Home Assistant only sends changes. The same count again is Tapboard repeating it, which
+    // says nothing about how often the meter reports.
+    const repeated =
+      counterMl === flow.counterMl &&
+      readConnectorId(database, event.sourceId) === "home-assistant";
     this.#applyFlow(
       database,
       epoch,
       flow,
-      reduceFlow(
-        flow,
-        { counterMl, atMs: measuredAt },
-        epoch.config,
-        this.#ids(),
-        epoch.capacityMl,
-      ),
+      repeated
+        ? { state: flow, effects: [] }
+        : reduceFlow(
+            flow,
+            { counterMl, atMs: measuredAt },
+            epoch.config,
+            this.#ids(),
+            epoch.capacityMl,
+          ),
       event.receivedAt,
       { id: event.measurementId, atMs: measuredAt },
     );

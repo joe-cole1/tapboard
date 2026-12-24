@@ -285,6 +285,12 @@ export interface OutboundServiceOptions {
   readonly idFactory?: () => string;
   readonly secrets?: OutboundSecretStore;
   readonly lifecycle?: OutboundLifecycleCallbacks;
+  /** For a connection that also gives readings; both run in the transaction of the change. */
+  readonly readings?: {
+    readonly renamed: (destinationId: string, label: string) => void;
+    /** Throws while a Tap uses its readings. */
+    readonly removed: (destinationId: string) => void;
+  };
 }
 
 export interface OutboundTransportSendInput {

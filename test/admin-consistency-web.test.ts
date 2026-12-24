@@ -95,6 +95,11 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
   const destination = database
     .prepare<[], { id: string }>("SELECT id FROM outbound_destinations")
     .get()!;
+  const homeAssistantPage = await admin.post("/admin/connections/new/home-assistant", {
+    label: "Cellar",
+    baseUrl: "http://homeassistant.lan:8123",
+  });
+  const homeAssistantId = /connections\/([0-9a-f-]{36})/u.exec(homeAssistantPage)![1]!;
   return {
     admin,
     taps,
@@ -108,6 +113,7 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     destination,
     webhookId,
     pollingId,
+    homeAssistantId,
   };
 }
 
@@ -164,6 +170,12 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
       "/admin/connections/new/home-assistant",
       "Add Home Assistant · Connections",
       "Add Home Assistant",
+    ],
+    [`/admin/connections/${room.homeAssistantId}`, "Cellar · Connections", "Cellar"],
+    [
+      `/admin/connections/${room.homeAssistantId}/mapping`,
+      "Cellar · Choose sensors",
+      "Choose sensors",
     ],
     [`/admin/connections/${room.destination.id}`, "Kitchen light · Connections", "Kitchen light"],
     ["/admin/display", "Display", "Display"],

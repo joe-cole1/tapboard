@@ -1,6 +1,7 @@
 import {
   hasMapping,
   type ConnectionLogEntry,
+  type ConnectorId,
   type ConnectionSummary,
 } from "../../connectors/types.ts";
 import type { EventType } from "../../events/types.ts";
@@ -160,7 +161,14 @@ const REFUSALS: Readonly<Record<string, (tap: string) => string>> = {
 };
 
 /** A code as a sentence without its full stop. */
-export function problemSentence(code: string, tapNumber: number | null = null): string {
+export function problemSentence(
+  code: string,
+  tapNumber: number | null = null,
+  connectorId?: ConnectorId,
+): string {
+  const homeAssistant = connectorId === "home-assistant";
+  if (homeAssistant && code === "signal.no_match")
+    return "Home Assistant has none of the chosen sensors";
   const tap = tapNumber === null ? "a Tap" : `Tap ${tapNumber}`;
   const refusal = REFUSALS[code];
   if (refusal !== undefined) return `Refused a reading for ${tap}, because ${refusal(tap)}`;
@@ -170,6 +178,8 @@ export function problemSentence(code: string, tapNumber: number | null = null): 
     /^signal\.(not_a_number|out_of_bounds)\.([a-z_]+)$/u.exec(code) ?? [];
   if (state !== undefined && SIGNAL_NOUNS[metric] !== undefined) {
     const value = `${tap} ${SIGNAL_NOUNS[metric]}`;
+    if (homeAssistant && state === "not_a_number")
+      return `Home Assistant has no number for ${tap}'s ${SIGNAL_NOUNS[metric]}`;
     return state === "not_a_number"
       ? `${value} isn't a number`
       : `Refused ${value}, because Tapboard doesn't accept a value that high or low`;
@@ -187,10 +197,10 @@ export function problemSentence(code: string, tapNumber: number | null = null): 
 }
 
 /** One line of a connection's history. */
-export function historySentence(entry: ConnectionLogEntry): string {
+export function historySentence(entry: ConnectionLogEntry, connectorId?: ConnectorId): string {
   const event = entry.eventType === null ? null : `"${eventLabel(entry.eventType)}"`;
   if (entry.outcome === "problem") {
-    const problem = problemSentence(entry.code, entry.tapNumber);
+    const problem = problemSentence(entry.code, entry.tapNumber, connectorId);
     if (entry.kind === "test") return `Test failed: ${problem}`;
     return event === null ? problem : `${event} not sent: ${problem}`;
   }
@@ -239,11 +249,14 @@ export function connectionBadge({
   return STATUS_BADGES[status.word];
 }
 
-/** Whether it gives readings: a scale or sensor, or a device's own JSON. */
+/** Whether it only gives readings: a scale or sensor, or a device's own JSON. */
 export function isTelemetrySource({
   connectorId,
 }: Pick<ConnectionSummary, "connectorId">): boolean {
-  return connectorId === "tapboard-telemetry" || hasMapping(connectorId);
+  return (
+    connectorId === "tapboard-telemetry" ||
+    (hasMapping(connectorId) && connectorId !== "home-assistant")
+  );
 }
 
 /** What the status word means for this connection, as one sentence. */
@@ -257,7 +270,7 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
         : "Turned off.";
     case "attention": {
       const { code, since, tapNumber } = status.problem ?? { code: "unknown", since: null };
-      const sentence = problemSentence(code, tapNumber ?? null);
+      const sentence = problemSentence(code, tapNumber ?? null, connection.connectorId);
       return since === null
         ? `${sentence}.`
         : `${sentence} (since ${sinceLabel(since, now, timeZone)}).`;
@@ -272,7 +285,8 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
         return status.unmapped
           ? "The device answered. Choose what its fields mean."
           : "No answer yet.";
-      if (connection.connectorId !== "tapboard-telemetry") return "Nothing sent yet.";
+      if (connection.connectorId !== "tapboard-telemetry" && connection.taps.length === 0)
+        return "Nothing sent yet.";
       return connection.taps.every((tap) => tap.retired)
         ? "No Tap uses it yet."
         : "No readings yet.";
@@ -280,7 +294,8 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
       const at = status.lastWorkedAt;
       if (at === null || at === undefined) return "The last check worked.";
       const ago = relativeTimeLabel(at, now.toISOString(), timeZone);
-      if (isTelemetrySource(connection)) return `Last reading ${ago}.`;
+      if (isTelemetrySource(connection) || connection.readings[0]?.receivedAt === at)
+        return `Last reading ${ago}.`;
       return connection.connectorId === "brewfather"
         ? `Last checked ${ago}.`
         : `Last worked ${ago}.`;

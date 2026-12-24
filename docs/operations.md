@@ -248,6 +248,13 @@ Each connection's page has a **History** of its last 200 results in plain senten
 
 A **JSON webhook** has the same status words as a scale. It also waits while a message arrived but nothing is mapped yet, and needs attention when its messages can't be read, none of the mapped fields arrive, or a mapped value isn't a number three times in a row or is too high or low.
 
+A **Home Assistant** connection can also give readings, and its one status covers both directions: any problem means Needs attention, and arriving readings count as Working even if no event was ever sent. If it needs attention because of a sensor:
+
+- "Home Assistant has no number for Tap 2's temperature": the sensor said `unavailable`, `unknown` or some other text three times in a row. Check the device in Home Assistant.
+- "Home Assistant has none of the chosen sensors": they were renamed or removed there, or the token's user may not see them. Choose them again under **Edit mapping**.
+
+Turning the connection off stops both directions.
+
 A **JSON address** works the same way, but Tapboard does the asking. It needs attention after three failed reads in a row, and is then read once a minute until one works. If it can't be reached:
 
 - "That address is on a private network or this server": turn on **Allow private network address** for a device on your home network or VPN. Tapboard's own server is always refused.

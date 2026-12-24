@@ -100,7 +100,7 @@ const CONNECTION_KINDS = [
   {
     key: "home-assistant",
     label: "Home Assistant",
-    text: "Gets pours, kicked kegs and warnings as Home Assistant events.",
+    text: "Gives a Tap readings from its sensors, and gets pours, kicked kegs and warnings.",
   },
   {
     key: "webhook",
@@ -146,18 +146,26 @@ function kindLabel(connection: ConnectionSummary): string {
 /** What a connection gives Tapboard or gets from it, in a few words for the list. */
 function exchangeLabel(connection: ConnectionSummary): string {
   if (connection.connectorId === "brewfather") return "Gives beers";
-  if (isTelemetrySource(connection)) {
-    const taps = connection.taps.filter((tap) => !tap.retired);
-    if (taps.length > 2) return `Gives readings for ${taps.length} Taps`;
-    return taps.length === 0
-      ? ""
-      : `Gives ${taps
-          .map(
-            (tap) =>
-              `Tap ${tap.tapNumber} ${tap.roles.map((role) => ROLE_LABELS[role]).join(" and ")}`,
-          )
-          .join(", ")}`;
-  }
+  const gives = givesLabel(connection.taps.filter((tap) => !tap.retired));
+  if (isTelemetrySource(connection)) return gives;
+  // Home Assistant can do both, and one is enough.
+  const gets = getsLabel(connection);
+  return gives === "" ? gets : connection.events.length === 0 ? gives : `${gives} · ${gets}`;
+}
+
+function givesLabel(taps: ConnectionSummary["taps"]): string {
+  if (taps.length > 2) return `Gives readings for ${taps.length} Taps`;
+  return taps.length === 0
+    ? ""
+    : `Gives ${taps
+        .map(
+          (tap) =>
+            `Tap ${tap.tapNumber} ${tap.roles.map((role) => ROLE_LABELS[role]).join(" and ")}`,
+        )
+        .join(", ")}`;
+}
+
+function getsLabel(connection: ConnectionSummary): string {
   if (connection.events.length === EVENT_FIELDS.length) return "Gets every event";
   return connection.events.length === 0
     ? "Gets nothing"
@@ -312,7 +320,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
           entry.outcome === "ok"
             ? { label: "Worked", tone: "healthy" }
             : { label: "Problem", tone: "degraded" },
-        sentence: historySentence(entry),
+        sentence: historySentence(entry, connection.connectorId),
         // Refusals over the rate limit and messages are only sampled, so their count would be wrong.
         repeats:
           entry.repeatCount > 1 &&
@@ -381,6 +389,10 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
             connection.connectorId === "home-assistant" || connection.connectorId === "webhook"
               ? destinationDetail(dependencies, connection.id, time)
               : null,
+          sensors:
+            connection.connectorId === "home-assistant"
+              ? { removeBlockers: connectionRemoveBlockers(usedBy(dependencies, connection)) }
+              : null,
           eventFields: EVENT_FIELDS,
           maxHeaderRows: MAX_HEADER_ROWS,
         },
@@ -438,6 +450,16 @@ function connectionState(
   };
 }
 
+/** The Taps that take readings from a connection, with the page where that is chosen. */
+function usedBy(dependencies: RegisterConnectionPagesDependencies, connection: ConnectionSummary) {
+  const tapIds = new Map(dependencies.tapService.listTaps().map((tap) => [tap.tapNumber, tap.id]));
+  return connection.taps.map(({ tapNumber, roles }) => ({
+    tapNumber,
+    roles: roles.map((role) => ROLE_LABELS[role]).join(" and "),
+    sensorsHref: tapPagePath(tapIds.get(tapNumber)!, "sensors"),
+  }));
+}
+
 function scaleDetail(
   dependencies: RegisterConnectionPagesDependencies,
   connection: ConnectionSummary,
@@ -446,12 +468,7 @@ function scaleDetail(
   const source = dependencies.telemetryService
     .listSources()
     .find((candidate) => candidate.id === connection.id)!;
-  const tapIds = new Map(dependencies.tapService.listTaps().map((tap) => [tap.tapNumber, tap.id]));
-  const taps = connection.taps.map(({ tapNumber, roles }) => ({
-    tapNumber,
-    roles: roles.map((role) => ROLE_LABELS[role]).join(" and "),
-    sensorsHref: tapPagePath(tapIds.get(tapNumber)!, "sensors"),
-  }));
+  const taps = usedBy(dependencies, connection);
   return {
     taps,
     keyPublicId: source.currentMachineKey.publicId,

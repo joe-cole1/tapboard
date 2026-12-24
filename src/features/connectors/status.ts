@@ -99,6 +99,16 @@ export function destinationStatus(destination: OutboundDestination): ConnectionS
   };
 }
 
+/** One status for a connection that is sent events and also gives readings. */
+export function bothWaysStatus(
+  destination: ConnectionStatus,
+  readings: ConnectionStatus | undefined,
+): ConnectionStatus {
+  if (readings === undefined || destination.word === "off" || destination.word === "attention")
+    return destination;
+  return readings.word === "attention" || readings.word === "working" ? readings : destination;
+}
+
 /**
  * Brewfather's live state is kept in memory, so right after a restart the last recorded result
  * stands in for it, unless another account or key was saved since.

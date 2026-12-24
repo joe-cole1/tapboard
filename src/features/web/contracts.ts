@@ -11,6 +11,7 @@ import type { KegService } from "../kegs/service.ts";
 import type { FillService } from "../fills/service.ts";
 import type { ForecastService } from "../forecasting/service.ts";
 import type { TapService } from "../taps/service.ts";
+import type { HomeAssistantSensors } from "../signals/home-assistant.ts";
 import type { PollingService } from "../signals/polling.ts";
 import type { SignalService } from "../signals/service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
@@ -39,6 +40,7 @@ export interface WebRouteDependencies {
   readonly telemetryService: TelemetryService;
   readonly signalService: SignalService;
   readonly pollingService: PollingService;
+  readonly homeAssistantSensors: HomeAssistantSensors;
   readonly detectorService: DetectorService;
   readonly healthService: HealthService;
   readonly liveUpdates: LiveUpdateService;
@@ -91,6 +93,7 @@ export type RegisterConnectionPagesDependencies = Pick<
   | "canonicalOrigin"
   | "connectionService"
   | "displayService"
+  | "homeAssistantSensors"
   | "logger"
   | "outboundService"
   | "pollingService"
@@ -261,6 +264,7 @@ export type RegisterConnectionMappingDependencies = Pick<
   | "canonicalOrigin"
   | "connectionService"
   | "displayService"
+  | "homeAssistantSensors"
   | "logger"
   | "renderer"
   | "router"

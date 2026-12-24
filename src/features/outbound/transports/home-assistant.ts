@@ -21,6 +21,10 @@ const MAX_DESTINATION_VERSION_ID_BYTES = 256;
 const MAX_BINDING_GENERATION_BYTES = 256;
 const MAX_TOKEN_BYTES = 16_384;
 const MAX_FRAME_BYTES = 32_768;
+/** Home Assistant sends the states of every entity it has in one message. */
+const MAX_INCOMING_BYTES = 16 * 1024 * 1024;
+/** While Tapboard only listens, this finds a connection that died without saying so. */
+const CHECK_EVERY_MS = 30_000;
 
 export type TimerHandle = ReturnType<typeof setTimeout> | number;
 type Schedule = (handler: () => void, timeoutMs: number) => TimerHandle;
@@ -90,6 +94,16 @@ export interface HomeAssistantTransportOptions {
   readonly schedule?: Schedule;
   readonly cancel?: Cancel;
   readonly onConnectionStateChanged?: HomeAssistantConnectionStateListener;
+  /** The entities whose states Tapboard wants from this Home Assistant, such as `sensor.keg_1`. */
+  readonly watchedEntities?: (destinationId: string) => readonly string[];
+}
+
+/** An entity Home Assistant has, with what it shows for it now. */
+export interface HomeAssistantEntity {
+  readonly id: string;
+  readonly name: string;
+  readonly state: string;
+  readonly unit: string;
 }
 
 /** Sanitized evidence emitted by the HA connection manager. */
@@ -117,7 +131,14 @@ interface BoundDestination {
 
 interface PendingRequest {
   readonly timer: TimerHandle;
-  readonly resolve: (result: TransportAttemptResult) => void;
+  /** `value` is what Home Assistant answered with, if it did. */
+  readonly resolve: (result: TransportAttemptResult, value?: unknown) => void;
+}
+
+interface EntitySubscription {
+  readonly id: number;
+  /** Undefined until the first states arrive. */
+  states: Map<string, string> | undefined;
 }
 
 interface Connection {
@@ -129,6 +150,8 @@ interface Connection {
   invalidAuth: boolean;
   nextRequestId: number;
   pending: Map<number, PendingRequest>;
+  subscription: EntitySubscription | undefined;
+  checkTimer: TimerHandle | undefined;
   connectPromise: Promise<void> | undefined;
   connectResolve: (() => void) | undefined;
   connectReject: ((error: ConnectionFailure) => void) | undefined;
@@ -283,7 +306,8 @@ function eventData(event: WebSocketEventLike): unknown {
 
 function objectMessage(event: WebSocketEventLike): Record<string, unknown> | undefined {
   const raw = eventData(event);
-  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_FRAME_BYTES) return undefined;
+  if (typeof raw !== "string" || Buffer.byteLength(raw, "utf8") > MAX_INCOMING_BYTES)
+    return undefined;
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
@@ -291,6 +315,22 @@ function objectMessage(event: WebSocketEventLike): Record<string, unknown> | und
   } catch {
     return undefined;
   }
+}
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+function readEntities(value: unknown): readonly HomeAssistantEntity[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    const { entity_id: id, state, attributes } = record(item);
+    if (typeof id !== "string" || typeof state !== "string") return [];
+    const { friendly_name: name, unit_of_measurement: unit } = record(attributes);
+    return [{ id, name: text(name), state, unit: text(unit) }];
+  });
 }
 
 function isInteger(value: unknown): value is number {
@@ -365,6 +405,7 @@ export class HomeAssistantConnectionManager {
   readonly #schedule: Schedule;
   readonly #cancel: Cancel;
   readonly #onConnectionStateChanged: HomeAssistantConnectionStateListener | undefined;
+  readonly #watchedEntities: (destinationId: string) => readonly string[];
   readonly #connections = new Map<string, Connection>();
   #stopped = false;
 
@@ -387,6 +428,7 @@ export class HomeAssistantConnectionManager {
     this.#schedule = options.schedule ?? ((handler, timeoutMs) => setTimeout(handler, timeoutMs));
     this.#cancel = options.cancel ?? ((handle) => clearTimeout(handle));
     this.#onConnectionStateChanged = options.onConnectionStateChanged;
+    this.#watchedEntities = options.watchedEntities ?? (() => []);
   }
 
   async sendEvent(
@@ -438,6 +480,28 @@ export class HomeAssistantConnectionManager {
     }
   }
 
+  /**
+   * What Home Assistant shows now for the watched entities, by entity ID. Undefined while it isn't
+   * connected, so an old state is never taken for a current one.
+   */
+  entityStates(destinationId: string): ReadonlyMap<string, string> | undefined {
+    return this.#connections.get(destinationId)?.subscription?.states;
+  }
+
+  /** Every entity Home Assistant has, over the open connection; undefined if there is none. */
+  async listEntities(destinationId: string): Promise<readonly HomeAssistantEntity[] | undefined> {
+    const connection = this.#connections.get(destinationId);
+    if (connection === undefined) return undefined;
+    const { result, value } = await this.#request(connection, { type: "get_states" });
+    return result.outcome === "success" ? readEntities(value) : undefined;
+  }
+
+  /** The watched entities changed: ask for the new ones. Without a connection, signing in does. */
+  watchedEntitiesChanged(destinationId: string): void {
+    const connection = this.#connections.get(destinationId);
+    if (connection?.phase === "ready") this.#subscribe(connection);
+  }
+
   closeDestination(destinationId: string): void {
     let id: string;
     try {
@@ -470,6 +534,8 @@ export class HomeAssistantConnectionManager {
     connection.invalidAuth = false;
     connection.nextRequestId = 1;
     connection.pending = new Map();
+    connection.subscription = undefined;
+    connection.checkTimer = undefined;
     connection.connectPromise = undefined;
     connection.connectResolve = undefined;
     connection.connectReject = undefined;
@@ -581,12 +647,14 @@ export class HomeAssistantConnectionManager {
       this.#clearReconnectTimer(connection);
       this.#finishConnectSuccess(connection);
       this.#emitState(connection, successResult());
+      this.#subscribe(connection);
       return;
     }
 
     if (message.type === "auth_invalid") {
       connection.invalidAuth = true;
       connection.phase = "closed";
+      this.#forgetStates(connection);
       this.#clearSetupTimer(connection);
       this.#finishConnectFailure(connection, permanent("ha_auth_invalid"));
       this.#rejectPending(connection, failureResult("permanent_failure", "ha_auth_invalid"));
@@ -595,15 +663,81 @@ export class HomeAssistantConnectionManager {
       return;
     }
 
-    if (message.type !== "result" || !isInteger(message.id)) return;
+    if (!isInteger(message.id)) return;
+    if (message.type === "event") {
+      this.#onEntityEvent(connection, message.id, record(message.event));
+      return;
+    }
+    if (message.type !== "result" && message.type !== "pong") return;
     const pending = connection.pending.get(message.id);
     if (pending === undefined) return;
     connection.pending.delete(message.id);
     this.#cancel(pending.timer);
-    const success = message.success === true;
-    pending.resolve(
-      success ? successResult() : failureResult("permanent_failure", "ha_result_failed"),
-    );
+    if (message.success === true || message.type === "pong")
+      pending.resolve(successResult(), message.result);
+    else pending.resolve(failureResult("permanent_failure", "ha_result_failed"));
+  }
+
+  /** Asks for the watched entities' states and their changes, instead of any earlier ones. */
+  #subscribe(connection: Connection): void {
+    const previous = connection.subscription;
+    this.#forgetStates(connection);
+    if (previous !== undefined)
+      void this.#request(connection, { type: "unsubscribe_events", subscription: previous.id });
+    let entityIds: readonly string[];
+    try {
+      entityIds = this.#watchedEntities(connection.destination.destinationId);
+    } catch {
+      // Unknown for now; the next check asks again.
+      this.#scheduleCheck(connection);
+      return;
+    }
+    // An empty list would mean every entity.
+    if (entityIds.length === 0 || connection.phase !== "ready") return;
+    let subscription: EntitySubscription | undefined;
+    void this.#request(connection, { type: "subscribe_entities", entity_ids: entityIds }, (id) => {
+      connection.subscription = subscription = { id, states: undefined };
+    }).then(({ result }) => {
+      // Refused: the next check asks again.
+      if (result.outcome !== "success" && connection.subscription === subscription)
+        connection.subscription = undefined;
+    });
+    this.#scheduleCheck(connection);
+  }
+
+  /** `a`: entities with their whole state, `c`: what changed, `r`: entities that are gone. */
+  #onEntityEvent(connection: Connection, id: number, event: Record<string, unknown>): void {
+    const { subscription } = connection;
+    if (subscription?.id !== id) return;
+    const states = (subscription.states ??= new Map());
+    for (const [entityId, entity] of Object.entries(record(event.a))) {
+      const { s } = record(entity);
+      if (typeof s === "string") states.set(entityId, s);
+    }
+    for (const [entityId, change] of Object.entries(record(event.c))) {
+      const { s } = record(record(change)["+"]);
+      if (typeof s === "string") states.set(entityId, s);
+    }
+    if (Array.isArray(event.r)) for (const entityId of event.r) states.delete(text(entityId));
+  }
+
+  #scheduleCheck(connection: Connection): void {
+    connection.checkTimer = this.#schedule(() => {
+      connection.checkTimer = undefined;
+      if (connection.subscription === undefined) {
+        this.#subscribe(connection);
+        return;
+      }
+      // Without an answer in time, the request itself ends the connection and starts a new one.
+      void this.#request(connection, { type: "ping" });
+      if (connection.phase === "ready") this.#scheduleCheck(connection);
+    }, CHECK_EVERY_MS);
+  }
+
+  #forgetStates(connection: Connection): void {
+    connection.subscription = undefined;
+    if (connection.checkTimer !== undefined) this.#cancel(connection.checkTimer);
+    connection.checkTimer = undefined;
   }
 
   #onSocketFailure(connection: Connection, errorCode: string): void {
@@ -618,6 +752,7 @@ export class HomeAssistantConnectionManager {
     const hadSocket = connection.socket !== undefined;
     this.#clearSetupTimer(connection);
     connection.phase = "idle";
+    this.#forgetStates(connection);
     this.#finishConnectFailure(connection, failure(errorCode));
     this.#rejectPending(connection, failureResult("retryable_failure", errorCode));
     this.#emitState(connection, failureResult("retryable_failure", errorCode));
@@ -695,37 +830,46 @@ export class HomeAssistantConnectionManager {
     return undefined;
   }
 
-  #fireEvent(connection: Connection, eventJson: string): Promise<TransportAttemptResult> {
-    const socket = connection.socket;
-    if (connection.phase !== "ready" || socket === undefined) {
-      return Promise.resolve(failureResult("retryable_failure", "ha_not_ready"));
-    }
-    if (connection.pending.size >= this.#maxPendingRequests) {
-      return Promise.resolve(failureResult("retryable_failure", "ha_pending_limit"));
-    }
-
-    const id = this.#allocateRequestId(connection);
-    if (id === undefined) {
-      return Promise.resolve(failureResult("retryable_failure", "ha_id_exhausted"));
-    }
-
+  async #fireEvent(connection: Connection, eventJson: string): Promise<TransportAttemptResult> {
     let parsedEvent: unknown;
     try {
       parsedEvent = JSON.parse(eventJson) as unknown;
     } catch {
-      return Promise.resolve(failureResult("permanent_failure", "ha_invalid_event"));
+      return failureResult("permanent_failure", "ha_invalid_event");
     }
+    const { result } = await this.#request(connection, {
+      event_data: parsedEvent,
+      event_type: "tapboard_event",
+      type: "fire_event",
+    });
+    return result;
+  }
+
+  /** Sends one command and waits for its result. Never rejects. `sending` learns the ID first. */
+  #request(
+    connection: Connection,
+    command: Readonly<Record<string, unknown>>,
+    sending: (id: number) => void = () => undefined,
+  ): Promise<{ readonly result: TransportAttemptResult; readonly value?: unknown }> {
+    const refused = (outcome: "retryable_failure" | "permanent_failure", code: string) =>
+      Promise.resolve({ result: failureResult(outcome, code) });
+    const socket = connection.socket;
+    if (connection.phase !== "ready" || socket === undefined)
+      return refused("retryable_failure", "ha_not_ready");
+    if (connection.pending.size >= this.#maxPendingRequests)
+      return refused("retryable_failure", "ha_pending_limit");
+    const id = this.#allocateRequestId(connection);
+    if (id === undefined) return refused("retryable_failure", "ha_id_exhausted");
     let frame: string;
     try {
-      frame = canonicalizeJson(
-        { event_data: parsedEvent, event_type: "tapboard_event", id, type: "fire_event" },
-        { maxBytes: MAX_FRAME_BYTES },
-      );
+      frame = canonicalizeJson({ ...command, id }, { maxBytes: MAX_FRAME_BYTES });
     } catch {
-      return Promise.resolve(failureResult("permanent_failure", "ha_invalid_event"));
+      return refused("permanent_failure", "ha_invalid_event");
     }
+    sending(id);
 
-    return new Promise<TransportAttemptResult>((resolve) => {
+    return new Promise((settle) => {
+      const resolve: PendingRequest["resolve"] = (result, value) => settle({ result, value });
       const timer = this.#schedule(() => {
         const pending = connection.pending.get(id);
         if (pending === undefined) return;
@@ -803,6 +947,7 @@ export class HomeAssistantConnectionManager {
     if (connection.closed) return;
     connection.closed = true;
     connection.phase = "closed";
+    this.#forgetStates(connection);
     this.#clearSetupTimer(connection);
     this.#clearReconnectTimer(connection);
     this.#finishConnectFailure(connection, failure(errorCode));
