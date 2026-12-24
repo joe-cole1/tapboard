@@ -9,16 +9,22 @@ export type ConnectorId =
   | "json-polling"
   | "brewfather"
   | "home-assistant"
-  | "webhook";
+  | "webhook"
+  | "mqtt"
+  | "read-key";
 
-/** Whether a mapping says what its values mean: a device's own JSON, or Home Assistant's sensors. */
+/** Whether a mapping says what its values mean: a device's own JSON, Home Assistant's sensors or a broker's
+ * topics. */
 export const hasMapping = (connectorId: ConnectorId): boolean =>
-  connectorId === "json-webhook" ||
-  connectorId === "json-polling" ||
-  connectorId === "home-assistant";
+  connectorId === "json-webhook" || connectorId === "json-polling" || worksBothWays(connectorId);
+
+/** Whether it is sent something, and a mapping can also make it give readings. */
+export const worksBothWays = (connectorId: ConnectorId): boolean =>
+  connectorId === "home-assistant" || connectorId === "mqtt";
 
 /** What produced a history entry. */
-export type ConnectionResultKind = "reading" | "sync" | "connect" | "delivery" | "state" | "test";
+export type ConnectionResultKind =
+  "reading" | "sync" | "connect" | "delivery" | "state" | "read" | "test";
 
 /**
  * One line of a connection's history. It holds codes only, so a payload, an address or a
@@ -96,7 +102,7 @@ export interface ConnectionSummary {
   readonly discord: boolean;
   /** With live state on: when it last arrived, since Tapboard started. */
   readonly liveState: { readonly sentAt: string | null } | null;
-  /** How many Taps it is only told about; null for all of them. */
+  /** How many Taps it is only told about, or may only ask about; null for all of them. */
   readonly onlyTaps: number | null;
 }
 

@@ -14,6 +14,18 @@ export interface TransportAttemptResult {
   readonly status?: number;
 }
 
+/** What happened to a connection that stays open, without anything the other side said. */
+export interface ConnectionStateEvent {
+  readonly destinationId: string;
+  readonly destinationVersionId?: string;
+  readonly bindingGeneration?: string;
+  /** Whether it can be used, even if something is wrong, such as a topic that was refused. */
+  readonly isOpen?: boolean;
+  readonly result: TransportAttemptResult;
+}
+
+export type ConnectionStateListener = (event: ConnectionStateEvent) => void;
+
 export interface PublicEventContext {
   readonly tapNumber?: number;
   readonly title?: string;

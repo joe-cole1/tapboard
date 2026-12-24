@@ -33,6 +33,7 @@ import type {
 import {
   HA_TOKEN_SLOT,
   MAX_OUTBOUND_DESTINATIONS,
+  MQTT_PASSWORD_SLOT,
   WEBHOOK_ENDPOINT_SLOT,
   MAX_HEADER_TOTAL_BYTES,
   configuredHeaderBytes,
@@ -40,13 +41,16 @@ import {
   credentialOrigin,
   normalizeCreateInput,
   normalizeDestinationConfig,
+  validateBrokerPassword,
   validateOutboundId,
   validateDestinationLabel,
   validateHeaderSecretValue,
   validateHomeAssistantToken,
   parseOutboundUrl,
   validateSubscriptions,
+  withoutEvents,
 } from "./outbound-validation.ts";
+import { isOwnTopic } from "./mqtt-topics.ts";
 import {
   admitOutboxIntent,
   deliveryBelongsToDestination,
@@ -126,7 +130,8 @@ function secretAvailable(
 }
 
 /** Why a destination cannot deliver yet, as its disabled reason and the operator's message. */
-type EnableBlocker = "token_missing" | "endpoint_missing" | "secret_missing" | "pending_secret";
+type EnableBlocker =
+  "token_missing" | "password_missing" | "endpoint_missing" | "secret_missing" | "pending_secret";
 
 const ENABLE_BLOCKERS: Readonly<
   Record<EnableBlocker, { readonly reason: string; readonly message: string }>
@@ -134,6 +139,10 @@ const ENABLE_BLOCKERS: Readonly<
   token_missing: {
     reason: "token_missing",
     message: "Home Assistant token is required before enabling",
+  },
+  password_missing: {
+    reason: "password_missing",
+    message: "Enter the broker's password before turning this on",
   },
   endpoint_missing: {
     reason: "endpoint_missing",
@@ -149,10 +158,15 @@ const ENABLE_BLOCKERS: Readonly<
   },
 };
 
+const needsPassword = ({ username }: CreateOutboundDestinationInput): boolean =>
+  username != null && username.trim() !== "";
+
 /** A change to what a configuration version records; absent fields keep their values. */
 interface ConfigChange extends OutboundSettingsInput {
   readonly baseUrl?: string;
   readonly webhookUrl?: string;
+  readonly brokerUrl?: string;
+  readonly username?: string | null;
   readonly staticHeaders?: readonly OutboundHeader[];
   readonly secretHeaders?: readonly OutboundSecretHeaderInput[];
 }
@@ -374,9 +388,13 @@ export class OutboundService implements OutboundAdmissionPort {
     const blocker: EnableBlocker | undefined =
       normalized.transport === "home_assistant" && normalized.secret === undefined
         ? "token_missing"
-        : normalized.config.secretHeaders.some((header) => !headerValues.has(header.slot))
-          ? "secret_missing"
-          : undefined;
+        : normalized.config.transport === "mqtt" &&
+            normalized.secret === undefined &&
+            needsPassword(input)
+          ? "password_missing"
+          : normalized.config.secretHeaders.some((header) => !headerValues.has(header.slot))
+            ? "secret_missing"
+            : undefined;
     const enabled = normalized.enabled && blocker === undefined;
     const result = this.#database.withTransaction(() => {
       const activeCount = listDestinationProfiles(this.#database).filter(
@@ -408,7 +426,7 @@ export class OutboundService implements OutboundAdmissionPort {
       insertConnection(
         this.#database,
         destinationId,
-        normalized.transport === "home_assistant" ? "home-assistant" : "webhook",
+        normalized.transport === "home_assistant" ? "home-assistant" : normalized.transport,
         now,
       );
       this.#storeInitialSecret(destinationId, normalized.config, normalized.secret, now);
@@ -430,7 +448,7 @@ export class OutboundService implements OutboundAdmissionPort {
       });
       return this.#requireDestination(destinationId);
     });
-    if (result.enabled && result.transport === "home_assistant") {
+    if (result.enabled && result.transport !== "webhook") {
       this.#emitLifecycle("enabled", destinationId);
     }
     return result;
@@ -452,6 +470,12 @@ export class OutboundService implements OutboundAdmissionPort {
     if (input.token !== undefined && destination.transport !== "home_assistant") {
       throw tokenNotSupported();
     }
+    if (destination.transport === "mqtt")
+      return this.#reconfigure(
+        destination.id,
+        { brokerUrl: input.url, username: input.username ?? null },
+        input.password === undefined ? {} : { password: validateBrokerPassword(input.password) },
+      );
     return this.#reconfigure(
       destination.id,
       destination.transport === "home_assistant"
@@ -530,17 +554,20 @@ export class OutboundService implements OutboundAdmissionPort {
   setToken(destinationId: string, plaintext: string): OutboundDestination {
     const id = validateOutboundId(destinationId, "destinationId");
     const token = validateHomeAssistantToken(plaintext);
+    if (this.#requireMutableDestination(id).transport !== "home_assistant")
+      throw tokenNotSupported();
+    return this.#storeSignIn(id, HA_TOKEN_SLOT, token, "token_configured");
+  }
+
+  #storeSignIn(id: string, slot: string, value: string, change: string): OutboundDestination {
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
-      const destination = this.#requireMutableDestination(id);
-      if (destination.transport !== "home_assistant") throw tokenNotSupported();
-      requireSecretStore(this.#options.secrets).upsert("outbound", id, HA_TOKEN_SLOT, token, {
+      this.#requireMutableDestination(id);
+      requireSecretStore(this.#options.secrets).upsert("outbound", id, slot, value, {
         now: this.#now,
       });
       resetConnectivityState(this.#database, id, now);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "token_configured",
-      });
+      appendOutboundActivity(this.#database, "configuration_changed", id, now, { change });
       return this.#requireDestination(id);
     });
     this.#emitLifecycle("credentials_changed", id);
@@ -884,6 +911,7 @@ export class OutboundService implements OutboundAdmissionPort {
     change: ConfigChange,
     secrets: {
       readonly token?: string;
+      readonly password?: string;
       readonly headerValues?: readonly OutboundSecretHeaderInput[];
     } = {},
   ): OutboundDestination {
@@ -902,6 +930,16 @@ export class OutboundService implements OutboundAdmissionPort {
           const config = this.#requireDestination(id).currentVersion?.config;
           if (config === undefined)
             throw new Error("Outbound destination configuration is missing");
+          if (config.transport === "mqtt") {
+            this.#requireFreeTopicWord(id, config);
+            this.#requireOwnTopicsUnread(id, config.topicWord);
+            // A password without its user name can't be sent, so it isn't kept either.
+            if (config.username === null) this.#removeDestinationSecrets(id);
+            else if (secrets.password !== undefined) {
+              this.#storeSignIn(id, MQTT_PASSWORD_SLOT, secrets.password, "password_configured");
+              changed = true;
+            }
+          }
           for (const [slot, value] of headerValuesBySlot(
             config.secretHeaders,
             secrets.headerValues,
@@ -913,9 +951,11 @@ export class OutboundService implements OutboundAdmissionPort {
           // a name or subscription change leaves the enabled state alone.
           const credentialsTouched =
             secrets.token !== undefined ||
+            secrets.password !== undefined ||
             secrets.headerValues !== undefined ||
             change.baseUrl !== undefined ||
             change.webhookUrl !== undefined ||
+            change.brokerUrl !== undefined ||
             change.staticHeaders !== undefined ||
             change.secretHeaders !== undefined;
           if (!credentialsTouched) return this.#requireDestination(id);
@@ -932,7 +972,7 @@ export class OutboundService implements OutboundAdmissionPort {
         }),
       (updated) => {
         if (!changed) return;
-        if (updated.enabled && updated.transport === "home_assistant") {
+        if (updated.enabled && updated.transport !== "webhook") {
           this.#emitLifecycle("credentials_changed", id);
         } else if (!updated.enabled) {
           this.#emitLifecycle("disabled", id);
@@ -966,13 +1006,18 @@ export class OutboundService implements OutboundAdmissionPort {
     const subscriptions =
       change.subscriptions === undefined
         ? current.subscriptions
-        : validateSubscriptions(change.subscriptions);
+        : current.transport === "mqtt"
+          ? withoutEvents(change.subscriptions)
+          : validateSubscriptions(change.subscriptions);
     const subscriptionsChanged =
       subscriptions.length !== current.subscriptions.length ||
       subscriptions.some((eventType) => !current.subscriptions.includes(eventType));
     const configChanged =
       change.baseUrl !== undefined ||
       change.webhookUrl !== undefined ||
+      change.brokerUrl !== undefined ||
+      change.topicWord !== undefined ||
+      change.discovery !== undefined ||
       change.payloadFormat !== undefined ||
       change.allowPrivateNetwork !== undefined ||
       change.filter !== undefined ||
@@ -1011,9 +1056,17 @@ export class OutboundService implements OutboundAdmissionPort {
           : {}),
       ...(change.allowPrivateNetwork !== undefined
         ? { allowPrivateNetwork: change.allowPrivateNetwork }
-        : currentConfig.transport === "webhook"
+        : currentConfig.transport !== "home_assistant"
           ? { allowPrivateNetwork: currentConfig.allowPrivateNetwork }
           : {}),
+      ...(currentConfig.transport === "mqtt"
+        ? {
+            brokerUrl: change.brokerUrl ?? currentConfig.brokerUrl,
+            username: change.username === undefined ? currentConfig.username : change.username,
+            topicWord: change.topicWord ?? currentConfig.topicWord,
+            discovery: change.discovery ?? currentConfig.discovery,
+          }
+        : {}),
       ...(change.templates !== undefined
         ? { templates: change.templates }
         : currentConfig.transport === "webhook"
@@ -1050,7 +1103,11 @@ export class OutboundService implements OutboundAdmissionPort {
     const credentialsMoved = this.#credentialOriginChanged(
       currentVersion,
       config.transport,
-      config.transport === "home_assistant" ? config.baseUrl : endpoint,
+      config.transport === "home_assistant"
+        ? config.baseUrl
+        : config.transport === "mqtt"
+          ? config.brokerUrl
+          : endpoint,
     );
     if (label !== current.label) this.#options.readings?.renamed(id, label);
     updateDestinationLabelRequired(this.#database, id, label, current.required, now);
@@ -1099,6 +1156,8 @@ export class OutboundService implements OutboundAdmissionPort {
     ) {
       return "token_missing";
     }
+    if (config?.transport === "mqtt")
+      return config.username !== null && !config.passwordAvailable ? "password_missing" : undefined;
     if (
       destination.transport === "webhook" &&
       (config?.transport !== "webhook" || config.endpointAvailable !== true)
@@ -1183,6 +1242,39 @@ export class OutboundService implements OutboundAdmissionPort {
     return result;
   }
 
+  /** Two that send to the same topics would keep deleting each other's messages. */
+  #requireFreeTopicWord(id: string, config: OutboundConfig): void {
+    if (config.transport !== "mqtt" || config.liveState === null) return;
+    const other = this.list().find(({ id: otherId, retiredAt, currentVersion }) => {
+      const theirs = currentVersion?.config;
+      return (
+        otherId !== id &&
+        retiredAt === null &&
+        theirs?.transport === "mqtt" &&
+        theirs.liveState !== null &&
+        theirs.brokerUrl === config.brokerUrl &&
+        theirs.topicWord === config.topicWord
+      );
+    });
+    if (other !== undefined)
+      throw operatorError(
+        "conflict",
+        "topic_word_taken",
+        `${other.label} already sends live state to ${config.topicWord}/… on this broker. Choose another topic word.`,
+      );
+  }
+
+  /** What Tapboard sends must never come back as a reading. A mapping is held to the same rule. */
+  #requireOwnTopicsUnread(id: string, word: string): void {
+    const topic = this.#options.readings?.topics(id).find((read) => isOwnTopic(word, read));
+    if (topic !== undefined)
+      throw operatorError(
+        "conflict",
+        "topic_word_read",
+        `This connection reads ${topic}, and Tapboard would send its own messages to ${word}/…. Choose another topic word.`,
+      );
+  }
+
   #requireOwnedDelivery(destinationId: string, deliveryId: string): void {
     if (
       !deliveryBelongsToDestination(
@@ -1247,8 +1339,14 @@ export class OutboundService implements OutboundAdmissionPort {
   ): void {
     if (secret === undefined) return;
     const store = requireSecretStore(this.#options.secrets);
-    if (config.transport === "home_assistant")
-      store.upsert("outbound", destinationId, HA_TOKEN_SLOT, secret, { now: this.#now });
+    if (config.transport !== "webhook")
+      store.upsert(
+        "outbound",
+        destinationId,
+        config.transport === "mqtt" ? MQTT_PASSWORD_SLOT : HA_TOKEN_SLOT,
+        secret,
+        { now: this.#now },
+      );
     else if (config.endpointSlot !== undefined)
       store.upsert("outbound", this.#currentVersionId(destinationId), config.endpointSlot, secret, {
         now: this.#now,
@@ -1283,6 +1381,7 @@ export class OutboundService implements OutboundAdmissionPort {
     if (current.transport !== transport) return true;
     let previousUrl: string | undefined;
     if (current.transport === "home_assistant") previousUrl = current.baseUrl;
+    else if (current.transport === "mqtt") previousUrl = current.brokerUrl;
     else if (current.endpointConfigured) {
       if (!current.endpointAvailable) return true;
       previousUrl = this.#revealSecret(currentVersion.id, WEBHOOK_ENDPOINT_SLOT);
@@ -1290,7 +1389,7 @@ export class OutboundService implements OutboundAdmissionPort {
     return credentialOrigin(current.transport, previousUrl) !== credentialOrigin(transport, url);
   }
 
-  /** Remove every destination-scoped secret (Home Assistant token and header values). */
+  /** Remove every destination-scoped secret: the token or password, and header values. */
   #removeDestinationSecrets(destinationId: string): void {
     const store = this.#options.secrets;
     if (store === undefined) return;

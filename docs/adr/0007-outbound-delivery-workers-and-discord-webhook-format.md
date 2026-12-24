@@ -33,3 +33,5 @@ Workers are lifecycle-owned by the application composition boundary and use inje
 **Amendment (2026-12):** "Permit only public destinations" is the default. An operator can allow private network addresses for one webhook; the server's own, link-local and multicast addresses stay blocked.
 
 **Amendment (2026-12, live state and formats):** A webhook uses the standard envelope, the envelope with names, Discord, or a JSON template written by the operator. Templates only fill listed fields; they have no logic and can't read secrets. Fields hidden by Mystery stay hidden unless the operator allows real names for that destination. Filters are part of the immutable configuration version. A destination can also get `tapboard.state` messages, as the event `tapboard_state` in Home Assistant. They bypass the outbox: only the latest value counts, and nothing is retried as history. Envelope `schema_version` 1 is unchanged.
+
+**Amendment (2026-12, MQTT):** An MQTT broker is a third transport. It gets `tapboard.state` messages only, retained, one topic for each Tap or piece of Equipment, and no events. Secrets are bound to its scheme, host and port as for other destinations.

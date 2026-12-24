@@ -8,7 +8,7 @@
   <% if (kind === "brewfather") { %>
     <%~ include("/admin/connection-brewfather-account", { page: it.page, credentialStorage: it.credentialStorage, configured: false }) %>
   <% } else { %>
-    <form class="form<% if (!["scale", "json-webhook", "json-polling"].includes(kind)) { %> form--wide<% } %>" action="/admin/connections/new/<%= kind %>" method="post">
+    <form class="form<% if (!["scale", "json-webhook", "json-polling", "read-key"].includes(kind)) { %> form--wide<% } %>" action="/admin/connections/new/<%= kind %>" method="post">
       <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }] }) %>
       <% if (kind === "scale") { %>
         <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
@@ -21,9 +21,16 @@
         <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
         <%~ include("/partials/polling-fields", { polling: null, pollIntervals: it.pollIntervals }) %>
         <p class="muted">Tapboard then reads the address once, and you choose what each field means.</p>
+      <% } else if (kind === "read-key") { %>
+        <%~ include("/partials/read-key-fields", it.readKey) %>
+        <p class="muted">Tapboard then shows the address and the key once.</p>
       <% } else { %>
         <label class="field">Name <input name="label" maxlength="120" required autocomplete="off" /></label>
-        <% if (kind === "home-assistant") { %>
+        <% if (kind === "mqtt") { %>
+          <%~ include("/partials/broker-fields", { broker: null }) %>
+          <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: false, use: "Needed for a broker on your home network or VPN." }) %>
+          <p class="muted">Nothing is read or sent yet. You choose that next.</p>
+        <% } else if (kind === "home-assistant") { %>
           <div class="auto-grid auto-grid--lg">
             <label class="field">Address <input name="baseUrl" type="url" maxlength="2048" placeholder="http://homeassistant.lan:8123" required autocomplete="off" /></label>
             <label class="field">Access token <input name="token" type="password" maxlength="4096" autocomplete="new-password" /></label>
@@ -40,15 +47,17 @@
             </select><small class="field__help">Names add the Tap, the beverage and the Equipment. You can write your own JSON after adding it.</small></label>
           <% } %>
         <% } %>
-        <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields,
-          subscriptions: it.eventFields.map((field) => field.eventType) }) %>
+        <% if (kind !== "mqtt") { %>
+          <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields,
+            subscriptions: it.eventFields.map((field) => field.eventType) }) %>
+        <% } %>
         <div class="auto-grid auto-grid--md">
           <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="enabled" value="on" checked
-            /><span>Turned on <small>Turn off to add it without sending anything yet.</small></span></label>
+            /><span>Turned on <small><%= kind === "mqtt" ? "Turn off to add it without connecting yet." : "Turn off to add it without sending anything yet." %></small></span></label>
           <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="required" value="on"
-            /><span>Required <small>Show failed deliveries as a connection problem on Overview.</small></span></label>
+            /><span>Required <small><%= kind === "mqtt" ? "Show it on Overview when it doesn't work." : "Show failed deliveries as a connection problem on Overview." %></small></span></label>
         </div>
-        <% if (kind !== "discord") { %>
+        <% if (kind !== "discord" && kind !== "mqtt") { %>
           <%~ include("/partials/outbound-headers", { staticHeaders: [], secretHeaders: [], maxHeaderRows: it.maxHeaderRows }) %>
         <% } %>
       <% } %>

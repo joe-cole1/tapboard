@@ -1,16 +1,12 @@
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import type { HomeAssistantEntity } from "../outbound/transports/home-assistant.ts";
-import type { TelemetryActorOptions, TelemetryService } from "../telemetry/service.ts";
+import type { TelemetryActorOptions } from "../telemetry/service.ts";
 import { mappedRole, type MappingRow, type SignalMapping } from "./mapping.ts";
 import { readField, type MessageFields } from "./message.ts";
-import {
-  insertSignalInput,
-  listActiveInputs,
-  readSignalInput,
-  type SignalInput,
-} from "./repository.ts";
-import type { MappingChoices, SignalService } from "./service.ts";
+import { LinkedReadings, type LinkedReadingsDependencies } from "./linked-readings.ts";
+import { listActiveInputs, type SignalInput } from "./repository.ts";
+import type { MappingChoices } from "./service.ts";
 
 const TICK_MS = 1_000;
 /** Home Assistant only says what changed, so Tapboard repeats what it still shows this often. */
@@ -43,13 +39,7 @@ export interface HomeAssistantLink {
   isFromTapboard(connectionId: string, entityId: string): boolean;
 }
 
-export interface HomeAssistantSensorsDependencies {
-  readonly database: DatabaseConnection;
-  readonly telemetryService: Pick<
-    TelemetryService,
-    "createSource" | "disableSource" | "getSourceById" | "listSources" | "renameSource"
-  >;
-  readonly signalService: Pick<SignalService, "receive" | "saveMapping">;
+export interface HomeAssistantSensorsDependencies extends LinkedReadingsDependencies {
   readonly link: HomeAssistantLink;
   readonly clock?: () => Date;
   readonly onError?: () => void;
@@ -64,9 +54,6 @@ interface Sent {
   readonly rows: Map<number, { readonly state: string | undefined; readonly at: number }>;
 }
 
-/** Before its first mapping is saved, a Home Assistant connection only sends. */
-const NO_INPUT: SignalInput = { keyInAddress: false, timeField: null, revision: "", rows: [] };
-
 /**
  * Sensors in Home Assistant that feed a Tap, over the connection that also sends events there. A
  * mapped connection is a telemetry source with the same ID, and its readings take the same path as
@@ -76,6 +63,7 @@ export class HomeAssistantSensors {
   readonly #database: DatabaseConnection;
   readonly #telemetry: HomeAssistantSensorsDependencies["telemetryService"];
   readonly #signals: HomeAssistantSensorsDependencies["signalService"];
+  readonly #readings: LinkedReadings;
   readonly #link: HomeAssistantLink;
   readonly #clock: () => Date;
   readonly #onError: () => void;
@@ -87,6 +75,7 @@ export class HomeAssistantSensors {
   #timer: ReturnType<typeof setInterval> | undefined;
 
   constructor(dependencies: HomeAssistantSensorsDependencies) {
+    this.#readings = new LinkedReadings(dependencies);
     this.#database = dependencies.database;
     this.#telemetry = dependencies.telemetryService;
     this.#signals = dependencies.signalService;
@@ -98,12 +87,12 @@ export class HomeAssistantSensors {
   // --- Settings ---
 
   getInput(id: string): SignalInput {
-    return readSignalInput(this.#database, id) ?? NO_INPUT;
+    return this.#readings.getInput(id);
   }
 
   /** The entities a connection's mapping names; what Tapboard asks Home Assistant for. */
   watchedEntities(id: string): readonly string[] {
-    if (this.#telemetry.getSourceById(id)?.disabledAt !== null) return [];
+    if (!this.#readings.isSource(id)) return [];
     const fields = this.getInput(id).rows.map((row) => row.field);
     return [...new Set(fields)].filter(isEntityId);
   }
@@ -115,7 +104,7 @@ export class HomeAssistantSensors {
     choices: MappingChoices,
     options: TelemetryActorOptions = {},
   ): void {
-    const { id, name } = connection;
+    const { id } = connection;
     const own = mapping.rows.find(({ field }) => this.#link.isFromTapboard(id, field));
     if (own !== undefined)
       throw new ApplicationError({
@@ -123,39 +112,8 @@ export class HomeAssistantSensors {
         code: "signals.own_state",
         clientMessage: `${own.field} shows what Tapboard sends to Home Assistant, so it can't be used as a reading. Choose the sensor itself.`,
       });
-    this.#database.withTransaction(() => {
-      let { revision } = choices;
-      if (revision === "" && readSignalInput(this.#database, id) === undefined) {
-        this.#requireFreeName(id, name);
-        // Every source has a key. This one's is thrown away here, and no address accepts it.
-        const { source } = this.#telemetry.createSource({ name }, options, "home-assistant", id);
-        insertSignalInput(this.#database, id, false, source.createdAt);
-        revision = source.createdAt;
-      }
-      this.#signals.saveMapping(id, mapping, { ...choices, revision }, options);
-    });
+    this.#readings.saveMapping(connection, "home-assistant", mapping, choices, options);
     this.#link.watchedEntitiesChanged(id);
-  }
-
-  /** The connection got another name, in the same transaction. */
-  renamed(id: string, name: string): void {
-    if (this.#telemetry.getSourceById(id)?.disabledAt !== null) return;
-    this.#requireFreeName(id, name);
-    this.#telemetry.renameSource(id, { name });
-  }
-
-  /** The connection is being removed, in the same transaction; refused while a Tap uses it. */
-  removed(id: string): void {
-    if (this.#telemetry.getSourceById(id)?.disabledAt === null) this.#telemetry.disableSource(id);
-  }
-
-  #requireFreeName(id: string, name: string): void {
-    if (this.#telemetry.listSources().some((source) => source.name === name && source.id !== id))
-      throw new ApplicationError({
-        category: "conflict",
-        code: "signals.name_taken",
-        clientMessage: `Another connection that gives readings is called ${name}. Give one of them another name first.`,
-      });
   }
 
   // --- Choosing sensors ---

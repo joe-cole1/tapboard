@@ -101,15 +101,20 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
       },
     },
   } as unknown as WebRouteDependencies;
+  const connectionService = new ConnectionService({
+    ...dependencies,
+    readKeyService: { list: () => [] },
+    equipmentService: NO_EQUIPMENT,
+    telemetryService: { listSources: () => [], listTapInputs: () => new Map() },
+    tapService: { listTaps: () => [] },
+    outboundService: { list: () => [] },
+    database: openDatabase(":memory:"),
+  } as unknown as ConnectorDependencies);
+  const get = connectionService.get.bind(connectionService);
   Object.assign(dependencies, {
-    connectionService: new ConnectionService({
-      ...dependencies,
-      equipmentService: NO_EQUIPMENT,
-      telemetryService: { listSources: () => [], listTapInputs: () => new Map() },
-      tapService: { listTaps: () => [] },
-      outboundService: { list: () => [] },
-      database: openDatabase(":memory:"),
-    } as unknown as ConnectorDependencies),
+    connectionService: Object.assign(connectionService, {
+      get: (id: string) => (id === "source" ? { connectorId: "tapboard-telemetry" } : get(id)),
+    }),
   });
   registerWebRoutes(dependencies);
   const server = new HttpServer({ router: dependencies.router, logger, shutdownGraceMs: 250 });

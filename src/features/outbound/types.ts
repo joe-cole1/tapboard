@@ -6,9 +6,10 @@ import type { LiveStateReader } from "./live-state.ts";
 import type { StateMessage } from "./messages.ts";
 import type { MessageTemplates } from "./template.ts";
 import type { TransportAttemptResult } from "./transport-types.ts";
+import type { MqttReceived } from "./transports/mqtt.ts";
 
-/** The two provider-neutral outbound transports supported by v2. */
-export type OutboundTransport = "home_assistant" | "webhook";
+/** The provider-neutral outbound transports. */
+export type OutboundTransport = "home_assistant" | "webhook" | "mqtt";
 
 export type OutboundFailureClass = "authentication" | "connectivity" | "unknown";
 export type OutboundDestinationState =
@@ -29,7 +30,7 @@ export interface OutboundSecretHeader {
 }
 
 export interface OutboundUrlSummary {
-  readonly scheme: "http" | "https";
+  readonly scheme: "http" | "https" | "mqtt" | "mqtts";
   readonly host: string;
   readonly port: number | null;
 }
@@ -83,7 +84,26 @@ export interface WebhookConfig extends SendingSettings {
   readonly secretHeaders: readonly OutboundSecretHeader[];
 }
 
-export type OutboundConfig = HomeAssistantConfig | WebhookConfig;
+/** A broker gets live state only, never events, and has no headers. */
+export interface MqttConfig extends SendingSettings {
+  readonly transport: "mqtt";
+  readonly brokerUrl: string;
+  readonly urlSummary: OutboundUrlSummary;
+  /** Null for a broker that lets everyone in. */
+  readonly username: string | null;
+  readonly passwordConfigured: boolean;
+  readonly passwordAvailable: boolean;
+  /** Opt-in: also connect to RFC 1918, 100.64.0.0/10, and fc00::/7 addresses. */
+  readonly allowPrivateNetwork: boolean;
+  /** The first level of every topic it is sent to. */
+  readonly topicWord: string;
+  /** Whether Home Assistant is told about the Taps and Equipment as devices. */
+  readonly discovery: boolean;
+  readonly staticHeaders: readonly OutboundHeader[];
+  readonly secretHeaders: readonly OutboundSecretHeader[];
+}
+
+export type OutboundConfig = HomeAssistantConfig | WebhookConfig | MqttConfig;
 
 export interface OutboundDestination {
   readonly id: string;
@@ -155,6 +175,15 @@ export interface CreateOutboundDestinationInput {
   readonly subscriptions?: readonly EventType[];
   readonly baseUrl?: string;
   readonly webhookUrl?: string;
+  readonly brokerUrl?: string;
+  /** MQTT only: null or empty for a broker that lets everyone in. */
+  readonly username?: string | null;
+  /** MQTT only. */
+  readonly password?: string;
+  /** MQTT only. */
+  readonly topicWord?: string;
+  /** MQTT only. */
+  readonly discovery?: boolean;
   readonly payloadFormat?: PayloadFormat;
   readonly allowPrivateNetwork?: boolean;
   readonly staticHeaders?: readonly OutboundHeader[];
@@ -171,8 +200,12 @@ export interface OutboundSettingsInput {
   readonly payloadFormat?: PayloadFormat;
   /** Webhook only. */
   readonly templates?: MessageTemplates;
-  /** Webhook only. */
+  /** Webhook and MQTT only. */
   readonly allowPrivateNetwork?: boolean;
+  /** MQTT only. */
+  readonly topicWord?: string;
+  /** MQTT only. */
+  readonly discovery?: boolean;
   readonly filter?: DestinationFilter;
   readonly showMysteryNames?: boolean;
   readonly liveState?: LiveStateSettings | null;
@@ -180,10 +213,14 @@ export interface OutboundSettingsInput {
 
 /** Where a destination sends. A new origin discards its stored credentials. */
 export interface OutboundEndpointInput {
-  /** The Home Assistant base URL or the webhook endpoint. */
+  /** The Home Assistant base URL, the webhook endpoint or the broker's address. */
   readonly url: string;
   /** Home Assistant only: the token for the new address, stored with it. */
   readonly token?: string;
+  /** MQTT only: null or empty for a broker that lets everyone in. */
+  readonly username?: string | null;
+  /** MQTT only: absent to keep the stored one, if the broker is still the same. */
+  readonly password?: string;
 }
 
 /** The complete static and secret header lists, replacing the current ones. */
@@ -325,11 +362,13 @@ export interface OutboundServiceOptions {
   readonly idFactory?: () => string;
   readonly secrets?: OutboundSecretStore;
   readonly lifecycle?: OutboundLifecycleCallbacks;
-  /** For a connection that also gives readings; both run in the transaction of the change. */
+  /** For a connection that also gives readings; all run in the transaction of the change. */
   readonly readings?: {
     readonly renamed: (destinationId: string, label: string) => void;
     /** Throws while a Tap uses its readings. */
     readonly removed: (destinationId: string) => void;
+    /** The topics it reads from a broker. */
+    readonly topics: (destinationId: string) => readonly string[];
   };
 }
 
@@ -340,6 +379,7 @@ export interface OutboundTransportSendInput {
   /** Every configured header, secret values included. */
   readonly headers: Readonly<Record<string, string>>;
   readonly token?: string;
+  readonly password?: string;
   /** Logical credential revision for persistent connection evidence. Contains no secret values. */
   readonly bindingGeneration?: string;
   readonly endpoint?: string;
@@ -364,20 +404,30 @@ export interface OutboundTransportRouter {
     | TransportAttemptResult
     | OutboundTransportOutcome
     | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
-  /** Optional HA-only startup/re-enable authentication probe. Never used for webhooks. */
+  /**
+   * Opens a connection that stays open; never used for webhooks. Undefined: nothing is read or
+   * sent over it, so there is none.
+   */
   ensureHealthy?(
     input: Omit<OutboundTransportSendInput, "envelope">,
   ):
     | TransportAttemptResult
     | OutboundTransportOutcome
-    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
-  /** The Test button: a fresh Home Assistant sign-in, or one `connection.test` message. */
+    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome | undefined>;
+  /** The Test button: a fresh sign-in, or one `connection.test` message to a webhook. */
   test?(
     input: Omit<OutboundTransportSendInput, "envelope">,
   ):
     | TransportAttemptResult
     | OutboundTransportOutcome
     | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
+  /** What a broker's topics say for a while, over a connection of its own. MQTT only. */
+  listen?(
+    input: Omit<OutboundTransportSendInput, "envelope">,
+    filter: string,
+    forMs: number,
+    onMessage: (message: MqttReceived) => void,
+  ): PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
   /** A Tap's or Equipment's current state, for destinations with live state on. */
   sendState?(
     input: Omit<OutboundTransportSendInput, "envelope">,
@@ -386,7 +436,8 @@ export interface OutboundTransportRouter {
     | TransportAttemptResult
     | OutboundTransportOutcome
     | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
-  closeDestination?(destinationId: string): void;
+  /** `destination` is what it is now; undefined when it can't be read. */
+  closeDestination?(destinationId: string, destination?: OutboundDestination): void;
   stop?(): void;
 }
 

@@ -226,6 +226,8 @@ export function readSystemActivityPageRows(
            json_extract(d, '$.name'))
          WHEN 'outbound_destination' THEN
            (SELECT label FROM outbound_destinations WHERE outbound_destinations.id = refs.entity_id)
+         WHEN 'read_client' THEN
+           (SELECT name FROM read_clients WHERE read_clients.connection_id = refs.entity_id)
          WHEN 'equipment' THEN COALESCE(
            (SELECT name FROM equipment WHERE equipment.id = refs.entity_id),
            json_extract(d, '$.name'))

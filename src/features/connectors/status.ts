@@ -1,4 +1,5 @@
 import type { BrewfatherStatus } from "../beverages/service.ts";
+import { ownSecret } from "../outbound/own-secret.ts";
 import type { OutboundDestination } from "../outbound/types.ts";
 import type { SignalStatus } from "../signals/service.ts";
 import type { ConnectionLogEntry, ConnectionStatus } from "./types.ts";
@@ -77,6 +78,7 @@ export function telemetryStatus(input: TelemetryStatusInput): ConnectionStatus {
 /** Why Tapboard itself stops a destination; any other reason was the operator's choice. */
 const SOMETHING_MISSING = new Set([
   "token_missing",
+  "password_missing",
   "secret_missing",
   "endpoint_missing",
   "header_secret_missing",
@@ -87,15 +89,13 @@ function missingSecret({ currentVersion }: OutboundDestination): string | undefi
   const config = currentVersion?.config;
   if (config === undefined) return undefined;
   const { secretHeaders } = config;
-  const homeAssistant = config.transport === "home_assistant";
-  const configured = homeAssistant ? config.authConfigured : config.endpointConfigured;
-  const available = homeAssistant ? config.authAvailable : config.endpointAvailable;
+  const { configured, available, missingCode } = ownSecret(config);
   if (
     (configured && !available) ||
     secretHeaders.some((header) => header.configured && header.available === false)
   )
     return "secrets.key_unusable";
-  if (!configured) return homeAssistant ? "token_missing" : "endpoint_missing";
+  if (!configured) return missingCode;
   return secretHeaders.some((header) => !header.configured) ? "secret_missing" : undefined;
 }
 
@@ -145,14 +145,18 @@ function eventStatus(destination: OutboundDestination): ConnectionStatus {
   };
 }
 
-/** One status for a connection that is sent events and also gives readings. */
+/**
+ * One status for a connection that can be sent something and also gives readings. If it only
+ * reads, being connected isn't enough: nothing works before the first reading.
+ */
 export function bothWaysStatus(
   destination: ConnectionStatus,
   readings: ConnectionStatus | undefined,
+  isSentSomething: boolean,
 ): ConnectionStatus {
   if (readings === undefined || destination.word === "off" || destination.word === "attention")
     return destination;
-  return readings.word === "attention" || readings.word === "working" ? readings : destination;
+  return readings.word === "waiting" && isSentSomething ? destination : readings;
 }
 
 /**

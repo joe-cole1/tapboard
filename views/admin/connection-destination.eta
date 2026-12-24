@@ -1,6 +1,7 @@
-<%/* What a Home Assistant, webhook or Discord page shows between Status and History. */%>
+<%/* What a Home Assistant, broker, webhook or Discord page shows between Status and History. */%>
 <% const d = it.destination; %>
 <% const homeAssistant = d.transport === "home_assistant"; %>
+<% const broker = d.config.broker; %>
 <% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
 <% const revision = [{ name: "updatedAt", value: d.updatedAt }]; %>
 <% if (d.undelivered.length > 0) { %>
@@ -34,20 +35,23 @@
   </section>
 <% } %>
 <% if (it.connection.removed) { %>
-  <section aria-labelledby="connection-gets-heading">
+  <% if (!broker) { %><section aria-labelledby="connection-gets-heading">
     <%~ include("/partials/section-heading", { id: "connection-gets-heading", title: "What it got" }) %>
     <p><%= d.events.join(", ") || "Nothing" %></p>
-  </section>
+  </section><% } %>
 <% } else { %>
   <section aria-labelledby="connection-gets-heading">
-    <%~ include("/partials/section-heading", { id: "connection-gets-heading", title: "Name and what it gets" }) %>
+    <%~ include("/partials/section-heading", { id: "connection-gets-heading", title: broker ? "Name and network" : "Name and what it gets" }) %>
     <% if (d.waiting > 0) { %><p><%= d.waiting %> <%= d.waiting === 1 ? "event is" : "events are" %> waiting to be sent.</p><% } %>
     <form class="form form--wide" <%~ include("/partials/autosave-attributes", d.forms.settings) %>>
       <%~ include("/partials/hidden-fields", { fields: [...csrf, ...revision] }) %>
       <label class="field">Name <input name="label" maxlength="120" required value="<%= d.label %>" autocomplete="off" /></label>
-      <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields, subscriptions: d.subscriptions }) %>
+      <% if (!broker) { %>
+        <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields, subscriptions: d.subscriptions }) %>
+      <% } %>
       <% if (!homeAssistant) { %>
-        <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: d.config.allowPrivateNetwork }) %>
+        <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: d.config.allowPrivateNetwork,
+          ...(broker ? { use: "Needed for a broker on your home network or VPN." } : {}) }) %>
       <% } %>
       <div class="form-actions"><button class="button button--secondary button--small" type="submit"
         data-autosave-fallback>Save settings</button><output class="autosave-status" data-autosave-status
@@ -59,11 +63,11 @@
         class="switch" role="switch" aria-checked="<%= d.required %>"><span class="switch__control"
         aria-hidden="true"></span>Required</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></form>
-    <p class="muted">Failed deliveries to a required connection show as a connection problem on Overview.</p>
+    <p class="muted"><%= broker ? "A required connection that doesn't work shows as a connection problem on Overview." : "Failed deliveries to a required connection show as a connection problem on Overview." %></p>
   </section>
 
   <section aria-labelledby="connection-outputs-heading">
-    <%~ include("/partials/section-heading", { id: "connection-outputs-heading", title: "How it gets it" }) %>
+    <%~ include("/partials/section-heading", { id: "connection-outputs-heading", title: broker ? "What it gets" : "How it gets it" }) %>
     <table class="table">
       <caption class="sr-only">Settings for what is sent</caption>
       <thead><tr><th scope="col">Setting</th><th scope="col">Now</th></tr></thead>
@@ -76,21 +80,23 @@
   </section>
 
   <section aria-labelledby="connection-settings-heading">
-    <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: homeAssistant ? "Address and access token" : "Address" }) %>
+    <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: broker ? "Address and sign-in" : homeAssistant ? "Address and access token" : "Address" }) %>
     <% if (homeAssistant) { %>
       <p class="muted">Access token: <%= d.config.credentialLabel %>. If the scheme, host or port changes, Tapboard discards the
         saved token and the events still waiting, so enter the token for the new address too.</p>
-    <% } else { %>
+    <% } else if (!broker) { %>
       <p class="muted">Address: <%= d.config.credentialLabel %>. Tapboard never shows it and doesn't follow redirects. If the
         scheme, host or port changes, Tapboard discards the saved secret header values and the events still waiting.</p>
     <% } %>
     <form class="form" action="<%= it.base %>/endpoint" method="post">
       <%~ include("/partials/hidden-fields", { fields: csrf }) %>
-      <div class="auto-grid auto-grid--lg">
+      <% if (broker) { %>
+        <%~ include("/partials/broker-fields", { broker }) %>
+      <% } else { %><div class="auto-grid auto-grid--lg">
         <label class="field">New address <input name="url" type="url" maxlength="2048" required autocomplete="off" /></label>
         <% if (homeAssistant) { %><label class="field">Token for the new address <input name="token" type="password" maxlength="4096" autocomplete="new-password" /></label><% } %>
-      </div>
-      <div class="form-actions"><button class="button button--secondary button--small" type="submit">Change address</button></div>
+      </div><% } %>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"><%= broker ? "Save address and sign-in" : "Change address" %></button></div>
     </form>
     <% if (homeAssistant) { %>
       <form class="form" method="post" action="<%= it.base %>/token">
@@ -107,7 +113,7 @@
     <% } %>
   </section>
 
-  <section aria-labelledby="connection-headers-heading">
+  <% if (!broker) { %><section aria-labelledby="connection-headers-heading">
     <%~ include("/partials/section-heading", { id: "connection-headers-heading", title: "Extra headers" }) %>
     <form class="form form--wide" action="<%= it.base %>/headers" method="post">
       <%~ include("/partials/hidden-fields", { fields: csrf }) %>
@@ -127,5 +133,5 @@
           disclosure: "Remove value", buttonLabel: "Remove value and stop sending" }) %>
       </div>
     <% } %>
-  </section>
+  </section><% } %>
 <% } %>

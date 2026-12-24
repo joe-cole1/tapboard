@@ -715,6 +715,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   Object.assign(dependencies, {
     connectionService: new ConnectionService({
       ...dependencies,
+      readKeyService: { list: () => [] },
       database: openDatabase(":memory:"),
       outboundService: { list: () => [] },
     }),

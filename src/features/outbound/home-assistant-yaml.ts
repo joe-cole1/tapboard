@@ -1,72 +1,13 @@
 import type { EquipmentMetric } from "../equipment/types.ts";
-import { LIVE_STATE_MARKER } from "./transports/home-assistant.ts";
-
-interface Sensor {
-  readonly key: string;
-  readonly label: string;
-  /** A Jinja expression for the value, and what must hold for there to be one. */
-  readonly state: string;
-  readonly available: string;
-  readonly settings: readonly string[];
-}
+import {
+  EQUIPMENT_SENSORS,
+  LIVE_STATE_MARKER,
+  sensorTemplate,
+  TAP_SENSORS,
+  type StateSensor,
+} from "./state-sensors.ts";
 
 const DATA = "trigger.event.data";
-/** Null for something that was removed, so never read a value from it directly. */
-const part = (name: string, key: string): string => `(${DATA}.${name} or {}).get('${key}')`;
-
-function number(
-  key: string,
-  label: string,
-  value: string,
-  settings: readonly string[],
-  divideBy = 1,
-): Sensor {
-  return {
-    key,
-    label,
-    state: divideBy === 1 ? value : `((${value} or 0) / ${divideBy}) | round(2)`,
-    available: `${value} is number`,
-    settings: [...settings, "state_class: measurement"],
-  };
-}
-
-const PERCENT = ['unit_of_measurement: "%"'];
-const CELSIUS = ['unit_of_measurement: "°C"', "device_class: temperature"];
-
-const TAP_SENSORS: readonly Sensor[] = [
-  number("level", "level", part("level", "percent"), PERCENT),
-  number(
-    "volume",
-    "volume left",
-    part("level", "volume_ml"),
-    ['unit_of_measurement: "L"', "device_class: volume_storage"],
-    1_000,
-  ),
-  number("temperature", "temperature", `${DATA}.get('temperature_c')`, CELSIUS),
-  {
-    key: "beverage",
-    label: "beverage",
-    state: `(${part("beverage", "name")} or '')[:255]`,
-    available: `${part("beverage", "name")} is string`,
-    settings: [],
-  },
-];
-
-const EQUIPMENT_SENSORS: Readonly<Record<EquipmentMetric, Sensor>> = {
-  total_weight: number(
-    "weight",
-    "weight",
-    part("readings", "weight_g"),
-    ['unit_of_measurement: "kg"', "device_class: weight"],
-    1_000,
-  ),
-  fill_percentage: number("level", "level", part("readings", "percent"), PERCENT),
-  temperature: number("temperature", "temperature", part("readings", "temperature_c"), CELSIUS),
-  pressure: number("pressure", "pressure", part("readings", "pressure_kpa"), [
-    'unit_of_measurement: "kPa"',
-    "device_class: pressure",
-  ]),
-};
 
 /** Text that means only itself, both to YAML and to the template Home Assistant reads it as. */
 const literal = (text: string): string =>
@@ -75,7 +16,7 @@ const literal = (text: string): string =>
     " ",
   );
 
-function block(id: string, name: string, sensors: readonly Sensor[]): readonly string[] {
+function block(id: string, name: string, sensors: readonly StateSensor[]): readonly string[] {
   return [
     "  - triggers:",
     "      - trigger: event",
@@ -83,16 +24,28 @@ function block(id: string, name: string, sensors: readonly Sensor[]): readonly s
     "        event_data:",
     `          id: "${id}"`,
     "    sensor:",
-    ...sensors.flatMap(({ key, label, state, available, settings }) => [
-      `      - name: ${literal(`Tapboard ${name} ${label}`)}`,
-      `        unique_id: tapboard_${id}_${key}`,
-      ...settings.map((setting) => `        ${setting}`),
-      `        state: "{{ ${state} }}"`,
-      `        availability: "{{ ${available} }}"`,
-      "        attributes:",
-      `          ${LIVE_STATE_MARKER}: true`,
-      `          status: "{{ ${DATA}.status }}"`,
-    ]),
+    ...sensors.flatMap((sensor) => {
+      const { key, label, number } = sensor;
+      const { state, available } = sensorTemplate(sensor, DATA);
+      return [
+        `      - name: ${literal(`Tapboard ${name} ${label}`)}`,
+        `        unique_id: tapboard_${id}_${key}`,
+        ...(number === undefined
+          ? []
+          : [
+              `        unit_of_measurement: "${number.unit}"`,
+              ...(number.deviceClass === undefined
+                ? []
+                : [`        device_class: ${number.deviceClass}`]),
+              "        state_class: measurement",
+            ]),
+        `        state: "{{ ${state} }}"`,
+        `        availability: "{{ ${available} }}"`,
+        "        attributes:",
+        `          ${LIVE_STATE_MARKER}: true`,
+        `          status: "{{ ${DATA}.status }}"`,
+      ];
+    }),
   ];
 }
 

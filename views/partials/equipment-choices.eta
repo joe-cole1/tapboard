@@ -1,0 +1,9 @@
+<%/* Which Equipment to include. it.intro; it.boxes: [{ name, label }]; it.form: the current values */%>
+<fieldset class="fieldset">
+  <legend>Equipment</legend>
+  <p class="muted"><%= it.intro %></p>
+  <% if (it.boxes.length === 0) { %><p class="muted">There is no Equipment yet.</p><% } %>
+  <% for (const { name, label } of it.boxes) { %>
+    <label class="choice"><input type="checkbox" name="<%= name %>" value="on"<% if (it.form[name] === "on") { %> checked<% } %> /> <span><%= label %></span></label>
+  <% } %>
+</fieldset>

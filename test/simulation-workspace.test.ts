@@ -333,6 +333,14 @@ void test("the sample workspace shows its live state, and sends none", async (co
   assert.equal(messages.find(({ label }) => label === "Tap 7")!.status, "old");
   const page = await (await h.request("/admin/simulator")).text();
   assert.match(page, /tapboard\.state/u);
+  const one = messages.find(({ label }) => label === "Tap 1")!;
+  assert.ok(page.includes(`tapboard/tap/${one.id}/state`), "the topic a broker would get it on");
+  const { readAnswer } = (await (
+    await h.request("/api/admin/simulation")
+  ).json()) as SimulationStatus;
+  const { states } = JSON.parse(readAnswer!) as { states: StateMessage[] };
+  assert.deepEqual(states.map(({ id }) => id).sort(), messages.map(({ id }) => id).sort());
+  assert.doesNotMatch(readAnswer!, /Spiced Lager/u);
   assert.doesNotMatch(JSON.stringify(messages), /Spiced Lager/u);
   // Its scale is switched on, and seconds later the reading is a current one.
   const quiet = messages.find(({ label }) => label === "Tap 7")!;

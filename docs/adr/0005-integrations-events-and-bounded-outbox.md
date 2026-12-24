@@ -25,3 +25,5 @@ Workers use leases, compare-and-set completion, bounded exponential backoff, imm
 - Outbox overflow state and its Activity transitions remain bounded and never feed the outbox recursively.
 
 **Amendment (2026-12, phase 7):** Integrations are adapters compiled into the repository and listed in one registry, `src/features/connectors/`. An adapter lists its connections and may offer a test. Tapboard never loads third-party code at runtime. The Test button sends webhooks an event of type `connection.test`, which is never queued and can't be subscribed to.
+
+**Amendment (2026-12, read API):** A machine key has one permission: write readings, or read the current state. A read key never writes, and a reading source's key never reads.

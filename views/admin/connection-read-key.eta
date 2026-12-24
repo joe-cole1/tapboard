@@ -1,0 +1,27 @@
+<%/* What a read key's page shows between Status and History. */%>
+<% const r = it.readKey; %>
+<% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
+<% if (!it.connection.removed) { %>
+  <section aria-labelledby="connection-scope-heading">
+    <%~ include("/partials/section-heading", { id: "connection-scope-heading", title: "Name and what it may read",
+      intro: "It can only read. It never sees a Tap that is turned off." }) %>
+    <form class="form" action="<%= it.base %>/scope" method="post">
+      <%~ include("/partials/hidden-fields", { fields: [...csrf, { name: "revision", value: r.revision }] }) %>
+      <%~ include("/partials/read-key-fields", r) %>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit">Save settings</button></div>
+    </form>
+  </section>
+  <section aria-labelledby="connection-settings-heading">
+    <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: "Address and key" }) %>
+    <p>Send the whole key as <code>Authorization: Bearer …</code>. It doesn't work in the address or from a script on a web page. A key can ask 120 times a minute.</p>
+    <dl class="key-value-list">
+      <div><dt>Ask here</dt><dd><code>GET <%= r.endpointUrl %></code></dd></div>
+      <div><dt>Key ID</dt><dd><code><%= r.keyPublicId %></code></dd></div>
+      <div><dt>Key issued</dt><dd><%~ include("/partials/timestamp", r.keyIssued) %></dd></div>
+      <div><dt>Added</dt><dd><%~ include("/partials/timestamp", r.added) %></dd></div>
+    </dl>
+    <%~ include("/partials/permanent-action", { id: "connection-key", blockers: [],
+      impact: "The key ID is not the key. A new key is shown once, and the current one stops working right away.",
+      action: `${it.base}/rotate`, hiddenFields: csrf, disclosure: "Replace key", buttonLabel: "Replace key" }) %>
+  </section>
+<% } %>

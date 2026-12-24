@@ -454,7 +454,7 @@ void test("persistent HA connection evidence drives sustained Required degradati
       readonly outcome: "success" | "retryable_failure";
       readonly errorCode?: string;
     }) =>
-      worker.onHomeAssistantConnectionState({
+      worker.onConnectionState({
         destinationId: DESTINATION,
         destinationVersionId: created.currentVersion!.id,
         bindingGeneration: readDestinationCredentialRevision(database, DESTINATION),
@@ -473,7 +473,7 @@ void test("persistent HA connection evidence drives sustained Required degradati
     assert.equal(service.get(DESTINATION)?.state, "healthy");
     assert.equal(service.connectivity().state, "healthy");
 
-    worker.onHomeAssistantConnectionState({
+    worker.onConnectionState({
       destinationId: DESTINATION,
       destinationVersionId: "22222222-2222-4222-8222-000000000000",
       bindingGeneration: readDestinationCredentialRevision(database, DESTINATION),

@@ -99,6 +99,12 @@ export function readMessage(
 const PATH_PART =
   /^(?:\[(?<index>\d{1,6})\]|\[(?<quoted>"(?:[^"\\]|\\.)*")\]|(?<dot>\.?)(?<key>[^.[\]"]+))/u;
 
+/** The first name of a field in its one spelling, without what follows it. */
+export function firstKey(field: string): string | undefined {
+  const { quoted, key } = PATH_PART.exec(field)?.groups ?? {};
+  return quoted === undefined ? key : (JSON.parse(quoted) as string);
+}
+
 /**
  * The one spelling of a field: `weight`, `sensors.keg1.temp`, `readings[0].value` or
  * `["odd.key"]`, with an optional leading `$`. Null when it isn't a field.

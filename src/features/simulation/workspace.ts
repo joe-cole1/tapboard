@@ -185,6 +185,7 @@ export class WorkspaceApplication implements Application, SimulationController {
         error: sensor.error ?? null,
       })),
       messages: (this.#enabled ? this.#liveState?.messages() : undefined) ?? [],
+      readAnswer: (this.#enabled ? this.#liveState?.readAnswer() : undefined) ?? null,
     };
   }
 
@@ -212,7 +213,8 @@ export class WorkspaceApplication implements Application, SimulationController {
         const machine =
           path === "/api/v1/telemetry/batch" ||
           path.startsWith("/api/v1/telemetry/taps/") ||
-          path.startsWith("/api/v1/webhooks/");
+          path.startsWith("/api/v1/webhooks/") ||
+          path === "/api/v1/state";
         if (this.#changing && !machine && path !== "/healthz")
           throw unavailable("The workspace is changing. Please try again.");
         const simulation = this.#enabled && !machine && path !== "/healthz";

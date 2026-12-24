@@ -207,7 +207,7 @@ Wait for a sensor to say **Ready**, then pour 4, 12, 16, or a custom 1–64 fl o
 
 Turning the switch off saves the sample data and returns to normal operation; enabling it again resumes the same samples and history. **Reset simulation** asks for confirmation and replaces only the sample workspace. Normal data, integration configuration, and the PIN are untouched, and browser display preferences are kept separately for each mode. Switching keeps the initiating browser signed in and signs out other Admin sessions.
 
-The sample database sits beside the normal one with `.simulation.sqlite3` appended to its filename, in the same data volume, and uses the same migrations. No extra container, port, environment variable, or service is needed. In Simulation, Connections shows the sample scales but nothing can be added or changed there, and nothing is delivered. The Simulation page's **Live state** section shows the messages a connection would get about the sample Taps and the CO₂ tank. Devices keep updating the normal installation. The selected mode and sample data survive restarts; a pour running at shutdown stops at its last submitted volume. If the saved Simulation cannot open, Tapboard returns to the normal workspace and logs an error.
+The sample database sits beside the normal one with `.simulation.sqlite3` appended to its filename, in the same data volume, and uses the same migrations. No extra container, port, environment variable, or service is needed. In Simulation, Connections shows the sample scales but nothing can be added or changed there, and nothing is delivered. The Simulation page's **Live state** section shows the messages a connection would get about the sample Taps and the CO₂ tank, the MQTT topic of each, and the answer a read key would get. A read key always gets your real taproom. Devices keep updating the normal installation. The selected mode and sample data survive restarts; a pour running at shutdown stops at its last submitted volume. If the saved Simulation cannot open, Tapboard returns to the normal workspace and logs an error.
 
 ## System administration
 
@@ -235,7 +235,7 @@ A required outbound failure turns yellow at once and red after five minutes of c
 
 Tapboard sends Brewfather at most 100 requests an hour (Brewfather allows 500). Each hourly sync, and **Refresh Brewfather now**, refreshes beers in kegs and new, changed, or failed batches first, then 20 of the others in turn. With 150 linked beverages, each is refreshed about every 8 hours. When the limit is reached, the rest wait for a later sync, which is not an error. **Admin → Connections → Brewfather** shows how many linked beverages are refreshed, waiting, and failed.
 
-**Admin → Connections** lists every scale, JSON webhook, JSON address, Brewfather, Home Assistant and webhook connection with one of four words:
+**Admin → Connections** lists every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook and read key connection with one of four words:
 
 | Status                     | Scale or sensor                                                                                                        | Brewfather                                                               | Home Assistant, webhook, Discord                                            |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
@@ -255,6 +255,16 @@ A **Home Assistant** connection can also give readings, and its one status cover
 
 Turning the connection off stops both directions.
 
+An **MQTT broker** connection works the same way: one status for what it reads and what it gets. One that only reads waits until the first reading arrives. If it needs attention:
+
+- "The broker refused the user name or password": Tapboard doesn't try again until you save another one or press **Test connection**.
+- "That address is on a private network or this server": turn on **Allow private network address**. Tapboard's own server is always refused, so for a broker on the same machine use its address on your network.
+- "The broker's certificate can't be trusted": the certificate must be valid for the name in the address. For a certificate of your own authority, mount its file into the container and set `NODE_EXTRA_CA_CERTS` to its path.
+- "The broker doesn't let Tapboard read one of the topics": check the broker's access rules for the user.
+- Live state works in Tapboard but doesn't arrive: a broker doesn't say so when a user may not write to a topic. Allow the user to write to `tapboard/#`, and to `homeassistant/device/#` for Home Assistant's devices. The first word is the **Topic word** under **Live state**.
+
+A **read key** waits until it was used once, and then works. It has no Test, because your program does the asking. Nobody can change anything with it; **Replace key** stops the old one at once.
+
 A **JSON address** works the same way, but Tapboard does the asking. It needs attention after three failed reads in a row, and is then read once a minute until one works. If it can't be reached:
 
 - "That address is on a private network or this server": turn on **Allow private network address** for a device on your home network or VPN. Tapboard's own server is always refused.
@@ -265,7 +275,7 @@ A **JSON address** works the same way, but Tapboard does the asking. It needs at
 
 - **Filter** chooses the Taps, the Equipment and the lowest severity of warnings. Without one, a connection gets everything its event switches allow. Saving a filter doesn't take back events that already wait to be sent.
 - **Message format** (webhooks) is Tapboard's standard JSON, the same with names, a Discord message, or JSON you write, with a preview from made-up data. **Start from** has a ready-made template for Brewfather's Custom Stream, which accepts one message per 15 minutes for each device, so set both times under **Live state** to 15 minutes. For a service that needs a different address per Tap, add one connection per Tap and filter each to its Tap.
-- **Live state** sends what is on each Tap and how much is left: when a level moved by 1% of the keg or a temperature by 0.5 °C (at most once a minute per Tap), within seconds after a new keg or a Mystery change, and again every 15 minutes. You can change these numbers. For Home Assistant, the page shows sensors to paste into `configuration.yaml`. Only the newest state counts, so after a break a receiver gets each state once.
+- **Live state** sends what is on each Tap and how much is left: when a level moved by 1% of the keg or a temperature by 0.5 °C (at most once a minute per Tap), within seconds after a new keg or a Mystery change, and again every 15 minutes. You can change these numbers. For Home Assistant, the page shows sensors to paste into `configuration.yaml`. For an MQTT broker, it lists each topic, and **Add them to Home Assistant** makes a device for each Tap in a Home Assistant that uses the same broker. The broker stores the last message of each topic; Tapboard deletes the ones it no longer sends. If the broker is away or the connection is off when you remove the connection or change its topic word or address, the old ones stay until you delete them there. Give each Tapboard on one broker its own **Topic word**, and not one that a topic you read starts with. Only the newest state counts, so after a break a receiver gets each state once.
 
 A Mystery Tap stays hidden in every format unless you turn on **Show Mystery Taps' real names** for that connection.
 

@@ -3,7 +3,7 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: it.page.title,
-    intro: "This key is shown only once. Copy it to the device before you leave this page.",
+    intro: `This key is shown only once. Copy it to the ${it.read ? "program or device" : "device"} before you leave this page.`,
   }) %>
   <section class="card one-time-secret" aria-labelledby="key-heading">
     <%~ include("/partials/section-heading", { id: "key-heading", title: it.source.name }) %>
@@ -33,6 +33,13 @@ interval:
           json: |-
             root["weight"] = id(keg_weight).state;</code></pre>
       <p>Tapboard then shows the message's fields, and you choose what each one means.</p>
+    <% } else if (it.read) { %>
+      <h3>Ask for the current state</h3>
+      <p><code>GET <%= it.endpointUrl %></code></p>
+      <p>To try it from a computer:</p>
+      <pre><code>curl --fail-with-body "<%= it.endpointUrl %>" \
+  --header "Authorization: Bearer <%= it.machineKey %>"</code></pre>
+      <p>The answer is JSON with one state for each Tap and piece of Equipment this key may read.</p>
     <% } else { %>
     <h3>Send Tap 1 measurements</h3>
     <p>Endpoint</p>

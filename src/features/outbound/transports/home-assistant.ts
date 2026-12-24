@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 
 import { canonicalizeJson } from "../../../shared/canonical-json.ts";
 import type { StateMessage } from "../messages.ts";
+import { LIVE_STATE_MARKER } from "../state-sensors.ts";
 import { formatStandardEvent } from "./formatters.ts";
 import {
   failureResult,
   successResult,
+  type ConnectionStateEvent,
+  type ConnectionStateListener,
   type EventEnvelopeInput,
   type TransportAttemptResult,
 } from "../transport-types.ts";
@@ -94,7 +97,7 @@ export interface HomeAssistantTransportOptions {
   readonly maxPendingRequests?: number;
   readonly schedule?: Schedule;
   readonly cancel?: Cancel;
-  readonly onConnectionStateChanged?: HomeAssistantConnectionStateListener;
+  readonly onConnectionStateChanged?: ConnectionStateListener;
   /** The entities whose states Tapboard wants from this Home Assistant, such as `sensor.keg_1`. */
   readonly watchedEntities?: (destinationId: string) => readonly string[];
 }
@@ -108,18 +111,6 @@ export interface HomeAssistantEntity {
   /** It shows what Tapboard itself sent as live state, so it must never feed a Tap. */
   readonly fromTapboard: boolean;
 }
-
-/** Sanitized evidence emitted by the HA connection manager. */
-export interface HomeAssistantConnectionStateEvent {
-  readonly destinationId: string;
-  readonly destinationVersionId?: string;
-  readonly bindingGeneration?: string;
-  readonly result: TransportAttemptResult;
-}
-
-export type HomeAssistantConnectionStateListener = (
-  event: HomeAssistantConnectionStateEvent,
-) => void;
 
 interface BoundDestination {
   readonly destinationId: string;
@@ -327,9 +318,6 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
-
-/** The attribute that the sensors for live state carry; a template may turn it into text. */
-export const LIVE_STATE_MARKER = "tapboard_state";
 const hasMarker = (attributes: unknown): boolean => {
   const { [LIVE_STATE_MARKER]: marker } = record(attributes);
   return marker === true || text(marker).toLowerCase() === "true";
@@ -416,7 +404,7 @@ export class HomeAssistantConnectionManager {
   readonly #maxPendingRequests: number;
   readonly #schedule: Schedule;
   readonly #cancel: Cancel;
-  readonly #onConnectionStateChanged: HomeAssistantConnectionStateListener | undefined;
+  readonly #onConnectionStateChanged: ConnectionStateListener | undefined;
   readonly #watchedEntities: (destinationId: string) => readonly string[];
   readonly #connections = new Map<string, Connection>();
   #stopped = false;
@@ -817,7 +805,7 @@ export class HomeAssistantConnectionManager {
       return;
     }
     const destination = connection.destination;
-    const event: HomeAssistantConnectionStateEvent = {
+    const event: ConnectionStateEvent = {
       destinationId: destination.destinationId,
       ...(destination.destinationVersionId === undefined
         ? {}

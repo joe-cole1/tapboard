@@ -305,3 +305,33 @@ export function lookupAll(
 ): Promise<readonly DnsLookupAddress[]> {
   return dnsLookup(hostname, options) as Promise<readonly DnsLookupAddress[]>;
 }
+
+export interface BrokerAddress {
+  /** The one spelling of the address, always with its port. */
+  readonly url: string;
+  readonly secure: boolean;
+  /** Without the brackets of an IPv6 address. */
+  readonly hostname: string;
+  readonly port: number;
+}
+
+/** An `mqtt` or `mqtts` address of a host and nothing else; throws for anything else. */
+export function parseBrokerUrl(input: string): BrokerAddress {
+  const scheme = /^(mqtts?):\/\//iu.exec(input)?.[1]?.toLowerCase();
+  if (scheme === undefined) throw new TypeError("The address must use mqtt or mqtts");
+  // Only for http does URL bring a host to its one spelling, but it drops the ports http uses.
+  const rest = input.slice(scheme.length);
+  const url = parseNetworkUrl(`http${rest}`);
+  if (url.pathname !== "/" || url.search !== "")
+    throw new TypeError("The address must not contain a path");
+  const secure = scheme === "mqtts";
+  const written = new URL(`mqtt${rest}`).port;
+  const port = written === "" ? (secure ? 8883 : 1883) : Number(written);
+  if (port === 0) throw new TypeError("The address is invalid");
+  return {
+    url: `${scheme}://${url.hostname}:${port}`,
+    secure,
+    hostname: networkHostname(url),
+    port,
+  };
+}

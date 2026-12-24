@@ -156,6 +156,30 @@ export async function addReceiver(page: Page, name: string): Promise<string> {
   return new URL(page.url()).pathname;
 }
 
+/** Adds a connection to the fake broker, which every mqtt:// address leads to. */
+export async function addBroker(page: Page, name: string): Promise<string> {
+  await page.goto("/admin/connections/new");
+  await page.getByRole("link", { name: "MQTT broker" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Address", { exact: true }).fill("mqtt://broker.example");
+  await page.getByText("Allow private network address").click();
+  await page.getByRole("button", { name: "Add MQTT broker" }).click();
+  await expect(page.getByText("Connection added.")).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
+/** Adds a read key and gives its page's path with the key, which only this page shows. */
+export async function addReadKey(page: Page, name: string) {
+  await page.goto("/admin/connections/new");
+  await page.getByRole("link", { name: "Read key" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Add Read key" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Read key added" })).toBeVisible();
+  const key = await page.locator("#machine-key").innerText();
+  await page.getByRole("link", { name: `Open ${name}` }).click();
+  return { key, path: new URL(page.url()).pathname };
+}
+
 /** Adds Equipment and gives its page's path. */
 export async function addEquipment(page: Page, name: string, kind = "Keezer or fridge") {
   await page.goto("/admin/equipment/new");

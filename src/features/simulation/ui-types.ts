@@ -19,6 +19,8 @@ export interface SimulationSensorView {
 export interface SimulationMessageView {
   readonly key: string;
   readonly label: string;
+  /** Where a broker would get it. */
+  readonly topic: string;
   readonly json: string;
 }
 
@@ -29,6 +31,8 @@ export interface SimulationStatus {
   readonly unitSystem: UnitSystem;
   readonly sensors: readonly SimulationSensorView[];
   readonly messages: readonly SimulationMessageView[];
+  /** What a read key would get. */
+  readonly readAnswer: string | null;
 }
 
 export interface SimulationController {

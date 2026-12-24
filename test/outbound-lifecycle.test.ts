@@ -213,8 +213,8 @@ void test("stopped connection-state and lifecycle callbacks do not enter a close
     h.worker.stop();
     const before = h.databaseCalls();
     h.database.close();
-    h.worker.onHomeAssistantConnectionState({ ...h.connectionEvent, result: SUCCESS });
-    h.worker.onHomeAssistantConnectionState({ ...h.connectionEvent, result: FAILURE });
+    h.worker.onConnectionState({ ...h.connectionEvent, result: SUCCESS });
+    h.worker.onConnectionState({ ...h.connectionEvent, result: FAILURE });
     h.worker.onDestinationEnabled(DESTINATION);
     h.worker.onDestinationCredentialsChanged(DESTINATION);
     h.worker.onDestinationDisabled(DESTINATION);

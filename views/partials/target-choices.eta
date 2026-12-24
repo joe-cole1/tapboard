@@ -1,0 +1,17 @@
+<% /*
+  All of a kind, or only the ticked ones.
+  it.field: name of the radio buttons; it.legend, it.all, it.chosen: their texts
+  it.boxes: [{ name, label }]; it.none: shown without any
+  it.form: the form's current values
+*/ %>
+<fieldset class="fieldset choice-group">
+  <legend><%= it.legend %></legend>
+  <label class="choice"><input type="radio" name="<%= it.field %>" value="all"<% if (it.form[it.field] !== "chosen") { %> checked<% } %> /> <span><%= it.all %></span></label>
+  <label class="choice"><input type="radio" name="<%= it.field %>" value="chosen"<% if (it.form[it.field] === "chosen") { %> checked<% } %> /> <span><%= it.chosen %></span></label>
+  <div class="choice-group__list">
+    <% if (it.boxes.length === 0) { %><p class="muted"><%= it.none %></p><% } %>
+    <% for (const { name, label } of it.boxes) { %>
+      <label class="choice"><input type="checkbox" name="<%= name %>" value="on"<% if (it.form[name] === "on") { %> checked<% } %> /> <span><%= label %></span></label>
+    <% } %>
+  </div>
+</fieldset>

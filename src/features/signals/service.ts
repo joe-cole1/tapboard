@@ -94,6 +94,7 @@ interface RowState {
  * fills in with the next message.
  */
 interface LiveState {
+  arrivedAtMs?: number;
   message?: LastMessage;
   problem?: { readonly code: string; readonly since: string };
   rows: Map<number, RowState>;
@@ -387,10 +388,14 @@ export class SignalService {
 
   // --- Messages ---
 
-  /** Whether another message may be read; asked before its body is. */
-  admit(id: string): boolean {
+  /**
+   * Whether another message may be read; asked before its body is. A broker's topics are devices of
+   * their own, so each has its own limit.
+   */
+  admit(id: string, topic = ""): boolean {
     const now = this.#clock();
-    if (this.#limiter.consume(id, 1, now.getTime(), this.#telemetry.getSettings())) return true;
+    if (this.#limiter.consume(`${id} ${topic}`, 1, now.getTime(), this.#telemetry.getSettings()))
+      return true;
     this.#note(id, "problem", "signal.rate_limited", now);
     return false;
   }
@@ -434,7 +439,10 @@ export class SignalService {
     if (results.every((result) => result.state === "missing"))
       return this.refuse(id, "signal.no_match");
     const time = input.timeField === null ? undefined : fields.get(input.timeField);
-    const measuredAtMs = time === undefined || time.type === "empty" ? now.getTime() : time.timeMs;
+    const measuredAtMs =
+      time === undefined || time.type === "empty"
+        ? this.#arrivalMs(live, now.getTime())
+        : time.timeMs;
     if (measuredAtMs === null) return this.refuse(id, "signal.time_unreadable");
     delete live.problem;
 
@@ -555,6 +563,19 @@ export class SignalService {
     const problem = live.problem ?? problems[0];
     if (problem !== undefined) return { problem };
     return rows.length === 0 && live.message !== undefined ? { unmapped: true } : {};
+  }
+
+  /**
+   * When a message without a time of its own arrived. A device that sends two at once, each with
+   * another reading for the same Tap, gets a millisecond for each, because a second reading of the
+   * same moment is refused as a repeat.
+   */
+  #arrivalMs(live: LiveState, nowMs: number): number {
+    const last = live.arrivedAtMs;
+    // Further ahead than a second: the clock was set back.
+    const next = last !== undefined && last >= nowMs && last - nowMs < 1_000 ? last + 1 : nowMs;
+    live.arrivedAtMs = next;
+    return next;
   }
 
   #liveState(id: string): LiveState {

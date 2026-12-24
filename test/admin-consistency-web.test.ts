@@ -115,6 +115,15 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     baseUrl: "http://homeassistant.lan:8123",
   });
   const homeAssistantId = /connections\/([0-9a-f-]{36})/u.exec(homeAssistantPage)![1]!;
+  const brokerPage = await admin.post("/admin/connections/new/mqtt", {
+    label: "Garage broker",
+    url: "mqtt://broker.lan",
+  });
+  const brokerId = /connections\/([0-9a-f-]{36})/u.exec(brokerPage)![1]!;
+  await admin.submit("/admin/connections/new/read-key", { name: "Hallway screen", taps: "all" });
+  const readKeyId = database
+    .prepare<[], { id: string }>("SELECT connection_id AS id FROM read_clients")
+    .get()!.id;
   return {
     admin,
     taps,
@@ -129,6 +138,8 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     webhookId,
     pollingId,
     homeAssistantId,
+    brokerId,
+    readKeyId,
     equipmentPath,
   };
 }
@@ -209,6 +220,17 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
       "Live state",
     ],
     [`/admin/connections/${room.homeAssistantId}/live-state`, "Cellar · Live state", "Live state"],
+    ["/admin/connections/new/mqtt", "Add MQTT broker · Connections", "Add MQTT broker"],
+    [`/admin/connections/${room.brokerId}`, "Garage broker · Connections", "Garage broker"],
+    [
+      `/admin/connections/${room.brokerId}/mapping`,
+      "Garage broker · Choose topics",
+      "Choose topics",
+    ],
+    [`/admin/connections/${room.brokerId}/filter`, "Garage broker · Filter", "Filter"],
+    [`/admin/connections/${room.brokerId}/live-state`, "Garage broker · Live state", "Live state"],
+    ["/admin/connections/new/read-key", "Add Read key · Connections", "Add Read key"],
+    [`/admin/connections/${room.readKeyId}`, "Hallway screen · Connections", "Hallway screen"],
     ["/admin/display", "Display", "Display"],
     ["/admin/display/shared", "Default theme · Display", "Default theme"],
     ["/admin/display/this-display", "This display · Display", "This display"],

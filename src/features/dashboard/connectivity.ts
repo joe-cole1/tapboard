@@ -1,3 +1,4 @@
+import { ownSecret } from "../outbound/own-secret.ts";
 import type { OutboundDestination } from "../outbound/types.ts";
 import type { PublicHeaderView } from "./types.ts";
 
@@ -9,6 +10,7 @@ export function requiredDestinationConnectivity(
   if (!destination.required || destination.retiredAt !== null) return undefined;
   const missingSecret =
     destination.disabledReason === "token_missing" ||
+    destination.disabledReason === "password_missing" ||
     destination.disabledReason === "secret_missing";
   // Deliberately disabled integrations are excluded; an automatic credential
   // failure must not remove a required integration from the health summary.
@@ -18,9 +20,7 @@ export function requiredDestinationConnectivity(
   if (
     config === undefined ||
     config.secretHeaders.some((header) => !header.configured || header.available === false) ||
-    (config.transport === "home_assistant"
-      ? !config.authConfigured || !config.authAvailable
-      : !config.endpointConfigured || !config.endpointAvailable)
+    !ownSecret(config).available
   ) {
     return "disconnected";
   }

@@ -56,7 +56,11 @@ import type { BatchIngestResult, SingleIngestResult } from "./features/telemetry
 import { DetectorService } from "./features/telemetry/detector-service.ts";
 import type { FetchJson } from "./features/signals/fetch-json.ts";
 import { HomeAssistantSensors, type HomeAssistantLink } from "./features/signals/home-assistant.ts";
+import { LinkedReadings } from "./features/signals/linked-readings.ts";
+import { MqttSensors } from "./features/signals/mqtt.ts";
 import { PollingService } from "./features/signals/polling.ts";
+import { registerReadApiRoutes } from "./features/read-api/routes.ts";
+import { ReadKeyService } from "./features/read-api/service.ts";
 import { registerSignalRoutes } from "./features/signals/routes.ts";
 import { SignalService } from "./features/signals/service.ts";
 import {
@@ -104,6 +108,15 @@ import {
   type WebhookDestination,
   type WebhookTransportOptions,
 } from "./features/outbound/transports/webhook.ts";
+import {
+  MqttConnections,
+  type MqttBroker,
+  type MqttConnectionsOptions,
+  type MqttNext,
+} from "./features/outbound/transports/mqtt.ts";
+import { liveStateTargets } from "./features/outbound/mqtt-topics.ts";
+import { shownMetrics } from "./features/outbound/state-sensors.ts";
+import type { MqttConfig } from "./features/outbound/types.ts";
 import { LiveStateReader } from "./features/outbound/live-state.ts";
 import { NO_NAMES, type MessageNamesResolver } from "./features/outbound/messages.ts";
 import type { PublicEventContextResolver } from "./features/outbound/transport-types.ts";
@@ -126,6 +139,11 @@ export interface OutboundRuntimeFactoryOptions {
   readonly transportRouter?: OutboundTransportRouter;
   /** The Home Assistant entities a connection's mapping needs. */
   readonly watchedEntities?: (connectionId: string) => readonly string[];
+  /** What is read from and sent to each broker. */
+  readonly mqtt?: Pick<
+    MqttConnectionsOptions,
+    "topics" | "targets" | "equipmentMetrics" | "onMessage" | "onTooLarge"
+  >;
   readonly onError?: (error: unknown) => void;
 }
 
@@ -139,8 +157,9 @@ export interface OutboundRuntime {
         | "onDestinationEnabled"
         | "onDestinationDisabled"
         | "onDestinationCredentialsChanged"
-        | "onHomeAssistantConnectionState"
+        | "onConnectionState"
         | "testDestination"
+        | "listen"
         | "onTapChanged"
         | "onEquipmentChanged"
         | "liveStateSentAt"
@@ -165,13 +184,42 @@ export function createDefaultOutboundRuntime(
   options: OutboundRuntimeFactoryOptions,
   fakes: {
     readonly webhook?: WebhookTransportOptions;
+    readonly mqtt?: MqttConnectionsOptions;
     readonly clock?: OutboundWorkerClock;
   } = {},
 ): OutboundRuntime {
   const workerRef: { current?: OutboundWorker } = {};
   const homeAssistant = new HomeAssistantConnectionManager({
-    onConnectionStateChanged: (event) => workerRef.current?.onHomeAssistantConnectionState(event),
+    onConnectionStateChanged: (event) => workerRef.current?.onConnectionState(event),
     ...(options.watchedEntities === undefined ? {} : { watchedEntities: options.watchedEntities }),
+  });
+  const mqtt = new MqttConnections({
+    ...options.mqtt,
+    ...fakes.mqtt,
+    onConnectionStateChanged: (event) => workerRef.current?.onConnectionState(event),
+    ...(options.onError === undefined ? {} : { onError: options.onError }),
+  });
+  const mqttSettings = (config: MqttConfig): MqttNext => ({
+    url: config.brokerUrl,
+    sending:
+      config.liveState === null ? null : { word: config.topicWord, discovery: config.discovery },
+  });
+  const mqttBroker = (
+    {
+      destination,
+      version,
+      password,
+      bindingGeneration,
+    }: Omit<OutboundTransportSendInput, "envelope">,
+    config: MqttConfig,
+  ): MqttBroker => ({
+    ...mqttSettings(config),
+    destinationId: destination.id,
+    destinationVersionId: version.id,
+    bindingGeneration: bindingGeneration ?? "",
+    username: config.username,
+    ...(password === undefined ? {} : { password }),
+    allowPrivateNetwork: config.allowPrivateNetwork,
   });
   const homeAssistantTests = new Set<HomeAssistantConnectionManager>();
   const webhook = new WebhookTransport(fakes.webhook);
@@ -209,14 +257,25 @@ export function createDefaultOutboundRuntime(
         : webhook.sendEvent(webhookDestination(input), input.envelope);
     },
     sendState(input, state) {
+      const { config } = input.version;
+      if (config.transport === "mqtt") return mqtt.sendState(mqttBroker(input, config), state);
       return input.destination.transport === "home_assistant"
         ? homeAssistant.sendState(homeAssistantDestination(input), state)
         : webhook.sendState(webhookDestination(input), state);
     },
+    listen(input, filter, forMs, onMessage) {
+      const { config } = input.version;
+      if (config.transport !== "mqtt") throw new Error("Only a broker has topics");
+      return mqtt.listen(mqttBroker(input, config), filter, forMs, onMessage);
+    },
     ensureHealthy(input) {
+      const { config } = input.version;
+      if (config.transport === "mqtt") return mqtt.connect(mqttBroker(input, config));
       return homeAssistant.ensureAuthenticated(homeAssistantDestination(input));
     },
     async test(input) {
+      const { config } = input.version;
+      if (config.transport === "mqtt") return mqtt.test(mqttBroker(input, config));
       if (input.destination.transport !== "home_assistant")
         return webhook.sendTest(webhookDestination(input), randomUUID(), new Date().toISOString());
       // Its own connection: the lasting one may be open from before, or have given up.
@@ -229,12 +288,24 @@ export function createDefaultOutboundRuntime(
         homeAssistantTests.delete(attempt);
       }
     },
-    closeDestination(destinationId) {
+    closeDestination(destinationId, destination) {
       homeAssistant.closeDestination(destinationId);
+      // Still on, so it only has other settings: its next connection takes over from this one.
+      if (destination?.enabled && destination.retiredAt === null) return;
+      const config = destination?.currentVersion?.config;
+      mqtt.close(
+        destinationId,
+        destination?.retiredAt != null
+          ? null
+          : config?.transport === "mqtt"
+            ? mqttSettings(config)
+            : undefined,
+      );
     },
     stop() {
       for (const attempt of homeAssistantTests) attempt.stop();
       homeAssistant.stop();
+      mqtt.stop();
       webhook.stop();
     },
   };
@@ -278,6 +349,8 @@ export interface CreateApplicationOptions {
   readonly outboundTransportRouter?: OutboundTransportRouter;
   /** Inject a fake device behind every JSON address. */
   readonly fetchJson?: FetchJson;
+  /** How long Find topics listens to a broker. */
+  readonly mqttListenMs?: number;
 }
 
 export interface Application {
@@ -298,6 +371,7 @@ class FoundationApplication implements Application {
   readonly #createOutboundRuntime: OutboundRuntimeFactory;
   readonly #outboundTransportRouter: OutboundTransportRouter | undefined;
   readonly #fetchJson: FetchJson | undefined;
+  readonly #mqttListenMs: number | undefined;
   #state: ApplicationState = "new";
   #database: DatabaseConnection | undefined;
   #renderer: Renderer | undefined;
@@ -327,6 +401,7 @@ class FoundationApplication implements Application {
     this.#createOutboundRuntime = options.createOutboundRuntime ?? createDefaultOutboundRuntime;
     this.#outboundTransportRouter = options.outboundTransportRouter;
     this.#fetchJson = options.fetchJson;
+    this.#mqttListenMs = options.mqttListenMs;
   }
 
   start(): Promise<HttpServerAddress> {
@@ -433,12 +508,14 @@ class FoundationApplication implements Application {
           equipment: equipment ? { name: equipment.name, kind: equipment.kind } : null,
         };
       };
-      const sensorsRef: { current?: HomeAssistantSensors } = {};
+      const linkedReadingsRef: { current?: LinkedReadings } = {};
+      const mqttSensorsRef: { current?: MqttSensors } = {};
       const outboundService = new OutboundService(this.#database, {
         secrets: secretsService,
         readings: {
-          renamed: (id, label) => sensorsRef.current?.renamed(id, label),
-          removed: (id) => sensorsRef.current?.removed(id),
+          renamed: (id, label) => linkedReadingsRef.current?.renamed(id, label),
+          removed: (id) => linkedReadingsRef.current?.removed(id),
+          topics: (id) => mqttSensorsRef.current?.topics(id) ?? [],
         },
         lifecycle: {
           onDisabled: (destinationId) =>
@@ -932,10 +1009,10 @@ class FoundationApplication implements Application {
         onError: () => this.#logger.error("Reading a JSON address failed"),
       });
       this.#pollingService = pollingService;
+      const readings = { database: this.#database, telemetryService, signalService };
+      linkedReadingsRef.current = new LinkedReadings(readings);
       const homeAssistantSensors = new HomeAssistantSensors({
-        database: this.#database,
-        telemetryService,
-        signalService,
+        ...readings,
         link: {
           entityStates: (id) => this.#outboundRuntime?.homeAssistant?.entityStates(id),
           listEntities: (id) =>
@@ -947,8 +1024,27 @@ class FoundationApplication implements Application {
         },
         onError: () => this.#logger.error("Reading Home Assistant sensors failed"),
       });
-      sensorsRef.current = homeAssistantSensors;
       this.#homeAssistantSensors = homeAssistantSensors;
+      const mqttSensors = new MqttSensors({
+        ...readings,
+        link: {
+          topicsChanged: (id) => this.#outboundRuntime?.worker.onDestinationEnabled?.(id),
+          topicWord: (id) => {
+            const config = outboundService.get(id)?.currentVersion?.config;
+            return config?.transport === "mqtt" ? config.topicWord : undefined;
+          },
+          listen: (id, ...listening) => {
+            const { worker } = this.#outboundRuntime ?? {};
+            return (
+              worker?.listen?.(id, ...listening) ??
+              Promise.resolve({ outcome: "problem", code: "transport_exception" })
+            );
+          },
+        },
+        ...(this.#mqttListenMs === undefined ? {} : { listenMs: this.#mqttListenMs }),
+      });
+      mqttSensorsRef.current = mqttSensors;
+      const readKeyService = new ReadKeyService({ database: this.#database, machineKeyService });
       const forecastService = createForecastService(this.#database);
       const rawSystemService = new SystemService({
         database: this.#database,
@@ -1033,6 +1129,21 @@ class FoundationApplication implements Application {
             messageNamesResolver,
             liveState,
             watchedEntities: (id) => homeAssistantSensors.watchedEntities(id),
+            mqtt: {
+              topics: (id) => mqttSensors.topics(id),
+              onMessage: (id, message) => mqttSensors.receive(id, message),
+              onTooLarge: (id) => mqttSensors.tooLarge(id),
+              targets: (id) =>
+                liveStateTargets(
+                  outboundService.get(id)?.currentVersion?.config,
+                  rawTapService.listTaps(),
+                  equipmentService.list(),
+                ),
+              equipmentMetrics: (id) => {
+                const equipment = equipmentService.list().find((item) => item.id === id);
+                return equipment === undefined ? [] : shownMetrics(equipment);
+              },
+            },
             ...(this.#outboundTransportRouter === undefined
               ? {}
               : { transportRouter: this.#outboundTransportRouter }),
@@ -1049,6 +1160,7 @@ class FoundationApplication implements Application {
         healthService,
         beverageService,
         outboundService,
+        readKeyService,
         ...(outboundWorker?.testDestination === undefined
           ? {}
           : { testDestination: (id: string) => outboundWorker.testDestination!(id) }),
@@ -1079,6 +1191,7 @@ class FoundationApplication implements Application {
       registerHealthRoutes({ router, healthService, authService });
       registerTelemetryRoutes({ router, telemetryService, detectorService, authService });
       registerSignalRoutes({ router, signalService });
+      registerReadApiRoutes({ router, readKeyService, liveState });
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
         router,
@@ -1101,6 +1214,8 @@ class FoundationApplication implements Application {
         signalService,
         pollingService,
         homeAssistantSensors,
+        mqttSensors,
+        readKeyService,
         detectorService,
         healthService,
         liveUpdates,

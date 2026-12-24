@@ -65,7 +65,15 @@ async function fixture(context: TestContext) {
         error: null,
       },
     ] as SimulationSensorView[],
-    messages: [{ key: "tap:1", label: "Tap 1", json: '{"name":"</code><script>x"}' }],
+    messages: [
+      {
+        key: "tap:1",
+        label: "Tap 1",
+        topic: "tapboard/tap/1",
+        json: '{"name":"</code><script>x"}',
+      },
+    ],
+    readAnswer: '{"states":["</code><script>y"]}',
   };
   const rotate = (token: string) => {
     const session = auth.rotateForWorkspace(token);
@@ -174,6 +182,7 @@ void test("Simulator requires Admin auth and projects only the public control fi
       },
     ],
     messages: f.state.messages,
+    readAnswer: f.state.readAnswer,
   });
   assert.doesNotMatch(response.body, new RegExp(secret, "u"));
   const page = await f.request("/admin/simulator");
@@ -188,7 +197,7 @@ void test("Simulator requires Admin auth and projects only the public control fi
   );
   assert.doesNotMatch(page.body, /Exit simulation/u);
   assert.match(page.body, /&lt;script&gt;/u);
-  assert.doesNotMatch(page.body, /<script>alert/u);
+  assert.doesNotMatch(page.body, /<script>(?:alert|x|y)/u);
   assert.doesNotMatch(page.body, new RegExp(secret, "u"));
   assert.match(page.body, /action="\/admin\/simulation\/pour" method="post"/u);
   assert.match(page.body, /name="confirm" value="yes" required/u);

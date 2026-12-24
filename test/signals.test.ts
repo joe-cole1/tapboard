@@ -63,6 +63,7 @@ function taproom(context: TestContext) {
       clock: now,
     });
     const connections = new ConnectionService({
+      readKeyService: { list: () => [] },
       database,
       telemetryService: telemetry,
       signalService: signals,

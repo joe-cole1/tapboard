@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 
-import { createApplication } from "../../src/application.ts";
+import { createApplication, createDefaultOutboundRuntime } from "../../src/application.ts";
 import { createAuthService } from "../../src/features/auth/service.ts";
 import { createBeverageService } from "../../src/features/beverages/service.ts";
 import { createFillService } from "../../src/features/fills/service.ts";
@@ -13,6 +13,7 @@ import { TelemetryService } from "../../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../../src/infrastructure/database/connection.ts";
 import { createLogger } from "../../src/shared/logging.ts";
+import { startFakeBroker, toFakeBroker } from "../fixtures/fake-broker.ts";
 import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
 
 const databasePath = "/tmp/tapboard-issue-76-e2e.sqlite3";
@@ -299,7 +300,18 @@ homeAssistant.set("sensor.keg_1_temperature", {
   unit: "°F",
 });
 
+// One broker behind every mqtt:// address, with a scale that sends every second.
+const broker = await startFakeBroker();
+broker.publish("cellar/keg-9", '{"kg":12.5}', true);
+const brokerScale = setInterval(
+  () => broker.publish("cellar/keg-1", '{"kg":23.5,"line":{"temperature":4.1}}', true),
+  1_000,
+);
+
 const application = createApplication({
+  mqttListenMs: 1_200,
+  createOutboundRuntime: (options) =>
+    createDefaultOutboundRuntime(options, { mqtt: toFakeBroker(broker) }),
   // Fake devices behind every JSON address: the browser tests never read a real one.
   fetchJson: ({ url }) =>
     Promise.resolve(
@@ -325,6 +337,8 @@ const application = createApplication({
 await application.start();
 async function stop(): Promise<void> {
   await application.stop();
+  clearInterval(brokerScale);
+  await broker.close();
   await homeAssistant.close();
   process.exit(0);
 }

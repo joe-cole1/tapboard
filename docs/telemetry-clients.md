@@ -2,7 +2,7 @@
 
 Any device that can make an HTTPS (or LAN HTTP) request can report to Tapboard: a keg scale, a
 temperature probe, an ESP32 sketch, Home Assistant, or a small script. Tapboard loads no device
-code. There are three ways in:
+code. There are five ways in:
 
 - **The device posts its own JSON.** Add a **JSON webhook** and choose in Admin what each field
   means; see [JSON webhooks](#json-webhooks). The contract is
@@ -11,6 +11,8 @@ code. There are three ways in:
   schedule; see [JSON addresses](#json-addresses).
 - **The device is already in Home Assistant.** Choose its sensors on your Home Assistant connection; see
   [Home Assistant sensors](#home-assistant-sensors).
+- **The device sends to an MQTT broker you run.** Choose its topics on an MQTT connection; see
+  [MQTT topics](#mqtt-topics).
 - **You choose what the device sends.** Post registered metrics to the telemetry API, which the rest
   of this guide describes. The contract is
   [`openapi/telemetry-v1.json`](../openapi/telemetry-v1.json).
@@ -138,6 +140,32 @@ events to Home Assistant also reads from it.
   most integrations say `unavailable` instead. A second choice can't take over for such a device.
 - Detecting pours is only as good as the sensor's updates. In ESPHome, update a scale every 1 or 2 seconds
   and a flow meter every 10 seconds or faster, and don't let a filter hold small changes back.
+
+## MQTT topics
+
+A device that sends to an MQTT broker needs no key or script. Tapboard has no broker of its own; it
+signs in to one you already run, such as Mosquitto.
+
+1. In Admin, open **Connections**, choose **Add connection**, then **MQTT broker**. Enter its address
+   (`mqtts://broker.lan:8883`, or `mqtt://broker.lan:1883` without encryption) and, if it needs them, a
+   user name and password. Turn on **Allow private network address** for a broker on your home network
+   or VPN.
+2. Under **Latest data**, choose **Choose topics**. Enter a topic under **Find topics**, such as `scale/#`,
+   and Tapboard listens for 10 seconds and lists what arrived with its numbers. Choose what each one
+   is, as for a [JSON webhook](#json-webhooks). You can also type a topic yourself: `scale/keg-1` when the
+   device sends only a number, or `scale/keg-1.weight` for a field of its JSON.
+
+- **Stored messages don't count.** Many devices let the broker store their last message (_retain_), and
+  the broker hands it out to everyone who connects. Nobody can tell how old it is, so Tapboard shows it
+  as "stored by the broker, not counted" and waits for the next one.
+- **The device must keep sending**, at least every few minutes, also when nothing changed. Otherwise its
+  readings count as old, and a second choice takes over. For pours, a scale should send every 1 or 2 seconds and
+  a flow meter every 10 seconds or faster.
+- A topic has to be exact: `+` and `#` work under **Find topics** only. Messages are limited to 16 KiB.
+- Tapboard refuses the topics it sends live state to. It can't recognize a value another program
+  calculates from them, so don't choose such a topic for a Tap.
+- `mqtt://` sends the password and every message unencrypted. Use it only on a network you trust, such as
+  your own or a VPN.
 
 ## Equipment
 
