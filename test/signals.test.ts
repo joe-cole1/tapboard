@@ -14,6 +14,7 @@ import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { equipmentFor } from "./fixtures/equipment.ts";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -52,17 +53,20 @@ function taproom(context: TestContext) {
     clock: now,
   });
   /** The service of a new process on the same database: it remembers no message. */
+  const equipment = equipmentFor(database, telemetry, now);
   const start = () => {
     const signals = new SignalService({
       database,
       telemetryService: telemetry,
       detectorService: detector,
+      equipmentService: equipment,
       clock: now,
     });
     const connections = new ConnectionService({
       database,
       telemetryService: telemetry,
       signalService: signals,
+      equipmentService: equipment,
       tapService: taps,
       healthService: health,
       beverageService: beverages,
@@ -87,7 +91,11 @@ function taproom(context: TestContext) {
       { timeField, rows },
       {
         revision: signals.getInput(id).revision,
-        replace: replace ? signals.takenRoles(id, { timeField, rows }).map(({ key }) => key) : [],
+        taken: replace
+          ? Object.fromEntries(
+              signals.takenRoles(id, { timeField, rows }).map(({ key }) => [key, "instead"]),
+            )
+          : {},
       },
     );
   return {
@@ -128,7 +136,10 @@ function taproom(context: TestContext) {
       Object.fromEntries(
         connections
           .get(id)
-          .readings.map((reading) => [`${reading.tapNumber} ${reading.metric}`, reading.value]),
+          .readings.map((reading) => [
+            `${"equipment" in reading ? reading.equipment : reading.tapNumber} ${reading.metric}`,
+            reading.value,
+          ]),
       ),
   };
 }
@@ -191,14 +202,14 @@ void test("another connection's job is taken only when the operator says so", (c
   const room = taproom(context);
   const scale = room.telemetry.createSource({ name: "Old scale" }).source;
   const tap = room.taps.listTaps()[0]!;
-  room.telemetry.setTapAuthority(tap.id, {
-    levelSourceId: scale.id,
-    conditionSourceId: scale.id,
-    flowSourceId: null,
+  room.telemetry.setTapInputs(tap.id, {
+    level: [scale.id],
+    condition: [scale.id],
+    flow: [],
   });
   const mapping = { timeField: null, rows: [row({})] };
   assert.deepEqual(room.signals.takenRoles(room.id, mapping), [
-    { key: `1:level:${scale.id}`, tapNumber: 1, role: "level", sourceName: "Old scale" },
+    { key: `1:level:${scale.id}`, tapNumber: 1, role: "level", sourceNames: ["Old scale"] },
   ]);
   assert.throws(() => room.save([row({})]), { code: "signals.role_taken" });
   assert.deepEqual(room.signals.getInput(room.id).rows, []);
@@ -216,7 +227,7 @@ void test("a mapping saved from an outdated page is refused", (context) => {
   const { revision } = signals.getInput(id);
   save([row({})]);
   assert.throws(
-    () => signals.saveMapping(id, { timeField: null, rows: [] }, { revision, replace: [] }),
+    () => signals.saveMapping(id, { timeField: null, rows: [] }, { revision, taken: {} }),
     { code: "signals.mapping_changed" },
   );
   assert.equal(signals.getInput(id).rows.length, 1);
@@ -242,6 +253,7 @@ void test("one message feeds several Taps, and a missing field stops only its ow
       },
       { tapNumber: 2, outcome: "accepted", code: "telemetry.accepted", metrics: ["total_weight"] },
     ],
+    equipment: [],
     skipped: [],
   });
   assert.deepEqual(room.readings(), {
@@ -512,10 +524,10 @@ void test("removing a row whose job another scale has now leaves that scale alon
   room.save([row({}), row({ tapNumber: 2 })]);
   const { source: scale } = room.telemetry.createSource({ name: "Bar scale" });
   const tap = room.taps.listTaps().find(({ tapNumber }) => tapNumber === 1)!;
-  room.telemetry.setTapAuthority(tap.id, {
-    levelSourceId: scale.id,
-    conditionSourceId: null,
-    flowSourceId: null,
+  room.telemetry.setTapInputs(tap.id, {
+    level: [scale.id],
+    condition: [],
+    flow: [],
   });
   const epoch = () => room.detector.diagnostics(tap.id).epoch!.id;
   const before = epoch();
@@ -567,10 +579,10 @@ void test("scales keep working as they did beside a webhook", (context) => {
   const room = taproom(context);
   const { source } = room.telemetry.createSource({ name: "Old scale" });
   const tap = room.taps.listTaps()[1]!;
-  room.telemetry.setTapAuthority(tap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: null,
-    flowSourceId: null,
+  room.telemetry.setTapInputs(tap.id, {
+    level: [source.id],
+    condition: [],
+    flow: [],
   });
   room.telemetry.ingestSingle(
     source,

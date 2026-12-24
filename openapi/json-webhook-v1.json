@@ -3,7 +3,7 @@
   "info": {
     "title": "Tapboard JSON webhook",
     "version": "1.0.0",
-    "description": "A device posts its own JSON, and a mapping made in Admin says which field is which reading of which Tap. Tapboard stores the readings, never the message. Limits: 16 KiB, 8 levels, 200 fields, and per connection the installation's telemetry rate (1200 messages a minute with a burst of 600 by default). The key and the rate are checked before the body is read."
+    "description": "A device posts its own JSON, and a mapping made in Admin says which field is which reading of which Tap or piece of Equipment. Tapboard stores the readings, never the message. Limits: 16 KiB, 8 levels, 200 fields, and per connection the installation's telemetry rate (1200 messages a minute with a burst of 600 by default). The key and the rate are checked before the body is read."
   },
   "servers": [
     {
@@ -53,7 +53,7 @@
         },
         "responses": {
           "200": {
-            "description": "At least one Tap accepted its readings, or every mapped field in the message was skipped for a reason that isn't an error, such as a value that isn't a number.",
+            "description": "At least one Tap or piece of Equipment accepted its readings, or every mapped field in the message was skipped for a reason that isn't an error, such as a value that isn't a number.",
             "content": {
               "application/json": {
                 "schema": {
@@ -93,7 +93,7 @@
             }
           },
           "409": {
-            "description": "Every Tap refused its readings, for example because the time is not newer than the last one. Don't retry it.",
+            "description": "Every Tap and piece of Equipment refused its readings, for example because the time is not newer than the last one. Don't retry it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -196,7 +196,7 @@
         },
         "responses": {
           "200": {
-            "description": "At least one Tap accepted its readings, or every mapped field in the message was skipped for a reason that isn't an error, such as a value that isn't a number.",
+            "description": "At least one Tap or piece of Equipment accepted its readings, or every mapped field in the message was skipped for a reason that isn't an error, such as a value that isn't a number.",
             "content": {
               "application/json": {
                 "schema": {
@@ -236,7 +236,7 @@
             }
           },
           "409": {
-            "description": "Every Tap refused its readings, for example because the time is not newer than the last one. Don't retry it.",
+            "description": "Every Tap and piece of Equipment refused its readings, for example because the time is not newer than the last one. Don't retry it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -364,15 +364,34 @@
               }
             }
           },
+          "equipment": {
+            "type": "array",
+            "description": "Only when a field is mapped to Equipment.",
+            "items": {
+              "type": "object",
+              "required": ["name", "outcome", "code", "metrics"],
+              "properties": {
+                "name": { "type": "string" },
+                "outcome": { "enum": ["accepted", "rejected"] },
+                "code": {
+                  "type": "string",
+                  "description": "A telemetry code, as in telemetry-v1.json."
+                },
+                "metrics": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
           "skipped": {
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["field", "tap_number", "reason"],
+              "required": ["field", "reason"],
+              "description": "Names a tap_number, or equipment for a field mapped to Equipment.",
               "properties": {
                 "field": {
                   "type": "string"
                 },
+                "equipment": { "type": "string" },
                 "tap_number": {
                   "type": "integer"
                 },

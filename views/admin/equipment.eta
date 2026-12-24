@@ -1,0 +1,31 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", {
+    title: "Equipment",
+    intro: "Things with a sensor that belong to no Tap, such as a CO₂ tank or a keezer. Only Admin shows them.",
+  }) %>
+  <div class="cluster page-actions"><a class="button button--primary button--small" href="/admin/equipment/new">Add Equipment</a></div>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <section aria-label="Equipment">
+    <% if (it.equipment.length === 0) { %>
+      <%~ include("/partials/empty-state", { text: "No Equipment yet." }) %>
+    <% } else { %>
+      <table class="table table--library">
+        <caption class="sr-only">Equipment</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Now</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          <% for (const item of it.equipment) { %>
+            <tr data-row-href="<%= item.href %>">
+              <th scope="row"><a href="<%= item.href %>"><%= item.name %></a>
+                <% if (item.kind) { %><small class="connection-line"><%= item.kind %></small><% } %></th>
+              <td data-label="Now"><%= item.values || "Nothing yet" %></td>
+              <td data-label="Status"><%~ include("/partials/status-badge", item.badge) %>
+                <% if (item.detail) { %><small class="connection-line"><%= item.detail %></small><% } %></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    <% } %>
+  </section>
+</main>

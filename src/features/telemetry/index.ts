@@ -15,7 +15,7 @@ export {
 export { InMemoryTelemetryRateLimiter } from "./rate-limiter.ts";
 export {
   deleteTapTelemetryAuthority,
-  countTapTelemetryAuthoritiesForSource,
+  countTapInputsForSource,
   disableTelemetrySource,
   insertTelemetryMeasurement,
   insertTelemetryReceipt,
@@ -68,7 +68,6 @@ export {
 export type {
   AcceptedSampleEvent,
   AcceptedTelemetryExtensionPort,
-  AssignAuthorityInput,
   AuthorityChangedEvent,
   BatchIngestResult,
   BatchItemIngestResult,

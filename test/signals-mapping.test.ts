@@ -35,9 +35,13 @@ const draftRow = (values: Partial<MappingDraft["rows"][number]> = {}) => ({
   scale: "1",
   offset: "0",
   tap: "1",
+  equipment: "",
   ...values,
 });
-const TAPS = new Set([1, 2]);
+const TARGETS = {
+  tapNumbers: new Set([1, 2]),
+  equipmentNames: new Set(["CO₂ tank", "Keezer"]),
+};
 
 void test("a message becomes field paths with types, and never keeps text", () => {
   const found = fields({
@@ -131,7 +135,7 @@ void test("every metric and unit converts to the unit Tapboard stores", () => {
     for (const [unit, value] of Object.entries(units)) {
       const { mapping, problems } = checkMapping(
         { timeField: "", rows: [draftRow({ metric, unit })] },
-        TAPS,
+        TARGETS,
       );
       assert.deepEqual(problems, [], `${metric} ${unit}`);
       const result = evaluateRow(mapping!.rows[0]!, fields({ v: 10 }));
@@ -212,7 +216,7 @@ void test("a flow rate adds the volume since the previous reading, and nothing o
 
 void test("a mapping says what is wrong with each row", () => {
   const problems = (draft: Partial<MappingDraft>) =>
-    checkMapping({ timeField: "", rows: [], ...draft }, TAPS).problems.map(
+    checkMapping({ timeField: "", rows: [], ...draft }, TARGETS).problems.map(
       ({ row: at, setting }) => `${at ?? "-"} ${setting}`,
     );
   assert.deepEqual(problems({ rows: [draftRow()] }), []);
@@ -223,7 +227,7 @@ void test("a mapping says what is wrong with each row", () => {
   assert.deepEqual(problems({ rows: [draftRow({ scale: "0" })] }), ["0 scale"]);
   assert.deepEqual(problems({ rows: [draftRow({ scale: "1e10" })] }), ["0 scale"]);
   assert.deepEqual(problems({ rows: [draftRow({ offset: "2+2" })] }), ["0 offset"]);
-  assert.deepEqual(problems({ rows: [draftRow({ tap: "9" })] }), ["0 tap"]);
+  assert.deepEqual(problems({ rows: [draftRow({ tap: "9" })] }), ["0 belongsTo"]);
   assert.deepEqual(problems({ rows: [draftRow({ scale: "", offset: "" })] }), []);
   // One level, one temperature, one pressure and one flow input for each Tap.
   assert.deepEqual(
@@ -254,7 +258,7 @@ void test("an exported mapping imports as the same mapping", () => {
       draftRow({ field: "[0].temp", metric: "temperature", unit: "f", tap: "2" }),
     ],
   };
-  const first = checkMapping(draft, TAPS);
+  const first = checkMapping(draft, TARGETS);
   assert.deepEqual(first.problems, []);
   const file = mappingFile(first.mapping!);
   assert.deepEqual(JSON.parse(file), {
@@ -272,10 +276,10 @@ void test("an exported mapping imports as the same mapping", () => {
       { field: "[0].temp", metric: "temperature", unit: "f", scale: 1, offset: 0, tap: 2 },
     ],
   });
-  assert.deepEqual(checkMapping(parseMappingFile(file), TAPS), first);
+  assert.deepEqual(checkMapping(parseMappingFile(file), TARGETS), first);
   // Only what a row needs has to be there.
   const short = `{"tapboard_mapping":1,"rows":[{"field":"v","metric":"total_weight","unit":"g","tap":1}]}`;
-  assert.deepEqual(checkMapping(parseMappingFile(short), TAPS).mapping, {
+  assert.deepEqual(checkMapping(parseMappingFile(short), TARGETS).mapping, {
     timeField: null,
     rows: [row({})],
   });
@@ -316,5 +320,66 @@ void test("an imported mapping holds listed settings only, and never a key", () 
 void test("the example mapping in the client guide loads", () => {
   const guide = readFileSync(new URL("../docs/telemetry-clients.md", import.meta.url), "utf8");
   const example = /```json\n(\{\s*"tapboard_mapping"[\s\S]*?)```/u.exec(guide)![1]!;
-  assert.deepEqual(checkMapping(parseMappingFile(example), new Set([1])).problems, []);
+  assert.deepEqual(checkMapping(parseMappingFile(example), TARGETS).problems, []);
+});
+
+void test("a row belongs to a Tap or to Equipment, and says what is wrong with either", () => {
+  const check = (...rows: MappingDraft["rows"]) =>
+    checkMapping({ timeField: "", rows }, TARGETS).problems.map(({ message }) => message);
+  const tank = (values = {}) => draftRow({ tap: "", equipment: "CO₂ tank", ...values });
+  assert.deepEqual(check(tank()), []);
+  assert.deepEqual(check(tank({ equipment: "Gas" })), ["There is no Equipment called Gas."]);
+  assert.deepEqual(check(tank({ tap: "1" })), ["Choose a Tap or Equipment, not both."]);
+  assert.deepEqual(check(tank({ equipment: "" })), ["Choose the Tap or Equipment it belongs to."]);
+  assert.deepEqual(check(draftRow({ tap: "9" })), ["There is no Tap 9."]);
+  assert.deepEqual(check(draftRow({ tap: "-1" })), ["Choose the Tap or Equipment it belongs to."]);
+  // It can have a weight and a percentage at once, but each only from one field.
+  assert.deepEqual(
+    check(tank(), tank({ metric: "fill_percentage", unit: "percent" }), tank({ field: "b" })),
+    ["v already gives CO₂ tank this reading."],
+  );
+  // Beer is poured from a Tap.
+  for (const [metric, unit] of [
+    ["pulses", "ml"],
+    ["flow_rate", "l_min"],
+    ["remaining_volume", "ml"],
+  ] as const)
+    assert.deepEqual(check(tank({ metric, unit })), [
+      "Equipment takes a weight, a percentage, a temperature or a pressure.",
+    ]);
+});
+
+void test("a mapping file names Equipment, and a file from before it still imports", () => {
+  const draft: MappingDraft = {
+    timeField: "",
+    rows: [draftRow({ tap: "", equipment: "CO₂ tank", unit: "kg", offset: "-4.6" })],
+  };
+  const { mapping } = checkMapping(draft, TARGETS);
+  const file = mappingFile(mapping!);
+  assert.deepEqual(JSON.parse(file), {
+    tapboard_mapping: 1,
+    rows: [
+      {
+        field: "v",
+        metric: "total_weight",
+        unit: "kg",
+        scale: 1,
+        offset: -4.6,
+        equipment: "CO₂ tank",
+      },
+    ],
+  });
+  assert.deepEqual(checkMapping(parseMappingFile(file), TARGETS).mapping, mapping);
+
+  const row = { field: "w", metric: "total_weight", unit: "kg", scale: 1, offset: 0 };
+  const load = (value: object) =>
+    parseMappingFile(JSON.stringify({ tapboard_mapping: 1, rows: [value] }));
+  assert.deepEqual(checkMapping(load({ ...row, tap: 1 }), TARGETS).mapping?.rows, [
+    { ...row, tapNumber: 1 },
+  ]);
+  for (const value of [row, { ...row, tap: 1, equipment: "CO₂ tank" }])
+    assert.throws(() => load(value), { message: "Row 1 must have either tap or equipment." });
+  assert.throws(() => load({ ...row, equipment: 1 }), {
+    message: "Row 1: equipment must be text.",
+  });
 });

@@ -5,7 +5,9 @@ import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { readSystemActivityPageRows } from "../src/features/system/repository.ts";
+import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
+import { TelemetryService } from "../src/features/telemetry/service.ts";
 import {
   openDatabase,
   type DatabaseConnection,
@@ -232,6 +234,21 @@ void test("every Tap setting saves live as JSON, keeping the Tap's revision curr
   });
   assert.equal(sources.status, 200);
   assert.equal(sources.body.message, "Sources saved.");
+  const sensor = new TelemetryService({
+    database,
+    machineKeyService: createMachineKeyService(database),
+  }).createSource({ name: "Scale" }).source.id;
+  const twice = await admin.autosave(path("authority"), {
+    updatedAt: revision(),
+    levelSourceId: sensor,
+    levelSourceId2: sensor,
+    conditionSourceId: "",
+    flowSourceId: "",
+  });
+  assert.equal(twice.status, 422);
+  assert.deepEqual(twice.body.fields, {
+    levelSourceId2: "Choose a sensor only once for each job.",
+  });
   for (const action of ["detector-config", "health-config"]) {
     const cleared = await admin.autosave(path(action), {
       units: "metric",

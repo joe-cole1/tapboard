@@ -32,6 +32,7 @@ import { createKegService } from "./features/kegs/service.ts";
 import { registerKegRoutes } from "./features/kegs/routes.ts";
 import { createBeverageService, type BeverageService } from "./features/beverages/service.ts";
 import { registerBeverageRoutes } from "./features/beverages/routes.ts";
+import { EquipmentService } from "./features/equipment/service.ts";
 import { createFillService } from "./features/fills/service.ts";
 import type {
   FillAssignmentClosedContext,
@@ -50,6 +51,8 @@ import type {
 import { registerTapRoutes } from "./features/taps/routes.ts";
 import { createMachineKeyService } from "./features/machine-keys/service.ts";
 import { TelemetryService, registerTelemetryRoutes } from "./features/telemetry/index.ts";
+import { STANDBY_CODE } from "./features/telemetry/service.ts";
+import type { BatchIngestResult, SingleIngestResult } from "./features/telemetry/types.ts";
 import { DetectorService } from "./features/telemetry/detector-service.ts";
 import type { FetchJson } from "./features/signals/fetch-json.ts";
 import { HomeAssistantSensors, type HomeAssistantLink } from "./features/signals/home-assistant.ts";
@@ -139,6 +142,14 @@ export interface OutboundRuntime {
 }
 
 type OutboundRuntimeFactory = (options: OutboundRuntimeFactoryOptions) => OutboundRuntime;
+
+/** Whether a sample can change what a Tap shows: not a repeat, nor one of an input on standby. */
+const changesTap = ({
+  outcome,
+  code,
+  duplicate,
+}: Pick<SingleIngestResult, "outcome" | "code" | "duplicate">): boolean =>
+  outcome === "accepted" && !duplicate && code !== STANDBY_CODE;
 
 function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): OutboundRuntime {
   const workerRef: { current?: OutboundWorker } = {};
@@ -362,7 +373,13 @@ class FoundationApplication implements Application {
         }
       }
       const storyServiceRef: { current?: ReturnType<typeof createPublicStoryService> } = {};
+      const equipmentRef: { current?: EquipmentService } = {};
       const publicContextResolver: PublicEventContextResolver = (identifiers) => {
+        const { equipment_id: equipmentId } = identifiers;
+        if (typeof equipmentId === "string") {
+          const equipment = equipmentRef.current?.list().find(({ id }) => id === equipmentId);
+          return equipment && { title: equipment.name };
+        }
         if (identifiers.tap_id === undefined || identifiers.tap_id === null) return undefined;
         const card = storyServiceRef.current?.getCard(identifiers.tap_id);
         if (card === undefined) return undefined;
@@ -418,18 +435,15 @@ class FoundationApplication implements Application {
         onError: () => this.#logger.error("Health maintenance failed"),
         onHealthTransition: (database, context) =>
           outboundService.healthTransitioned(database, {
-            tapId: context.tapId,
-            checkId: context.checkId,
-            previousState: context.previousState,
-            previousSeverity: context.previousSeverity,
+            ...context,
             current: {
               state: context.current.state,
               severity: context.current.severity,
               evidence: context.current.evidence,
               ...(context.current.reason === null ? {} : { reason: context.current.reason }),
             },
-            occurredAt: context.occurredAt,
           }),
+        onSweep: (nowMs) => equipmentRef.current?.check(nowMs),
         onTargetedUpdate: (update) => {
           liveUpdates.publish({ name: "health.updated", tapId: update.tapId });
         },
@@ -795,6 +809,7 @@ class FoundationApplication implements Application {
             healthService.onAuthorityChanged(database, event);
           },
         },
+        pourPort: rawDetectorService,
         readingFreshnessMs: (tapId) => healthService.readingFreshnessMs(tapId),
         acceptedExtensionPort: {
           onAcceptedSample: (database, event) => {
@@ -805,26 +820,15 @@ class FoundationApplication implements Application {
       });
       const telemetryService = observeCommittedCalls(rawTelemetryService, {
         ingestSingle: (result, args) => {
-          const outcome = result as { readonly outcome?: string; readonly duplicate?: boolean };
-          if (outcome.outcome === "accepted" && outcome.duplicate !== true)
-            publishTapByNumber(args[1]);
+          const outcome = result as SingleIngestResult;
+          if (changesTap(outcome)) publishTapByNumber(args[1]);
         },
         ingestBatch: (result) => {
-          const batch = result as {
-            readonly results?: readonly {
-              readonly tapNumber?: number;
-              readonly outcome?: string;
-              readonly duplicate?: boolean;
-            }[];
-          };
-          const dirty = new Set(
-            (batch.results ?? [])
-              .filter((item) => item.outcome === "accepted" && item.duplicate !== true)
-              .map((item) => item.tapNumber),
-          );
+          const batch = result as BatchIngestResult;
+          const dirty = new Set(batch.results.filter(changesTap).map((item) => item.tapNumber));
           for (const tapNumber of dirty) publishTapByNumber(tapNumber);
         },
-        setTapAuthority: (_result, args) => {
+        setTapInputs: (_result, args) => {
           if (typeof args[0] === "string") {
             liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] });
           }
@@ -851,11 +855,18 @@ class FoundationApplication implements Application {
             liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] });
         },
       });
+      const equipmentService = new EquipmentService({
+        database: this.#database,
+        healthService,
+        telemetryService: rawTelemetryService,
+      });
+      equipmentRef.current = equipmentService;
       const signalService = new SignalService({
         database: this.#database,
         // The simulator announces its own samples once they are committed.
         telemetryService: this.#workspaceHooks.simulation ? rawTelemetryService : telemetryService,
         detectorService,
+        equipmentService,
       });
       const pollingService = new PollingService({
         database: this.#database,
@@ -963,6 +974,7 @@ class FoundationApplication implements Application {
         database: this.#database,
         telemetryService,
         signalService,
+        equipmentService,
         tapService,
         healthService,
         beverageService,
@@ -1014,6 +1026,7 @@ class FoundationApplication implements Application {
         forecastService,
         tapService,
         telemetryService,
+        equipmentService,
         signalService,
         pollingService,
         homeAssistantSensors,
@@ -1035,6 +1048,7 @@ class FoundationApplication implements Application {
         fillService,
         tapService,
         telemetryService: this.#workspaceHooks.simulation ? rawTelemetryService : telemetryService,
+        equipmentService,
         signalService,
         pollingService,
         detectorService,

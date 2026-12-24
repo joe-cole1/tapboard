@@ -10,7 +10,7 @@ import {
   readSignalInput,
   type SignalInput,
 } from "./repository.ts";
-import type { SignalService } from "./service.ts";
+import type { MappingChoices, SignalService } from "./service.ts";
 
 const TICK_MS = 1_000;
 /** Home Assistant only says what changed, so Tapboard repeats what it still shows this often. */
@@ -107,7 +107,7 @@ export class HomeAssistantSensors {
   saveMapping(
     connection: { readonly id: string; readonly name: string },
     mapping: SignalMapping,
-    choices: { readonly revision: string; readonly replace: readonly string[] },
+    choices: MappingChoices,
     options: TelemetryActorOptions = {},
   ): void {
     const { id, name } = connection;

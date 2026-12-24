@@ -1,4 +1,5 @@
 import type { EventType } from "../events/types.ts";
+import type { MappingTarget } from "../signals/mapping.ts";
 import type { TelemetryAuthorityRole } from "../telemetry/types.ts";
 
 /** The connection kinds compiled into Tapboard, as stored in `connections.adapter_id`. */
@@ -29,6 +30,9 @@ export interface ConnectionLogEntry {
   readonly code: string;
   readonly eventType: string | null;
   readonly tapNumber: number | null;
+  readonly equipmentId: string | null;
+  /** The Equipment's name now; null for a Tap, and once the Equipment was removed. */
+  readonly equipment: string | null;
   readonly repeatCount: number;
   readonly firstAt: string;
   readonly lastAt: string;
@@ -36,12 +40,11 @@ export interface ConnectionLogEntry {
 
 export type ConnectionStatusWord = "working" | "waiting" | "attention" | "off";
 
-export interface ConnectionReading {
-  readonly tapNumber: number;
+export type ConnectionReading = MappingTarget & {
   readonly metric: string;
   readonly value: number;
   readonly receivedAt: string;
-}
+};
 
 export interface ConnectionStatus {
   readonly word: ConnectionStatusWord;
@@ -50,6 +53,7 @@ export interface ConnectionStatus {
     readonly code: string;
     readonly since: string | null;
     readonly tapNumber?: number;
+    readonly equipment?: string;
   };
   /** Off because Tapboard stopped it, though nothing is missing any more. */
   readonly stopped?: true;
@@ -66,12 +70,23 @@ export interface ConnectionSummary {
   /** Removed connections keep their history and never work again. */
   readonly removed: boolean;
   readonly status: ConnectionStatus;
-  /** The Taps whose readings come from it, by role. */
+  /** The Taps that have it as a choice, for which roles, and whether they use it now. */
   readonly taps: readonly {
     readonly tapNumber: number;
-    readonly roles: readonly TelemetryAuthorityRole[];
+    readonly roles: readonly {
+      readonly role: TelemetryAuthorityRole;
+      /** 1 for the first choice. */
+      readonly choice: number;
+      readonly inUse: boolean;
+    }[];
     /** A retired Tap keeps its sensors, but nobody expects readings for it. */
     readonly retired: boolean;
+  }[];
+  /** The Equipment it is mapped to, and for which readings. */
+  readonly equipment: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly metrics: readonly string[];
   }[];
   /** The events it is sent. */
   readonly events: readonly EventType[];

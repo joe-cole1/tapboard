@@ -5,6 +5,8 @@
  * blocker, to the alternative. `views/partials/permanent-action.eta` renders them.
  */
 
+import { connectionPath, ORDINALS } from "./connection-presentation.ts";
+
 export interface BlockerLine {
   readonly text: string;
   readonly linkLabel: string;
@@ -124,14 +126,46 @@ export function kegDeletionBlockers(
       ];
 }
 
-/** One line per Tap that holds a role from the source; each links to that Tap's sensors. */
+/** One line per Tap that has the source as a choice; each links to that Tap's sensors. */
 export function connectionRemoveBlockers(
-  taps: readonly { readonly tapNumber: number; readonly sensorsHref: string }[],
+  taps: readonly {
+    readonly tapNumber: number;
+    readonly sensorsHref: string;
+    /** Its best place among the Tap's choices; 1 is the first. */
+    readonly firstChoice: number;
+  }[],
 ): readonly BlockerLine[] {
   return taps.map((tap) => ({
-    text: `Tap ${tap.tapNumber} uses this, so it can't be removed.`,
+    text:
+      tap.firstChoice === 1
+        ? `Tap ${tap.tapNumber} uses this, so it can't be removed.`
+        : `Tap ${tap.tapNumber} has this as its ${ORDINALS[tap.firstChoice - 1]!} choice, so it can't be removed.`,
     linkLabel: `Change Tap ${tap.tapNumber}'s sensors`,
     href: tap.sensorsHref,
+  }));
+}
+
+/** One line per piece of Equipment a connection is mapped to; the mapping is where that ends. */
+export function equipmentMappingBlockers(
+  equipment: readonly { readonly name: string }[],
+  connectionId: string,
+): readonly BlockerLine[] {
+  return equipment.map(({ name }) => ({
+    text: `${name} gets its readings from this, so it can't be removed.`,
+    linkLabel: "Change the mapping",
+    href: `${connectionPath(connectionId)}/mapping`,
+  }));
+}
+
+/** Equipment can't be removed while a connection is mapped to it. */
+export function equipmentRemoveBlockers(
+  name: string,
+  inputs: readonly { readonly connectionId: string; readonly connectionName: string }[],
+): readonly BlockerLine[] {
+  return inputs.map(({ connectionId, connectionName }) => ({
+    text: `${connectionName} gives ${name} readings, so it can't be removed.`,
+    linkLabel: "Change the mapping",
+    href: `${connectionPath(connectionId)}/mapping`,
   }));
 }
 

@@ -1,5 +1,6 @@
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 import type { BeverageService } from "../beverages/service.ts";
+import type { EquipmentService } from "../equipment/service.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
 import type { FillService } from "../fills/service.ts";
 import type { KegService } from "../kegs/service.ts";
@@ -51,6 +52,7 @@ export interface SimulationSensorView extends SimulationSensor {
 export interface SimulationDependencies {
   readonly database: DatabaseConnection;
   readonly telemetryService: TelemetryService;
+  readonly equipmentService: EquipmentService;
   readonly signalService: SignalService;
   readonly pollingService: PollingService;
   readonly detectorService: DetectorService;

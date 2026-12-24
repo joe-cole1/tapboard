@@ -44,6 +44,7 @@ requirements.
 - `signals/`: a device's own JSON in, posted (`/api/v1/webhooks`, contract in
   `openapi/json-webhook-v1.json`), read from its address (`polling.ts`) or from sensors in Home
   Assistant (`home-assistant.ts`), mapped to readings that go through `telemetry/`.
+- `equipment/`: sensors that belong to no Tap, fed by mappings, with alerts through `health/`.
 - Events out: `events/` (envelope) → `outbox/` → `outbound/` (Home Assistant and webhook
   transports).
 - `connectors/`: the registry of connection kinds, their status words, Test and history. Each

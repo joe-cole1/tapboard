@@ -59,10 +59,10 @@ void test("a flow pour closed by maintenance refreshes the display and health wi
   });
   const tap = taps.createTap({ tapNumber: 1 });
   const meter = telemetry.createSource({ name: "meter" });
-  telemetry.setTapAuthority(tap.id, {
-    levelSourceId: null,
-    conditionSourceId: null,
-    flowSourceId: meter.source.id,
+  telemetry.setTapInputs(tap.id, {
+    level: [],
+    condition: [],
+    flow: [meter.source.id],
   });
   // A flow pour closes 100 ms after its last increase.
   detector.setTapOverride(tap.id, { ...DEFAULT_DETECTOR_CONFIG, quietPeriodMs: 100 });

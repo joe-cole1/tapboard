@@ -107,10 +107,10 @@ function setup(h: ReturnType<typeof harness>) {
   });
   const fill = h.fillService.createFill({ beverageId: beverage.beverage.id, kegId: keg.id });
   const source = h.telemetryService.createSource({ name: "scale" }).source;
-  h.telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  h.telemetryService.setTapInputs(tap.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
   h.detector.setTapOverride(tap.id, fastConfig());
   h.set(1000);

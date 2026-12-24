@@ -1,6 +1,7 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import type {
   TapTelemetryAuthorityRow,
+  TapTelemetryInputRow,
   TelemetryAuthorityRole,
   TelemetryIngestReceiptRow,
   TelemetryMeasurementRow,
@@ -155,18 +156,26 @@ export function listActiveTelemetrySources(
     .all();
 }
 
-export function countTapTelemetryAuthoritiesForSource(
-  database: DatabaseExecutor,
-  sourceId: string,
-): number {
+export function countTapInputsForSource(database: DatabaseExecutor, sourceId: string): number {
   return (
     database
       .prepare<[string], { readonly count: number }>(
         `SELECT COUNT(DISTINCT tap_id) AS count
-         FROM tap_telemetry_authority
+         FROM tap_telemetry_inputs
          WHERE source_id = ?`,
       )
       .get(sourceId)?.count ?? 0
+  );
+}
+
+/** Whether a source's mapping still gives any Equipment its readings. */
+export function feedsEquipment(database: DatabaseExecutor, sourceId: string): boolean {
+  return (
+    database
+      .prepare<[string], unknown>(
+        "SELECT 1 FROM signal_mappings WHERE connection_id = ? AND equipment_id IS NOT NULL LIMIT 1",
+      )
+      .get(sourceId) !== undefined
   );
 }
 
@@ -238,6 +247,39 @@ export function listTapTelemetryAuthorities(
        ORDER BY changed_at ASC, tap_id ASC, role ASC`,
     )
     .all();
+}
+
+/** Every choice of one Tap, or of all, first choices first. */
+export function listTapInputRows(
+  database: DatabaseExecutor,
+  tapId: string | null = null,
+): readonly TapTelemetryInputRow[] {
+  return database
+    .prepare<[string | null, string | null], TapTelemetryInputRow>(
+      `SELECT tap_id, role, source_id
+       FROM tap_telemetry_inputs
+       WHERE ? IS NULL OR tap_id = ?
+       ORDER BY tap_id, role, position`,
+    )
+    .all(tapId, tapId);
+}
+
+export function replaceTapInputs(
+  database: DatabaseExecutor,
+  tapId: string,
+  role: TelemetryAuthorityRole,
+  sourceIds: readonly string[],
+  at: string,
+): void {
+  database
+    .prepare<[string, string]>("DELETE FROM tap_telemetry_inputs WHERE tap_id = ? AND role = ?")
+    .run(tapId, role);
+  const insert = database.prepare<[string, string, number, string, string]>(
+    `INSERT INTO tap_telemetry_inputs (tap_id, role, position, source_id, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  for (const [index, sourceId] of sourceIds.entries())
+    insert.run(tapId, role, index + 1, sourceId, at);
 }
 
 // --- Telemetry Settings ---

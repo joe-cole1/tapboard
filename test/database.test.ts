@@ -143,6 +143,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "index", name: "idx_fills_keg_id" },
         { type: "index", name: "idx_fills_on_deck_order" },
         { type: "index", name: "idx_health_incident_transitions_incident_occurred" },
+        { type: "index", name: "idx_health_incidents_open_equipment_check" },
         { type: "index", name: "idx_health_incidents_open_tap_check" },
         { type: "index", name: "idx_health_incidents_resolved_at" },
         { type: "index", name: "idx_health_incidents_tap_opened" },
@@ -160,6 +161,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "index", name: "idx_pours_fill_completed_at" },
         { type: "index", name: "idx_pours_fill_id" },
         { type: "index", name: "idx_pours_tap_completed_at" },
+        { type: "index", name: "idx_signal_mappings_equipment" },
         { type: "index", name: "idx_signal_mappings_tap" },
         { type: "index", name: "idx_tap_assignment_lifecycles_active_fill" },
         { type: "index", name: "idx_tap_assignment_lifecycles_active_tap" },
@@ -168,6 +170,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "index", name: "idx_tap_assignments_fill_assigned_at" },
         { type: "index", name: "idx_tap_line_maintenance_records_tap_performed_id" },
         { type: "index", name: "idx_tap_telemetry_authority_source" },
+        { type: "index", name: "idx_tap_telemetry_inputs_source" },
         { type: "index", name: "idx_tap_wars_one_published_completed" },
         { type: "index", name: "idx_tap_wars_one_unfinished" },
         { type: "index", name: "idx_taps_tap_number" },
@@ -214,6 +217,9 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "table", name: "detector_tap_overrides" },
         { type: "table", name: "display_settings" },
         { type: "table", name: "encrypted_secrets" },
+        { type: "table", name: "equipment" },
+        { type: "table", name: "equipment_alerts" },
+        { type: "table", name: "equipment_readings" },
         { type: "table", name: "fill_display_preferences" },
         { type: "table", name: "fill_mystery" },
         { type: "table", name: "fill_settings" },
@@ -256,6 +262,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "table", name: "tap_card_display_settings" },
         { type: "table", name: "tap_line_maintenance_records" },
         { type: "table", name: "tap_telemetry_authority" },
+        { type: "table", name: "tap_telemetry_inputs" },
         { type: "table", name: "tap_war_competitors" },
         { type: "table", name: "tap_wars" },
         { type: "table", name: "taps" },
@@ -291,6 +298,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "trigger", name: "trg_tap_line_maintenance_records_no_update" },
         { type: "trigger", name: "trg_tap_telemetry_authority_no_disabled_insert" },
         { type: "trigger", name: "trg_tap_telemetry_authority_no_disabled_update" },
+        { type: "trigger", name: "trg_tap_telemetry_inputs_no_disabled_insert" },
         { type: "trigger", name: "trg_tap_war_competitors_identity_immutable" },
         { type: "trigger", name: "trg_tap_war_competitors_no_delete" },
         { type: "trigger", name: "trg_tap_war_final_votes_guard" },
@@ -312,6 +320,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "trigger", name: "trg_telemetry_sources_disabled_immutable" },
         { type: "trigger", name: "trg_telemetry_sources_disabled_no_delete" },
         { type: "trigger", name: "trg_telemetry_sources_no_disable_with_authority" },
+        { type: "trigger", name: "trg_telemetry_sources_no_disable_with_input" },
       ],
     );
     const ledger = database
@@ -381,7 +390,7 @@ void test("an in-memory database bootstraps the same canonical schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      184,
+      193,
     );
     assert.equal(
       database
@@ -1037,6 +1046,7 @@ void test("an exact v1 database upgrades to v22 with all ledger entries", (conte
         { version: 35, name: "connections" },
         { version: 36, name: "signal-mappings" },
         { version: 37, name: "signal-polling" },
+        { version: 38, name: "equipment-and-fallback" },
       ],
     );
   } finally {
@@ -1567,7 +1577,7 @@ void test("a clean version 0 database upgrades through the canonical v22 schema"
 
   withFixture(path, (database) => {
     assert.equal(readUserVersion(database), CURRENT_SCHEMA_VERSION);
-    assert.equal(readSchemaObjects(database).length, 184);
+    assert.equal(readSchemaObjects(database).length, 193);
   });
 });
 

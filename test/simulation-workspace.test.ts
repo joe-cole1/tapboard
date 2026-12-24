@@ -15,6 +15,7 @@ import { SignalService } from "../src/features/signals/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createLogger } from "../src/shared/logging.ts";
+import { equipmentFor } from "./fixtures/equipment.ts";
 
 const origin = "http://127.0.0.1:3000";
 async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () => void } = {}) {
@@ -31,15 +32,16 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     machineKeyService: createMachineKeyService(db),
   });
   const source = telemetry.createSource({ name: "Real hardware" });
-  telemetry.setTapAuthority(tap.id, {
-    levelSourceId: source.source.id,
-    conditionSourceId: source.source.id,
-    flowSourceId: null,
+  telemetry.setTapInputs(tap.id, {
+    level: [source.source.id],
+    condition: [source.source.id],
+    flow: [],
   });
   const webhook = new SignalService({
     database: db,
     telemetryService: telemetry,
     detectorService: { onInputRemapped: () => undefined },
+    equipmentService: equipmentFor(db, telemetry),
   }).createWebhook({ name: "Real webhook", keyInAddress: false });
   db.close();
   const config = {
@@ -223,7 +225,7 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     row_0_is: "total_weight:lb",
     row_0_scale: "1",
     row_0_offset: "0",
-    row_0_tap: "5",
+    row_0_belongs: "tap:5",
   };
   const preview = await h.post(`${webhookPage}/mapping/preview`, typed);
   assert.equal(preview.status, 200);

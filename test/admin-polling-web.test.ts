@@ -75,7 +75,7 @@ void test("an address is added, read once and mapped without JavaScript", async 
       row_0_is: "dispensed_volume:l",
       row_0_scale: "",
       row_0_offset: "",
-      row_0_tap: "1",
+      row_0_belongs: "tap:1",
     }),
     `${page}?notice=Mapping%20saved.`,
   );

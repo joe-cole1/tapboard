@@ -111,10 +111,10 @@ function setupDomain(h: ReturnType<typeof harness>) {
   const fill = h.fillService.createFill({ beverageId: beverage.beverage.id, kegId: keg.id });
   h.tapService.assignFill(tap.id, { fillId: fill.id });
   const source = h.telemetryService.createSource({ name: "Test scale" }).source;
-  h.telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  h.telemetryService.setTapInputs(tap.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
   const epoch = readOpenTelemetryEpochForTap(h.database, tap.id)!;
   const pour = insertCompletedPourIdempotently(h.database, {
@@ -952,7 +952,7 @@ void test("System diagnostics expose fixed counts, storage metadata and safe out
     const diagnostics = h.system.getDiagnostics();
     assert.equal(diagnostics.counts.activity, 2);
     assert.equal(diagnostics.counts.sessions, 1);
-    assert.equal(diagnostics.storage.schemaVersion, 37);
+    assert.equal(diagnostics.storage.schemaVersion, 38);
     assert.ok(diagnostics.storage.pageSizeBytes > 0);
     assert.deepEqual(diagnostics.retention, {
       running: false,

@@ -28,6 +28,23 @@ export const HEALTH_CHECK_IDS = [
 
 export type HealthCheckId = (typeof HEALTH_CHECK_IDS)[number];
 
+/**
+ * What can be wrong with a piece of Equipment. These share a Tap's incidents and events, but have
+ * no stored state or settings here: `equipment/` decides, from its own readings and limits.
+ */
+export const EQUIPMENT_CHECK_IDS = [
+  "equipment_weight",
+  "equipment_percentage",
+  "equipment_temperature",
+  "equipment_pressure",
+  "equipment_availability",
+] as const;
+
+export type EquipmentCheckId = (typeof EQUIPMENT_CHECK_IDS)[number];
+
+/** What an incident is about. */
+export type HealthIncidentTarget = { readonly tapId: string } | { readonly equipmentId: string };
+
 export type HealthState = "not_configured" | "healthy" | "degraded" | "active";
 export type HealthSeverity = "none" | "info" | "warning" | "critical";
 

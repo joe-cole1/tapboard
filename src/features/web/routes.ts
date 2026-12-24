@@ -4,6 +4,7 @@ import { registerAuthenticationRoutes } from "./authentication-routes.ts";
 import { registerOverviewPages, registerAdminEventRoutes } from "./admin/overview.ts";
 import { registerConnectionMapping } from "./admin/connection-mapping.ts";
 import { registerConnectionPages, registerConnectionMutations } from "./admin/connections.ts";
+import { registerEquipmentPages } from "./admin/equipment.ts";
 import { registerBeveragePages } from "./admin/beverages.ts";
 import { registerKegRoomPages } from "./admin/keg-room.ts";
 import { registerTapPages } from "./admin/taps.ts";
@@ -33,6 +34,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerBeveragePages(dependencies);
   registerKegRoomPages(dependencies);
   registerTapPages(dependencies);
+  registerEquipmentPages(dependencies);
   registerTapWarsPages(dependencies);
   registerDisplayPages(dependencies);
   registerSystemPages(dependencies);

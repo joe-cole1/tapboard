@@ -95,10 +95,10 @@ function seed(path: string): string {
       continue;
     }
     const { source } = telemetry.createSource({ name: `Fake scale ${tapNumber}` });
-    telemetry.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    telemetry.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
     taps.assignFill(tap.id, { fillId: fill.id });
     clock = started - ageHours * HOUR_MS - 4_000;

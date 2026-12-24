@@ -2,26 +2,29 @@ import type { DatabaseConnection } from "../../infrastructure/database/connectio
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
 import { recordConnectionResult } from "../connectors/repository.ts";
+import { findEquipmentByName, listInputs } from "../equipment/repository.ts";
+import type { EquipmentService } from "../equipment/service.ts";
+import type { EquipmentMetric } from "../equipment/types.ts";
 import { findTapByNumber } from "../taps/repository.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
 import { InMemoryTelemetryRateLimiter } from "../telemetry/rate-limiter.ts";
 import type { TelemetryActorOptions, TelemetryService } from "../telemetry/service.ts";
 import {
-  TELEMETRY_AUTHORITY_ROLES,
+  MAX_TAP_INPUTS,
   TELEMETRY_NORMALIZATION_VERSION,
   type SingleIngestResult,
-  type TapTelemetryAuthority,
   type TelemetryAuthorityRole,
   type TelemetrySource,
 } from "../telemetry/types.ts";
 import { addFlowRate, type FlowRateCounter } from "./flow-rate.ts";
-import { evaluateRow, mappedRole, type SignalMapping } from "./mapping.ts";
+import { evaluateRow, mappedRole, type MappingTarget, type SignalMapping } from "./mapping.ts";
 import { readMessage, type MessageFields, type MessageProblem } from "./message.ts";
 import {
   insertSignalInput,
   listMappedMetrics,
   readSignalInput,
   replaceMapping,
+  tapRows,
   updateKeyPlace,
   type SignalInput,
   type StoredMappingRow,
@@ -34,11 +37,10 @@ const NOTE_EVERY_MS = 60_000;
 
 export type SignalProblem = MessageProblem | "signal.time_unreadable" | "signal.no_match";
 
-export interface SkippedField {
+export type SkippedField = MappingTarget & {
   readonly field: string;
-  readonly tapNumber: number;
   readonly reason: "missing" | "not_a_number" | "out_of_bounds";
-}
+};
 
 export type ReceivedMessage =
   | { readonly outcome: "problem"; readonly code: SignalProblem }
@@ -48,6 +50,12 @@ export type ReceivedMessage =
       readonly taps: readonly {
         readonly tapNumber: number;
         readonly outcome: SingleIngestResult["outcome"];
+        readonly code: string;
+        readonly metrics: readonly string[];
+      }[];
+      readonly equipment: readonly {
+        readonly name: string;
+        readonly outcome: "accepted" | "rejected";
         readonly code: string;
         readonly metrics: readonly string[];
       }[];
@@ -67,7 +75,9 @@ export interface LastMessage {
 }
 
 export interface SignalStatus {
-  readonly problem?: { readonly code: string; readonly since: string; readonly tapNumber?: number };
+  readonly problem?: { readonly code: string; readonly since: string } & Partial<
+    Record<"tapNumber", number> & Record<"equipment", string>
+  >;
   /** Messages arrive, but nothing says what they mean yet. */
   readonly unmapped?: true;
 }
@@ -90,18 +100,30 @@ interface LiveState {
   readonly notedAt: Map<string, number>;
 }
 
+/** A job other connections do now, which this mapping also wants. */
 export interface TakenRole {
-  /** Names exactly this takeover, so agreeing to one never agrees to another. */
+  /** Names exactly this job and who does it, so agreeing to one never agrees to another. */
   readonly key: string;
   readonly tapNumber: number;
   readonly role: TelemetryAuthorityRole;
-  readonly sourceName: string;
+  /** The Tap's choices for the job, first choice first. */
+  readonly sourceNames: readonly string[];
+}
+
+/** Take over when the others go silent, or do the job instead of them. */
+export type TakenRoleAnswer = "add" | "instead";
+
+export interface MappingChoices {
+  readonly revision: string;
+  /** What to do about each taken job, by its key. */
+  readonly taken: Readonly<Record<string, TakenRoleAnswer>>;
 }
 
 export interface SignalServiceDependencies {
   readonly database: DatabaseConnection;
   readonly telemetryService: TelemetryService;
   readonly detectorService: Pick<DetectorService, "onInputRemapped">;
+  readonly equipmentService: Pick<EquipmentService, "ingest" | "forgetReading">;
   readonly clock?: () => Date;
 }
 
@@ -109,8 +131,9 @@ function conflict(code: string, clientMessage: string): ApplicationError {
   return new ApplicationError({ category: "conflict", code, clientMessage });
 }
 
-const roleSource = (authority: TapTelemetryAuthority, role: TelemetryAuthorityRole) =>
-  authority[role]?.sourceId ?? null;
+/** Sorts Taps by number, and Equipment after them. */
+const tapFirst = (target: MappingTarget) =>
+  "tapNumber" in target ? target.tapNumber : Number.MAX_SAFE_INTEGER;
 
 /** Two rows that give the detectors the same numbers. */
 const sameSignal = (left: StoredMappingRow | undefined, right: StoredMappingRow | undefined) =>
@@ -122,13 +145,15 @@ const sameSignal = (left: StoredMappingRow | undefined, right: StoredMappingRow 
 
 /**
  * A device's own JSON, posted to a JSON webhook or read from its address: a mapping says which
- * field is which reading of which Tap. Each connection is also a telemetry source, so its readings
- * take the ordinary path to the detectors, with the same receipts, order rules and Tap roles.
+ * field is which reading of which Tap or Equipment. Each connection is also a telemetry source, so
+ * its readings for a Tap take the ordinary path to the detectors, with the same receipts, order
+ * rules and Tap roles.
  */
 export class SignalService {
   readonly #database: DatabaseConnection;
   readonly #telemetry: TelemetryService;
   readonly #detector: SignalServiceDependencies["detectorService"];
+  readonly #equipment: SignalServiceDependencies["equipmentService"];
   readonly #clock: () => Date;
   readonly #limiter = new InMemoryTelemetryRateLimiter();
   readonly #live = new Map<string, LiveState>();
@@ -137,6 +162,7 @@ export class SignalService {
     this.#database = dependencies.database;
     this.#telemetry = dependencies.telemetryService;
     this.#detector = dependencies.detectorService;
+    this.#equipment = dependencies.equipmentService;
     this.#clock = dependencies.clock ?? (() => new Date());
   }
 
@@ -190,14 +216,16 @@ export class SignalService {
 
   // --- Mapping ---
 
-  /** The jobs this mapping would take from other connections. */
+  /** The jobs this mapping wants that other connections do now. */
   takenRoles(id: string, mapping: SignalMapping): readonly TakenRole[] {
-    return this.#roleChanges([], this.#stored(mapping)).flatMap(({ tapNumber, roles, now }) =>
+    return this.#roleChanges([], this.#stored(id, mapping)).flatMap(({ tapNumber, roles, now }) =>
       [...roles].flatMap((role) => {
-        const holder = roleSource(now, role);
-        if (holder === null || holder === id) return [];
-        const sourceName = this.#telemetry.getSourceById(holder)?.name ?? "another connection";
-        return [{ key: `${tapNumber}:${role}:${holder}`, tapNumber, role, sourceName }];
+        const sources = now[role].map((input) => input.sourceId);
+        if (sources.length === 0 || sources.includes(id)) return [];
+        const sourceNames = sources.map(
+          (source) => this.#telemetry.getSourceById(source)?.name ?? "another connection",
+        );
+        return [{ key: `${tapNumber}:${role}:${sources.join("+")}`, tapNumber, role, sourceNames }];
       }),
     );
   }
@@ -214,18 +242,14 @@ export class SignalService {
   }
 
   /**
-   * Saves a mapping and makes this connection the Taps' sensor for exactly what it maps, in one
+   * Saves a mapping and makes this connection a choice for exactly the jobs it maps, in one
    * transaction. Numbers that mean something else now start a fresh level, so a new scale factor
    * never looks like a pour.
    */
   saveMapping(
     id: string,
     mapping: SignalMapping,
-    choices: {
-      readonly revision: string;
-      /** The keys of the jobs to take from the connections that do them now. */
-      readonly replace: readonly string[];
-    },
+    choices: MappingChoices,
     options: TelemetryActorOptions = {},
   ): void {
     this.#database.withTransaction(() => {
@@ -237,42 +261,67 @@ export class SignalService {
           "signals.mapping_changed",
           "This mapping changed since you opened the page. Check it and save again.",
         );
-      const rows = this.#stored(mapping);
-      if (this.takenRoles(id, mapping).some(({ key }) => !choices.replace.includes(key)))
-        throw conflict("signals.role_taken", "Another connection does this now.");
+      const rows = this.#stored(id, mapping);
+      const taken = this.takenRoles(id, mapping);
+      if (
+        taken.some(
+          ({ key, sourceNames }) =>
+            !Object.hasOwn(choices.taken, key) ||
+            (choices.taken[key] === "add" && sourceNames.length >= MAX_TAP_INPUTS),
+        )
+      )
+        throw conflict(
+          "signals.role_taken",
+          "Another connection does this now. Choose what to do about it.",
+        );
+      const added = (tapNumber: number, role: TelemetryAuthorityRole) =>
+        taken.some(
+          (job) =>
+            job.tapNumber === tapNumber && job.role === role && choices.taken[job.key] === "add",
+        );
 
       const now = this.#clock().getTime();
       const at = new Date(Math.max(now, Date.parse(input.revision) + 1)).toISOString();
       replaceMapping(this.#database, id, mapping.timeField, rows, at);
       for (const change of this.#roleChanges(input.rows, rows)) {
-        const next = (role: TelemetryAuthorityRole) => {
-          const holder = roleSource(change.now, role);
-          return change.roles.has(role) ? id : holder === id ? null : holder;
+        const next = (role: TelemetryAuthorityRole): readonly string[] => {
+          const sources = change.now[role].map((input) => input.sourceId);
+          if (!change.roles.has(role)) return sources.filter((source) => source !== id);
+          if (sources.includes(id)) return sources;
+          return added(change.tapNumber, role) ? [...sources, id] : [id];
         };
-        if (TELEMETRY_AUTHORITY_ROLES.some((role) => next(role) !== roleSource(change.now, role))) {
-          this.#telemetry.setTapAuthority(
-            change.tapId,
-            {
-              levelSourceId: next("level"),
-              conditionSourceId: next("condition"),
-              flowSourceId: next("flow"),
-            },
-            options,
-          );
-        }
+        this.#telemetry.setTapInputs(
+          change.tapId,
+          { level: next("level"), condition: next("condition"), flow: next("flow") },
+          options,
+        );
         const signal = (from: readonly StoredMappingRow[], role: TelemetryAuthorityRole) =>
-          from.find((row) => row.tapId === change.tapId && mappedRole(row.metric) === role);
+          tapRows(from).find(
+            (row) => row.tapId === change.tapId && mappedRole(row.metric) === role,
+          );
         // Only for a job it already had: a new or lost one starts fresh with the Tap's sensors.
         if (
           (["level", "flow"] as const).some(
             (role) =>
               change.roles.has(role) &&
-              roleSource(change.now, role) === id &&
+              change.now[role].some((input) => input.inUse && input.sourceId === id) &&
               !sameSignal(signal(input.rows, role), signal(rows, role)),
           )
         )
           this.#detector.onInputRemapped(this.#database, change.tapId, this.#clock().toISOString());
       }
+      // A reading Equipment no longer gets, or that means something else now, is forgotten.
+      for (const row of input.rows)
+        if (
+          "equipmentId" in row &&
+          !rows.some(
+            (next) =>
+              "equipmentId" in next &&
+              next.equipmentId === row.equipmentId &&
+              sameSignal(row, next),
+          )
+        )
+          this.#equipment.forgetReading(row.equipmentId, row.metric as EquipmentMetric);
       appendActivity(
         this.#database,
         {
@@ -296,8 +345,24 @@ export class SignalService {
     }
   }
 
-  #stored(mapping: SignalMapping): readonly StoredMappingRow[] {
+  /** The rows with the IDs they point at. Each reading of Equipment comes from one connection. */
+  #stored(id: string, mapping: SignalMapping): readonly StoredMappingRow[] {
     return mapping.rows.map((row) => {
+      if ("equipment" in row) {
+        const equipment = findEquipmentByName(this.#database, row.equipment);
+        if (equipment === undefined)
+          throw conflict(
+            "signals.equipment_not_found",
+            `There is no Equipment called ${row.equipment}.`,
+          );
+        const input = listInputs(this.#database, equipment.id).get(row.metric as EquipmentMetric);
+        if (input !== undefined && input.connectionId !== id)
+          throw conflict(
+            "signals.equipment_taken",
+            `${input.connectionName} already gives ${equipment.name} this reading. Take it out of that mapping first.`,
+          );
+        return { ...row, equipment: equipment.name, equipmentId: equipment.id };
+      }
       const tap = findTapByNumber(this.#database, row.tapNumber);
       if (tap === undefined || tap.retiredAt !== null)
         throw conflict("signals.tap_not_found", `There is no Tap ${row.tapNumber}.`);
@@ -307,14 +372,16 @@ export class SignalService {
 
   /** Every Tap the old or new rows name, the roles the new ones need, and who has them now. */
   #roleChanges(before: readonly StoredMappingRow[], after: readonly StoredMappingRow[]) {
-    const taps = new Map([...before, ...after].map((row) => [row.tapId, row.tapNumber]));
+    const taps = new Map(tapRows([...before, ...after]).map((row) => [row.tapId, row.tapNumber]));
     return [...taps].map(([tapId, tapNumber]) => ({
       tapId,
       tapNumber,
       roles: new Set(
-        after.filter((row) => row.tapId === tapId).map((row) => mappedRole(row.metric)),
+        tapRows(after)
+          .filter((row) => row.tapId === tapId)
+          .map((row) => mappedRole(row.metric)),
       ),
-      now: this.#telemetry.getTapAuthority(tapId),
+      now: this.#telemetry.getTapInputs(tapId),
     }));
   }
 
@@ -372,28 +439,28 @@ export class SignalService {
     delete live.problem;
 
     const skipped: SkippedField[] = [];
-    const samples = new Map<
-      number,
-      {
-        readonly metric: string;
-        readonly value: number;
-        readonly state: RowState;
-        readonly rate?: FlowRateCounter;
-      }[]
-    >();
+    interface Reading {
+      readonly metric: string;
+      readonly value: number;
+      readonly state: RowState;
+      readonly rate?: FlowRateCounter;
+    }
+    const samples = new Map<number, Reading[]>();
+    const equipmentSamples = new Map<string, { readonly name: string; readings: Reading[] }>();
     for (const [position, result] of results.entries()) {
       const row = input.rows[position]!;
-      const { metric, tapNumber } = row;
+      const { metric } = row;
+      const target = "tapId" in row ? { tapNumber: row.tapNumber } : { equipment: row.equipment };
       const state = live.rows.get(position) ?? { notANumber: 0 };
       live.rows.set(position, state);
       if (result.state !== "ok") {
-        skipped.push({ field: row.field, tapNumber, reason: result.state });
+        skipped.push({ field: row.field, ...target, reason: result.state });
         if (result.state === "missing") continue;
         state.notANumber = result.state === "not_a_number" ? state.notANumber + 1 : 0;
         if (result.state === "not_a_number" && state.notANumber < BAD_VALUES_IN_A_ROW) continue;
         const code = `signal.${result.state}.${metric}`;
         if (state.problem?.code !== code) state.problem = { code, since: now.toISOString() };
-        this.#note(id, "problem", code, now, tapNumber);
+        this.#note(id, "problem", code, now, row);
         continue;
       }
       state.notANumber = 0;
@@ -407,7 +474,16 @@ export class SignalService {
         state,
         ...(rate === undefined ? {} : { rate }),
       };
-      samples.set(tapNumber, [...(samples.get(tapNumber) ?? []), reading]);
+      if ("tapId" in row)
+        samples.set(row.tapNumber, [...(samples.get(row.tapNumber) ?? []), reading]);
+      else {
+        const sample = equipmentSamples.get(row.equipmentId) ?? {
+          name: row.equipment,
+          readings: [],
+        };
+        sample.readings.push(reading);
+        equipmentSamples.set(row.equipmentId, sample);
+      }
     }
 
     const taps = [...samples].map(([tapNumber, readings]) => {
@@ -429,7 +505,19 @@ export class SignalService {
         metrics: readings.map(({ metric }) => metric),
       };
     });
-    return { outcome: "read", taps, skipped };
+    const equipment = [...equipmentSamples].map(([equipmentId, { name, readings }]) => ({
+      name,
+      ...this.#equipment.ingest(id, {
+        equipmentId,
+        measuredAtMs,
+        readings: readings.map(({ metric, value }) => ({
+          metric: metric as EquipmentMetric,
+          value,
+        })),
+      }),
+      metrics: readings.map(({ metric }) => metric),
+    }));
+    return { outcome: "read", taps, equipment, skipped };
   }
 
   /** The last readable message: names, types and numbers, never text. */
@@ -454,9 +542,16 @@ export class SignalService {
     const problems = rows
       .flatMap((row, position) => {
         const problem = live.rows.get(position)?.problem;
-        return problem === undefined ? [] : [{ ...problem, tapNumber: row.tapNumber }];
+        return problem === undefined
+          ? []
+          : [
+              {
+                ...problem,
+                ...("tapId" in row ? { tapNumber: row.tapNumber } : { equipment: row.equipment }),
+              },
+            ];
       })
-      .sort((left, right) => left.tapNumber - right.tapNumber);
+      .sort((left, right) => tapFirst(left) - tapFirst(right));
     const problem = live.problem ?? problems[0];
     if (problem !== undefined) return { problem };
     return rows.length === 0 && live.message !== undefined ? { unmapped: true } : {};
@@ -468,9 +563,21 @@ export class SignalService {
     return live;
   }
 
-  #note(id: string, outcome: "ok" | "problem", code: string, now: Date, tapNumber?: number): void {
+  #note(
+    id: string,
+    outcome: "ok" | "problem",
+    code: string,
+    now: Date,
+    row?: StoredMappingRow,
+  ): void {
     const { notedAt } = this.#liveState(id);
-    const key = `${code} ${tapNumber ?? ""}`;
+    const target =
+      row === undefined
+        ? {}
+        : "tapId" in row
+          ? { tapNumber: row.tapNumber }
+          : { equipmentId: row.equipmentId };
+    const key = `${code} ${Object.values(target).join("")}`;
     if (now.getTime() - (notedAt.get(key) ?? -Infinity) < NOTE_EVERY_MS) return;
     notedAt.set(key, now.getTime());
     this.#database.withTransaction(() =>
@@ -479,7 +586,7 @@ export class SignalService {
         kind: "reading",
         outcome,
         code,
-        ...(tapNumber === undefined ? {} : { tapNumber }),
+        ...target,
         at: now.toISOString(),
       }),
     );

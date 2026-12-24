@@ -14,7 +14,7 @@
           <tr>
             <th scope="row"><%= reading.label %></th>
             <td><%= reading.value %></td>
-            <td>Tap <%= reading.tapNumber %></td>
+            <td><%= reading.goesTo %></td>
             <td><%~ include("/partials/timestamp", reading.received) %></td>
           </tr>
         <% } %>

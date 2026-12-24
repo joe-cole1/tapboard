@@ -1,4 +1,4 @@
-import type { HealthCheckId } from "../health/types.ts";
+import type { EquipmentCheckId, HealthCheckId } from "../health/types.ts";
 
 export const EVENT_TYPES = [
   "fill.assigned",
@@ -16,6 +16,7 @@ export interface EventIdentifiers {
   readonly fill_id?: string | null;
   readonly keg_id?: string | null;
   readonly beverage_id?: string | null;
+  readonly equipment_id?: string | null;
 }
 
 export interface FillAssignedData {
@@ -36,7 +37,7 @@ export interface KegLowData {
 }
 
 export interface HealthTransitionedData {
-  readonly check_id: HealthCheckId;
+  readonly check_id: HealthCheckId | EquipmentCheckId;
   readonly state: "healthy" | "degraded" | "active";
   readonly severity: "none" | "info" | "warning" | "critical";
 }

@@ -49,6 +49,8 @@ const MEASUREMENTS = {
     },
     metric: scaled("°C", 1, 2),
   },
+  /** % */
+  percent: { us: scaled("%", 1, 1), metric: scaled("%", 1, 1) },
   /** ms */
   seconds: { us: SECONDS, metric: SECONDS },
   /** ms */

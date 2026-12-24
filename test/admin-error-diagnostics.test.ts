@@ -10,6 +10,7 @@ import { Router } from "../src/infrastructure/http/router.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 import { createLogger } from "../src/shared/logging.ts";
+import { NO_EQUIPMENT } from "./fixtures/equipment.ts";
 
 const origin = "http://localhost:3000";
 const cookie = "tapboard_admin_session=" + "s".repeat(43);
@@ -103,7 +104,8 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   Object.assign(dependencies, {
     connectionService: new ConnectionService({
       ...dependencies,
-      telemetryService: { listSources: () => [], listAuthorities: () => [] },
+      equipmentService: NO_EQUIPMENT,
+      telemetryService: { listSources: () => [], listTapInputs: () => new Map() },
       tapService: { listTaps: () => [] },
       outboundService: { list: () => [] },
       database: openDatabase(":memory:"),

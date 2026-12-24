@@ -6,10 +6,12 @@ import {
   MAPPED_METRICS,
   mappedInput,
   mappingFile,
+  targetName,
   MAX_MAPPING_ROWS,
   parseMappingFile,
   type MappingDraft,
   type MappingRow,
+  type MappingTargets,
 } from "../../signals/mapping.ts";
 import { canGiveNumbers, isEntityId } from "../../signals/home-assistant.ts";
 import {
@@ -18,6 +20,8 @@ import {
   type MessageFields,
   type MessageFieldType,
 } from "../../signals/message.ts";
+import type { MappingChoices } from "../../signals/service.ts";
+import { MAX_TAP_INPUTS } from "../../telemetry/types.ts";
 import type { HomeAssistantEntity } from "../../outbound/transports/home-assistant.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import type {
@@ -25,11 +29,14 @@ import type {
   RegisterConnectionPagesDependencies,
 } from "../contracts.ts";
 import {
+  choiceList,
   CONNECTIONS_PATH,
   connectionPath,
+  ORDINALS,
   READING_LABELS,
   readingValue,
   ROLE_LABELS,
+  SIGNAL_NOUNS,
 } from "./connection-presentation.ts";
 import { actor, messageLocation } from "./context.ts";
 import { type AdminPageRequest, registerAdminFormPage, registerAdminGet } from "./http.ts";
@@ -112,7 +119,8 @@ const METRIC_CHOICES = Object.entries(MAPPED_METRICS).map(([metric, { units }]) 
   })),
 }));
 
-const goesTo = (row: MappingRow) => `Tap ${row.tapNumber} ${mappedInput(row.metric)}`;
+const goesTo = (row: MappingRow) =>
+  `${targetName(row)} ${"equipment" in row ? SIGNAL_NOUNS[row.metric]! : mappedInput(row.metric)}`;
 
 const shapeOf = (fields: MessageFields) =>
   [...fields].map(([field, { type }]) => ({ field, type: TYPE_LABELS[type] }));
@@ -149,7 +157,7 @@ export function mappingDetail(
     mappingHref: `${connectionPath(connection.id)}/mapping`,
     mappingLabel: homeAssistant && input.rows.length === 0 ? "Choose sensors" : "Edit mapping",
     nothingYet: homeAssistant
-      ? "No sensors chosen yet. Home Assistant can give a Tap its weight, temperature, pressure or flow."
+      ? "No sensors chosen yet. Home Assistant can give a Tap or Equipment its weight, temperature or pressure, and a Tap its flow."
       : connection.connectorId === "json-polling"
         ? "No answer yet."
         : "No messages yet.",
@@ -202,13 +210,14 @@ interface FormRow {
   readonly is: string;
   readonly scale: string;
   readonly offset: string;
-  readonly tap: string;
+  /** `tap:1`, or `equipment:` and its name. */
+  readonly belongs: string;
 }
 
 const byLabel = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const EMPTY_ROWS = 2;
-/** Five fields a row, plus the ones around them; a long field name may be escaped to thrice. */
-const MAPPING_FORM = { maxBytes: 65_536, maxFields: 5 * MAX_MAPPING_ROWS + 10 };
+/** Five fields and an answer a row, plus the ones around them; escaping can triple a field name. */
+const MAPPING_FORM = { maxBytes: 65_536, maxFields: 6 * MAX_MAPPING_ROWS + 10 };
 
 function rowsFromForm(form: Readonly<Record<string, string>>): readonly FormRow[] {
   return Array.from({ length: MAX_MAPPING_ROWS }, (_, index) => index)
@@ -218,18 +227,34 @@ function rowsFromForm(form: Readonly<Record<string, string>>): readonly FormRow[
       is: form[`row_${index}_is`] ?? "",
       scale: form[`row_${index}_scale`] ?? "",
       offset: form[`row_${index}_offset`] ?? "",
-      tap: form[`row_${index}_tap`] ?? "",
+      belongs: form[`row_${index}_belongs`] ?? "",
     }));
 }
 
-const draftRow = ({ is, ...row }: FormRow) => {
+const TAP = "tap:";
+const EQUIPMENT = "equipment:";
+
+const draftRow = ({ is, belongs, ...row }: FormRow) => {
   const [metric = "", unit = ""] = is.split(":");
-  return { ...row, metric, unit };
+  return {
+    ...row,
+    metric,
+    unit,
+    tap: belongs.startsWith(TAP) ? belongs.slice(TAP.length) : "",
+    equipment: belongs.startsWith(EQUIPMENT) ? belongs.slice(EQUIPMENT.length) : "",
+  };
 };
 
-const formRow = ({ metric, unit, ...row }: MappingDraft["rows"][number]): FormRow => ({
+const formRow = ({
+  metric,
+  unit,
+  tap,
+  equipment,
+  ...row
+}: MappingDraft["rows"][number]): FormRow => ({
   ...row,
   is: `${metric}:${unit}`,
+  belongs: equipment === "" ? `${TAP}${tap}` : `${EQUIPMENT}${equipment}`,
 });
 
 interface MappingForm {
@@ -238,8 +263,8 @@ interface MappingForm {
   readonly revision: string;
   /** The JSON view's text, when it isn't simply the mapping in the form. */
   readonly json?: string;
-  /** The jobs the operator agreed to take from other connections. */
-  readonly replace?: readonly string[];
+  /** What the operator chose for each job another connection has, by its key. */
+  readonly taken?: MappingChoices["taken"];
   /** Why the last thing asked for wasn't done. */
   readonly error?: string;
 }
@@ -268,10 +293,10 @@ function unitWarning(row: MappingRow, unit: string | undefined): string {
 function rowPreview(
   row: FormRow,
   { fields, entities }: Offered,
-  tapNumbers: ReadonlySet<number>,
+  targets: MappingTargets,
   unitSystem: UnitSystem,
 ): string {
-  const { mapping } = checkMapping({ timeField: "", rows: [draftRow(row)] }, tapNumbers);
+  const { mapping } = checkMapping({ timeField: "", rows: [draftRow(row)] }, targets);
   const [checked] = mapping?.rows ?? [];
   if (checked === undefined || fields === undefined) return "";
   const warning = unitWarning(checked, entities?.get(checked.field)?.unit);
@@ -293,7 +318,8 @@ function rowPreview(
 export function registerConnectionMapping(
   dependencies: RegisterConnectionMappingDependencies,
 ): void {
-  const { signalService, homeAssistantSensors, connectionService, tapService } = dependencies;
+  const { signalService, homeAssistantSensors, connectionService, equipmentService, tapService } =
+    dependencies;
   const mappingPath = `${CONNECTIONS_PATH}/:id/mapping`;
   const pathOf = (params: Readonly<Record<string, string>>) =>
     `${connectionPath(params.id ?? "")}/mapping`;
@@ -304,6 +330,18 @@ export function registerConnectionMapping(
       .filter((tap) => tap.retiredAt === null)
       .map((tap) => tap.tapNumber)
       .sort((left, right) => left - right);
+
+  const targetsNow = (): MappingTargets => ({
+    tapNumbers: new Set(activeTaps()),
+    equipmentNames: new Set(equipmentService.list().map(({ name }) => name)),
+  });
+
+  /** What a new row belongs to until someone chooses. */
+  const firstTarget = ({ tapNumbers, equipmentNames }: MappingTargets): string => {
+    const [tap] = tapNumbers;
+    const [name] = equipmentNames;
+    return tap !== undefined ? `${TAP}${tap}` : name === undefined ? "" : `${EQUIPMENT}${name}`;
+  };
 
   /** The connection, if it can still be mapped. */
   const mappable = (id: string): ConnectionSummary => {
@@ -326,7 +364,7 @@ export function registerConnectionMapping(
         is: `${row.metric}:${row.unit}`,
         scale: String(row.scale),
         offset: String(row.offset),
-        tap: String(row.tapNumber),
+        belongs: "equipment" in row ? `${EQUIPMENT}${row.equipment}` : `${TAP}${row.tapNumber}`,
       })),
       revision,
     };
@@ -337,11 +375,11 @@ export function registerConnectionMapping(
     const used = new Set(
       [form.timeField, ...form.rows.map((row) => row.field)].map((field) => canonicalPath(field)),
     );
-    const tap = String(activeTaps()[0] ?? "");
+    const belongs = firstTarget(targetsNow());
     const ready = [...(signalService.lastMessage(id)?.fields ?? [])]
       .filter(([field, { type }]) => type === "number" && !used.has(field))
       .slice(0, Math.max(0, MAX_MAPPING_ROWS - EMPTY_ROWS - form.rows.length))
-      .map(([field]) => ({ field, is: "", scale: "", offset: "", tap }));
+      .map(([field]) => ({ field, is: "", scale: "", offset: "", belongs }));
     return { ...form, rows: [...form.rows, ...ready] };
   };
 
@@ -362,7 +400,7 @@ export function registerConnectionMapping(
     const used = [...rows.entries()].filter(([, row]) => row.is !== "");
     const { mapping, problems } = checkMapping(
       { timeField, rows: used.map(([, row]) => draftRow(row)) },
-      new Set(activeTaps()),
+      targetsNow(),
     );
     const notEntities = isHomeAssistant(id)
       ? used.flatMap(([, { field }], row) =>
@@ -398,10 +436,9 @@ export function registerConnectionMapping(
     const { fields, entities } = offer;
     const { timeZone, ...settings } = dependencies.displayService.getSettings();
     const unitSystem = unitSystemOf(settings);
-    const taps = activeTaps();
-    const tapNumbers = new Set(taps);
+    const targets = targetsNow();
     const { mapping, problems } = check(id, form);
-    const empty = { field: "", is: "", scale: "", offset: "", tap: String(taps[0] ?? "") };
+    const empty = { field: "", is: "", scale: "", offset: "", belongs: firstTarget(targets) };
     const rows = [
       ...form.rows,
       ...Array.from(
@@ -452,11 +489,25 @@ export function registerConnectionMapping(
           ...row,
           index,
           problems: problemsFor(index),
-          preview:
-            problemsFor(index).length > 0 ? "" : rowPreview(row, offer, tapNumbers, unitSystem),
+          preview: problemsFor(index).length > 0 ? "" : rowPreview(row, offer, targets, unitSystem),
         })),
         choices: METRIC_CHOICES,
-        taps,
+        belongs: [
+          {
+            label: "Taps",
+            options: [...targets.tapNumbers].map((tap) => ({
+              value: `${TAP}${tap}`,
+              label: `Tap ${tap}`,
+            })),
+          },
+          {
+            label: "Equipment",
+            options: [...targets.equipmentNames].map((name) => ({
+              value: `${EQUIPMENT}${name}`,
+              label: name,
+            })),
+          },
+        ].filter(({ options }) => options.length > 0),
         homeAssistant: entities !== undefined,
         fieldNames:
           entities === undefined
@@ -466,12 +517,17 @@ export function registerConnectionMapping(
                 .map((entity) => ({ value: entity.id, label: entityLabel(entity) }))
                 .sort((left, right) => byLabel.compare(left.label, right.label)),
         hasMessage: fields !== undefined,
-        taken: taken.map(
-          ({ tapNumber, role, sourceName }) =>
-            `Tap ${tapNumber} gets its ${ROLE_LABELS[role]} from ${sourceName} now.`,
-        ),
-        replaceKeys: taken.map(({ key }) => key).join(" "),
-        replace: taken.every(({ key }) => form.replace?.includes(key)),
+        taken: taken.map(({ key, tapNumber, role, sourceNames }) => ({
+          name: `taken_${key}`,
+          text: `Tap ${tapNumber} gets its ${ROLE_LABELS[role]} from ${choiceList(sourceNames)} now.`,
+          answer: form.taken?.[key] ?? "",
+          answers: [
+            ...(sourceNames.length < MAX_TAP_INPUTS
+              ? [{ value: "add", label: `Add this as ${ORDINALS[sourceNames.length]!} choice` }]
+              : []),
+            { value: "instead", label: "Use this one instead" },
+          ],
+        })),
         jsonOpen: form.json !== undefined,
         json: form.json ?? (mapping === undefined ? "" : mappingFile(mapping)),
       },
@@ -492,14 +548,20 @@ export function registerConnectionMapping(
       "cache-control": "no-store",
       "content-disposition": 'attachment; filename="mapping.json"',
     });
-    response.end(mappingFile({ timeField, rows: rows.map(({ tapId: _tapId, ...row }) => row) }));
+    response.end(mappingFile({ timeField, rows }));
   });
 
   const posted = (form: Readonly<Record<string, string>>): MappingForm => ({
     timeField: form.timeField ?? "",
     rows: rowsFromForm(form),
     revision: form.revision ?? "",
-    replace: (form.replace ?? "").split(" "),
+    taken: Object.fromEntries(
+      Object.entries(form).flatMap(([name, answer]) =>
+        name.startsWith("taken_") && (answer === "add" || answer === "instead")
+          ? [[name.slice("taken_".length), answer]]
+          : [],
+      ),
+    ),
   });
 
   registerAdminFormPage(dependencies, `${mappingPath}/preview`, {
@@ -556,7 +618,7 @@ export function registerConnectionMapping(
       if (mapping === undefined)
         return { ...form, error: "Not saved. Fix what is marked below and save again." };
       try {
-        const choices = { revision: form.revision, replace: form.replace ?? [] };
+        const choices = { revision: form.revision, taken: form.taken ?? {} };
         if (connection.connectorId === "home-assistant")
           homeAssistantSensors.saveMapping(connection, mapping, choices, actor(context));
         else signalService.saveMapping(id, mapping, choices, actor(context));

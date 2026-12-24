@@ -42,6 +42,7 @@ const NO_FACTS: SystemActivityFacts = {
   kegNumber: null,
   beverageName: null,
   name: null,
+  previousName: null,
   exists: false,
 };
 
@@ -98,6 +99,31 @@ const CASES: readonly (readonly [string, string, string | null, Partial<SystemAc
     "entity_changed",
     "tap",
     { role: "flow", active: false, tapNumber: 2 },
+  ],
+  [
+    "Tap 2 level switched to Backup scale, because Keg scale went quiet",
+    "entity_changed",
+    "tap",
+    {
+      role: "level",
+      change: "went_silent",
+      active: true,
+      tapNumber: 2,
+      name: "Backup scale",
+      previousName: "Keg scale",
+    },
+  ],
+  [
+    "Tap 2 went back to Keg scale for its level",
+    "entity_changed",
+    "tap",
+    { role: "level", change: "came_back", active: true, tapNumber: 2, name: "Keg scale" },
+  ],
+  [
+    "Tap 2 flow choices changed",
+    "entity_changed",
+    "tap",
+    { role: "flow", change: "choices_changed", tapNumber: 2 },
   ],
   [
     "Porter (Keg 6) put on Tap 2",
@@ -269,8 +295,28 @@ function writers(): { where: string; body: string }[] {
 
 /** Writers that take their entity type, action or change from a caller, with every value used. */
 const SHARED_WRITERS: Readonly<
-  Record<string, readonly (readonly [string, string | null, string?])[]>
+  Record<
+    string,
+    readonly (readonly [
+      string,
+      string | null,
+      (string | undefined)?,
+      Partial<SystemActivityFacts>?,
+    ])[]
+  >
 > = {
+  "telemetry/service.ts": [
+    ["entity_changed", "tap", undefined, { role: "level" }],
+    ["entity_changed", "tap", "went_silent", { role: "level", previousName: "Keg scale" }],
+    ["entity_changed", "tap", "came_back", { role: "level" }],
+    ["entity_changed", "tap", "choices_changed", { role: "level" }],
+  ],
+  "equipment/service.ts": [
+    ["entity_changed", "equipment", "created"],
+    ["entity_changed", "equipment", "updated"],
+    ["entity_changed", "equipment", "limits_changed"],
+    ["deletion", "equipment", "deleted"],
+  ],
   "auth/service.ts": [
     ["auth_login_succeeded", null],
     ["auth_login_failed", null],
@@ -351,11 +397,11 @@ void test("every activity Tapboard writes has a sentence", () => {
     if (
       action === undefined ||
       (namesType && entityType === undefined) ||
-      /details: \{ transition \}/u.test(body)
+      /details: \{ transition \}|^\s+details,$/mu.test(body)
     ) {
       assert.ok(shared, `${where} takes its action or record from a caller; list the values here`);
-      for (const [sharedAction, sharedType, code] of shared)
-        expectSentence(where, sharedAction, sharedType, code);
+      for (const [sharedAction, sharedType, code, extra] of shared)
+        expectSentence(where, sharedAction, sharedType, code, extra);
       continue;
     }
     expectSentence(

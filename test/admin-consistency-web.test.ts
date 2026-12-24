@@ -85,6 +85,21 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
   });
   const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
   await admin.request("POST", address, { body: '{"temp":4.1,"door":"closed"}' });
+  const equipmentPage = await admin.post("/admin/equipment/create", {
+    name: "Keezer",
+    kind: "fridge",
+  });
+  const equipmentPath = equipmentPage.split("?")[0]!;
+  await admin.post(`/admin/connections/${webhookId}/mapping`, {
+    revision: /name="revision" value="([^"]+)"/u.exec(
+      await admin.get(`/admin/connections/${webhookId}/mapping`),
+    )![1]!,
+    timeField: "",
+    row_0_field: "temp",
+    row_0_is: "temperature:c",
+    row_0_belongs: "equipment:Keezer",
+  });
+  await admin.request("POST", address, { body: '{"temp":4.1,"door":"closed"}' });
   const pollingPage = await admin.post("/admin/connections/new/json-polling", {
     name: "Flow meter",
     url: "http://192.168.1.50/status",
@@ -114,6 +129,7 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     webhookId,
     pollingId,
     homeAssistantId,
+    equipmentPath,
   };
 }
 
@@ -145,6 +161,9 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     [`${tap}/history`, "Tap 1 · History", "Tap 1 — Left"],
     [`/admin/taps/${room.spare.id}`, "Tap 2 · Public card", "Tap 2"],
     [`/admin/taps/${room.spare.id}/identity`, "Tap 2 · Identity", "Tap 2"],
+    ["/admin/equipment", "Equipment", "Equipment"],
+    ["/admin/equipment/new", "Add Equipment · Equipment", "Add Equipment"],
+    [room.equipmentPath, "Keezer · Equipment", "Keezer"],
     ["/admin/beverages", "Beverages", "Beverages"],
     ["/admin/beverages/new", "Add beverage · Beverages", "Add beverage"],
     [porter, "Porter · Info", "Porter"],

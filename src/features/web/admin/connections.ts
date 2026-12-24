@@ -46,7 +46,7 @@ import {
   type PageHeader,
 } from "./presentation.ts";
 import { invalidForm } from "./forms.ts";
-import { connectionRemoveBlockers } from "./blockers.ts";
+import { connectionRemoveBlockers, equipmentMappingBlockers } from "./blockers.ts";
 import {
   connectionBadge,
   EVENT_FIELDS,
@@ -56,13 +56,15 @@ import {
   problemSentence,
   statusSentence,
 } from "./connection-sentences.ts";
+import { targetName } from "../../signals/mapping.ts";
 import { mappingDetail } from "./connection-mapping.ts";
 import {
   CONNECTIONS_PATH,
   connectionPath,
   READING_LABELS,
   readingValue,
-  ROLE_LABELS,
+  jobLabel,
+  SIGNAL_NOUNS,
 } from "./connection-presentation.ts";
 import { tapPagePath } from "./tap-detail.ts";
 import { unitSystemOf } from "./units.ts";
@@ -100,7 +102,7 @@ const CONNECTION_KINDS = [
   {
     key: "home-assistant",
     label: "Home Assistant",
-    text: "Gives a Tap readings from its sensors, and gets pours, kicked kegs and warnings.",
+    text: "Gives Taps and Equipment readings from its sensors, and gets pours, kicked kegs and warnings.",
   },
   {
     key: "webhook",
@@ -146,23 +148,27 @@ function kindLabel(connection: ConnectionSummary): string {
 /** What a connection gives Tapboard or gets from it, in a few words for the list. */
 function exchangeLabel(connection: ConnectionSummary): string {
   if (connection.connectorId === "brewfather") return "Gives beers";
-  const gives = givesLabel(connection.taps.filter((tap) => !tap.retired));
+  const gives = givesLabel(connection);
   if (isTelemetrySource(connection)) return gives;
   // Home Assistant can do both, and one is enough.
   const gets = getsLabel(connection);
   return gives === "" ? gets : connection.events.length === 0 ? gives : `${gives} · ${gets}`;
 }
 
-function givesLabel(taps: ConnectionSummary["taps"]): string {
-  if (taps.length > 2) return `Gives readings for ${taps.length} Taps`;
-  return taps.length === 0
-    ? ""
-    : `Gives ${taps
-        .map(
-          (tap) =>
-            `Tap ${tap.tapNumber} ${tap.roles.map((role) => ROLE_LABELS[role]).join(" and ")}`,
-        )
-        .join(", ")}`;
+function givesLabel({ taps: all, equipment }: ConnectionSummary): string {
+  const taps = all.filter((tap) => !tap.retired);
+  const given = [
+    ...(taps.length > 2
+      ? [`readings for ${taps.length} Taps`]
+      : taps.map((tap) => `Tap ${tap.tapNumber} ${tap.roles.map(jobLabel).join(" and ")}`)),
+    ...(equipment.length > 2
+      ? [`readings for ${equipment.length} pieces of Equipment`]
+      : equipment.map(
+          ({ name, metrics }) =>
+            `${name} ${metrics.map((metric) => SIGNAL_NOUNS[metric]!).join(" and ")}`,
+        )),
+  ];
+  return given.length === 0 ? "" : `Gives ${given.join(", ")}`;
 }
 
 function getsLabel(connection: ConnectionSummary): string {
@@ -354,7 +360,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
           readings: connection.readings.map((reading) => ({
             label: READING_LABELS[reading.metric] ?? reading.metric,
             value: readingValue(reading, unitSystem),
-            tapNumber: reading.tapNumber,
+            goesTo: targetName(reading),
             received: {
               datetime: reading.receivedAt,
               label: relativeTimeLabel(reading.receivedAt, now.toISOString(), timeZone),
@@ -391,7 +397,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
               : null,
           sensors:
             connection.connectorId === "home-assistant"
-              ? { removeBlockers: connectionRemoveBlockers(usedBy(dependencies, connection)) }
+              ? { removeBlockers: removeBlockers(dependencies, connection) }
               : null,
           eventFields: EVENT_FIELDS,
           maxHeaderRows: MAX_HEADER_ROWS,
@@ -455,10 +461,19 @@ function usedBy(dependencies: RegisterConnectionPagesDependencies, connection: C
   const tapIds = new Map(dependencies.tapService.listTaps().map((tap) => [tap.tapNumber, tap.id]));
   return connection.taps.map(({ tapNumber, roles }) => ({
     tapNumber,
-    roles: roles.map((role) => ROLE_LABELS[role]).join(" and "),
+    roles: roles.map(jobLabel).join(" and "),
+    firstChoice: Math.min(...roles.map(({ choice }) => choice)),
     sensorsHref: tapPagePath(tapIds.get(tapNumber)!, "sensors"),
   }));
 }
+
+const removeBlockers = (
+  dependencies: RegisterConnectionPagesDependencies,
+  connection: ConnectionSummary,
+) => [
+  ...connectionRemoveBlockers(usedBy(dependencies, connection)),
+  ...equipmentMappingBlockers(connection.equipment, connection.id),
+];
 
 function scaleDetail(
   dependencies: RegisterConnectionPagesDependencies,
@@ -475,7 +490,7 @@ function scaleDetail(
     keyIssued: time(source.currentMachineKey.createdAt),
     added: time(source.createdAt),
     endpointUrl: telemetryEndpointUrl(dependencies.canonicalOrigin).replace(/1$/u, "{tapNumber}"),
-    removeBlockers: connectionRemoveBlockers(taps),
+    removeBlockers: removeBlockers(dependencies, connection),
   };
 }
 

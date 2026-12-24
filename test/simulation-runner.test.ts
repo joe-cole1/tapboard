@@ -19,7 +19,12 @@ import {
   setSeeded,
   setFillVolume,
 } from "../src/features/simulation/repository.ts";
-import { SimulationRunner, SIMULATION_OUNCE_ML } from "../src/features/simulation/runner.ts";
+import {
+  SAMPLE_TANK_MAPPING,
+  SimulationRunner,
+  SIMULATION_OUNCE_ML,
+  TANK_SCALE_NAME,
+} from "../src/features/simulation/runner.ts";
 import { seedSimulation } from "../src/features/simulation/seed.ts";
 import { HISTORY_BEERS } from "../src/features/simulation/history-beers.ts";
 import { LEGACY_BEERS } from "../src/features/simulation/legacy-samples.ts";
@@ -37,6 +42,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
+import { equipmentFor } from "./fixtures/equipment.ts";
 
 const ORIGIN = Date.parse("2026-01-01T00:00:00.000Z");
 
@@ -77,7 +83,14 @@ function harness(
     },
     clock,
   });
-  const signalService = new SignalService({ database, telemetryService, detectorService, clock });
+  const equipmentService = equipmentFor(database, telemetryService, clock);
+  const signalService = new SignalService({
+    database,
+    telemetryService,
+    detectorService,
+    equipmentService,
+    clock,
+  });
   const pollingService = new PollingService({
     database,
     telemetryService,
@@ -88,6 +101,7 @@ function harness(
   });
   const dependencies = {
     database,
+    equipmentService,
     detectorService,
     tapService,
     kegService,
@@ -214,8 +228,13 @@ void test("simulation seeds five ordinary assignments, a quiet one and two On De
       h.telemetryService
         .listSources()
         .filter((source) => !usedSourceIds.has(source.id))
-        .map((source) => source.name),
-      ["Simulation spare sensor"],
+        .map((source) => source.name)
+        .sort(),
+      ["Simulation CO₂ tank scale", "Simulation backup sensor", "Simulation spare sensor"],
+    );
+    assert.deepEqual(
+      h.equipmentService.list().map(({ name, readings }) => [name, readings.length]),
+      [["Sample CO₂ tank", 1]],
     );
     assert.equal(count(h.database, "taps"), 7);
     assert.equal(count(h.database, "beverages"), 9);
@@ -340,6 +359,88 @@ void test("Tap 5's scale posts its own JSON, which its mapping turns into readin
   } finally {
     h.close();
   }
+});
+
+void test("Tap 2's backup sensor takes over while its first is off, pours included, and gives way again", () => {
+  const h = harness();
+  warm(h);
+  const tap = h.tapService.listTaps().find(({ tapNumber }) => tapNumber === 2)!;
+  const inUse = () => {
+    const { level } = h.telemetryService.getTapInputs(tap.id);
+    const id = level.find((input) => input.inUse)!.sourceId;
+    return h.telemetryService.getSourceById(id)!.name;
+  };
+  // Quiet time passes in longer steps than a pour.
+  const minutes = (count: number, step = 5_000) => h.advance(count * 60_000, step);
+  minutes(11);
+  assert.equal(inUse(), "Simulation sensor 2");
+  h.runner.setOnline(tap.id, false);
+  minutes(2);
+  assert.equal(inUse(), "Simulation backup sensor");
+  assert.equal(count(h.database, "pours"), 0, "two scales that disagree are no pour");
+
+  // Back on, the first waits its five minutes; a pour meanwhile is seen by the backup, once.
+  h.runner.setOnline(tap.id, true);
+  minutes(1);
+  h.runner.pour(tap.id, 16);
+  minutes(2, 500);
+  assert.equal(inUse(), "Simulation backup sensor");
+  assert.equal(count(h.database, "pours", tap.id), 1);
+  minutes(4);
+  assert.equal(inUse(), "Simulation sensor 2");
+  assert.equal(count(h.database, "pours", tap.id), 1);
+  h.runner.pour(tap.id, 12);
+  minutes(1, 500);
+  assert.equal(count(h.database, "pours", tap.id), 2);
+  assert.deepEqual(h.errors, []);
+  h.close();
+});
+
+void test("the sample CO₂ tank keeps reporting after its mapping is changed", () => {
+  const h = harness();
+  warm(h);
+  const { signalService } = h;
+  const tank = () => h.equipmentService.list()[0]!.readings[0]?.value;
+  const source = h.telemetryService.listSources().find(({ name }) => name === TANK_SCALE_NAME)!;
+  const before = tank()!;
+  const [row] = SAMPLE_TANK_MAPPING.rows;
+  signalService.saveMapping(
+    source.id,
+    { ...SAMPLE_TANK_MAPPING, rows: [{ ...row!, offset: row!.offset + 0.1 }] },
+    { revision: signalService.getInput(source.id).revision, taken: {} },
+  );
+  assert.equal(tank(), undefined);
+  for (let step = 0; step < 6; step += 1) {
+    h.time.now += 10_000;
+    h.runner.tick();
+  }
+  // 100 g more, less what the minute used, and not 100 g more at every reading.
+  assert.ok(tank()! > before + 50 && tank()! < before + 100);
+  h.close();
+});
+
+void test("the sample CO₂ tank empties, warns before it runs out, and is replaced", () => {
+  const h = harness();
+  warm(h);
+  const tank = () => h.equipmentService.list()[0]!;
+  const passes = (minutes: number) => {
+    // Its scale reports every ten seconds, whatever the Taps do between.
+    for (let step = 0; step < minutes * 6; step += 1) {
+      h.time.now += 10_000;
+      h.runner.tick();
+    }
+    h.equipmentService.check(h.time.now);
+  };
+  assert.equal(tank().name, "Sample CO₂ tank");
+  assert.deepEqual(tank().problems, []);
+  passes(55);
+  assert.deepEqual(tank().problems, ["equipment_weight"]);
+  const low = tank().readings[0]!.value;
+  assert.ok(low > 0 && low < 500);
+  passes(20);
+  assert.ok(tank().readings[0]!.value > 1_000, "a full tank replaced it");
+  assert.deepEqual(tank().problems, []);
+  h.close();
 });
 
 void test("a pour while Tap 5 is offline is found from the readings it sends late", () => {
@@ -611,6 +712,10 @@ void test("pause, stop and a real-file restart retain hardware state and never r
     }
     h.advance(15_000);
     assert.equal(count(h.database, "pours"), 1);
+    assert.deepEqual(
+      h.equipmentService.list().map(({ name, readings }) => [name, readings.length]),
+      [["Sample CO₂ tank", 1]],
+    );
     assert.equal(count(h.database, "taps"), 7);
     assert.equal(count(h.database, "beverages"), 9);
     assert.equal(readSensor(h.database, offline!.tapId)!.sequence, sequence);
@@ -634,10 +739,10 @@ void test("rotation, revocation and authority changes fail visibly without steal
     const [rotated, reassigned, revoked, healthy] = h.runner.listSensors();
     for (const sensor of [rotated!, reassigned!, revoked!]) h.runner.pour(sensor.tapId, 4);
     h.telemetryService.rotateSourceKey(rotated!.sourceId);
-    h.telemetryService.setTapAuthority(reassigned!.tapId, {
-      levelSourceId: healthy!.sourceId,
-      conditionSourceId: healthy!.sourceId,
-      flowSourceId: null,
+    h.telemetryService.setTapInputs(reassigned!.tapId, {
+      level: [healthy!.sourceId],
+      condition: [healthy!.sourceId],
+      flow: [],
     });
     const key = h.telemetryService.getSourceById(revoked!.sourceId)!.currentMachineKeyId;
     h.machineKeyService.revoke(key);
@@ -971,9 +1076,9 @@ function seedLegacySimulation(dependencies: SimulationDependencies): readonly Si
         { name: `Simulation sensor ${tapNumber}` },
         actor,
       );
-      telemetryService.setTapAuthority(
+      telemetryService.setTapInputs(
         tap.id,
-        { levelSourceId: source.id, conditionSourceId: source.id, flowSourceId: null },
+        { level: [source.id], condition: [source.id], flow: [] },
         actor,
       );
       tapService.assignFill(tap.id, { fillId: fill.id }, actor);
@@ -1054,7 +1159,7 @@ void test("history snapshots retain selected batch values and real brewing/barre
         assert.ok(flavor.processTags.includes("Bourbon barrel-aged"));
       }
     }
-    assert.equal(h.telemetryService.listSources().length, 7);
+    assert.equal(h.telemetryService.listSources().length, 9);
   } finally {
     h.close();
   }

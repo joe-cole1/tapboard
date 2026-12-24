@@ -55,6 +55,12 @@ export interface TapTelemetryAuthorityRow {
   readonly changed_at: string;
 }
 
+export interface TapTelemetryInputRow {
+  readonly tap_id: string;
+  readonly role: TelemetryAuthorityRole;
+  readonly source_id: string;
+}
+
 export interface TelemetrySettingsRow {
   readonly id: number;
   readonly max_batch_size: number;
@@ -292,11 +298,23 @@ export interface RenameTelemetrySourceInput {
   readonly name: string;
 }
 
-export interface AssignAuthorityInput {
-  readonly levelSourceId: string | null;
-  readonly conditionSourceId: string | null;
-  readonly flowSourceId: string | null;
+/** How many inputs a Tap's role can have: a first choice and two that can take over. */
+export const MAX_TAP_INPUTS = 3;
+
+/** The sources of each of a Tap's roles, first choice first; empty for none. */
+export type TapInputs = Readonly<Record<TelemetryAuthorityRole, readonly string[]>>;
+
+/** One choice for a role, and how it is doing. */
+export interface TapInput {
+  readonly sourceId: string;
+  readonly inUse: boolean;
+  /** When it was last heard, since Tapboard started. */
+  readonly heardAt: string | null;
+  /** It missed so many readings that the next choice may take over. */
+  readonly silent: boolean;
 }
+
+export type TapInputStatus = Readonly<Record<TelemetryAuthorityRole, readonly TapInput[]>>;
 
 export interface UpdateTelemetrySettingsInput {
   readonly maxBatchSize?: number;
@@ -379,6 +397,14 @@ export interface AuthorityChangedEvent {
 
 export interface TelemetryAuthorityExtensionPort {
   onAuthorityChanged(database: DatabaseExecutor, event: AuthorityChangedEvent): void;
+}
+
+/** What switching to another input must know about pours. */
+export interface TapPourPort {
+  /** Whether beer is flowing on a Tap; a scale that went silent can't say so any more. */
+  pourInProgress(database: DatabaseExecutor, tapId: string, scaleIsSilent: boolean): boolean;
+  /** Records the pour a scale had seen before it went silent, as another input takes over. */
+  endSilentPour(database: DatabaseExecutor, tapId: string): void;
 }
 
 export interface AcceptedSampleEvent {

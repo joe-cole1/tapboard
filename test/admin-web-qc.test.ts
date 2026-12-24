@@ -11,6 +11,7 @@ import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-conf
 import { ConnectionService } from "../src/features/connectors/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
+import { NO_EQUIPMENT } from "./fixtures/equipment.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
 const SESSION_TOKEN = "s".repeat(43);
@@ -607,7 +608,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     },
     telemetryService: {
       listSources: () => telemetrySources,
-      listAuthorities: () => [],
+      listTapInputs: () => new Map(),
       listLatestReadings: () => [],
       getTapAuthority: (tapId: string) => ({
         tapId,
@@ -617,6 +618,19 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
         },
         condition: null,
       }),
+      getTapInputs: () => ({
+        level: [
+          {
+            sourceId: "7e1e0000-0000-4000-8000-00000000000a",
+            inUse: true,
+            heardAt: null,
+            silent: false,
+          },
+        ],
+        condition: [],
+        flow: [],
+      }),
+      isPourInProgress: () => false,
       getCurrentTapReading: (_tapId: string, metric: string) =>
         metric === "pressure"
           ? {
@@ -626,11 +640,11 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
               receivedAtMs: Date.parse("2026-08-01T00:05:01.000Z"),
             }
           : null,
-      setTapAuthority(id: unknown, input: unknown, actor: unknown) {
+      setTapInputs(id: unknown, input: unknown, actor: unknown) {
         telemetryAuthorityCalls.push({ id, input, actor });
-        const values = input as { readonly levelSourceId?: string };
+        const values = input as { readonly level: readonly string[] };
         return {
-          requiresFreshBaseline: values.levelSourceId !== "7e1e0000-0000-4000-8000-00000000000a",
+          requiresFreshBaseline: values.level[0] !== "7e1e0000-0000-4000-8000-00000000000a",
         };
       },
       createSource(input: unknown, _actor: unknown) {
@@ -688,6 +702,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       listEligibleParticipants: () => [],
     },
     signalService: { status: () => ({}), mappedRoles: () => new Map() },
+    equipmentService: NO_EQUIPMENT,
     publicTapWarsService: {
       getVisible: () => null,
     },
@@ -971,10 +986,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(tapDetailHtml, /name="levelSourceId"/);
   assert.match(tapDetailHtml, /name="conditionSourceId"/);
   assert.match(tapDetailHtml, /name="flowSourceId"/);
-  // Every role dropdown offers the enabled source and none offers the disabled one (#225).
+  // Every choice of every job offers the enabled source and none offers the disabled one (#225).
   assert.equal(
     tapDetailHtml.match(/<option value="7e1e0000-0000-4000-8000-00000000000a"/g)?.length,
-    3,
+    9,
   );
   assert.doesNotMatch(tapDetailHtml, /<option value="7e1e0000-0000-4000-8000-00000000000d"/);
   unitSystem = "us";
@@ -1280,9 +1295,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.deepEqual(telemetryAuthorityCalls.at(-1), {
     id: TAP_ID,
     input: {
-      levelSourceId: "7e1e0000-0000-4000-8000-00000000000a",
-      conditionSourceId: "7e1e0000-0000-4000-8000-00000000000c",
-      flowSourceId: null,
+      level: ["7e1e0000-0000-4000-8000-00000000000a"],
+      condition: ["7e1e0000-0000-4000-8000-00000000000c"],
+      flow: [],
     },
     actor: { actorType: "admin", sessionId: SESSION_ID },
   });

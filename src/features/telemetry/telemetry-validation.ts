@@ -18,7 +18,7 @@ import {
 } from "./normalization.ts";
 import {
   TELEMETRY_NORMALIZATION_VERSION,
-  type AssignAuthorityInput,
+  type TapInputs,
   type CreateTelemetrySourceInput,
   type NormalizedTelemetrySample,
   type RenameTelemetrySourceInput,
@@ -79,21 +79,22 @@ export function validateRenameTelemetrySourceInput(input: unknown): RenameTeleme
   return { name };
 }
 
-export function validateAssignAuthorityInput(input: unknown): AssignAuthorityInput {
+/** One source per role, as the Admin API takes it: the role's only choice. */
+export function validateAssignAuthorityInput(input: unknown): TapInputs {
   const obj = requirePlainObject(input, "body");
   rejectUnknownKeys(obj, ["levelSourceId", "conditionSourceId", "flowSourceId"], "body");
   return {
-    levelSourceId: authoritySourceId(obj, "levelSourceId"),
-    conditionSourceId: authoritySourceId(obj, "conditionSourceId"),
-    flowSourceId: authoritySourceId(obj, "flowSourceId"),
+    level: authoritySourceIds(obj, "levelSourceId"),
+    condition: authoritySourceIds(obj, "conditionSourceId"),
+    flow: authoritySourceIds(obj, "flowSourceId"),
   };
 }
 
 /** A required role field: a source id, or null or "" for no source. */
-function authoritySourceId(obj: Record<string, unknown>, field: string): string | null {
+function authoritySourceIds(obj: Record<string, unknown>, field: string): readonly string[] {
   if (!Object.hasOwn(obj, field)) throw validationError(field, "is required");
   const value = obj[field];
-  return value === null || value === "" ? null : validateTelemetrySourceId(value, field);
+  return value === null || value === "" ? [] : [validateTelemetrySourceId(value, field)];
 }
 
 export function validateUpdateTelemetrySettingsInput(input: unknown): UpdateTelemetrySettingsInput {

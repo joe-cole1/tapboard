@@ -11,8 +11,14 @@ export interface TelemetryStatusInput {
   readonly now: Date;
   /** The Taps that use this source, and how old their readings may get. */
   readonly taps: readonly { readonly tapNumber: number; readonly freshnessMs: number }[];
-  /** When the source's newest reading for each Tap arrived, whether or not the Tap uses it. */
-  readonly lastReceivedAt: ReadonlyMap<number, string>;
+  /** The Equipment it is mapped to. */
+  readonly equipment: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly freshnessMs: number;
+  }[];
+  /** When it was last heard for each Tap number, whether or not the Tap uses it, or Equipment ID. */
+  readonly lastReceivedAt: ReadonlyMap<number | string, string>;
   readonly history: readonly ConnectionLogEntry[];
   /** With a mapping only: what its messages themselves say. */
   readonly signal?: SignalStatus;
@@ -24,30 +30,47 @@ export function telemetryStatus(input: TelemetryStatusInput): ConnectionStatus {
     return { word: "attention", problem: input.signal.problem };
   if (input.signal?.unmapped) return { word: "waiting", unmapped: true };
   const now = input.now.getTime();
-  const refused = input.history.find(
-    (entry) =>
+  const refused = input.history.find((entry) => {
+    const target = entry.tapNumber ?? entry.equipmentId;
+    return (
       entry.kind === "reading" &&
       entry.outcome === "problem" &&
-      entry.tapNumber !== null &&
+      target !== null &&
       now - Date.parse(entry.lastAt) < REFUSAL_MATTERS_MS &&
-      entry.lastAt > (input.lastReceivedAt.get(entry.tapNumber) ?? ""),
-  );
+      entry.lastAt > (input.lastReceivedAt.get(target) ?? "")
+    );
+  });
   if (refused !== undefined)
     return {
       word: "attention",
-      problem: { code: refused.code, since: refused.firstAt, tapNumber: refused.tapNumber! },
+      problem: {
+        code: refused.code,
+        since: refused.firstAt,
+        ...(refused.tapNumber === null
+          ? { equipment: refused.equipment! }
+          : { tapNumber: refused.tapNumber }),
+      },
     };
-  const silent = input.taps
-    .map((tap) => ({ ...tap, since: input.lastReceivedAt.get(tap.tapNumber) }))
-    .filter((tap) => tap.since !== undefined && now - Date.parse(tap.since) >= tap.freshnessMs)
-    .sort((left, right) => left.tapNumber - right.tapNumber)[0];
+  const targets = [
+    ...input.taps
+      .toSorted((left, right) => left.tapNumber - right.tapNumber)
+      .map(({ tapNumber, freshnessMs }) => ({ key: tapNumber, freshnessMs, name: { tapNumber } })),
+    ...input.equipment.map(({ id, name, freshnessMs }) => ({
+      key: id,
+      freshnessMs,
+      name: { equipment: name },
+    })),
+  ].map((target) => ({ ...target, since: input.lastReceivedAt.get(target.key) }));
+  const silent = targets.find(
+    ({ since, freshnessMs }) => since !== undefined && now - Date.parse(since) >= freshnessMs,
+  );
   if (silent !== undefined)
     return {
       word: "attention",
-      problem: { code: "telemetry.silent", since: silent.since!, tapNumber: silent.tapNumber },
+      problem: { code: "telemetry.silent", since: silent.since!, ...silent.name },
     };
   const lastWorkedAt = [...input.lastReceivedAt.values()].sort().at(-1) ?? null;
-  const received = input.taps.some((tap) => input.lastReceivedAt.has(tap.tapNumber));
+  const received = targets.some(({ since }) => since !== undefined);
   return { word: received ? "working" : "waiting", lastWorkedAt };
 }
 

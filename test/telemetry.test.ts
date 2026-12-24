@@ -140,10 +140,10 @@ function createAuthorizedTap(
     ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
   });
   const { source, initialToken } = harness.telemetryService.createSource({ name: sourceName });
-  harness.telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  harness.telemetryService.setTapInputs(tap.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
   return { tap, source, initialToken };
 }
@@ -475,10 +475,10 @@ void test("telemetry source disable revokes only the owned key and preserves saf
     const rotated = harness.telemetryService.rotateSourceKey(created.source.id);
     const activeSource = harness.telemetryService.createSource({ name: "Stay active" });
     const historyTap = harness.tapService.createTap({ tapNumber: 1, name: "History tap" });
-    harness.telemetryService.setTapAuthority(historyTap.id, {
-      levelSourceId: created.source.id,
-      conditionSourceId: created.source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(historyTap.id, {
+      level: [created.source.id],
+      condition: [created.source.id],
+      flow: [],
     });
     const historySample = harness.telemetryService.ingestSingle(
       rotated.source,
@@ -490,10 +490,10 @@ void test("telemetry source disable revokes only the owned key and preserves saf
       }),
     );
     assert.equal(historySample.outcome, "accepted");
-    harness.telemetryService.setTapAuthority(historyTap.id, {
-      levelSourceId: null,
-      conditionSourceId: null,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(historyTap.id, {
+      level: [],
+      condition: [],
+      flow: [],
     });
     const measurementsBefore = countRows(harness.database, "telemetry_measurements");
     const receiptsBefore = countRows(harness.database, "telemetry_ingest_receipts");
@@ -596,10 +596,10 @@ void test("telemetry source disable is blocked before writes when a Tap authorit
   try {
     const tap = harness.tapService.createTap({ tapNumber: 1, name: "Tap 1" });
     const created = harness.telemetryService.createSource({ name: "In use" });
-    harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: created.source.id,
-      conditionSourceId: created.source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap.id, {
+      level: [created.source.id],
+      condition: [created.source.id],
+      flow: [],
     });
     const sourceBefore = harness.telemetryService.getSourceById(created.source.id);
     const before = new Set(listActivity(harness.database).map((activity) => activity.id));
@@ -665,10 +665,10 @@ void test("tap authority can be assigned and cleared, triggering TelemetryAuthor
     });
 
     // Assign one source to both roles: one event per role, and a fresh baseline.
-    const assignResult = harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    const assignResult = harness.telemetryService.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
     assert.equal(assignResult.requiresFreshBaseline, true);
     assert.equal(assignResult.authority.level?.sourceId, source.id);
@@ -690,19 +690,19 @@ void test("tap authority can be assigned and cleared, triggering TelemetryAuthor
     assert.equal(harness.authorityEvents[1]?.requiresFreshBaseline, false);
 
     // Re-assign same authority returns requiresFreshBaseline: false
-    const idempotentResult = harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    const idempotentResult = harness.telemetryService.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
     assert.equal(idempotentResult.requiresFreshBaseline, false);
     assert.equal(harness.authorityEvents.length, 2); // No new event
 
     // Moving only the condition role needs no fresh baseline.
-    const splitResult = harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: probe.id,
-      flowSourceId: null,
+    const splitResult = harness.telemetryService.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [probe.id],
+      flow: [],
     });
     assert.equal(splitResult.requiresFreshBaseline, false);
     assert.equal(splitResult.authority.level?.sourceId, source.id);
@@ -714,7 +714,7 @@ void test("tap authority can be assigned and cleared, triggering TelemetryAuthor
 
     // Clear authority
     // A form's empty choice ("") means no source.
-    const clearResult = harness.telemetryService.setTapAuthority(
+    const clearResult = harness.telemetryService.setTapInputs(
       tap.id,
       validateAssignAuthorityInput({
         levelSourceId: null,
@@ -807,10 +807,10 @@ void test("single sample ingestion accepts authoritative telemetry, registers fi
   try {
     const tap = harness.tapService.createTap({ tapNumber: 1, name: "Tap 1" });
     const { source } = harness.telemetryService.createSource({ name: "Scale 1" });
-    harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
 
     assert.equal(harness.tapService.getTap(tap.id).firstUsedAt, null);
@@ -892,10 +892,10 @@ void test("telemetry attribution captures active assignment ID only if measuredA
   try {
     const tap = harness.tapService.createTap({ tapNumber: 1, name: "Tap 1" });
     const { source } = harness.telemetryService.createSource({ name: "Scale 1" });
-    harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
 
     const keg = harness.kegService.createKeg({
@@ -1005,10 +1005,10 @@ void test("telemetry rejects non-authoritative sources, future skew, stale recon
     const { source: unauthSource } = harness.telemetryService.createSource({
       name: "Rogue Source",
     });
-    harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: authSource.id,
-      conditionSourceId: authSource.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap.id, {
+      level: [authSource.id],
+      condition: [authSource.id],
+      flow: [],
     });
 
     // 1. Non-authoritative source
@@ -1094,10 +1094,10 @@ void test("telemetry rate limiter enforces burst and refill rates without durabl
   try {
     const tap = harness.tapService.createTap({ tapNumber: 1, name: "Tap 1" });
     const { source } = harness.telemetryService.createSource({ name: "Scale 1" });
-    harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
 
     // Set tight rate limit: burst 2, 60 samples/minute (1 sample/sec)
@@ -1185,15 +1185,15 @@ void test("batch ingestion handles preflight resolution, deterministic sorting, 
     const tap2 = harness.tapService.createTap({ tapNumber: 2, name: "Tap 2" });
     const { source } = harness.telemetryService.createSource({ name: "Batch Source" });
 
-    harness.telemetryService.setTapAuthority(tap1.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap1.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
-    harness.telemetryService.setTapAuthority(tap2.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap2.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
 
     // Batch contains:
@@ -1313,10 +1313,10 @@ void test("retention pruning cleans raw measurements at raw_retention and receip
   try {
     const tap = harness.tapService.createTap({ tapNumber: 1, name: "Tap 1" });
     const { source } = harness.telemetryService.createSource({ name: "Scale 1" });
-    harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: source.id,
-      conditionSourceId: source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap.id, {
+      level: [source.id],
+      condition: [source.id],
+      flow: [],
     });
 
     // Configure: raw retention 6h (21600s), receipt retention 24h (86400s)
@@ -1500,10 +1500,10 @@ void test("authority no-ops are inert, hooks receive the executor, and failed au
     const tap = harness.tapService.createTap({ tapNumber: 1, name: "Tap 1" });
     const first = harness.telemetryService.createSource({ name: "Authority A" });
     const second = harness.telemetryService.createSource({ name: "Authority B" });
-    const assigned = harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: first.source.id,
-      conditionSourceId: first.source.id,
-      flowSourceId: null,
+    const assigned = harness.telemetryService.setTapInputs(tap.id, {
+      level: [first.source.id],
+      condition: [first.source.id],
+      flow: [],
     });
     assert.equal(assigned.requiresFreshBaseline, true);
     assert.strictEqual(hookDatabases[0], harness.database);
@@ -1511,10 +1511,10 @@ void test("authority no-ops are inert, hooks receive the executor, and failed au
 
     const activityBeforeNoop = countRows(harness.database, "activity_log");
     const hookCountBeforeNoop = events.length;
-    const noOp = harness.telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: first.source.id,
-      conditionSourceId: first.source.id,
-      flowSourceId: null,
+    const noOp = harness.telemetryService.setTapInputs(tap.id, {
+      level: [first.source.id],
+      condition: [first.source.id],
+      flow: [],
     });
     assert.equal(noOp.requiresFreshBaseline, false);
     assert.equal(events.length, hookCountBeforeNoop);
@@ -1524,10 +1524,10 @@ void test("authority no-ops are inert, hooks receive the executor, and failed au
     failOnSourceId = second.source.id;
     assert.throws(
       () =>
-        harness.telemetryService.setTapAuthority(tap.id, {
-          levelSourceId: second.source.id,
-          conditionSourceId: second.source.id,
-          flowSourceId: null,
+        harness.telemetryService.setTapInputs(tap.id, {
+          level: [second.source.id],
+          condition: [second.source.id],
+          flow: [],
         }),
       /authority hook failed/,
     );
@@ -1614,10 +1614,10 @@ void test("Promise-like telemetry extensions are rejected synchronously and roll
     const { source } = authorityHarness.telemetryService.createSource({ name: "Async Authority" });
     assert.throws(
       () =>
-        authorityHarness.telemetryService.setTapAuthority(tap.id, {
-          levelSourceId: source.id,
-          conditionSourceId: source.id,
-          flowSourceId: null,
+        authorityHarness.telemetryService.setTapInputs(tap.id, {
+          level: [source.id],
+          condition: [source.id],
+          flow: [],
         }),
       /Telemetry authority extensions must complete synchronously/,
     );
@@ -1809,10 +1809,10 @@ void test("idempotency namespaces, semantic duplicates, conflicts, stable reject
   try {
     const tap1 = createAuthorizedTap(harness, 1, "Identity Source A");
     const tap2 = harness.tapService.createTap({ tapNumber: 2, name: "Tap 2" });
-    harness.telemetryService.setTapAuthority(tap2.id, {
-      levelSourceId: tap1.source.id,
-      conditionSourceId: tap1.source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap2.id, {
+      level: [tap1.source.id],
+      condition: [tap1.source.id],
+      flow: [],
     });
     const tap3 = createAuthorizedTap(harness, 3, "Identity Source B");
 
@@ -2074,10 +2074,10 @@ void test("batch validation is all-or-nothing, ordered by canonical time, and re
   try {
     const tap1 = createAuthorizedTap(harness, 1, "Batch Source");
     const tap2 = harness.tapService.createTap({ tapNumber: 2, name: "Tap 2" });
-    harness.telemetryService.setTapAuthority(tap2.id, {
-      levelSourceId: tap1.source.id,
-      conditionSourceId: tap1.source.id,
-      flowSourceId: null,
+    harness.telemetryService.setTapInputs(tap2.id, {
+      level: [tap1.source.id],
+      condition: [tap1.source.id],
+      flow: [],
     });
     const before = telemetryCounts(harness.database);
     const validItem = {

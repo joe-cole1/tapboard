@@ -115,10 +115,10 @@ void test("the machine-key page's sample command is accepted and sends no keg le
     machineKeyService: createMachineKeyService(database),
   });
   const { source } = telemetryService.createSource({ name: "Sample" });
-  telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: null,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  telemetryService.setTapInputs(tap.id, {
+    level: [],
+    condition: [source.id],
+    flow: [],
   });
 
   const html = createRenderer().render("/admin/machine-key", {
@@ -240,10 +240,10 @@ void test("telemetry HTTP is Bearer-only, strict, and maps durable outcomes", as
 
   const source = telemetryService.getSourceById(created.source.id);
   assert.ok(source);
-  telemetryService.setTapAuthority(tap1.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  telemetryService.setTapInputs(tap1.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
 
   const sourceList = await readJsonResponse(
@@ -403,10 +403,10 @@ void test("telemetry HTTP is Bearer-only, strict, and maps durable outcomes", as
   });
 
   const retiredTap = tapService.createTap({ tapNumber: 2, name: "Retired Machine Tap" });
-  telemetryService.setTapAuthority(retiredTap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  telemetryService.setTapInputs(retiredTap.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
   tapService.retireTap(retiredTap.id);
   now = new Date("2026-08-14T12:00:01.000Z");
@@ -594,10 +594,10 @@ void test("telemetry HTTP body caps and batch outcomes use the documented status
 
   const tap = tapService.createTap({ tapNumber: 1, name: "Batch Tap" });
   const sourceResult = telemetryService.createSource({ name: "Batch HTTP Source" });
-  telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: sourceResult.source.id,
-    conditionSourceId: sourceResult.source.id,
-    flowSourceId: null,
+  telemetryService.setTapInputs(tap.id, {
+    level: [sourceResult.source.id],
+    condition: [sourceResult.source.id],
+    flow: [],
   });
   telemetryService.updateSettings({
     maxBatchSize: 2,

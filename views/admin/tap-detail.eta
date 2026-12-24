@@ -249,28 +249,26 @@
     <% } %>
     <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/authority" method="post" data-autosave="blur"
       data-autosave-resource="tap:<%= it.tap.identity.id %>" data-autosave-revision="updatedAt"
-      data-autosave-fields="levelSourceId,conditionSourceId,flowSourceId"><input type="hidden" name="_csrf"
+      data-autosave-fields="<%= it.tap.telemetry.autosaveFields %>"><input type="hidden" name="_csrf"
       value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt" value="<%= it.tap.identity.updatedAt %>"
       />
       <p class="muted">One device can do several jobs. Tapboard ignores readings for a job the device isn’t chosen for.
         With a flow meter, pours come from the meter and the scale only shows how much is left. After you change the
         scale or the flow meter, the next steady reading sets the new level.</p>
-      <label class="field">Scale (keg level, and pours without a flow meter) <select name="levelSourceId">
-      <option value="">None</option>
-      <% for (const source of it.tap.telemetry.sources.level) { %>
-        <option value="<%= source.id %>"<% if (it.tap.telemetry.levelSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
+      <p class="muted">A second choice takes over by itself when the one before it goes quiet: three readings missed, and at
+        least a minute. Home Assistant keeps showing the last value of a device that died, so Tapboard can’t notice that.</p>
+      <% for (const job of it.tap.telemetry.jobs) { %>
+        <fieldset class="fieldset sensor-choices">
+          <legend><%= job.label %></legend>
+          <% for (const choice of job.choices) { %>
+            <label class="field"><%= choice.label %> <select name="<%= choice.name %>">
+              <option value="">None</option>
+              <% for (const source of job.options) { %><option value="<%= source.id %>"<% if (source.id === choice.value) { %> selected<% } %>><%= source.name %></option><% } %>
+            </select></label>
+          <% } %>
+          <p class="muted" data-autosave-text="<%= job.note.name %>"<% if (!job.note.text) { %> hidden<% } %>><%= job.note.text %></p>
+        </fieldset>
       <% } %>
-      </select></label><label class="field">Temperature and pressure <select name="conditionSourceId">
-      <option value="">None</option>
-      <% for (const source of it.tap.telemetry.sources.condition) { %>
-        <option value="<%= source.id %>"<% if (it.tap.telemetry.conditionSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
-      <% } %>
-      </select></label><label class="field">Flow meter (pours) <select name="flowSourceId">
-      <option value="">None</option>
-      <% for (const source of it.tap.telemetry.sources.flow) { %>
-        <option value="<%= source.id %>"<% if (it.tap.telemetry.flowSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
-      <% } %>
-      </select></label>
       <div class="form-actions"><button class="button button--secondary button--small" type="submit"
         data-autosave-fallback>Save sources</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>

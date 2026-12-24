@@ -9,6 +9,7 @@ import { ConnectionService } from "../src/features/connectors/service.ts";
 import type { ConnectorDependencies } from "../src/features/connectors/registry.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
+import { NO_EQUIPMENT } from "./fixtures/equipment.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
 const SESSION_TOKEN = "s".repeat(43);
@@ -255,9 +256,10 @@ function buildDependencies(): {
         totalCandidates: 0,
       }),
     },
-    telemetryService: { listSources: () => [], listAuthorities: () => [] },
+    telemetryService: { listSources: () => [], listTapInputs: () => new Map() },
     tapService: { listTaps: () => [] },
     healthService: {},
+    equipmentService: NO_EQUIPMENT,
   };
   const dependencies = {
     router: new Router(logger),

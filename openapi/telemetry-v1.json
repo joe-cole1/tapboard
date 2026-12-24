@@ -47,7 +47,7 @@
         },
         "responses": {
           "200": {
-            "description": "Accepted sample or accepted idempotent duplicate.",
+            "description": "Accepted sample or accepted idempotent duplicate. The code telemetry.standby, without accepted_measurement_id, means the sample was heard but not stored: the source is a second or third choice for these readings on the Tap, and another source is used now. Keep sending, because that is how Tapboard knows the source can take over.",
             "content": {
               "application/json": {
                 "schema": {
@@ -66,7 +66,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "Durable operational rejections (not_authoritative, tap_retired, stale, future, or out_of_order) are recorded as receipts. A Tap assigns a level source and a condition source; an accepted sample keeps only the readings whose metric role the source holds on the Tap and ignores the rest, and not_authoritative means none of the sample's readings has such a role. out_of_order means measured_at is not newer than the source's latest accepted sample for the tap, whatever readings either carried. A non-durable/no-effect idempotency_conflict means the same identity was submitted with a different payload and no new receipt or measurement is written.",
+            "description": "Durable operational rejections (not_authoritative, tap_retired, stale, future, or out_of_order) are recorded as receipts. A Tap assigns an ordered list of sources to each role and uses one at a time; an accepted sample keeps only the readings whose metric role the source holds on the Tap and ignores the rest, and not_authoritative means the source is no choice for any of the sample's readings. out_of_order means measured_at is not newer than the source's latest accepted sample for the tap, whatever readings either carried. A non-durable/no-effect idempotency_conflict means the same identity was submitted with a different payload and no new receipt or measurement is written.",
             "content": {
               "application/json": {
                 "schema": {

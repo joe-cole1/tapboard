@@ -56,10 +56,9 @@ async function taproom(context: TestContext, keyPlace: "header" | "address" = "h
       timeField: "",
       ...Object.fromEntries(
         rows.flatMap((row, index) =>
-          Object.entries({ scale: "", offset: "", tap: "1", ...row }).map(([name, value]) => [
-            `row_${index}_${name}`,
-            value,
-          ]),
+          Object.entries({ scale: "", offset: "", belongs: "tap:1", ...row }).map(
+            ([name, value]) => [`row_${index}_${name}`, value],
+          ),
         ),
       ),
       ...extra,
@@ -137,8 +136,8 @@ void test("a mapping with mistakes comes back as typed, with each one named", as
     await room.form([
       { field: "ignored", is: "" },
       { ...WEIGHT, scale: "0" },
-      { field: "other", is: "remaining_volume:l", tap: "1" },
-      { field: "a..b", is: "temperature:c", tap: "9" },
+      { field: "other", is: "remaining_volume:l", belongs: "tap:1" },
+      { field: "a..b", is: "temperature:c", belongs: "tap:9" },
     ]),
   );
   const shown = text(answer.body);
@@ -146,7 +145,7 @@ void test("a mapping with mistakes comes back as typed, with each one named", as
   assert.match(shown, /Scale must be a number other than 0/u);
   assert.match(shown, /weight already gives Tap 1 its level/u);
   assert.match(shown, /Write a field like/u);
-  assert.match(shown, /Choose a Tap/u);
+  assert.match(shown, /There is no Tap 9/u);
   assert.match(answer.body, /name="row_3_field" value="a\.\.b"/u);
   assert.deepEqual(room.database.prepare("SELECT * FROM signal_mappings").all(), []);
 });
@@ -165,7 +164,8 @@ void test("another connection keeps its job until the operator says so", async (
   assert.match(text(refused.body), /Not saved\. Another connection does this now/u);
   assert.match(text(refused.body), /Tap 1 gets its level from Old scale now/u);
   assert.match(text(refused.body), /Use this one instead/u);
-  const replace = /name="replace" value="([^"]+)"/u.exec(refused.body)![1]!;
+  const job = /name="(taken_1:level:[^"]+)" value="instead"/u.exec(refused.body)![1]!;
+  assert.doesNotMatch(refused.body, /type="radio"[^>]* checked/u, "nothing is chosen for you");
   // Agreeing to one takeover agrees to no other: Tap 2's was never named.
   await admin.post(`/admin/taps/${room.tapIds[1]}/authority`, {
     levelSourceId: scaleId,
@@ -174,12 +174,12 @@ void test("another connection keeps its job until the operator says so", async (
   });
   const more = await admin.submit(
     `${page}/mapping`,
-    await room.form([WEIGHT, { ...WEIGHT, tap: "2" }], { replace }),
+    await room.form([WEIGHT, { ...WEIGHT, belongs: "tap:2" }], { [job]: "instead" }),
   );
   assert.match(text(more.body), /Not saved\. Another connection does this now/u);
   assert.match(text(more.body), /Tap 2 gets its level from Old scale now/u);
-  assert.doesNotMatch(more.body, /name="replace"[^>]* checked/u);
-  await admin.post(`${page}/mapping`, await room.form([WEIGHT], { replace }));
+  assert.doesNotMatch(more.body, /name="taken_2[^>]* checked/u);
+  await admin.post(`${page}/mapping`, await room.form([WEIGHT], { [job]: "instead" }));
 
   // The Sensors page offers it only for what it is mapped to.
   const options = async (tapId: string) => {
@@ -203,6 +203,51 @@ void test("another connection keeps its job until the operator says so", async (
   assert.equal((await room.send({ weight: 1 })).status, 401);
   assert.match(await admin.get(page), /Removed\./u);
   await assert.rejects(admin.get(`${page}/mapping`), /404/u);
+});
+
+void test("a job another connection has can get a second choice, and a third", async (context) => {
+  const room = await taproom(context);
+  const { admin, page } = room;
+  const scale = async (name: string) =>
+    /href="\/admin\/connections\/([0-9a-f-]{36})"/u.exec(
+      (await admin.submit("/admin/connections/new/scale", { name })).body,
+    )![1]!;
+  const [one, two, three] = [await scale("One"), await scale("Two"), await scale("Three")];
+  const sensors = `/admin/taps/${room.tapIds[0]}/authority`;
+  const first = { levelSourceId: one, conditionSourceId: "", flowSourceId: "" };
+  await admin.post(sensors, first);
+
+  const asked = await admin.submit(`${page}/mapping`, await room.form([WEIGHT]));
+  assert.match(text(asked.body), /Add this as second choice Use this one instead/u);
+  const job = /name="(taken_1:level:[^"]+)" value="add"/u.exec(asked.body)![1]!;
+  await admin.post(`${page}/mapping`, await room.form([WEIGHT], { [job]: "add" }));
+  const levels = async () => {
+    const html = await admin.get(`/admin/taps/${room.tapIds[0]}/sensors`);
+    return ["levelSourceId", "levelSourceId2", "levelSourceId3"].map(
+      (name) =>
+        new RegExp(`<select name="${name}">[\\s\\S]*?</select>`, "u")
+          .exec(html)![0]
+          .match(/value="([^"]*)" selected/u)?.[1] ?? "",
+    );
+  };
+  assert.deepEqual(await levels(), [one, room.id, ""]);
+  assert.match(text(await admin.get(`/admin/taps/${room.tapIds[0]}/sensors`)), /Using One, /u);
+  assert.match(text(await admin.get(page)), /Tap 1 has this as its second choice, so it can't be/u);
+  // Saving again asks nothing, and unmapping leaves the first choice alone.
+  await admin.post(`${page}/mapping`, await room.form([WEIGHT]));
+  await admin.post(`${page}/mapping`, await room.form([]));
+  assert.deepEqual(await levels(), [one, "", ""]);
+
+  // Three choices are the most, so then only "instead" is left; it replaces them all.
+  await admin.post(sensors, { ...first, levelSourceId2: two, levelSourceId3: three });
+  const full = await admin.submit(`${page}/mapping`, await room.form([WEIGHT]));
+  assert.match(text(full.body), /its level from One, then Two, then Three now/u);
+  assert.doesNotMatch(full.body, /value="add"/u);
+  const all = /name="(taken_1:level:[^"]+)" value="instead"/u.exec(full.body)![1]!;
+  await admin.submit(`${page}/mapping`, await room.form([WEIGHT], { [all]: "add" }));
+  assert.deepEqual(await levels(), [one, two, three], "a made-up answer changes nothing");
+  await admin.post(`${page}/mapping`, await room.form([WEIGHT], { [all]: "instead" }));
+  assert.deepEqual(await levels(), [room.id, "", ""]);
 });
 
 void test("a save from an outdated page is refused and says so", async (context) => {
@@ -239,7 +284,7 @@ void test("a mapping loads from JSON into the form, and exports as it was saved"
   await admin.post(
     `${page}/mapping`,
     await room.form(
-      [{ field: "weight", is: "total_weight:kg", scale: "2", offset: "-1", tap: "2" }],
+      [{ field: "weight", is: "total_weight:kg", scale: "2", offset: "-1", belongs: "tap:2" }],
       {
         timeField: "ts",
       },
@@ -265,4 +310,58 @@ void test("hostile field names are shown as text, and the largest mapping still 
   const answer = await admin.submit(`${page}/mapping/preview`, await room.form(rows));
   assert.equal(answer.status, 200);
   assert.equal(answer.body.match(/name="row_\d+_field"/gu)?.length, MAX_MAPPING_ROWS);
+});
+
+void test("a field can belong to Equipment, in the form and in a file from before it", async (context) => {
+  const room = await taproom(context);
+  const { admin, page } = room;
+  const created = await admin.post("/admin/equipment/create", {
+    name: "CO₂ tank",
+    kind: "co2_tank",
+  });
+  assert.match(created, /^\/admin\/equipment\/[0-9a-f-]{36}\?notice=/u);
+  await room.send({ weight: 12.6 });
+  const mapping = await admin.get(`${page}/mapping`);
+  assert.match(mapping, /<optgroup label="Equipment">\s*<option value="equipment:CO₂ tank"/u);
+
+  const row = { ...WEIGHT, offset: "-4.6", belongs: "equipment:CO₂ tank" };
+  const preview = await admin.submit(`${page}/mapping/preview`, await room.form([row]));
+  assert.match(text(preview.body), /12\.6 → 17\.64 lb → CO₂ tank weight/u);
+  await admin.post(`${page}/mapping`, await room.form([row]));
+  const answer = await room.send({ weight: 12.6 });
+  assert.equal(answer.status, 200);
+  assert.deepEqual(JSON.parse(answer.body), {
+    status: "read",
+    taps: [],
+    equipment: [
+      {
+        name: "CO₂ tank",
+        outcome: "accepted",
+        code: "telemetry.accepted",
+        metrics: ["total_weight"],
+      },
+    ],
+    skipped: [],
+  });
+  assert.match(text(await admin.get(page)), /CO₂ tank gets its readings from this/u);
+  const file = JSON.parse(await admin.get(`${page}/mapping.json`)) as { rows: object[] };
+  assert.deepEqual(file.rows, [
+    {
+      field: "weight",
+      metric: "total_weight",
+      unit: "kg",
+      scale: 1,
+      offset: -4.6,
+      equipment: "CO₂ tank",
+    },
+  ]);
+
+  // A name nobody has is named on its row, and nothing is saved.
+  const load = await admin.submit(`${page}/mapping/load`, {
+    mapping: JSON.stringify({
+      tapboard_mapping: 1,
+      rows: [{ field: "weight", metric: "total_weight", unit: "kg", equipment: "Argon" }],
+    }),
+  });
+  assert.match(text(load.body), /There is no Equipment called Argon\./u);
 });

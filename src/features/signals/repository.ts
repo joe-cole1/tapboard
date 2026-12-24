@@ -2,9 +2,17 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import type { ConnectorId } from "../connectors/types.ts";
 import type { MappingRow } from "./mapping.ts";
 
-export interface StoredMappingRow extends MappingRow {
-  readonly tapId: string;
-}
+export type StoredMappingRow = Pick<MappingRow, "field" | "metric" | "unit" | "scale" | "offset"> &
+  (
+    | { readonly tapNumber: number; readonly tapId: string }
+    | { readonly equipment: string; readonly equipmentId: string }
+  );
+
+export type TapMappingRow = Extract<StoredMappingRow, { readonly tapId: string }>;
+
+/** The rows that belong to a Tap; the others are Equipment's. */
+export const tapRows = (rows: readonly StoredMappingRow[]): readonly TapMappingRow[] =>
+  rows.filter((row) => "tapId" in row);
 
 /** What a connection's messages mean, and where a JSON webhook's device puts the key. */
 export interface SignalInput {
@@ -47,15 +55,29 @@ export function readSignalInput(
     keyInAddress: input.key_in_address === 1,
     timeField: input.time_field,
     revision: input.updated_at,
-    // A Tap's number can change, so the row keeps its ID.
+    // A Tap's number and Equipment's name can change, so the row keeps the ID.
     rows: database
-      .prepare<[string], StoredMappingRow>(
+      .prepare<
+        [string],
+        Pick<StoredMappingRow, "field" | "metric" | "unit" | "scale" | "offset"> & {
+          readonly tapId: string | null;
+          readonly tapNumber: number;
+          readonly equipmentId: string;
+          readonly equipment: string;
+        }
+      >(
         `SELECT m.field, m.metric, m.unit, m.scale, m.value_offset AS "offset",
-                m.tap_id AS tapId, t.tap_number AS tapNumber
-         FROM signal_mappings m JOIN taps t ON t.id = m.tap_id
+                m.tap_id AS tapId, t.tap_number AS tapNumber,
+                m.equipment_id AS equipmentId, e.name AS equipment
+         FROM signal_mappings m
+         LEFT JOIN taps t ON t.id = m.tap_id
+         LEFT JOIN equipment e ON e.id = m.equipment_id
          WHERE m.connection_id = ? ORDER BY m.position`,
       )
-      .all(connectionId),
+      .all(connectionId)
+      .map(({ tapId, tapNumber, equipmentId, equipment, ...row }) =>
+        tapId === null ? { ...row, equipmentId, equipment } : { ...row, tapId, tapNumber },
+      ),
   };
 }
 
@@ -86,10 +108,12 @@ export function replaceMapping(
   database
     .prepare<[string]>("DELETE FROM signal_mappings WHERE connection_id = ?")
     .run(connectionId);
-  const insert = database.prepare<[string, number, string, string, string, number, number, string]>(
+  const insert = database.prepare<
+    [string, number, string, string, string, number, number, string | null, string | null]
+  >(
     `INSERT INTO signal_mappings
-       (connection_id, position, field, metric, unit, scale, value_offset, tap_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (connection_id, position, field, metric, unit, scale, value_offset, tap_id, equipment_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const [position, row] of rows.entries())
     insert.run(
@@ -100,7 +124,8 @@ export function replaceMapping(
       row.unit,
       row.scale,
       row.offset,
-      row.tapId,
+      "tapId" in row ? row.tapId : null,
+      "tapId" in row ? null : row.equipmentId,
     );
 }
 

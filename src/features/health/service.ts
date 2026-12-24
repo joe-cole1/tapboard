@@ -55,12 +55,14 @@ import {
   acknowledgeHealthIncident,
   deleteHealthTapOverride,
   insertHealthIncident,
+  listEquipmentIncidents,
   insertHealthIncidentTransition,
   insertHealthMaintenance,
   latestHealthLineCleaning,
   listHealthCheckStates,
   listHealthIncidentPage,
   listHealthIncidents,
+  listOpenEquipmentChecks,
   listHealthLeakSampleRecords,
   listHealthMaintenancePage,
   listHealthTapOverrides,
@@ -102,6 +104,7 @@ import {
 import {
   HEALTH_CHECK_IDS,
   THRESHOLD_HEALTH_CHECK_IDS,
+  type EquipmentCheckId,
   type HealthAuthoritativeMeasurement,
   type HealthCheckId,
   type HealthConditionMeasurement,
@@ -111,6 +114,7 @@ import {
   type HealthEvaluation,
   type HealthEvaluationInput,
   type HealthEvaluationTimers,
+  type HealthIncidentTarget,
   type HealthMaintenanceType,
 } from "./types.ts";
 
@@ -136,13 +140,14 @@ export interface HealthServiceOptions {
     db: DatabaseExecutor,
     record: HealthMaintenanceRecordWithSession,
   ) => void;
+  /** The regular check of everything else that can go quiet, in the sweep's transaction. */
+  readonly onSweep?: (nowMs: number) => void;
   readonly onTargetedUpdate?: (update: HealthTargetedUpdate) => void;
   /** Transaction-local notification for semantic health state/severity changes. */
   readonly onHealthTransition?: (
     database: DatabaseExecutor,
-    context: {
-      readonly tapId: string;
-      readonly checkId: HealthCheckId;
+    context: HealthIncidentTarget & {
+      readonly checkId: HealthCheckId | EquipmentCheckId;
       readonly previousState: string | null;
       readonly previousSeverity: string | null;
       readonly current: {
@@ -155,6 +160,15 @@ export interface HealthServiceOptions {
     },
   ) => void;
 }
+
+/** What an incident needs to know about a check. */
+export type IncidentEvaluation = Pick<
+  HealthEvaluation,
+  "state" | "severity" | "reason" | "evidence"
+> & { readonly checkId: HealthCheckId | EquipmentCheckId };
+
+const isTapCheckId = (checkId: string): checkId is HealthCheckId =>
+  (HEALTH_CHECK_IDS as readonly string[]).includes(checkId);
 
 export interface HealthEvaluationResult {
   readonly tapId: string;
@@ -338,7 +352,7 @@ function activityActor(actor: HealthActorOptions, fallback: "admin" | "operator"
   return actor.actorType ?? fallback;
 }
 
-function active(evaluation: HealthEvaluation): boolean {
+function active(evaluation: Pick<HealthEvaluation, "state">): boolean {
   return evaluation.state === "active";
 }
 
@@ -357,6 +371,7 @@ export class HealthService
   readonly #onMaintenanceRecorded?: HealthServiceOptions["onMaintenanceRecorded"];
   readonly #onTargetedUpdate?: HealthServiceOptions["onTargetedUpdate"];
   readonly #onHealthTransition?: HealthServiceOptions["onHealthTransition"];
+  readonly #onSweep?: HealthServiceOptions["onSweep"];
   #timer: NodeJS.Timeout | undefined;
   #sweepRunning = false;
   #sweepCursor: string | undefined;
@@ -376,6 +391,7 @@ export class HealthService
     this.#onMaintenanceRecorded = options.onMaintenanceRecorded;
     this.#onTargetedUpdate = options.onTargetedUpdate;
     this.#onHealthTransition = options.onHealthTransition;
+    this.#onSweep = options.onSweep;
   }
 
   getGlobalConfig(): HealthGlobalConfig {
@@ -786,7 +802,14 @@ export class HealthService
           this.#sampleRecords(tap.id, bounded, storedSamples, measurement, evaluatedAtMs),
         );
       }
-      this.#syncIncident(database, tap, persisted, evaluation, evaluatedAtMs, actor);
+      this.#syncIncident(
+        database,
+        { tapId: tap.id },
+        evaluation,
+        evaluatedAtMs,
+        actor,
+        persisted.cooldownUntilMs,
+      );
     }
     return { tapId: tap.id, checks, changedCheckIds };
   }
@@ -1063,7 +1086,8 @@ export class HealthService
     const result = this.#database.withTransaction(() =>
       this.setIncidentCooldownInTransaction(this.#database, incidentId, untilMs, at, actor),
     );
-    this.#emitTargeted(result.tapId, [result.checkId]);
+    if (result.tapId !== null && isTapCheckId(result.checkId))
+      this.#emitTargeted(result.tapId, [result.checkId]);
     return result;
   }
 
@@ -1081,8 +1105,12 @@ export class HealthService
     const incident = readHealthIncident(database, incidentId);
     if (incident === undefined) notFound("health.incident_not_found", "incidentId", incidentId);
     if (incident.resolvedAtMs !== null) conflict("health.incident_resolved", { incidentId });
-    seedHealthCheckStates(database, incident.tapId, iso(nowMs));
-    const state = readHealthCheckState(database, incident.tapId, incident.checkId);
+    // Only a Tap's checks have a reminder to pause.
+    const { tapId, checkId } = incident;
+    if (tapId === null || !isTapCheckId(checkId))
+      conflict("health.incident_has_no_cooldown", { incidentId });
+    seedHealthCheckStates(database, tapId, iso(nowMs));
+    const state = readHealthCheckState(database, tapId, checkId);
     if (state === undefined) throw new Error("Health check state is missing");
     if (state.cooldownUntilMs === untilMs) return incident;
     upsertHealthCheckState(database, {
@@ -1179,6 +1207,7 @@ export class HealthService
             }
           }
           this.#sweepCursor = tapIds.at(-1) ?? undefined;
+          assertSynchronousCompletion(this.#onSweep?.(nowMs), "Health sweep callback");
           const pruned = pruneResolvedHealthIncidents(
             this.#database,
             iso(nowMs - INCIDENT_RETENTION_MS),
@@ -1374,15 +1403,50 @@ export class HealthService
     });
   }
 
+  /** Opens or ends an incident of Equipment, and says so to the destinations when it changed. */
+  syncEquipmentIncident(
+    database: DatabaseExecutor,
+    equipmentId: string,
+    evaluation: IncidentEvaluation,
+    atMs: number,
+    actor: HealthActorOptions = {},
+  ): void {
+    const target = { equipmentId };
+    const wasOpen = readOpenHealthIncident(database, target, evaluation.checkId) !== undefined;
+    if (wasOpen === active(evaluation)) return;
+    this.#syncIncident(database, target, evaluation, atMs, actor, null);
+    assertSynchronousCompletion(
+      this.#onHealthTransition?.(database, {
+        equipmentId,
+        checkId: evaluation.checkId,
+        previousState: wasOpen ? "active" : "healthy",
+        previousSeverity: wasOpen ? "warning" : "none",
+        current: evaluation,
+        occurredAt: iso(atMs),
+      }),
+      "Health transition callback",
+    );
+  }
+
+  /** The newest incidents of one piece of Equipment. */
+  listEquipmentIncidents(equipmentId: string, limit = 25): readonly HealthIncidentRecord[] {
+    return listEquipmentIncidents(this.#database, equipmentId, limit);
+  }
+
+  /** What is wrong with each piece of Equipment now. */
+  listOpenEquipmentChecks(): ReadonlyMap<string, readonly EquipmentCheckId[]> {
+    return listOpenEquipmentChecks(this.#database);
+  }
+
   #syncIncident(
     database: DatabaseExecutor,
-    tap: Tap,
-    state: HealthCheckStateRecord,
-    evaluation: HealthEvaluation,
+    target: HealthIncidentTarget,
+    evaluation: IncidentEvaluation,
     atMs: number,
     actor: HealthActorOptions,
+    cooldownUntilMs: number | null,
   ): void {
-    const openRecord = readOpenHealthIncident(database, tap.id, evaluation.checkId);
+    const openRecord = readOpenHealthIncident(database, target, evaluation.checkId);
     const systemActor = activityActor(actor, "system");
     if (active(evaluation)) {
       if (openRecord !== undefined) {
@@ -1423,11 +1487,11 @@ export class HealthService
         }
         return;
       }
-      if (state.cooldownUntilMs !== null && state.cooldownUntilMs > atMs) return;
+      if (cooldownUntilMs !== null && cooldownUntilMs > atMs) return;
       const severity = evaluation.severity as "warning" | "critical";
       const incident = insertHealthIncident(database, {
         id: this.#ids(),
-        tapId: tap.id,
+        ...target,
         checkId: evaluation.checkId,
         openedAtMs: atMs,
         severity,
@@ -1447,7 +1511,7 @@ export class HealthService
         sessionId: actor.sessionId ?? null,
         occurredAtMs: atMs,
       });
-      registerTapFirstUse(database, tap.id, iso(atMs));
+      if ("tapId" in target) registerTapFirstUse(database, target.tapId, iso(atMs));
       appendActivity(database, {
         category: "domain",
         action: "transition",
@@ -1534,7 +1598,7 @@ export class HealthService
         updatedAt: iso(atMs),
       });
       if (this.#stateChanged(previous, persisted)) changedCheckIds.push(checkId);
-      const open = readOpenHealthIncident(database, tap.id, checkId);
+      const open = readOpenHealthIncident(database, { tapId: tap.id }, checkId);
       if (open !== undefined) {
         resolveHealthIncident(database, open.id, atMs, "tap_retired", iso(atMs));
         insertHealthIncidentTransition(database, {

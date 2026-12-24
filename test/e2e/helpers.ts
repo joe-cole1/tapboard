@@ -145,3 +145,23 @@ export async function addHomeAssistant(page: Page, name: string): Promise<string
   }).toPass();
   return pathname;
 }
+
+/** Adds Equipment and gives its page's path. */
+export async function addEquipment(page: Page, name: string, kind = "Keezer or fridge") {
+  await page.goto("/admin/equipment/new");
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Kind").selectOption({ label: kind });
+  await page.getByRole("button", { name: "Add Equipment" }).click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  return { name, path: new URL(page.url()).pathname };
+}
+
+/** Maps the first field a connection offers to Equipment. */
+export async function belongsTo(page: Page, connection: string, equipment: string, what: string) {
+  await page.goto(`${connection}/mapping`);
+  const row = page.getByRole("group", { name: "Field 1", exact: true });
+  await row.getByLabel("What it is").selectOption({ label: what });
+  await row.getByLabel("Belongs to").selectOption(`equipment:${equipment}`);
+  await page.getByRole("button", { name: "Save mapping" }).click();
+  await expect(page.getByText("Mapping saved.")).toBeVisible();
+}

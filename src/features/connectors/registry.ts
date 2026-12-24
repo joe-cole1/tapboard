@@ -1,5 +1,6 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import type { BeverageService } from "../beverages/service.ts";
+import type { EquipmentService } from "../equipment/service.ts";
 import type { HealthService } from "../health/service.ts";
 import type { OutboundService } from "../outbound/service.ts";
 import type { OutboundTransport } from "../outbound/types.ts";
@@ -21,9 +22,10 @@ export interface ConnectorDependencies {
   readonly database: DatabaseExecutor;
   readonly telemetryService: Pick<
     TelemetryService,
-    "listSources" | "listAuthorities" | "listLatestReadings"
+    "listSources" | "listTapInputs" | "getTapInputs" | "listLatestReadings"
   >;
   readonly signalService: Pick<SignalService, "status">;
+  readonly equipmentService: Pick<EquipmentService, "listForConnection" | "readingAges">;
   readonly tapService: Pick<TapService, "listTaps">;
   readonly healthService: Pick<HealthService, "readingFreshnessMs">;
   readonly beverageService: Pick<BeverageService, "getBrewfatherStatus" | "testBrewfather">;
@@ -40,29 +42,59 @@ function listSources(
   dependencies: ConnectorDependencies,
   id: SourceConnectorId,
 ): readonly Omit<ConnectionSummary, "events" | "discord">[] {
-  const { database, telemetryService, signalService, tapService, healthService } = dependencies;
+  const { database, telemetryService, signalService, equipmentService, tapService, healthService } =
+    dependencies;
   const now = (dependencies.now ?? (() => new Date()))();
   const tapsById = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
-  const authorities = telemetryService.listAuthorities();
+  const choices = [...telemetryService.listTapInputs().keys()].map((tapId) => ({
+    tapId,
+    inputs: telemetryService.getTapInputs(tapId),
+  }));
   const sources = telemetryService
     .listSources()
     .filter((source) => (readConnectorId(database, source.id) ?? "tapboard-telemetry") === id);
   return sources.map((source) => {
-    const taps = authorities.flatMap((authority) => {
-      const roles = TELEMETRY_AUTHORITY_ROLES.filter(
-        (role) => authority[role]?.sourceId === source.id,
+    const lastReceivedAt = new Map<number | string, string>();
+    const taps = choices.flatMap(({ tapId, inputs }) => {
+      const roles = TELEMETRY_AUTHORITY_ROLES.flatMap((role) =>
+        inputs[role].flatMap(({ sourceId, inUse }, index) =>
+          sourceId === source.id ? [{ role, choice: index + 1, inUse }] : [],
+        ),
       );
-      const tap = tapsById.get(authority.tapId);
-      return roles.length === 0 || tap === undefined
-        ? []
-        : [{ tapId: tap.id, tapNumber: tap.tapNumber, roles, retired: tap.isRetired }];
+      const tap = tapsById.get(tapId);
+      if (roles.length === 0 || tap === undefined) return [];
+      // A waiting choice stores nothing, but it was heard.
+      const heardAt = roles
+        .flatMap(({ role, choice }) => inputs[role][choice - 1]!.heardAt ?? [])
+        .sort()
+        .at(-1);
+      if (heardAt !== undefined) lastReceivedAt.set(tap.tapNumber, heardAt);
+      return [{ tapId: tap.id, tapNumber: tap.tapNumber, roles, retired: tap.isRetired }];
     });
-    const readings = telemetryService.listLatestReadings(source.id);
-    const lastReceivedAt = new Map<number, string>();
-    // Newest first, so the first reading of each Tap is its newest.
-    for (const reading of readings)
-      if (!lastReceivedAt.has(reading.tapNumber))
-        lastReceivedAt.set(reading.tapNumber, reading.receivedAt);
+    const tapReadings = telemetryService.listLatestReadings(source.id);
+    for (const { tapNumber, receivedAt } of tapReadings)
+      if (receivedAt > (lastReceivedAt.get(tapNumber) ?? ""))
+        lastReceivedAt.set(tapNumber, receivedAt);
+    const mapped = equipmentService.listForConnection(source.id);
+    const equipment = [...new Map(mapped.map((row) => [row.equipmentId, row.equipmentName]))].map(
+      ([equipmentId, name]) => {
+        const rows = mapped.filter((row) => row.equipmentId === equipmentId);
+        const heardAt = rows
+          .flatMap((row) => row.receivedAt ?? [])
+          .sort()
+          .at(-1);
+        if (heardAt !== undefined) lastReceivedAt.set(equipmentId, heardAt);
+        return { id: equipmentId, name, metrics: rows.map((row) => row.metric) };
+      },
+    );
+    const readings = [
+      ...tapReadings,
+      ...mapped.flatMap(({ equipmentName, metric, value, receivedAt }) =>
+        value === null || receivedAt === null
+          ? []
+          : [{ equipment: equipmentName, metric, value, receivedAt }],
+      ),
+    ].sort((left, right) => right.receivedAt.localeCompare(left.receivedAt));
     const removed = source.disabledAt !== null;
     return {
       id: source.id,
@@ -78,6 +110,11 @@ function listSources(
             tapNumber,
             freshnessMs: healthService.readingFreshnessMs(tapId),
           })),
+        equipment: equipment.map(({ id: equipmentId, name }) => ({
+          id: equipmentId,
+          name,
+          freshnessMs: equipmentService.readingAges().oldAfterMs,
+        })),
         lastReceivedAt,
         history: listConnectionLog(database, source.id),
         ...(hasMapping(id) ? { signal: signalService.status(source.id) } : {}),
@@ -85,6 +122,7 @@ function listSources(
       taps: taps
         .map(({ tapNumber, roles, retired }) => ({ tapNumber, roles, retired }))
         .sort((left, right) => left.tapNumber - right.tapNumber),
+      equipment,
       readings,
     };
   });
@@ -123,6 +161,7 @@ function brewfatherConnector(dependencies: ConnectorDependencies): Connector {
           removed: false,
           status: brewfatherStatus(status, listConnectionLog(database, id)),
           taps: [],
+          equipment: [],
           events: [],
           readings: [],
           discord: false,
@@ -152,7 +191,7 @@ function destinationConnector(
         .map((destination) => {
           const config = destination.currentVersion?.config;
           const source = sources.find((candidate) => candidate.id === destination.id);
-          const { taps = [], readings = [] } = source ?? {};
+          const { taps = [], equipment = [], readings = [] } = source ?? {};
           return {
             id: destination.id,
             connectorId: id,
@@ -160,9 +199,10 @@ function destinationConnector(
             removed: destination.retiredAt !== null,
             status: bothWaysStatus(
               destinationStatus(destination),
-              taps.length === 0 ? undefined : source?.status,
+              taps.length + equipment.length === 0 ? undefined : source?.status,
             ),
             taps,
+            equipment,
             events: destination.subscriptions,
             readings,
             discord: config?.transport === "webhook" && config.payloadFormat === "discord",
