@@ -15,9 +15,10 @@ requirements.
 - Hands-off: prefer automation over features that need regular manual data entry.
 - No single hard dependency: Tapboard keeps working when Home Assistant, Brewfather, or a
   destination is down. Integrations are optional edges, never the core.
-- Flexible edges: any device can post to the telemetry API, and any event (including health
-  incidents) can go to any destination. Routing and filtering belong in receivers (Home
-  Assistant, n8n, Node-RED), not in Tapboard.
+- Flexible edges: any device can supply data and any destination can receive it. A device that
+  posts its own JSON is connected in Admin, where you choose what each field means. Filters and
+  complex logic, such as combining conditions over time, still belong in Home Assistant, n8n or
+  Node-RED.
 - Real data runs on the operator's VPS: every change must upgrade existing databases safely.
 
 ## Commands
@@ -40,6 +41,8 @@ requirements.
   SQL), `*-validation.ts`, `types.ts`, `routes.ts`.
 - Telemetry in: `telemetry/` (`/api/v1/telemetry`, contract in `openapi/telemetry-v1.json`) →
   `telemetry/detector.ts` (pure pour detector) → pours, forecasts, and `health/` incidents.
+- `signals/`: a device's own JSON in (`/api/v1/webhooks`, contract in
+  `openapi/json-webhook-v1.json`), mapped to readings that go through `telemetry/`.
 - Events out: `events/` (envelope) → `outbox/` → `outbound/` (Home Assistant and webhook
   transports).
 - `connectors/`: the registry of connection kinds, their status words, Test and history. Each

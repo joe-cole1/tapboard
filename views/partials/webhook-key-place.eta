@@ -1,0 +1,8 @@
+<%/* Where a JSON webhook's device puts its key. it.keyInAddress: the current choice */%>
+<fieldset class="fieldset">
+  <legend>Where the device puts the key</legend>
+  <label class="choice"><input type="radio" name="keyPlace" value="header"<% if (!it.keyInAddress) { %> checked<% } %> />
+    <span>In a header (recommended)</span></label>
+  <label class="choice"><input type="radio" name="keyPlace" value="address"<% if (it.keyInAddress) { %> checked<% } %> />
+    <span>In the address <small>Only for devices that can't send headers. The key can show up in the logs of a proxy in front of Tapboard.</small></span></label>
+</fieldset>

@@ -70,7 +70,9 @@ export const FILL_MYSTERY_SCHEMA_VERSION = 34;
 export const FILL_MYSTERY_MIGRATION_NAME = "fill-mystery";
 export const CONNECTIONS_SCHEMA_VERSION = 35;
 export const CONNECTIONS_MIGRATION_NAME = "connections";
-export const CURRENT_SCHEMA_VERSION = CONNECTIONS_SCHEMA_VERSION;
+export const SIGNAL_MAPPINGS_SCHEMA_VERSION = 36;
+export const SIGNAL_MAPPINGS_MIGRATION_NAME = "signal-mappings";
+export const CURRENT_SCHEMA_VERSION = SIGNAL_MAPPINGS_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4637,6 +4639,34 @@ const CONNECTIONS_SCHEMA_OBJECTS = [
   ["index", "idx_connection_log_recent"],
 ] as const;
 
+export const SIGNAL_MAPPINGS_SCHEMA_SQL = `
+  CREATE TABLE signal_inputs (
+    connection_id TEXT PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
+    key_in_address INTEGER NOT NULL CHECK (key_in_address IN (0, 1)),
+    time_field TEXT CHECK (time_field IS NULL OR length(CAST(time_field AS BLOB)) BETWEEN 1 AND 256),
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE signal_mappings (
+    connection_id TEXT NOT NULL REFERENCES signal_inputs(connection_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 31),
+    field TEXT NOT NULL CHECK (length(CAST(field AS BLOB)) BETWEEN 1 AND 256),
+    metric TEXT NOT NULL CHECK (length(metric) BETWEEN 1 AND 64),
+    unit TEXT NOT NULL CHECK (length(unit) BETWEEN 1 AND 32),
+    scale REAL NOT NULL CHECK (scale <> 0),
+    value_offset REAL NOT NULL,
+    tap_id TEXT NOT NULL REFERENCES taps(id) ON DELETE CASCADE,
+    PRIMARY KEY (connection_id, position)
+  );
+  CREATE INDEX idx_signal_mappings_tap ON signal_mappings(tap_id);
+`;
+
+const SIGNAL_MAPPINGS_SCHEMA_OBJECTS = [
+  ...CONNECTIONS_SCHEMA_OBJECTS,
+  ["table", "signal_inputs"],
+  ["table", "signal_mappings"],
+  ["index", "idx_signal_mappings_tap"],
+] as const;
+
 const thresholdColumnRows = (nullable: boolean) =>
   [
     ["enabled", "INTEGER"],
@@ -4660,14 +4690,17 @@ function validateHealthThresholdChecksSchema(
   const timeZone = version >= DISPLAY_TIME_ZONE_SCHEMA_VERSION;
   const fillMystery = version >= FILL_MYSTERY_SCHEMA_VERSION;
   const connections = version >= CONNECTIONS_SCHEMA_VERSION;
+  const signalMappings = version >= SIGNAL_MAPPINGS_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    connections
-      ? CONNECTIONS_SCHEMA_OBJECTS
-      : fillMystery
-        ? FILL_MYSTERY_SCHEMA_OBJECTS
-        : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}`,
+    signalMappings
+      ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
+      : connections
+        ? CONNECTIONS_SCHEMA_OBJECTS
+        : fillMystery
+          ? FILL_MYSTERY_SCHEMA_OBJECTS
+          : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -4929,6 +4962,16 @@ export const CONNECTIONS_MIGRATION: MigrationDefinition = {
   },
 };
 
+/** v36 adds where a JSON webhook's key goes and what each field of its messages means. */
+export const SIGNAL_MAPPINGS_MIGRATION: MigrationDefinition = {
+  version: SIGNAL_MAPPINGS_SCHEMA_VERSION,
+  name: SIGNAL_MAPPINGS_MIGRATION_NAME,
+  apply(database) {
+    database.execute(SIGNAL_MAPPINGS_SCHEMA_SQL);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -4966,6 +5009,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   SCALE_POUR_DETECTION_MIGRATION,
   FILL_MYSTERY_MIGRATION,
   CONNECTIONS_MIGRATION,
+  SIGNAL_MAPPINGS_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5014,7 +5058,8 @@ function applyMigration(
         migration.version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
         migration.version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
         migration.version === FILL_MYSTERY_SCHEMA_VERSION ||
-        migration.version === CONNECTIONS_SCHEMA_VERSION)
+        migration.version === CONNECTIONS_SCHEMA_VERSION ||
+        migration.version === SIGNAL_MAPPINGS_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5158,7 +5203,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
     version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
     version === FILL_MYSTERY_SCHEMA_VERSION ||
-    version === CONNECTIONS_SCHEMA_VERSION
+    version === CONNECTIONS_SCHEMA_VERSION ||
+    version === SIGNAL_MAPPINGS_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

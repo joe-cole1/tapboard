@@ -2,6 +2,7 @@
 <%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
 <% const c = it.connection; %>
 <% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
+<% const source = it.scale || it.webhook; %>
 <% const switched = it.destination || it.brewfather; %>
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", it.header) %>
@@ -35,6 +36,8 @@
 
   <% if (it.scale) { %>
     <%~ include("/admin/connection-scale", it) %>
+  <% } else if (it.webhook) { %>
+    <%~ include("/admin/connection-webhook", it) %>
   <% } else if (it.brewfather) { %>
     <%~ include("/admin/connection-brewfather", it) %>
   <% } else { %>
@@ -64,8 +67,8 @@
     <section class="card card--danger" aria-labelledby="connection-remove-heading">
       <%~ include("/partials/section-heading", { id: "connection-remove-heading", title: "Remove this connection" }) %>
       <%~ include("/partials/permanent-action", { id: "connection-remove",
-        blockers: it.scale ? it.scale.removeBlockers : [],
-        impact: it.scale
+        blockers: source ? source.removeBlockers : [],
+        impact: source
           ? "Its key stops working for good, and it can't be turned on again. Its history stays."
           : "It gets nothing more, waiting events are dropped, and it can't be turned on again. Its history stays.",
         action: `${it.base}/remove`, hiddenFields: csrf, disclosure: "Remove connection",

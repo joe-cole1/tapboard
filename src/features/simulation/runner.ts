@@ -1,4 +1,5 @@
 import { ApplicationError } from "../../shared/errors.ts";
+import type { SignalMapping } from "../signals/mapping.ts";
 import type { AdminTapView } from "../taps/types.ts";
 import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validation.ts";
 import {
@@ -20,9 +21,14 @@ export const SIMULATION_OUNCE_ML = 29.5735295625;
 const SCHEDULER_MS = 100;
 const IDLE_SAMPLE_MS = 500;
 const FLOW_TAIL_MS = 600;
-/** Sample Tap 5's scale reports on a fixed, slow schedule, as many real devices do. */
-const SLOW_SCALE_TAP = 5;
+/**
+ * Sample Tap 5's scale reports on a fixed, slow schedule, as many real devices do. It posts its
+ * own JSON to a JSON webhook, and while it is offline it stores its readings to send later.
+ */
+export const SLOW_SCALE_TAP = 5;
 const SLOW_SAMPLE_MS = 10_000;
+/** A device's memory is small: it keeps its last ten minutes. */
+const MAX_STORED_MESSAGES = 60;
 /** An ordinary faucet: 2 US fl oz a second, however large the serving. */
 const FLOW_ML_PER_SECOND = 2 * SIMULATION_OUNCE_ML;
 /** A growler, which takes 32 seconds to fill. */
@@ -36,11 +42,37 @@ function servingPressurePsi(tapNumber: number): number {
   return 11 + (tapNumber % 5) * 0.5;
 }
 
+/** What Tap 5's scale means by its own field names. */
+export const SAMPLE_WEBHOOK_MAPPING: SignalMapping = {
+  timeField: "ts",
+  rows: [
+    { field: "scale.kg", metric: "total_weight", unit: "kg" },
+    { field: "beer.temp_f", metric: "temperature", unit: "f" },
+    { field: "beer.psi", metric: "pressure", unit: "psi" },
+  ].map((row) => ({ ...row, scale: 1, offset: 0, tapNumber: SLOW_SCALE_TAP })),
+};
+
+function sampleWebhookMessage(
+  at: Date,
+  weightG: number,
+  temperatureC: number,
+  psi: number,
+): string {
+  return JSON.stringify({
+    device: "kegscale-5",
+    ts: at.toISOString(),
+    scale: { kg: weightG / 1000 },
+    beer: { temp_f: (temperatureC * 9) / 5 + 32, psi },
+  });
+}
+
 interface IngestResult {
   readonly plan: PourPlan | undefined;
   readonly dispensedMl: number;
   /** Whether the sensor holds its Tap's flow role and so sent `dispensed_volume`. */
   readonly flowMeter: boolean;
+  /** What a JSON webhook's device still has to send. */
+  readonly unsent: readonly string[];
 }
 
 interface PourPlan {
@@ -69,6 +101,8 @@ export class SimulationRunner {
   readonly #plans = new Map<string, PourPlan>();
   readonly #nextSampleAt = new Map<string, number>();
   readonly #errors = new Map<string, string>();
+  /** Messages measured while a JSON webhook's device was offline, oldest first. */
+  readonly #unsent = new Map<string, readonly string[]>();
   /**
    * Each flow meter's cumulative counter. It starts at zero when the runner starts, like a meter
    * after a reboot, which Tapboard reads as a reset.
@@ -136,6 +170,7 @@ export class SimulationRunner {
     this.#nextSampleAt.clear();
     this.#errors.clear();
     this.#dispensedMl.clear();
+    this.#unsent.clear();
   }
 
   listSensors(): readonly SimulationSensorView[] {
@@ -227,7 +262,8 @@ export class SimulationRunner {
     if (typeof online !== "boolean") throw new TypeError("Simulation online must be boolean");
     const sensor = this.#requireSensor(tapId);
     updateSensor(this.#dependencies.database, { ...sensor, online });
-    this.#plans.delete(tapId);
+    // A JSON webhook's device keeps measuring, and beer keeps flowing past it.
+    if (!this.#isWebhook(sensor)) this.#plans.delete(tapId);
     this.#nextSampleAt.delete(tapId);
     if (online) this.#errors.delete(tapId);
     return { ...sensor, online };
@@ -268,15 +304,27 @@ export class SimulationRunner {
       const at = now.getTime();
       const sensors = listSensors(database);
       const present = new Set(sensors.map((sensor) => sensor.tapId));
-      for (const map of [this.#plans, this.#nextSampleAt, this.#errors, this.#dispensedMl]) {
+      for (const map of [
+        this.#plans,
+        this.#nextSampleAt,
+        this.#errors,
+        this.#dispensedMl,
+        this.#unsent,
+      ]) {
         for (const tapId of map.keys()) if (!present.has(tapId)) map.delete(tapId);
       }
       const taps = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
       for (const sensor of sensors) {
         const tap = taps.get(sensor.tapId);
-        if (tap === undefined || tap.isRetired || tap.activeAssignment === null || !sensor.online) {
+        if (
+          tap === undefined ||
+          tap.isRetired ||
+          tap.activeAssignment === null ||
+          !(sensor.online || (this.#running && this.#isWebhook(sensor)))
+        ) {
           this.#plans.delete(sensor.tapId);
           this.#nextSampleAt.delete(sensor.tapId);
+          this.#unsent.delete(sensor.tapId);
           continue;
         }
         const diagnostics = detectorService.diagnostics(tap.id);
@@ -290,9 +338,15 @@ export class SimulationRunner {
         }
         if (this.#errors.has(tap.id) || at < (this.#nextSampleAt.get(tap.id) ?? 0)) continue;
         try {
-          const { plan: nextPlan, dispensedMl, flowMeter } = this.#ingest(sensor, tap, plan, now);
-          accepted += 1;
+          const {
+            plan: nextPlan,
+            dispensedMl,
+            flowMeter,
+            unsent,
+          } = this.#ingest(sensor, tap, plan, now);
+          if (sensor.online) accepted += 1;
           this.#dispensedMl.set(tap.id, dispensedMl);
+          this.#unsent.set(tap.id, unsent);
           const slow = isSlowScale(tap.tapNumber);
           const fast =
             !slow &&
@@ -322,7 +376,7 @@ export class SimulationRunner {
             else this.#plans.set(tap.id, nextPlan);
           } else this.#plans.delete(tap.id);
           try {
-            this.#onSampleCommitted?.(tap.id);
+            if (sensor.online) this.#onSampleCommitted?.(tap.id);
           } catch (error) {
             this.#onError?.(error);
           }
@@ -345,7 +399,8 @@ export class SimulationRunner {
     plan: PourPlan | undefined,
     now: Date,
   ): IngestResult {
-    const { database, telemetryService, tapService, detectorService } = this.#dependencies;
+    const { database, telemetryService, signalService, tapService, detectorService } =
+      this.#dependencies;
     return database.withTransaction(() => {
       // Resolve assignment and its physical volume under the same write lock as ingestion.
       // A moved or replaced Fill cannot inherit the destination sensor's last delivered value.
@@ -353,7 +408,13 @@ export class SimulationRunner {
       const currentSensor = this.#requireSensor(sensor.tapId);
       const assignment = currentTap.activeAssignment;
       const epoch = detectorService.diagnostics(currentTap.id).epoch;
-      if (!currentSensor.online || currentTap.isRetired || assignment === null || epoch === null)
+      const webhook = this.#isWebhook(currentSensor);
+      if (
+        !(currentSensor.online || webhook) ||
+        currentTap.isRetired ||
+        assignment === null ||
+        epoch === null
+      )
         throw conflict(
           "unassigned",
           "Assign a fill to an online sensor before submitting simulation samples.",
@@ -397,6 +458,41 @@ export class SimulationRunner {
       const flowMeter = authority.flow?.sourceId === currentSensor.sourceId;
       // A flow-only sensor has no scale; every other sensor weighs the keg.
       const scale = !flowMeter || authority.level?.sourceId === currentSensor.sourceId;
+      const weightG = epoch.snapshots.tareG + measuredVolume * epoch.snapshots.densityGPerMl;
+      const pressurePsi = servingPressurePsi(currentTap.tapNumber);
+      const unavailable = (): ApplicationError =>
+        conflict(
+          "source_key_unavailable",
+          "The simulation sensor key was rotated or revoked. Review its telemetry source.",
+        );
+      const rejected = (code: string): ApplicationError =>
+        conflict("ingest_rejected", `The simulation sensor sample was rejected (${code}).`);
+      const token = this.#tokens.get(currentSensor.sourceId) ?? "";
+      const commit = (unsent: readonly string[] = []): IngestResult => {
+        // A failed detector/health hook or physical-state write rolls back the accepted
+        // measurement, receipt, sequence and volume together. Plans change only on return.
+        setFillVolume(database, assignment.fillId, remainingMl);
+        updateSensor(database, { ...currentSensor, remainingMl, sequence });
+        return { plan: nextPlan, dispensedMl, flowMeter, unsent };
+      };
+      if (webhook) {
+        const messages = [
+          ...(this.#unsent.get(currentSensor.tapId) ?? []),
+          sampleWebhookMessage(now, weightG, currentSensor.temperatureC, pressurePsi),
+        ].slice(-MAX_STORED_MESSAGES);
+        if (!currentSensor.online) return commit(messages);
+        for (const [index, message] of messages.entries()) {
+          const source = signalService.authenticate(currentSensor.sourceId, token, "header");
+          if (source === undefined) throw unavailable();
+          const received = signalService.receive(source, message);
+          // A stored reading that is refused, such as one that is too old, is never sent again.
+          if (index < messages.length - 1) continue;
+          if (received.outcome !== "read") throw rejected(received.outcome);
+          const refused = received.taps.find((result) => result.outcome !== "accepted");
+          if (refused !== undefined) throw rejected(refused.code);
+        }
+        return commit();
+      }
       const payload = validateExternalTelemetryPayload({
         client_sample_id: `simulation:${currentSensor.tapId}:${sequence}`,
         measured_at: now.toISOString(),
@@ -405,36 +501,27 @@ export class SimulationRunner {
             ? [
                 {
                   metric: "total_weight",
-                  value: epoch.snapshots.tareG + measuredVolume * epoch.snapshots.densityGPerMl,
+                  value: weightG,
                   unit: "g",
                 },
               ]
             : []),
           ...(flowMeter ? [{ metric: "dispensed_volume", value: dispensedMl, unit: "ml" }] : []),
           { metric: "temperature", value: currentSensor.temperatureC, unit: "c" },
-          { metric: "pressure", value: servingPressurePsi(currentTap.tapNumber), unit: "psi" },
+          { metric: "pressure", value: pressurePsi, unit: "psi" },
         ],
       });
-      const token = this.#tokens.get(currentSensor.sourceId);
-      const source =
-        token === undefined ? undefined : telemetryService.authenticateSourceToken(token);
-      if (source === undefined || source.id !== currentSensor.sourceId)
-        throw conflict(
-          "source_key_unavailable",
-          "The simulation sensor key was rotated or revoked. Review its telemetry source.",
-        );
+      const source = telemetryService.authenticateSourceToken(token);
+      if (source === undefined || source.id !== currentSensor.sourceId) throw unavailable();
       const result = telemetryService.ingestSingle(source, currentTap.tapNumber, payload);
-      if (result.outcome !== "accepted" || result.duplicate)
-        throw conflict(
-          "ingest_rejected",
-          `The simulation sensor sample was rejected (${result.code}).`,
-        );
-      // A failed detector/health hook or physical-state write rolls back the accepted
-      // measurement, receipt, sequence and volume together. Plans change only on return.
-      setFillVolume(database, assignment.fillId, remainingMl);
-      updateSensor(database, { ...currentSensor, remainingMl, sequence });
-      return { plan: nextPlan, dispensedMl, flowMeter };
+      if (result.outcome !== "accepted" || result.duplicate) throw rejected(result.code);
+      return commit();
     });
+  }
+
+  /** Sample workspaces from before JSON webhooks keep an ordinary scale on Tap 5. */
+  #isWebhook(sensor: SimulationSensor): boolean {
+    return this.#dependencies.signalService.mappedRoles(sensor.tapId).has(sensor.sourceId);
   }
 
   #physicalVolume(tap: AdminTapView, sensor: SimulationSensor): number {

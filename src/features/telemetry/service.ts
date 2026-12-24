@@ -7,7 +7,12 @@ import {
 import { ApplicationError } from "../../shared/errors.ts";
 import { validationError } from "../../shared/validation.ts";
 import { appendActivity } from "../activity/operations.ts";
-import { insertConnection, recordConnectionResult } from "../connectors/repository.ts";
+import {
+  insertConnection,
+  readConnectorId,
+  recordConnectionResult,
+} from "../connectors/repository.ts";
+import type { ConnectorId } from "../connectors/types.ts";
 import type { MachineKeyService } from "../machine-keys/service.ts";
 import {
   findActiveAssignmentByTapId,
@@ -164,6 +169,9 @@ function mapTelemetrySourceWithKey(
 
 const TELEMETRY_MAINTENANCE_SAMPLE_INTERVAL = 100;
 
+/** The kinds of connection that send readings, each through its own address. */
+export type SourceConnectorId = Extract<ConnectorId, "tapboard-telemetry" | "json-webhook">;
+
 export interface TelemetryActorOptions {
   readonly actorType?: string | undefined;
   readonly actorId?: string | undefined;
@@ -214,6 +222,7 @@ export class TelemetryService {
   createSource(
     input: CreateTelemetrySourceInput,
     options: TelemetryActorOptions = {},
+    connectorId: SourceConnectorId = "tapboard-telemetry",
   ): { readonly source: TelemetrySource; readonly initialToken: string } {
     return this.database.withTransaction(() => {
       const existing = readTelemetrySourceByName(this.database, input.name);
@@ -242,7 +251,7 @@ export class TelemetryService {
         updated_at: nowIso,
         disabled_at: null,
       });
-      insertConnection(this.database, sourceId, "tapboard-telemetry", nowIso);
+      insertConnection(this.database, sourceId, connectorId, nowIso);
 
       appendActivity(
         this.database,
@@ -519,7 +528,11 @@ export class TelemetryService {
     });
   }
 
-  authenticateSourceToken(token: string): TelemetrySource | undefined {
+  /** A key works only for its own kind: a JSON webhook's key posts no telemetry. */
+  authenticateSourceToken(
+    token: string,
+    connectorId: SourceConnectorId = "tapboard-telemetry",
+  ): TelemetrySource | undefined {
     const verified = this.machineKeyService.verify(token, { now: this.clock });
     if (!verified) {
       return undefined;
@@ -529,6 +542,7 @@ export class TelemetryService {
       return undefined;
     }
     if (source.disabled_at !== null) return undefined;
+    if (readConnectorId(this.database, source.id) !== connectorId) return undefined;
     return mapTelemetrySource(source);
   }
 

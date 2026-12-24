@@ -114,6 +114,24 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "brewfather.key_missing": "The API key is missing",
   "brewfather.beers_failed": "Some beers couldn't be refreshed",
   "brewfather.unexpected": "The refresh failed unexpectedly",
+  // JSON webhooks
+  "signal.message_unreadable": "Refused a message, because it isn't a JSON object or list",
+  "signal.message_too_large": "Refused a message that was too large or too deeply nested",
+  "signal.time_unreadable": "Refused a message, because its time can't be read",
+  "signal.no_match": "A message had none of the mapped fields",
+  "signal.rate_limited": "Refused messages that came too fast",
+};
+
+/** What a mapped field gives a Tap, as in "Tap 1 weight". */
+const SIGNAL_NOUNS: Readonly<Record<string, string>> = {
+  total_weight: "weight",
+  remaining_volume: "volume left",
+  fill_percentage: "percentage left",
+  temperature: "temperature",
+  pressure: "pressure",
+  dispensed_volume: "volume poured",
+  pulses: "pulse count",
+  flow_rate: "flow rate",
 };
 
 /** Why a reading was refused; the sentence names the Tap. */
@@ -134,6 +152,14 @@ export function problemSentence(code: string, tapNumber: number | null = null): 
   if (refusal !== undefined) return `Refused a reading for ${tap}, because ${refusal(tap)}`;
   if (code === "telemetry.rate_limited") return `Refused readings for ${tap} that came too fast`;
   if (code === "telemetry.silent") return `No readings for ${tap}`;
+  const [, state, metric = ""] =
+    /^signal\.(not_a_number|out_of_bounds)\.([a-z_]+)$/u.exec(code) ?? [];
+  if (state !== undefined && SIGNAL_NOUNS[metric] !== undefined) {
+    const value = `${tap} ${SIGNAL_NOUNS[metric]}`;
+    return state === "not_a_number"
+      ? `${value} isn't a number`
+      : `Refused ${value}, because Tapboard doesn't accept a value that high or low`;
+  }
   const status = /^webhook_http_(\d{3})$/u.exec(code)?.[1];
   if (status === "401" || status === "403") return `The receiver refused the sign-in (${status})`;
   if (status === "404" || status === "410")
@@ -161,6 +187,8 @@ export function historySentence(entry: ConnectionLogEntry): string {
       return "Account saved";
     case "synced":
       return "Beers refreshed";
+    case "signal.message_arrived":
+      return "A message arrived, and its fields aren't mapped yet";
     case "readings_started":
       return `First reading for Tap ${entry.tapNumber}`;
     case "readings_resumed":
@@ -193,6 +221,13 @@ export function connectionBadge({
   return STATUS_BADGES[status.word];
 }
 
+/** Whether it sends readings: a scale or sensor, or a JSON webhook. */
+export function isTelemetrySource({
+  connectorId,
+}: Pick<ConnectionSummary, "connectorId">): boolean {
+  return connectorId === "tapboard-telemetry" || connectorId === "json-webhook";
+}
+
 /** What the status word means for this connection, as one sentence. */
 export function statusSentence(connection: ConnectionSummary, now: Date, timeZone: string): string {
   const { status } = connection;
@@ -211,6 +246,10 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
     }
     case "waiting":
       if (connection.connectorId === "brewfather") return "Not checked yet.";
+      if (connection.connectorId === "json-webhook")
+        return status.unmapped
+          ? "A message arrived. Choose what its fields mean."
+          : "No messages yet.";
       if (connection.connectorId !== "tapboard-telemetry") return "Nothing sent yet.";
       return connection.taps.every((tap) => tap.retired)
         ? "No Tap uses it yet."
@@ -219,7 +258,7 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
       const at = status.lastWorkedAt;
       if (at === null || at === undefined) return "The last check worked.";
       const ago = relativeTimeLabel(at, now.toISOString(), timeZone);
-      if (connection.connectorId === "tapboard-telemetry") return `Last reading ${ago}.`;
+      if (isTelemetrySource(connection)) return `Last reading ${ago}.`;
       return connection.connectorId === "brewfather"
         ? `Last checked ${ago}.`
         : `Last worked ${ago}.`;

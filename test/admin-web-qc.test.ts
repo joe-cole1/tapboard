@@ -687,6 +687,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       listCompletedHistory: () => [],
       listEligibleParticipants: () => [],
     },
+    signalService: { status: () => ({}), mappedRoles: () => new Map() },
     publicTapWarsService: {
       getVisible: () => null,
     },

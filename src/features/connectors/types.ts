@@ -2,7 +2,8 @@ import type { EventType } from "../events/types.ts";
 import type { TelemetryAuthorityRole } from "../telemetry/types.ts";
 
 /** The connection kinds compiled into Tapboard, as stored in `connections.adapter_id`. */
-export type ConnectorId = "tapboard-telemetry" | "brewfather" | "home-assistant" | "webhook";
+export type ConnectorId =
+  "tapboard-telemetry" | "json-webhook" | "brewfather" | "home-assistant" | "webhook";
 
 /** What produced a history entry. */
 export type ConnectionResultKind = "reading" | "sync" | "connect" | "delivery" | "test";
@@ -41,6 +42,8 @@ export interface ConnectionStatus {
   };
   /** Off because Tapboard stopped it, though nothing is missing any more. */
   readonly stopped?: true;
+  /** JSON webhook only: messages arrive, but nothing says what they mean yet. */
+  readonly unmapped?: true;
   /** When it last worked. */
   readonly lastWorkedAt?: string | null;
 }

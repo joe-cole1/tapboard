@@ -112,6 +112,10 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
     assert.deepEqual([after.connections, after.connection_log], [[], []]);
     delete after.connections;
     delete after.connection_log;
+    // v36 adds the two mapping tables, empty until a JSON webhook is added.
+    assert.deepEqual([after.signal_inputs, after.signal_mappings], [[], []]);
+    delete after.signal_inputs;
+    delete after.signal_mappings;
     after.tap_assignment_mystery = [];
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);

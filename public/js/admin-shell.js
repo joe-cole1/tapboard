@@ -259,13 +259,13 @@ if (shell) {
     return copied;
   };
 
-  // Recipe import: a file picker that fills the textarea. Without JavaScript the
-  // operator pastes the file text; the server path is the same url-encoded form.
-  document.querySelectorAll("[data-recipe-import]").forEach((form) => {
-    const picker = form.querySelector("[data-recipe-file-picker]");
-    const input = form.querySelector("[data-recipe-file]");
-    const area = form.querySelector("textarea[name=recipeFile]");
-    const status = form.querySelector("[data-recipe-file-status]");
+  // Recipe and mapping import: a file picker that fills the form's textarea. Without JavaScript
+  // the operator pastes the file text; the server path is the same url-encoded form.
+  document.querySelectorAll("[data-file-import]").forEach((form) => {
+    const picker = form.querySelector("[data-file-import-picker]");
+    const input = form.querySelector("[data-file-import-input]");
+    const area = form.querySelector("textarea");
+    const status = form.querySelector("[data-file-import-status]");
     if (!(input instanceof HTMLInputElement) || !(area instanceof HTMLTextAreaElement)) return;
     picker?.removeAttribute("hidden");
     input.addEventListener("change", async () => {

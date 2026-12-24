@@ -1,0 +1,117 @@
+import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
+import type { MappingRow } from "./mapping.ts";
+
+export interface StoredMappingRow extends MappingRow {
+  readonly tapId: string;
+}
+
+/** What a JSON webhook's messages mean, and where its device puts the key. */
+export interface SignalInput {
+  readonly keyInAddress: boolean;
+  readonly timeField: string | null;
+  /** When it last changed; a save from an older page is refused. */
+  readonly revision: string;
+  readonly rows: readonly StoredMappingRow[];
+}
+
+export function insertSignalInput(
+  database: DatabaseExecutor,
+  connectionId: string,
+  keyInAddress: boolean,
+  at: string,
+): void {
+  database
+    .prepare<[string, number, string]>(
+      "INSERT INTO signal_inputs (connection_id, key_in_address, updated_at) VALUES (?, ?, ?)",
+    )
+    .run(connectionId, keyInAddress ? 1 : 0, at);
+}
+
+export function readSignalInput(
+  database: DatabaseExecutor,
+  connectionId: string,
+): SignalInput | undefined {
+  const input = database
+    .prepare<
+      [string],
+      {
+        readonly key_in_address: number;
+        readonly time_field: string | null;
+        readonly updated_at: string;
+      }
+    >("SELECT key_in_address, time_field, updated_at FROM signal_inputs WHERE connection_id = ?")
+    .get(connectionId);
+  if (input === undefined) return undefined;
+  return {
+    keyInAddress: input.key_in_address === 1,
+    timeField: input.time_field,
+    revision: input.updated_at,
+    // A Tap's number can change, so the row keeps its ID.
+    rows: database
+      .prepare<[string], StoredMappingRow>(
+        `SELECT m.field, m.metric, m.unit, m.scale, m.value_offset AS "offset",
+                m.tap_id AS tapId, t.tap_number AS tapNumber
+         FROM signal_mappings m JOIN taps t ON t.id = m.tap_id
+         WHERE m.connection_id = ? ORDER BY m.position`,
+      )
+      .all(connectionId),
+  };
+}
+
+export function updateKeyPlace(
+  database: DatabaseExecutor,
+  connectionId: string,
+  keyInAddress: boolean,
+): void {
+  database
+    .prepare<[number, string]>(
+      "UPDATE signal_inputs SET key_in_address = ? WHERE connection_id = ?",
+    )
+    .run(keyInAddress ? 1 : 0, connectionId);
+}
+
+export function replaceMapping(
+  database: DatabaseExecutor,
+  connectionId: string,
+  timeField: string | null,
+  rows: readonly StoredMappingRow[],
+  revision: string,
+): void {
+  database
+    .prepare<[string | null, string, string]>(
+      "UPDATE signal_inputs SET time_field = ?, updated_at = ? WHERE connection_id = ?",
+    )
+    .run(timeField, revision, connectionId);
+  database
+    .prepare<[string]>("DELETE FROM signal_mappings WHERE connection_id = ?")
+    .run(connectionId);
+  const insert = database.prepare<[string, number, string, string, string, number, number, string]>(
+    `INSERT INTO signal_mappings
+       (connection_id, position, field, metric, unit, scale, value_offset, tap_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const [position, row] of rows.entries())
+    insert.run(
+      connectionId,
+      position,
+      row.field,
+      row.metric,
+      row.unit,
+      row.scale,
+      row.offset,
+      row.tapId,
+    );
+}
+
+/** Every JSON webhook with what it is mapped to on one Tap; null when it isn't. */
+export function listMappedMetrics(
+  database: DatabaseExecutor,
+  tapId: string,
+): readonly { readonly connectionId: string; readonly metric: string | null }[] {
+  return database
+    .prepare<[string], { readonly connectionId: string; readonly metric: string | null }>(
+      `SELECT i.connection_id AS connectionId, m.metric FROM signal_inputs i
+       LEFT JOIN signal_mappings m ON m.connection_id = i.connection_id AND m.tap_id = ?`,
+    )
+    .all(tapId);
+}

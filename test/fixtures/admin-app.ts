@@ -90,6 +90,25 @@ export async function adminApp(
     return response;
   }
   return {
+    /** Any request as a device sends it, without the Admin session. */
+    async request(
+      method: string,
+      path: string,
+      options: { headers?: Record<string, string>; body?: string } = {},
+    ): Promise<{ status: number; body: string }> {
+      const input = Object.assign(
+        Readable.from(options.body === undefined ? [] : [Buffer.from(options.body)]),
+        { method, url: path, headers: options.headers ?? {} },
+      );
+      const response = new CapturedResponse();
+      await route.handle(input as IncomingMessage, response as unknown as ServerResponse);
+      return { status: response.status, body: response.chunks.join("") };
+    },
+    /** A page a form post answers with, instead of a redirect. */
+    async submit(path: string, values: Record<string, string>) {
+      const response = await send(path, values);
+      return { status: response.status, body: response.chunks.join("") };
+    },
     async get(path: string): Promise<string> {
       const response = await send(path);
       assert.equal(response.status, 200, path);

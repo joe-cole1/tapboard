@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
+import { listConnectionLog } from "../src/features/connectors/repository.ts";
 import { readBrewingInputs } from "../src/features/beverages/brewing-inputs.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createDisplaySettingsService } from "../src/features/display/index.ts";
@@ -26,6 +27,7 @@ import type { SimulationDependencies, SimulationSensor } from "../src/features/s
 import { resolveFlavorProfile } from "../src/features/story/profile.ts";
 import { VESSEL_IDS } from "../src/features/story/vessels.ts";
 import { createTapService, tapDeletionConfirmationLabel } from "../src/features/taps/service.ts";
+import { SignalService } from "../src/features/signals/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import {
@@ -73,6 +75,7 @@ function harness(
     },
     clock,
   });
+  const signalService = new SignalService({ database, telemetryService, detectorService, clock });
   const dependencies = {
     database,
     detectorService,
@@ -81,6 +84,7 @@ function harness(
     beverageService,
     fillService,
     telemetryService,
+    signalService,
     displayService: createDisplaySettingsService(database),
   };
   const runner = new SimulationRunner(dependencies, {
@@ -125,6 +129,11 @@ function count(
     | "simulation_fill_volumes",
   tapId?: string,
 ): number {
+  // The sample data starts with a pour in its history; tests count the ones they make.
+  if (table === "pours" && tapId === undefined)
+    return database
+      .prepare<[string], { n: number }>("SELECT count(*) AS n FROM pours WHERE started_at >= ?")
+      .get(new Date(ORIGIN).toISOString())!.n;
   return tapId === undefined
     ? database.prepare<[], { n: number }>(`SELECT count(*) AS n FROM ${table}`).get()!.n
     : database
@@ -202,8 +211,8 @@ void test("simulation seeds five ordinary assignments, a quiet one and two On De
     assert.equal(count(h.database, "pours"), 0);
     // Only the quiet Tap has readings yet, and it stopped five hours ago.
     const quiet = h.tapService.listTaps().find((tap) => tap.name === "Sample Quiet Tap")!;
-    assert.equal(count(h.database, "telemetry_measurements"), 8);
-    assert.equal(count(h.database, "telemetry_measurements", quiet.id), 8);
+    assert.equal(count(h.database, "telemetry_measurements"), 80);
+    assert.equal(count(h.database, "telemetry_measurements", quiet.id), 80);
     assert.equal(first.find((sensor) => sensor.tapId === quiet.id)?.online, false);
     assert.equal(readSettings(h.database).seeded, true);
   } finally {
@@ -280,6 +289,97 @@ void test("sample Taps send pressure, and Taps 3 and 4 pour through a flow meter
   }
 });
 
+void test("Tap 5's scale posts its own JSON, which its mapping turns into readings", () => {
+  const h = harness();
+  try {
+    warm(h);
+    const { tapId, sourceId, temperatureC } = h.runner.listSensors()[4]!;
+    assert.deepEqual(
+      [...h.signalService.lastMessage(sourceId)!.fields.keys()],
+      ["device", "ts", "scale.kg", "beer.temp_f", "beer.psi"],
+    );
+    const temperature = h.telemetryService.getCurrentTapReading(tapId, "temperature")!;
+    assert.ok(Math.abs(temperature.value - temperatureC) < 1e-6);
+    assert.deepEqual(h.errors, []);
+  } finally {
+    h.close();
+  }
+});
+
+void test("a pour while Tap 5 is offline is found from the readings it sends late", () => {
+  const h = harness();
+  try {
+    warm(h);
+    const sensor = h.runner.listSensors()[4]!;
+    h.runner.pour(sensor.tapId, 32);
+    h.runner.setOnline(sensor.tapId, false);
+    const droppedAt = h.time.now;
+    const sent = count(h.database, "telemetry_measurements", sensor.tapId);
+    h.advance(120_000, 500);
+    assert.equal(h.runner.listSensors()[4]!.status, "offline");
+    assert.equal(count(h.database, "telemetry_measurements", sensor.tapId), sent);
+    assert.equal(count(h.database, "pours"), 0);
+
+    h.runner.setOnline(sensor.tapId, true);
+    h.advance(1_000);
+    assert.equal(count(h.database, "telemetry_measurements", sensor.tapId), sent + 13);
+    h.advance(10_000);
+    const pours = h.database
+      .prepare<[string], { started_at: string; canonical_volume_ml: number }>(
+        "SELECT started_at, canonical_volume_ml FROM pours WHERE tap_id = ?",
+      )
+      .all(sensor.tapId);
+    assert.equal(pours.length, 1);
+    assert.ok(Math.abs(pours[0]!.canonical_volume_ml - 32 * SIMULATION_OUNCE_ML) < 40);
+    assert.ok(Date.parse(pours[0]!.started_at) < droppedAt + 30_000, "when it was poured");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    h.close();
+  }
+});
+
+void test("readings Tap 5 stored too long ago are dropped, and it works again", () => {
+  const h = harness();
+  try {
+    warm(h);
+    const { tapId } = h.runner.listSensors()[4]!;
+    h.runner.setOnline(tapId, false);
+    h.advance(60_000, 500);
+    // The computer slept: no time passed for the runner, and the stored readings are stale.
+    h.time.now += 7 * 60 * 60_000;
+    h.runner.setOnline(tapId, true);
+    h.advance(60_000);
+    assert.equal(h.runner.listSensors()[4]!.error, null);
+    assert.equal(h.runner.listSensors()[4]!.status, "ready");
+    assert.deepEqual(h.errors, []);
+  } finally {
+    h.close();
+  }
+});
+
+void test("the sample data starts with a long pour and a dropout", () => {
+  const h = harness();
+  try {
+    const quiet = h.seed().find((sensor) => !sensor.online)!;
+    const pours = h.database
+      .prepare<[], { tap_id: string; started_at: string; completed_at: string; volume: number }>(
+        "SELECT tap_id, started_at, completed_at, canonical_volume_ml AS volume FROM pours",
+      )
+      .all();
+    assert.equal(pours.length, 1);
+    assert.equal(pours[0]!.tap_id, quiet.tapId);
+    assert.ok(Date.parse(pours[0]!.completed_at) - Date.parse(pours[0]!.started_at) > 25_000);
+    assert.ok(Math.abs(pours[0]!.volume - 64 * SIMULATION_OUNCE_ML) < 60);
+    assert.ok(
+      listConnectionLog(h.database, quiet.sourceId).some(
+        (entry) => entry.code === "readings_resumed",
+      ),
+    );
+  } finally {
+    h.close();
+  }
+});
+
 void test("seed is atomic and refuses an unmarked database with existing inventory", () => {
   const h = harness();
   try {
@@ -326,7 +426,10 @@ void test("default detector records each sized pour once through real ingestion 
       .prepare<
         [],
         { tap_id: string; canonical_volume_ml: number; epoch_id: string; assignment_id: string }
-      >("SELECT tap_id, canonical_volume_ml, epoch_id, assignment_id FROM pours")
+      >(
+        `SELECT tap_id, canonical_volume_ml, epoch_id, assignment_id FROM pours
+         WHERE started_at >= '${new Date(ORIGIN).toISOString()}'`,
+      )
       .all();
     assert.equal(pours.length, 5);
     for (const [index, sensor] of before.entries()) {

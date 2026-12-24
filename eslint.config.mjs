@@ -14,8 +14,10 @@ export default tseslint.config(
     languageOptions: {
       globals: Object.fromEntries(
         [
+          "AbortController",
           "CSS",
           "CustomEvent",
+          "DOMParser",
           "Event",
           "EventSource",
           "FormData",

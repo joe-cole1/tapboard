@@ -1,9 +1,7 @@
-import { readFormBody } from "../../../infrastructure/http/form.ts";
 import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
-import { adminFailureMessage, reportFailure } from "../../../shared/diagnostics.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
-import type { ConnectionReading, ConnectionSummary } from "../../connectors/types.ts";
+import type { ConnectionSummary } from "../../connectors/types.ts";
 import type { EventType } from "../../events/types.ts";
 import type { OutboundService } from "../../outbound/service.ts";
 import {
@@ -27,20 +25,21 @@ import {
   validateSetBrewfatherSyncEnabledInput,
 } from "../../beverages/beverage-validation.ts";
 import { validateCreateTelemetrySourceInput } from "../../telemetry/telemetry-validation.ts";
+import { WEBHOOK_PATH } from "../../signals/routes.ts";
 import {
+  type AdminPageRequest,
   autosaveFieldStrings,
   registerAdminAction,
+  registerAdminFormPage,
   registerAdminGet,
   validationFieldsFor,
 } from "./http.ts";
 import { adminBreadcrumbs, adminNav, renderAdmin } from "./layout.ts";
-import { requestUrl, actor, adminContext, messageLocation, type AdminContext } from "./context.ts";
+import { requestUrl, actor, type AdminContext } from "./context.ts";
 import {
   filterForm,
   relativeTimeLabel,
-  temperature,
   timestampLabel,
-  volume,
   type AutosaveForm,
   type PageHeader,
 } from "./presentation.ts";
@@ -51,11 +50,20 @@ import {
   EVENT_FIELDS,
   eventLabel,
   historySentence,
+  isTelemetrySource,
   problemSentence,
   statusSentence,
 } from "./connection-sentences.ts";
+import { mappingDetail } from "./connection-mapping.ts";
+import {
+  CONNECTIONS_PATH,
+  connectionPath,
+  READING_LABELS,
+  readingValue,
+  ROLE_LABELS,
+} from "./connection-presentation.ts";
 import { tapPagePath } from "./tap-detail.ts";
-import { measurementText, unitSystemOf, type UnitSystem } from "./units.ts";
+import { unitSystemOf } from "./units.ts";
 import type {
   BrewfatherPathDependencies,
   ConnectionStateDependencies,
@@ -65,14 +73,17 @@ import type {
   MachineKeyPageDataDependencies,
 } from "../contracts.ts";
 
-const CONNECTIONS_PATH = "/admin/connections";
-
 /** What Add connection offers, in its order. Discord is a webhook with a set message format. */
 const CONNECTION_KINDS = [
   {
     key: "scale",
     label: "Scale or sensor",
     text: "Any device that can send readings over your network. Tapboard gives it its own key.",
+  },
+  {
+    key: "json-webhook",
+    label: "JSON webhook",
+    text: "Any device that posts its own JSON. You choose what each field means.",
   },
   {
     key: "brewfather",
@@ -99,9 +110,6 @@ const CONNECTION_KINDS = [
 /** The newest results are open; the rest of the last 200 sit behind one button. */
 const HISTORY_SHOWN = 10;
 
-export function connectionPath(id: string): string {
-  return `${CONNECTIONS_PATH}/${encodeURIComponent(id)}`;
-}
 const pathFromParams = (params: Readonly<Record<string, string>>): string =>
   connectionPath(params.id ?? "");
 
@@ -115,6 +123,8 @@ function kindLabel(connection: ConnectionSummary): string {
   switch (connection.connectorId) {
     case "tapboard-telemetry":
       return "Scale or sensor";
+    case "json-webhook":
+      return "JSON webhook";
     case "brewfather":
       return "Brewfather";
     case "home-assistant":
@@ -124,37 +134,10 @@ function kindLabel(connection: ConnectionSummary): string {
   }
 }
 
-const READING_LABELS: Readonly<Record<string, string>> = {
-  total_weight: "Weight with keg",
-  remaining_volume: "Left in the keg",
-  fill_percentage: "Left in the keg",
-  temperature: "Temperature",
-  pressure: "Pressure",
-  dispensed_volume: "Poured since the meter was reset",
-};
-
-function readingValue({ metric, value }: ConnectionReading, unitSystem: UnitSystem): string {
-  switch (metric) {
-    case "total_weight":
-      return measurementText("weight", Math.round(value), unitSystem);
-    case "remaining_volume":
-    case "dispensed_volume":
-      return volume(value, unitSystem);
-    case "temperature":
-      return temperature(value, unitSystem);
-    case "pressure":
-      return measurementText("pressure", value, unitSystem);
-    default:
-      return `${Math.round(value)}%`;
-  }
-}
-
-const ROLE_LABELS = { level: "level", condition: "temperature and pressure", flow: "flow" };
-
 /** What a connection gives Tapboard or gets from it, in a few words for the list. */
 function exchangeLabel(connection: ConnectionSummary): string {
   if (connection.connectorId === "brewfather") return "Gives beers";
-  if (connection.connectorId === "tapboard-telemetry") {
+  if (isTelemetrySource(connection)) {
     const taps = connection.taps.filter((tap) => !tap.retired);
     if (taps.length > 2) return `Gives readings for ${taps.length} Taps`;
     return taps.length === 0
@@ -263,7 +246,8 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
         kinds: CONNECTION_KINDS.filter(
           ({ key }) =>
             (key !== "brewfather" || !configured) &&
-            (key === "scale" || key === "brewfather" || dependencies.outboundService !== undefined),
+            (!["home-assistant", "webhook", "discord"].includes(key) ||
+              dependencies.outboundService !== undefined),
         ).map((kind) => ({ ...kind, href: `${CONNECTIONS_PATH}/new/${kind.key}` })),
       },
     );
@@ -319,9 +303,11 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
             ? { label: "Worked", tone: "healthy" }
             : { label: "Problem", tone: "degraded" },
         sentence: historySentence(entry),
-        // Refusals over the rate limit are only sampled, so their count would be wrong.
+        // Refusals over the rate limit and messages are only sampled, so their count would be wrong.
         repeats:
-          entry.repeatCount > 1 && entry.code !== "telemetry.rate_limited"
+          entry.repeatCount > 1 &&
+          entry.code !== "telemetry.rate_limited" &&
+          !entry.code.startsWith("signal.")
             ? `${entry.repeatCount} times since ${timestampLabel(entry.firstAt, timeZone)}`
             : null,
       }));
@@ -360,6 +346,14 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
           scale:
             connection.connectorId === "tapboard-telemetry"
               ? scaleDetail(dependencies, connection, time)
+              : null,
+          webhook:
+            connection.connectorId === "json-webhook"
+              ? {
+                  ...scaleDetail(dependencies, connection, time),
+                  ...mappingDetail(dependencies, connection, now),
+                  ...webhookAddress(dependencies, connection.id),
+                }
               : null,
           brewfather:
             connection.connectorId === "brewfather" ? brewfatherDetail(dependencies, time) : null,
@@ -750,7 +744,7 @@ export function registerConnectionMutations(
       const { id, connectorId } = connectionService.get(params.id ?? "");
       if (connectorId === "brewfather")
         invalidForm("Remove the API key to stop Brewfather updates.");
-      if (connectorId === "tapboard-telemetry")
+      if (isTelemetrySource({ connectorId }))
         dependencies.telemetryService.disableSource(id, actor(context));
       else requireOutboundService(dependencies).retire(id);
       return CONNECTIONS_PATH;
@@ -903,148 +897,108 @@ export function registerConnectionMutations(
     "Brewfather API key removed.",
   );
 
-  dependencies.router.post(`${CONNECTIONS_PATH}/new/scale`, async (request, response) => {
-    const context = adminContext(request, dependencies.authService);
-    let committed = false;
-    try {
-      if (context === undefined)
-        throw new ApplicationError({
-          category: "forbidden",
-          code: "auth.mutation_forbidden",
-          clientMessage: "The form could not be authorized. Reload and try again.",
-        });
-      const form = await readFormBody(request);
-      const authorized = dependencies.authService.authorizeCookieMutation({
-        cookieHeader: request.headers.cookie,
-        originHeader: request.headers.origin,
-        csrfHeader: form._csrf,
-        canonicalOrigin: dependencies.canonicalOrigin,
-      });
-      if (context === undefined || authorized?.id !== context.session.id)
-        throw new ApplicationError({
-          category: "forbidden",
-          code: "auth.mutation_forbidden",
-          clientMessage: "The form could not be authorized. Reload and try again.",
-        });
-      const issued = dependencies.telemetryService.createSource(
+  const showKey = (
+    { context, response }: AdminPageRequest,
+    title: string,
+    source: { readonly id: string; readonly name: string },
+    machineKey: string,
+    webhook?: { readonly keyInAddress: boolean },
+  ): void =>
+    sendHtml(
+      response,
+      200,
+      dependencies.renderer.render(
+        "/admin/machine-key",
+        machineKeyPageData(dependencies, context, title, source, machineKey, webhook),
+      ),
+    );
+
+  registerAdminFormPage(dependencies, `${CONNECTIONS_PATH}/new/scale`, {
+    returnPath: () => `${CONNECTIONS_PATH}/new/scale`,
+    failure: "The scale or sensor could not be added.",
+    done: {
+      path: () => CONNECTIONS_PATH,
+      message:
+        "Scale or sensor added, but its key could not be shown. Replace the key to get a new one.",
+    },
+    act: (form, context) =>
+      dependencies.telemetryService.createSource(
         validateCreateTelemetrySourceInput({ name: form.name }),
         actor(context),
-      );
-      committed = true;
-      sendHtml(
-        response,
-        200,
-        dependencies.renderer.render(
-          "/admin/machine-key",
-          machineKeyPageData(
-            dependencies,
-            context,
-            "Scale or sensor added",
-            issued.source,
-            issued.initialToken,
-          ),
-        ),
-      );
-    } catch (error) {
-      if (response.headersSent) throw error;
-      const failure = reportFailure(error, {
-        operation: "admin.telemetry.create",
-        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
-      });
-      redirect(
-        response,
-        messageLocation(
-          committed ? CONNECTIONS_PATH : `${CONNECTIONS_PATH}/new/scale`,
-          "error",
-          context === undefined
-            ? "The form could not be authorized. Reload and try again."
-            : committed
-              ? adminFailureMessage(
-                  {
-                    ...failure,
-                    expected: true,
-                    message:
-                      "Scale or sensor added, but its key could not be shown. Replace the key to get a new one.",
-                  },
-                  "",
-                )
-              : adminFailureMessage(failure, "The scale or sensor could not be added."),
-        ),
-      );
-    }
+      ),
+    page: (issued, page) =>
+      showKey(page, "Scale or sensor added", issued.source, issued.initialToken),
   });
-  dependencies.router.post(`${CONNECTIONS_PATH}/:id/rotate`, async (request, response, params) => {
-    const context = adminContext(request, dependencies.authService);
-    let committed = false;
-    try {
-      if (context === undefined)
-        throw new ApplicationError({
-          category: "forbidden",
-          code: "auth.mutation_forbidden",
-          clientMessage: "The form could not be authorized. Reload and try again.",
-        });
-      const form = await readFormBody(request);
-      const authorized = dependencies.authService.authorizeCookieMutation({
-        cookieHeader: request.headers.cookie,
-        originHeader: request.headers.origin,
-        csrfHeader: form._csrf,
-        canonicalOrigin: dependencies.canonicalOrigin,
-      });
-      if (context === undefined || authorized?.id !== context.session.id)
-        throw new ApplicationError({
-          category: "forbidden",
-          code: "auth.mutation_forbidden",
-          clientMessage: "The form could not be authorized. Reload and try again.",
-        });
-      const issued = dependencies.telemetryService.rotateSourceKey(params.id!, actor(context));
-      committed = true;
-      sendHtml(
-        response,
-        200,
-        dependencies.renderer.render(
-          "/admin/machine-key",
-          machineKeyPageData(
-            dependencies,
-            context,
-            "Key replaced",
-            issued.source,
-            issued.replacementToken,
-          ),
-        ),
-      );
-    } catch (error) {
-      if (response.headersSent) throw error;
-      const failure = reportFailure(error, {
-        operation: "admin.telemetry.rotate",
-        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
-      });
-      redirect(
-        response,
-        messageLocation(
-          connectionPath(params.id ?? ""),
-          "error",
-          context === undefined
-            ? "The form could not be authorized. Reload and try again."
-            : committed
-              ? adminFailureMessage(
-                  {
-                    ...failure,
-                    expected: true,
-                    message:
-                      "Key replaced, but the new key could not be shown. Replace it again to get another.",
-                  },
-                  "",
-                )
-              : adminFailureMessage(failure, "The key could not be replaced."),
-        ),
-      );
-    }
+  registerAdminFormPage(dependencies, `${CONNECTIONS_PATH}/new/json-webhook`, {
+    returnPath: () => `${CONNECTIONS_PATH}/new/json-webhook`,
+    failure: "The JSON webhook could not be added.",
+    done: {
+      path: () => CONNECTIONS_PATH,
+      message:
+        "JSON webhook added, but its key could not be shown. Replace the key to get a new one.",
+    },
+    act: (form, context) => {
+      const keyInAddress = keyInAddressFromForm(form);
+      const { name } = validateCreateTelemetrySourceInput({ name: form.name });
+      return {
+        keyInAddress,
+        ...dependencies.signalService.createWebhook({ name, keyInAddress }, actor(context)),
+      };
+    },
+    page: ({ source, token, keyInAddress }, page) =>
+      showKey(page, "JSON webhook added", source, token, { keyInAddress }),
+  });
+  registerAdminFormPage(dependencies, `${CONNECTIONS_PATH}/:id/rotate`, {
+    returnPath: pathFromParams,
+    failure: "The key could not be replaced.",
+    done: {
+      path: pathFromParams,
+      message: "Key replaced, but the new key could not be shown. Replace it again to get another.",
+    },
+    act: (form, context, params) => {
+      const id = params.id ?? "";
+      // Only a JSON webhook's form asks where the device puts the key.
+      if (form.keyPlace === undefined) {
+        const issued = dependencies.telemetryService.rotateSourceKey(id, actor(context));
+        return { source: issued.source, token: issued.replacementToken };
+      }
+      const keyInAddress = keyInAddressFromForm(form);
+      const token = dependencies.signalService.replaceKey(id, keyInAddress, actor(context));
+      return { source: connectionService.get(id), token, webhook: { keyInAddress } };
+    },
+    page: ({ source, token, webhook }, page) =>
+      showKey(page, "Key replaced", source, token, webhook),
   });
 }
 
+/** Where a JSON webhook's device puts its key. */
+function keyInAddressFromForm(form: Readonly<Record<string, string>>): boolean {
+  if (form.keyPlace !== "header" && form.keyPlace !== "address")
+    invalidForm("Choose where the device puts the key.", "keyPlace");
+  return form.keyPlace === "address";
+}
+
+const originOf = (canonicalOrigin: string | undefined): string =>
+  (canonicalOrigin ?? "http://localhost:3000").replace(/\/+$/u, "");
+
 function telemetryEndpointUrl(canonicalOrigin: string | undefined): string {
-  const origin = (canonicalOrigin ?? "http://localhost:3000").replace(/\/+$/u, "");
-  return `${origin}/api/v1/telemetry/taps/1`;
+  return `${originOf(canonicalOrigin)}/api/v1/telemetry/taps/1`;
+}
+
+/** A JSON webhook's address. With the key in it, only the page that shows the key has it whole. */
+function webhookUrl(canonicalOrigin: string | undefined, id: string, key?: string): string {
+  return `${originOf(canonicalOrigin)}${WEBHOOK_PATH}/${encodeURIComponent(id)}${key === undefined ? "" : `/${key}`}`;
+}
+
+function webhookAddress(
+  dependencies: RegisterConnectionPagesDependencies,
+  id: string,
+): Record<string, unknown> {
+  const { keyInAddress } = dependencies.signalService.getInput(id);
+  return {
+    keyInAddress,
+    endpointUrl: webhookUrl(dependencies.canonicalOrigin, id, keyInAddress ? "…" : undefined),
+  };
 }
 
 const MAX_HEADER_ROWS = 8;
@@ -1303,6 +1257,7 @@ function machineKeyPageData(
   title: string,
   source: { readonly id: string; readonly name: string },
   machineKey: string,
+  webhook?: { readonly keyInAddress: boolean },
 ): Readonly<Record<string, unknown>> {
   const display = dependencies.displayService.getSettings();
   const returnPath = connectionPath(source.id);
@@ -1324,6 +1279,14 @@ function machineKeyPageData(
     nav: adminNav(returnPath, breadcrumbs),
     source: { name: source.name },
     machineKey,
-    endpointUrl: telemetryEndpointUrl(dependencies.canonicalOrigin),
+    webhook: webhook ?? null,
+    endpointUrl:
+      webhook === undefined
+        ? telemetryEndpointUrl(dependencies.canonicalOrigin)
+        : webhookUrl(
+            dependencies.canonicalOrigin,
+            source.id,
+            webhook.keyInAddress ? machineKey : undefined,
+          ),
   };
 }

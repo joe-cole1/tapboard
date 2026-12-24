@@ -8,11 +8,15 @@
   <% if (kind === "brewfather") { %>
     <%~ include("/admin/connection-brewfather-account", { page: it.page, credentialStorage: it.credentialStorage, configured: false }) %>
   <% } else { %>
-    <form class="form<% if (kind !== "scale") { %> form--wide<% } %>" action="/admin/connections/new/<%= kind %>" method="post">
+    <form class="form<% if (!["scale", "json-webhook"].includes(kind)) { %> form--wide<% } %>" action="/admin/connections/new/<%= kind %>" method="post">
       <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }] }) %>
       <% if (kind === "scale") { %>
         <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
         <p class="muted">Tapboard then shows its key once.</p>
+      <% } else if (kind === "json-webhook") { %>
+        <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
+        <%~ include("/partials/webhook-key-place", { keyInAddress: false }) %>
+        <p class="muted">Tapboard then shows the address and its key once.</p>
       <% } else { %>
         <label class="field">Name <input name="label" maxlength="120" required autocomplete="off" /></label>
         <% if (kind === "home-assistant") { %>

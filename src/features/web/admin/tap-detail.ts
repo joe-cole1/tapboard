@@ -3,6 +3,7 @@ import { reportFailure } from "../../../shared/diagnostics.ts";
 import { tapDeletionConfirmationLabel, type TapService } from "../../taps/service.ts";
 import type { AdminTapView } from "../../taps/types.ts";
 import { DETECTOR_CONFIG_FIELDS } from "../../telemetry/detector-config.ts";
+import type { TelemetryAuthorityRole } from "../../telemetry/types.ts";
 import { HEALTH_CHECK_IDS } from "../../health/types.ts";
 import { type AdminContext, requestUrl } from "./context.ts";
 import {
@@ -340,6 +341,13 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
     .map((source) => ({ id: source.id, name: source.name }));
   const sourceNames = new Map(allTelemetrySources.map((source) => [source.id, source.name]));
 
+  // A JSON webhook is offered only for the jobs its mapping gives this Tap, or already does.
+  const mappedRoles = dependencies.signalService.mappedRoles(id);
+  const sourcesFor = (role: TelemetryAuthorityRole, current: string) =>
+    telemetrySources.filter(
+      (source) => source.id === current || (mappedRoles.get(source.id)?.has(role) ?? true),
+    );
+
   let levelSourceId = "";
   let conditionSourceId = "";
   let flowSourceId = "";
@@ -488,7 +496,11 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
       conditionSourceId,
       flowSourceId,
       pressureLabel,
-      sources: telemetrySources,
+      sources: {
+        level: sourcesFor("level", levelSourceId),
+        condition: sourcesFor("condition", conditionSourceId),
+        flow: sourcesFor("flow", flowSourceId),
+      },
     },
     detector: {
       scale,

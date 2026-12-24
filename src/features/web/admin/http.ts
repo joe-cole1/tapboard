@@ -10,6 +10,7 @@ import { renderAdminNotFound } from "./not-found.ts";
 import { adminBreadcrumbs, adminNav } from "./layout.ts";
 import { ADMIN_THEME_COLORS } from "../../display/palette.ts";
 import type {
+  RegisterAdminFormPageDependencies,
   RegisterAdminGetDependencies,
   RunAdminAutosaveDependencies,
   RegisterAdminActionDependencies,
@@ -333,6 +334,85 @@ export function registerAdminAction(
           ? "The form could not be authorized. Reload and try again."
           : adminFailureMessage(failure, "The change could not be completed.");
       redirect(response, messageLocation(destinationFor(), "error", message));
+    }
+  });
+}
+
+export interface AdminPageRequest {
+  readonly request: IncomingMessage;
+  readonly response: ServerResponse;
+  readonly context: AdminContext;
+  readonly params: Readonly<Record<string, string>>;
+}
+
+/**
+ * A form post that answers with a page instead of a redirect: a key shown once, or a form that
+ * comes back with what was typed. `act` does the work and `page` shows it.
+ */
+export function registerAdminFormPage<Result>(
+  dependencies: RegisterAdminFormPageDependencies,
+  path: string,
+  options: {
+    readonly returnPath: (params: Readonly<Record<string, string>>) => string;
+    /** Said when the work failed for a reason that has no message of its own. */
+    readonly failure: string;
+    /** Where to go and what to say when the work was done but its page can't be shown. */
+    readonly done?: {
+      readonly path: (params: Readonly<Record<string, string>>) => string;
+      readonly message: string;
+    };
+    readonly readFormOptions?: ReadFormOptions;
+    readonly act: (
+      form: Readonly<Record<string, string>>,
+      context: AdminContext,
+      params: Readonly<Record<string, string>>,
+    ) => Result;
+    readonly page: (result: Result, page: AdminPageRequest) => void;
+  },
+): void {
+  const forbidden = "The form could not be authorized. Reload and try again.";
+  dependencies.router.post(path, async (request, response, params) => {
+    const context = adminContext(request, dependencies.authService);
+    let done: typeof options.done;
+    try {
+      if (context === undefined)
+        throw new ApplicationError({
+          category: "forbidden",
+          code: "auth.mutation_forbidden",
+          clientMessage: forbidden,
+        });
+      const form = await readFormBody(request, options.readFormOptions);
+      const authorized = dependencies.authService.authorizeCookieMutation({
+        cookieHeader: request.headers.cookie,
+        originHeader: request.headers.origin,
+        csrfHeader: form._csrf,
+        canonicalOrigin: dependencies.canonicalOrigin,
+      });
+      if (authorized?.id !== context.session.id)
+        throw new ApplicationError({
+          category: "forbidden",
+          code: "auth.mutation_forbidden",
+          clientMessage: forbidden,
+        });
+      const result = options.act(form, context, params);
+      done = options.done;
+      options.page(result, { request, response, context, params });
+    } catch (error) {
+      if (response.headersSent) throw error;
+      const failure = reportFailure(error, {
+        operation: `admin.action:${path}`,
+        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+      });
+      const message =
+        context === undefined
+          ? forbidden
+          : done === undefined
+            ? adminFailureMessage(failure, options.failure)
+            : adminFailureMessage({ ...failure, expected: true, message: done.message }, "");
+      redirect(
+        response,
+        messageLocation((done?.path ?? options.returnPath)(params), "error", message),
+      );
     }
   });
 }

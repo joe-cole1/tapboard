@@ -255,11 +255,11 @@
           (in BeerSmith: File → Export → BeerXML), up to about 1 MiB of text and one recipe per file.
           Tapboard keeps a cleaned copy for the recipe sheet and flavor guidance. The import is permanent.`,
       }) %>
-      <form class="form" action="/admin/beverages/<%= bev.id %>/recipe-import" method="post" data-recipe-import>
+      <form class="form" action="/admin/beverages/<%= bev.id %>/recipe-import" method="post" data-file-import>
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
-        <label class="field" hidden data-recipe-file-picker>Recipe file <input type="file" accept=".json,.xml,application/json,application/xml,text/xml" data-recipe-file /></label>
+        <label class="field" hidden data-file-import-picker>Recipe file <input type="file" accept=".json,.xml,application/json,application/xml,text/xml" data-file-import-input /></label>
         <label class="field">Recipe file contents <textarea name="recipeFile" rows="10" spellcheck="false" required></textarea></label>
-        <p class="muted" data-recipe-file-status aria-live="polite"></p>
+        <p class="muted" data-file-import-status aria-live="polite"></p>
         <button class="button button--secondary button--small" type="submit">Import recipe</button>
       </form>
     </section>
