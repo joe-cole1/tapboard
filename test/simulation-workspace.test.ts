@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import type { SimulationStatus } from "../src/features/simulation/ui-types.ts";
-import type { PublicDashboardView } from "../src/features/dashboard/types.ts";
+import type { PublicDashboardView, PublicTapCardView } from "../src/features/dashboard/types.ts";
 import { createApplication } from "../src/application.ts";
 import { createAuthService } from "../src/features/auth/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
@@ -116,7 +116,7 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   assert.notEqual(h.getCsrf(), oldCsrf);
   const status = (await (await h.request("/api/admin/simulation")).json()) as SimulationStatus;
   assert.equal(status.enabled, true);
-  assert.equal(status.sensors.length, 5);
+  assert.equal(status.sensors.length, 6);
   const simulator = await h.request("/admin/simulator");
   assert.equal(simulator.status, 200);
   assert.match(await simulator.text(), /SIMULATION/);
@@ -124,6 +124,24 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     await h.request("/api/public/dashboard")
   ).json()) as PublicDashboardView;
   assert.notDeepEqual(dashboard, before);
+  // The sample taproom shows guests a long name, an old reading and a Mystery keg.
+  assert.equal(dashboard.taps.length, 6);
+  const quiet = dashboard.taps[5]!;
+  assert.equal(quiet.statusMessage, "Last reading 5 hours ago");
+  assert.ok(quiet.beverageName!.length > 60);
+  assert.equal(quiet.fillPercent, 63);
+  assert.deepEqual(
+    dashboard.onDeck.items.map((item) => item.name),
+    ["Hefeweizen", "Mystery beer"],
+  );
+  assert.doesNotMatch(JSON.stringify(dashboard), /Spiced Lager/u);
+  // Its scale reports again once it is switched on, as after a new battery.
+  const resumed = await h.post(
+    "/admin/simulation/sensor",
+    { tapId: quiet.id, online: "true" },
+    { Accept: "application/json" },
+  );
+  assert.equal(resumed.status, 200);
   // Once the sample sensors report, every Tap counts, including the flow-only one (#216).
   let label = dashboard.header.connectivityLabel;
   for (let attempt = 0; attempt < 50 && label !== "Connected"; attempt += 1) {
@@ -132,6 +150,27 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     label = next.header.connectivityLabel;
   }
   assert.equal(label, "Connected");
+  const fresh = (await (await h.request("/api/public/dashboard")).json()) as PublicDashboardView;
+  assert.equal(fresh.taps[5]?.statusMessage, null);
+  // Its hidden spare Tap shows an empty one, once it is switched on.
+  const { taps } = (await (await h.request("/api/admin/taps")).json()) as {
+    taps: { id: string; name: string | null }[];
+  };
+  const spare = taps.find((tap) => tap.name === "Sample Spare Tap")!;
+  const shown = await h.request(`/api/admin/taps/${spare.id}`, {
+    method: "PATCH",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/json",
+      "X-CSRF-Token": h.getCsrf(),
+    },
+    body: JSON.stringify({ enabled: true }),
+  });
+  assert.equal(shown.status, 200);
+  const withEmpty = (await (
+    await h.request(`/api/public/dashboard/taps/${spare.id}`)
+  ).json()) as PublicTapCardView;
+  assert.equal(withEmpty.statusMessage, "Nothing on this Tap");
   const sample = status.sensors[0]!;
   const pause = await h.post(
     "/admin/simulation/sensor",
@@ -182,7 +221,7 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   const reset = await h.post("/admin/simulation/reset", { confirm: "yes" });
   assert.match(reset.headers.get("location") ?? "", /notice=/);
   const resetStatus = (await (await h.request("/api/admin/simulation")).json()) as SimulationStatus;
-  assert.equal(resetStatus.sensors.length, 5);
+  assert.equal(resetStatus.sensors.length, 6);
   assert.ok(resetStatus.sensors.every((s: { tapId: string }) => s.tapId !== sample.tapId));
   const staleSimulationCsrf = h.getCsrf();
   await h.post("/admin/simulation/disable");

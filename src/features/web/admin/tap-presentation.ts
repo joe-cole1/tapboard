@@ -138,6 +138,7 @@ export function previewSampleCard(metricSettings: PublicTapCardMetricSettings): 
     daysRemaining: 4,
     temperatureC: 4,
     waitingForMeasurement: false,
+    statusMessage: null,
     health: "healthy",
     badges: [],
   };

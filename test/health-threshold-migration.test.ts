@@ -105,6 +105,10 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
       rate_limit_samples_per_minute: 600,
       rate_limit_burst_samples: 100,
     }));
+    // v34 moves Mystery from the assignment to the Fill.
+    assert.deepEqual(after.fill_mystery, []);
+    delete after.fill_mystery;
+    after.tap_assignment_mystery = [];
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);
 

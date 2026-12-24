@@ -17,6 +17,7 @@ import {
   pauseActiveWar,
   publishedWar,
   resumePausedWar,
+  hideVisibleCompetitorTitle,
   updateVisibleCompetitorPublicTitleFallback,
 } from "./repository.ts";
 import { requireSides, requireUuid } from "./validators.ts";
@@ -284,6 +285,10 @@ export class TapWarService implements TapWarLifecyclePort {
     const title = this.#resolvedTitle(tapId, assignmentId);
     if (title === null) return;
     updateVisibleCompetitorPublicTitleFallback(database, { tapId, assignmentId, title });
+  }
+  /** Hides a Fill's name in the war guests can see, also after the Fill has left its Tap. */
+  hideFillTitle(database: DatabaseExecutor, fillId: string): void {
+    hideVisibleCompetitorTitle(database, fillId, mysteryTap);
   }
   #pauseFor(
     database: DatabaseExecutor,

@@ -53,8 +53,22 @@ function createUnitTextElement(field, className) {
   return element;
 }
 
+// views/partials/tap-card.eta renders the same words; keep the two in step.
+const NOTHING_ON_TAP = "Nothing on this Tap";
+
+function cardTitle(tap) {
+  if (tap.statusMessage === NOTHING_ON_TAP) return NOTHING_ON_TAP;
+  return tap.title || tap.beverageName || "";
+}
+
 function publicTapLabel(tap) {
-  return tap.accessibleLabel || tap.title || tap.beverageName || `Tap ${tap.tapNumber}`;
+  if (tap.accessibleLabel && tap.statusMessage !== NOTHING_ON_TAP) return tap.accessibleLabel;
+  const title = cardTitle(tap);
+  return isStoryCard(tap) ? `${title} story` : `Tap ${tap.tapNumber}, ${title}`;
+}
+
+function plural(value, unit) {
+  return `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
 function isStoryCard(tap) {
@@ -103,7 +117,6 @@ function restoreStoryCard(card) {
 
 function createCard(tap) {
   const story = isStoryCard(tap);
-  const title = tap.title || tap.beverageName || "Empty Tap";
   const card = document.createElement(story ? "a" : "article");
   card.className = "tap-card";
   if (story) card.href = tap.storyPath;
@@ -112,10 +125,7 @@ function createCard(tap) {
     card.dataset.adminPourPreview = "true";
     if (!story) card.setAttribute("aria-keyshortcuts", "Shift+Space");
   }
-  card.setAttribute(
-    "aria-label",
-    tap.accessibleLabel || (story ? `${title} story` : `Tap ${tap.tapNumber}, ${title}`),
-  );
+  card.setAttribute("aria-label", publicTapLabel(tap));
   if (!story) card.tabIndex = 0;
   const copy = document.createElement("div");
   copy.className = "tap-copy";
@@ -170,12 +180,11 @@ function finiteDataNumber(card, name) {
 }
 
 function readout(card, mode) {
-  if (card.dataset.waitingForMeasurement === "true") return "Waiting for measurement";
+  if (card.dataset.waitingForMeasurement === "true") return "";
   const fillPercent = finiteDataNumber(card, "fillPercent");
   const remainingVolumeMl = finiteDataNumber(card, "remainingVolumeMl");
   const capacityMl = finiteDataNumber(card, "capacityMl");
   const servingsRemaining = finiteDataNumber(card, "servingsRemaining");
-  if (mode === "percent" && fillPercent !== null) return `${Math.round(fillPercent)}% remaining`;
   if (mode === "pints" && remainingVolumeMl !== null)
     return `${(remainingVolumeMl / 473.176473).toFixed(1)} pints remaining`;
   if (mode === "pours" && servingsRemaining !== null)
@@ -186,7 +195,7 @@ function readout(card, mode) {
     const suffix = metric ? " L" : " gal";
     return `${(remainingVolumeMl / divisor).toFixed(1)}${suffix} / ${(capacityMl / divisor).toFixed(1)}${suffix}`;
   }
-  return "Measurement unavailable";
+  return fillPercent === null ? "" : `${Math.round(fillPercent)}% remaining`;
 }
 
 function patchMetrics(card, metrics) {
@@ -222,20 +231,14 @@ function patchBadges(card, tap) {
   for (const child of [...footer.children]) {
     if (child !== tapWarsBadge) child.remove();
   }
-  const health = tap.health === "degraded" || tap.health === "unknown" ? tap.health : null;
-  if (health) {
+  if (tap.health === "degraded") {
     const marker = document.createElement("span");
-    marker.className = `health-badge health-badge--${health}`;
+    marker.className = "health-badge";
     marker.dataset.field = "health";
-    marker.setAttribute("aria-label", health === "degraded" ? "Degraded" : "Unknown");
     const dot = document.createElement("span");
     dot.className = "health-dot";
     dot.setAttribute("aria-hidden", "true");
-    const label = document.createElement("span");
-    label.className = "sr-only";
-    label.dataset.field = "health-label";
-    text(label, health === "degraded" ? "Degraded" : "Unknown");
-    marker.append(dot, label);
+    marker.append(dot, "Needs attention");
     footer.append(marker);
   }
   const labels = { low: "Low", new: "New", featured: "Featured" };
@@ -261,7 +264,7 @@ function patchUnits(card) {
       `${((temperature * 9) / 5 + 32).toFixed(1)} °F`,
     );
   }
-  text(
+  optionalText(
     card.querySelector('[data-field="remaining-readout"]'),
     readout(card, document.documentElement.dataset.remainingMode || "percent"),
   );
@@ -270,36 +273,31 @@ function patchUnits(card) {
 function patchForecast(card, tap) {
   const forecast = card.querySelector('[data-field="forecast"]');
   if (!forecast) return;
+  const status = tap.statusMessage ?? "";
+  const wholeDays = Math.round(tap.daysRemaining);
   const servings =
-    !tap.waitingForMeasurement && typeof tap.servingsRemaining === "number"
-      ? `${Math.max(0, Math.floor(tap.servingsRemaining))} servings`
+    status === "" && typeof tap.servingsRemaining === "number"
+      ? plural(Math.max(0, Math.floor(tap.servingsRemaining)), "serving")
       : "";
   const days =
-    !tap.waitingForMeasurement && typeof tap.daysRemaining === "number"
-      ? `${tap.daysRemaining} days`
+    status === "" && typeof tap.daysRemaining === "number"
+      ? wholeDays < 1
+        ? "Under 1 day"
+        : plural(wholeDays, "day")
       : "";
-  const status = tap.waitingForMeasurement
-    ? "Waiting for measurement"
-    : servings || days
-      ? ""
-      : "Measurement unavailable";
   const values = [
     ["forecast-servings", servings],
     ["forecast-days", days],
-    ["forecast-status", status],
+    ["forecast-status", status === NOTHING_ON_TAP ? "" : status],
   ];
-  for (const [field, value] of values) {
-    const element = forecast.querySelector(`[data-field="${field}"]`);
-    if (!element) continue;
-    element.hidden = value === "";
-    text(element, value);
-  }
+  for (const [field, value] of values)
+    optionalText(forecast.querySelector(`[data-field="${field}"]`), value);
 }
 
 function patchTap(tap) {
   let card = grid.querySelector(`[data-tap-id="${CSS.escape(String(tap.id))}"]`);
   const link = isStoryCard(tap);
-  const title = tap.title || tap.beverageName || "Empty Tap";
+  const title = cardTitle(tap);
   if (!card) {
     card = createCard(tap);
     grid.append(card);
@@ -324,7 +322,7 @@ function patchTap(tap) {
   if (typeof tap.fillPercent === "number" && Number.isFinite(tap.fillPercent))
     card.dataset.fillPercent = String(tap.fillPercent);
   else delete card.dataset.fillPercent;
-  if (typeof tap.servingsRemaining === "number" && Number.isFinite(tap.servingsRemaining))
+  if (tap.statusMessage === null && Number.isFinite(tap.servingsRemaining))
     card.dataset.servingsRemaining = String(tap.servingsRemaining);
   else delete card.dataset.servingsRemaining;
   card.dataset.waitingForMeasurement = tap.waitingForMeasurement === true ? "true" : "false";
@@ -352,7 +350,7 @@ function patchTap(tap) {
     if (link) {
       storyLink.href = tap.storyPath;
       storyLink.hidden = false;
-      storyLink.setAttribute("aria-label", tap.accessibleLabel || `${title} story`);
+      storyLink.setAttribute("aria-label", publicTapLabel(tap));
       if (root?.dataset.adminPourPreview === "true")
         storyLink.setAttribute("aria-keyshortcuts", "Shift+Space");
       else storyLink.removeAttribute("aria-keyshortcuts");
@@ -361,7 +359,9 @@ function patchTap(tap) {
   if (link) card.removeAttribute("tabindex");
   else card.tabIndex = 0;
   text(card.querySelector('[data-field="tap-number"]'), tap.tapNumber);
-  text(card.querySelector('[data-field="tap-name"]'), title);
+  const name = card.querySelector('[data-field="tap-name"]');
+  text(name, title);
+  name.toggleAttribute("data-long-name", title.length > 32);
   patchStyleLine(card, tap.metrics, tap.style);
   patchMetrics(card, tap.metrics);
   patchBadges(card, tap);
@@ -374,10 +374,7 @@ function patchTap(tap) {
     svg.setAttribute("aria-label", graphicLabel);
     text(svg.querySelector("title"), graphicLabel);
   }
-  card.setAttribute(
-    "aria-label",
-    tap.accessibleLabel || (link ? `${title} story` : `Tap ${tap.tapNumber}, ${title}`),
-  );
+  card.setAttribute("aria-label", publicTapLabel(tap));
   patchUnits(card);
   placeInTapOrder(card);
   return card;
@@ -667,15 +664,6 @@ function patchOnDeck(items) {
 
 function patchHeader(header) {
   text(document.querySelector(".public-brand"), header.tapboardName);
-  text(
-    document.querySelector(".public-header [data-connectivity-label]"),
-    header.connectivityLabel,
-  );
-  const element = document.querySelector(".public-header");
-  if (element) {
-    element.dataset.connectivity = header.connectivity;
-    element.dataset.connectivityLabel = header.connectivityLabel;
-  }
   document.title = header.tapboardName;
 }
 
@@ -1005,6 +993,12 @@ function queueDirty(target) {
   reconnectDirty.add(target);
 }
 
+function refreshCards() {
+  for (const card of grid.querySelectorAll("[data-tap-id]")) {
+    if (card.dataset.tapId) queueDirty(card.dataset.tapId);
+  }
+}
+
 connect(
   root.dataset.ssePath,
   (name, event) => {
@@ -1019,11 +1013,7 @@ connect(
       } else if (name === "ondeck.updated") queueDirty("ondeck");
       else if (name === "display.updated") {
         queueDirty("display");
-        if (data.target === "cards") {
-          for (const card of grid.querySelectorAll("[data-tap-id]")) {
-            if (card.dataset.tapId) queueDirty(card.dataset.tapId);
-          }
-        }
+        if (data.target === "cards") refreshCards();
       } else if (name === "tap_wars.updated") queueDirty("tapwars");
       else queueDirty("header");
     } catch {
@@ -1033,11 +1023,9 @@ connect(
   reconnectRefresh,
 );
 
-const badgeDayRefresh = watchUtcDayChanges(() => {
-  for (const card of grid.querySelectorAll("[data-tap-id]")) {
-    if (card.dataset.tapId) queueDirty(card.dataset.tapId);
-  }
-});
+const badgeDayRefresh = watchUtcDayChanges(refreshCards);
+// A reading grows old without any event: nothing arrives when a sensor stops reporting.
+window.setInterval(refreshCards, 60_000);
 window.addEventListener("pagehide", badgeDayRefresh.stop);
 window.addEventListener("pageshow", badgeDayRefresh.check);
 

@@ -125,6 +125,8 @@ export interface UpdateTapInput {
 
 export interface AssignTapInput {
   readonly fillId: string;
+  /** True makes the Fill a mystery with this assignment; anything else leaves its setting. */
+  readonly mystery?: boolean;
 }
 
 export interface MoveTapInput {
@@ -217,6 +219,8 @@ export interface TapAssignmentExtensionPort {
   onAssignmentClosed(db: DatabaseExecutor, context: AssignmentClosedContext): void;
   /** Transaction-local notification after an assignment's Mystery settings change. */
   onAssignmentMysteryChanged?(db: DatabaseExecutor, context: AssignmentMysteryChangedContext): void;
+  /** Transaction-local notification after a Fill becomes a mystery, on a Tap or not. */
+  onFillBecameMystery?(db: DatabaseExecutor, fillId: string): void;
   /** Optional for backwards-compatible extension ports that do not track Tap lifecycle. */
   onTapCreated?(
     db: DatabaseExecutor,

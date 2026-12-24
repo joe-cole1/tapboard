@@ -394,8 +394,8 @@ void test("tap assignment lifecycles: assign, clear on deck, first_used_at monot
   assert.equal(extensionPort.closedEvents[1]?.reason, "unassigned");
 });
 
-void test("assignment mystery is active-lifecycle scoped, canonical, and auditable", () => {
-  const { database, kegService, beverageService, fillService, tapService } = setupTestEnvironment();
+void test("a Tap's Mystery setting is its current Fill's, canonical, and auditable", () => {
+  const { kegService, beverageService, fillService, tapService } = setupTestEnvironment();
   const keg = kegService.createKeg({ kegNumber: 90, capacityMl: 19000 });
   const secondKeg = kegService.createKeg({ kegNumber: 91, capacityMl: 19000 });
   const beverage = beverageService.createCustomBeverage({ name: "Hidden", beverageType: "beer" });
@@ -460,22 +460,9 @@ void test("assignment mystery is active-lifecycle scoped, canonical, and auditab
     revealSensory: false,
     revealHistory: false,
   });
-  assert.equal(
-    database
-      .prepare<[string], { readonly assignment_id: string; readonly reveal_beverage_type: number }>(
-        "SELECT assignment_id, reveal_beverage_type FROM tap_assignment_mystery WHERE assignment_id = ?",
-      )
-      .get(firstAssignment.id)?.assignment_id,
-    firstAssignment.id,
-  );
-  assert.equal(
-    database
-      .prepare<[string], { readonly count: number }>(
-        "SELECT count(*) AS count FROM tap_assignment_mystery WHERE assignment_id = ?",
-      )
-      .get(secondAssignment.id)?.count,
-    0,
-  );
+  // The setting belongs to the Fill: it is kept while the Fill is off Tap.
+  assert.equal(tapService.getFillMystery(fill.id).revealBeverageType, true);
+  assert.equal(tapService.getFillMystery(secondFill.id).enabled, false);
 });
 
 void test("Mystery follows a Filled Keg through moves, take-off and On Deck until it is turned off", () => {

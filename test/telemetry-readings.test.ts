@@ -520,6 +520,29 @@ void test("the current temperature ignores readings from before the current keg"
   }
 });
 
+void test("a level reading is old once it reaches the Tap's scale-freshness limit", () => {
+  const h = harness();
+  try {
+    h.assign();
+    h.send(1_000, { measurement: { kind: "remaining_volume", value: 15_000, unit: "ml" } });
+    const measuredAt = new Date(epochState(h)!.lastMeasuredAtMs!).toISOString();
+    const age = (ms: number) =>
+      h.health.staleReadingAgeMs(h.tap.id, measuredAt, Date.parse(measuredAt) + ms);
+    const limit = 5 * 60_000;
+    assert.equal(age(0), null);
+    assert.equal(age(limit - 1), null);
+    assert.equal(age(limit), limit);
+    // A device clock slightly ahead of the server's does not make a reading old.
+    assert.equal(age(-2_000), null);
+
+    h.health.updateTapOverride(h.tap.id, { scale_availability: { degradedAfterMs: 10_000 } });
+    assert.equal(age(9_999), null);
+    assert.equal(age(10_000), 10_000);
+  } finally {
+    h.database.close();
+  }
+});
+
 void test("a probe that stops reporting stops showing its temperature while weights continue", () => {
   const h = harness();
   try {

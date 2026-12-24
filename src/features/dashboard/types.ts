@@ -56,6 +56,8 @@ export interface PublicTapCardView {
   readonly daysRemaining: number | null;
   readonly temperatureC: number | null;
   readonly waitingForMeasurement: boolean;
+  /** The one thing a guest should know instead of a current reading, or null. */
+  readonly statusMessage: string | null;
   readonly health: "healthy" | "degraded" | "unknown";
   readonly badges: readonly PublicTapBadge[];
 }

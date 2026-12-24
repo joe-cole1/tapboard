@@ -49,7 +49,7 @@ import {
   isThresholdHealthCheckId,
   resolveHealthConfig,
 } from "./config.ts";
-import { evaluateHealthCheck, temperatureIsFresh } from "./engine.ts";
+import { evaluateHealthCheck, readingFreshnessMs, temperatureIsFresh } from "./engine.ts";
 import { validateHealthConfig } from "./health-validation.ts";
 import {
   acknowledgeHealthIncident,
@@ -399,6 +399,12 @@ export class HealthService
     const nowMs = asMs(at ?? this.#now(), "at");
     const config = this.getEffectiveConfig(tapId).effective;
     return temperatureIsFresh(reading.measuredAtMs, nowMs, config) ? reading.value : null;
+  }
+
+  /** The age of a Tap's level reading once it is too old to pass as current, otherwise null. */
+  staleReadingAgeMs(tapId: string, measuredAt: string, at?: Date | string | number): number | null {
+    const ageMs = asMs(at ?? this.#now(), "at") - asMs(measuredAt, "measuredAt");
+    return ageMs >= readingFreshnessMs(this.getEffectiveConfig(tapId).effective) ? ageMs : null;
   }
 
   updateGlobalConfig(input: unknown, actor: HealthActorOptions = {}): HealthConfig {

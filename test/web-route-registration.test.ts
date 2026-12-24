@@ -131,6 +131,7 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/admin/fills/:id/move"],
   ["POST", "/admin/fills/:id/kick"],
   ["POST", "/admin/fills/:id/featured"],
+  ["POST", "/admin/fills/:id/mystery"],
   ["POST", "/admin/fills/:id/delete"],
   ["POST", "/admin/taps/create"],
   ["POST", "/admin/taps/:id/update"],

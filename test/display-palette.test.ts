@@ -28,7 +28,7 @@ void test("display stylesheet params accept only bounded themes, accents, and pr
   assert.equal(validateStylesheetParams("light_minimal", "amber", "comic-sans"), undefined);
   assert.equal(
     displayStylesheetHref("light_minimal", "#abcdef", "system"),
-    "/assets/css/display.css?v=4&theme=light_minimal&accent=%23abcdef&font=system",
+    "/assets/css/display.css?v=5&theme=light_minimal&accent=%23abcdef&font=system",
   );
 });
 
@@ -387,6 +387,41 @@ void test("every theme's own muted colour is readable on its raised surface", ()
     for (const ground of [palette.background, palette.surface, palette.raised]) {
       const ratio = contrastRatio(palette.muted, ground);
       assert.ok(ratio >= 4.5, `${theme} muted ${palette.muted} on ${ground}: ${ratio.toFixed(2)}`);
+    }
+  }
+});
+
+void test("every Tap badge is readable on its card in every palette", () => {
+  const css = readFileSync(new URL("../public/css/dashboard.css", import.meta.url), "utf8");
+  const mix = (top: string, bottom: string, percent: number): string =>
+    [1, 3, 5].reduce((hex, at) => {
+      const channel = (colour: string) => Number.parseInt(colour.slice(at, at + 2), 16);
+      const value = (channel(top) * percent + channel(bottom) * (100 - percent)) / 100;
+      return hex + Math.round(value).toString(16).padStart(2, "0");
+    }, "#");
+  const surfacePercent = Number(
+    /\.tap-card \{[^}]*background: color-mix\(in srgb, var\(--surface\) (\d+)%/u.exec(css)?.[1],
+  );
+  assert.ok(surfacePercent > 0);
+  for (const [badge, colour] of [
+    ["low", "--warning"],
+    ["new", "--success"],
+  ] as const) {
+    const rule = new RegExp(`\\.tap-badge--${badge} \\{([^}]*)\\}`, "u").exec(css)?.[1] ?? "";
+    assert.match(rule, new RegExp(`(?:^|\\s)color: var\\(${colour}\\)`, "u"));
+    const tint = Number(/background: color-mix\([^;]* (\d+)%, transparent\)/u.exec(rule)?.[1]);
+    assert.ok(tint > 0);
+    for (const theme of DISPLAY_THEMES) {
+      for (const accent of EVERY_ACCENT) {
+        for (const [scope, block] of paletteBlocks(
+          generateDisplayStylesheet(theme, accent, "system").css,
+        )) {
+          const card = mix(role(block, "--surface"), role(block, "--background"), surfacePercent);
+          const text = role(block, colour);
+          const ratio = contrastRatio(text, mix(text, card, tint));
+          assert.ok(ratio >= 4.5, `${theme}/${accent} ${scope} ${badge}: ${ratio.toFixed(2)}`);
+        }
+      }
     }
   }
 });

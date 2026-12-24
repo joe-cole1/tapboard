@@ -459,6 +459,9 @@ class FoundationApplication implements Application {
             context.assignmentId,
           );
         },
+        onFillBecameMystery: (database: DatabaseExecutor, fillId: string): void => {
+          rawTapWarsService.hideFillTitle(database, fillId);
+        },
         onTapCreated: (database: DatabaseExecutor, tapId: string, occurredAt: string): void => {
           healthService.onTapCreated(database, tapId, occurredAt);
         },
@@ -615,6 +618,16 @@ class FoundationApplication implements Application {
             liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
             publishTapWars();
           }
+        },
+        setFillMystery: (result, args) => {
+          const { changed } = result as { readonly changed: boolean };
+          if (!changed) return;
+          const tap = rawTapService
+            .listTaps()
+            .find((candidate) => candidate.activeAssignment?.fillId === args[0]);
+          if (tap !== undefined) liveUpdates.publish({ name: "tap.updated", tapId: tap.id });
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
+          publishTapWars();
         },
         autosaveName: (result, args) => {
           if (

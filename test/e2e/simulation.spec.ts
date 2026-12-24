@@ -24,7 +24,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   await page.goto("/admin/simulator");
   await page.getByRole("switch", { name: "Enable simulation" }).click();
   await expect(page).toHaveURL(/\/admin\/simulator/u);
-  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(5);
+  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
   const sensor = page.locator("[data-simulation-sensor]").first();
   await expect(sensor.locator("[data-sensor-status-label]")).toHaveText("Ready", {
     timeout: 10_000,
@@ -62,8 +62,10 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     "Porter",
     "IPA",
     "Bourbon Barrel Stout",
+    "Grandpa Ferdinand's Bourbon Barrel-Aged Russian Imperial Stout",
   ]);
-  expect(before.onDeck.items.map((fill) => fill.name)).toEqual(["Hefeweizen", "Spiced Lager"]);
+  // The Spiced Lager is a mystery before it is assigned, so guests never see its name.
+  expect(before.onDeck.items.map((fill) => fill.name)).toEqual(["Hefeweizen", "Mystery beer"]);
   const barrelStory = before.taps[4]!.storyPath;
   if (!barrelStory) throw new Error("Missing history sample Story.");
   const story = await context.newPage();
@@ -259,7 +261,7 @@ for (const javaScriptEnabled of [true, false]) {
         await display.setViewportSize(viewport);
         await display.goto("/");
         await expect(display.locator(".workspace-banner")).toContainText("SIMULATION");
-        await expect(display.locator(".tap-grid > .tap-card")).toHaveCount(5);
+        await expect(display.locator(".tap-grid > .tap-card")).toHaveCount(6);
         const layout = await display.evaluate(() => {
           const bounds = (selector: string) => {
             const rect = document.querySelector(selector)!.getBoundingClientRect();

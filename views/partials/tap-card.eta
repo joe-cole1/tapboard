@@ -2,33 +2,34 @@
   const number = (value) => typeof value === "number" && Number.isFinite(value);
   const volume = (ml, unit) => unit === "metric" ? ((ml / 1000).toFixed(1) + " L") : ((ml / 3785.411784).toFixed(1) + " gal");
   const temperature = (c, unit) => unit === "metric" ? (c.toFixed(1) + " °C") : ((c * 9 / 5 + 32).toFixed(1) + " °F");
+  const status = it.tap.statusMessage || "";
   const readout = (tap, mode, unit) => {
-    if (tap.waitingForMeasurement) return "Waiting for measurement";
-    if (mode === "percent" && number(tap.fillPercent)) return Math.round(tap.fillPercent) + "% remaining";
+    if (tap.waitingForMeasurement) return "";
     if (mode === "pints" && number(tap.remainingVolumeMl)) return (tap.remainingVolumeMl / 473.176473).toFixed(1) + " pints remaining";
-    if (mode === "pours" && number(tap.servingsRemaining)) return Math.max(0, Math.floor(tap.servingsRemaining)) + " pours remaining";
+    if (mode === "pours" && !status && number(tap.servingsRemaining)) return Math.max(0, Math.floor(tap.servingsRemaining)) + " pours remaining";
     if (mode === "volume" && number(tap.remainingVolumeMl) && number(tap.capacityMl)) return volume(tap.remainingVolumeMl, unit) + " / " + volume(tap.capacityMl, unit);
-    return "Measurement unavailable";
+    return number(tap.fillPercent) ? Math.round(tap.fillPercent) + "% remaining" : "";
   };
-  const forecast = (tap) => ({
-    servings: !tap.waitingForMeasurement && number(tap.servingsRemaining) ? Math.max(0, Math.floor(tap.servingsRemaining)) + " servings" : "",
-    days: !tap.waitingForMeasurement && number(tap.daysRemaining) ? tap.daysRemaining + " days" : "",
-    status: tap.waitingForMeasurement ? "Waiting for measurement" : !number(tap.servingsRemaining) && !number(tap.daysRemaining) ? "Measurement unavailable" : "",
-  });
-  const forecastValues = forecast(it.tap);
+  const readoutText = readout(it.tap, it.sharedDisplay.remainingMode, it.sharedDisplay.unitSystem);
+  const plural = (value, unit) => value + " " + unit + (value === 1 ? "" : "s");
+  const nothingOnTap = status === "Nothing on this Tap";
+  const forecastValues = {
+    servings: !status && number(it.tap.servingsRemaining) ? plural(Math.max(0, Math.floor(it.tap.servingsRemaining)), "serving") : "",
+    days: !status && number(it.tap.daysRemaining) ? Math.round(it.tap.daysRemaining) < 1 ? "Under 1 day" : plural(Math.round(it.tap.daysRemaining), "day") : "",
+    status: nothingOnTap ? "" : status,
+  };
   const story = typeof it.tap.storyPath === "string" && it.tap.storyPath.startsWith("/taps/");
-  const title = it.tap.title || it.tap.beverageName || "Empty Tap";
-  const healthLabel = it.tap.health === "healthy" ? "Healthy" : it.tap.health === "degraded" ? "Degraded" : "Unknown";
+  const title = nothingOnTap ? status : it.tap.title || it.tap.beverageName || "";
   const abvMetric = (it.tap.metrics || []).find((metric) => metric.key === "abv");
   const visibleMetrics = (it.tap.metrics || []).filter((metric) => metric.key !== "abv");
   const publicBadges = Array.isArray(it.tap.badges) ? it.tap.badges.filter((badge) => ["low", "new", "featured"].includes(badge)) : [];
   const styleLine = [abvMetric?.value, it.tap.style].filter(Boolean).join(" · ");
-  const cardAccessibleLabel = it.tap.accessibleLabel || (story ? title + " story" : "Tap " + it.tap.tapNumber + ", " + title);
+  const cardAccessibleLabel = (!nothingOnTap && it.tap.accessibleLabel) || (story ? title + " story" : "Tap " + it.tap.tapNumber + ", " + title);
 %>
-<% const warSide = it.tapWars && it.tapWars.status !== "completed" ? (it.tapWars.side1.tapId === it.tap.id && it.tapWars.side1.isCardParticipant !== false ? it.tapWars.side1 : it.tapWars.side2.tapId === it.tap.id && it.tapWars.side2.isCardParticipant !== false ? it.tapWars.side2 : null) : null; const linkedCard = story && !warSide; %><% if (linkedCard) { %><a class="tap-card" href="<%= it.tap.storyPath %>"<% } else { %><article class="tap-card"<% } %> data-tap-id="<%= it.tap.id %>" data-tap-number="<%= it.tap.tapNumber %>" data-health="<%= it.tap.health %>" data-waiting-for-measurement="<%= it.tap.waitingForMeasurement === true %>"<% if (!story) { %> tabindex="0"<% } %><% if (warSide) { %> data-tap-wars-participant="<%= warSide.side %>"<% } %><% if (it.adminPourPreview === true) { %> data-admin-pour-preview="true"<% if (!story) { %> aria-keyshortcuts="Shift+Space"<% } %><% } %> aria-label="<%= cardAccessibleLabel %>"<% if (number(it.tap.fillPercent)) { %> data-fill-percent="<%= it.tap.fillPercent %>"<% } %><% if (number(it.tap.temperatureC)) { %> data-temperature-c="<%= it.tap.temperatureC %>"<% } %><% if (number(it.tap.remainingVolumeMl)) { %> data-remaining-volume-ml="<%= it.tap.remainingVolumeMl %>"<% } %><% if (number(it.tap.capacityMl)) { %> data-capacity-ml="<%= it.tap.capacityMl %>"<% } %><% if (number(it.tap.servingsRemaining)) { %> data-servings-remaining="<%= it.tap.servingsRemaining %>"<% } %>>
+<% const warSide = it.tapWars && it.tapWars.status !== "completed" ? (it.tapWars.side1.tapId === it.tap.id && it.tapWars.side1.isCardParticipant !== false ? it.tapWars.side1 : it.tapWars.side2.tapId === it.tap.id && it.tapWars.side2.isCardParticipant !== false ? it.tapWars.side2 : null) : null; const linkedCard = story && !warSide; %><% if (linkedCard) { %><a class="tap-card" href="<%= it.tap.storyPath %>"<% } else { %><article class="tap-card"<% } %> data-tap-id="<%= it.tap.id %>" data-tap-number="<%= it.tap.tapNumber %>" data-health="<%= it.tap.health %>" data-waiting-for-measurement="<%= it.tap.waitingForMeasurement === true %>"<% if (!story) { %> tabindex="0"<% } %><% if (warSide) { %> data-tap-wars-participant="<%= warSide.side %>"<% } %><% if (it.adminPourPreview === true) { %> data-admin-pour-preview="true"<% if (!story) { %> aria-keyshortcuts="Shift+Space"<% } %><% } %> aria-label="<%= cardAccessibleLabel %>"<% if (number(it.tap.fillPercent)) { %> data-fill-percent="<%= it.tap.fillPercent %>"<% } %><% if (number(it.tap.temperatureC)) { %> data-temperature-c="<%= it.tap.temperatureC %>"<% } %><% if (number(it.tap.remainingVolumeMl)) { %> data-remaining-volume-ml="<%= it.tap.remainingVolumeMl %>"<% } %><% if (number(it.tap.capacityMl)) { %> data-capacity-ml="<%= it.tap.capacityMl %>"<% } %><% if (!status && number(it.tap.servingsRemaining)) { %> data-servings-remaining="<%= it.tap.servingsRemaining %>"<% } %>>
   <div class="tap-title-row">
     <span class="tap-number-badge" aria-hidden="true" data-field="tap-number"><%= it.tap.tapNumber %></span>
-    <h2 data-field="tap-name"><%= title %></h2>
+    <h2 data-field="tap-name"<% if (title.length > 32) { %> data-long-name<% } %>><%= title %></h2>
   </div>
   <div class="tap-copy">
     <div class="tap-meta-row">
@@ -42,15 +43,15 @@
     <p class="temperature" data-field="temperature"<% if (!number(it.tap.temperatureC)) { %> hidden<% } %>><span data-unit="metric"><%= number(it.tap.temperatureC) ? temperature(it.tap.temperatureC, "metric") : "" %></span><span data-unit="us"><%= number(it.tap.temperatureC) ? temperature(it.tap.temperatureC, "us") : "" %></span></p>
   </div>
   <div class="tap-visual">
-    <%~ include("/partials/fill-graphic", { tap: it.tap }) %>
+    <%~ include("/partials/fill-graphic", { tap: nothingOnTap ? { ...it.tap, accessibleLabel: cardAccessibleLabel } : it.tap }) %>
     <span class="pour-preview-status" data-pour-preview-status aria-live="polite" hidden>Now pouring</span>
-    <p class="remaining-readout" data-field="remaining-readout"><%= readout(it.tap, it.sharedDisplay.remainingMode, it.sharedDisplay.unitSystem) %></p>
+    <p class="remaining-readout" data-field="remaining-readout"<% if (!readoutText) { %> hidden<% } %>><%= readoutText %></p>
     <p class="forecast" data-field="forecast">
       <span data-field="forecast-servings"<% if (!forecastValues.servings) { %> hidden<% } %>><%= forecastValues.servings %></span>
       <span data-field="forecast-days"<% if (!forecastValues.days) { %> hidden<% } %>><%= forecastValues.days %></span>
       <span data-field="forecast-status"<% if (!forecastValues.status) { %> hidden<% } %>><%= forecastValues.status %></span>
     </p>
   </div>
-  <div class="tap-badges" data-field="badges"><% if (it.tap.health === "degraded" || it.tap.health === "unknown") { %><span class="health-badge health-badge--<%= it.tap.health %>" data-field="health" aria-label="<%= healthLabel %>"><span class="health-dot" aria-hidden="true"></span><span class="sr-only" data-field="health-label"><%= healthLabel %></span></span><% } %><% for (const badge of publicBadges) { %><span class="tap-badge tap-badge--<%= badge %>" data-tap-badge="<%= badge %>"><%= badge === "low" ? "Low" : badge === "new" ? "New" : "Featured" %></span><% } %><% if (warSide) { %><span class="tap-badge tap-badge--tap-wars" data-tap-wars-card-badge>Tap Wars</span><% } %></div>
+  <div class="tap-badges" data-field="badges"><% if (it.tap.health === "degraded") { %><span class="health-badge" data-field="health"><span class="health-dot" aria-hidden="true"></span>Needs attention</span><% } %><% for (const badge of publicBadges) { %><span class="tap-badge tap-badge--<%= badge %>" data-tap-badge="<%= badge %>"><%= badge === "low" ? "Low" : badge === "new" ? "New" : "Featured" %></span><% } %><% if (warSide) { %><span class="tap-badge tap-badge--tap-wars" data-tap-wars-card-badge>Tap Wars</span><% } %></div>
   <% if (story && !linkedCard) { %><a class="tap-story-overlay" data-field="story-link" href="<%= it.tap.storyPath %>" aria-label="<%= it.tap.accessibleLabel || (title + " story") %>"<% if (it.adminPourPreview === true) { %> aria-keyshortcuts="Shift+Space"<% } %>></a><% } %>
 <% if (linkedCard) { %></a><% } else { %></article><% } %>

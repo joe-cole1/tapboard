@@ -189,7 +189,13 @@ export type RegisterBeverageMutationsDependencies = Pick<
 >;
 export type RegisterKegRoomMutationsDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "fillService" | "kegService" | "logger" | "router"
+  | "authService"
+  | "canonicalOrigin"
+  | "fillService"
+  | "kegService"
+  | "logger"
+  | "router"
+  | "tapService"
 >;
 export type RegisterTapMutationsDependencies = Pick<
   WebRouteDependencies,

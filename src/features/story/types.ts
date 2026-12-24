@@ -316,6 +316,8 @@ export interface PublicStoryCurrentFillView {
   readonly daysRemaining: number | null;
   readonly temperatureC: number | null;
   readonly waitingForMeasurement: boolean;
+  /** Same message as the Tap's card, or null while the reading is current. */
+  readonly statusMessage: string | null;
 }
 
 export interface PublicStoryHistoryItem {

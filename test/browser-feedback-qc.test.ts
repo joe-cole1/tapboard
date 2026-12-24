@@ -103,8 +103,10 @@ async function dashboardHarness() {
   }[] = [];
   const paths: string[] = [];
   const timers: { callback: () => void; delay: number }[] = [];
+  const intervals: { callback: () => void; delay: number }[] = [];
+  const cards: { dataset: { tapId: string } }[] = [];
   const brand = { textContent: "Server-rendered Tapboard" };
-  const grid = { children: [], childElementCount: 0, querySelectorAll: () => [] };
+  const grid = { children: [], childElementCount: 0, querySelectorAll: () => cards };
   const voteFeedback = { textContent: "", classList: { remove: () => undefined } };
   const voteForm = { action: "/api/public/tap-wars/vote", querySelector: () => voteFeedback };
   let onEvent: (name: string, event: { data: string }) => void = () => assert.fail("No stream");
@@ -133,6 +135,7 @@ async function dashboardHarness() {
     window: {
       addEventListener: () => undefined,
       clearInterval: () => undefined,
+      setInterval: (callback: () => void, delay: number) => intervals.push({ callback, delay }),
       setTimeout: (callback: () => void, delay: number) => timers.push({ callback, delay }),
       matchMedia: () => ({ matches: true }),
     },
@@ -182,6 +185,8 @@ async function dashboardHarness() {
     paths,
     requests,
     timers,
+    intervals,
+    cards,
     take,
     respond,
     voteFeedback,
@@ -318,6 +323,20 @@ void test("successful vote acknowledgement survives failed follow-up refresh and
   assert.equal(dashboard.voteFeedback.textContent, "Vote counted!");
   assert.equal(dashboard.brand.textContent, "Recovered Tapboard");
   assert.equal(dashboard.requests.length, 0);
+});
+
+void test("an open dashboard asks for every card each minute, so an old reading is noticed", async () => {
+  const dashboard = await dashboardHarness();
+  dashboard.cards.push({ dataset: { tapId: "tap-1" } }, { dataset: { tapId: "tap-2" } });
+  const [tick] = dashboard.intervals.filter((interval) => interval.delay === 60_000);
+  assert.ok(tick);
+  assert.deepEqual(dashboard.paths, []);
+  tick.callback();
+  await setImmediate();
+  assert.deepEqual(dashboard.paths, [
+    "/api/public/dashboard/taps/tap-1",
+    "/api/public/dashboard/taps/tap-2",
+  ]);
 });
 
 const { watchUtcDayChanges } = (await import(

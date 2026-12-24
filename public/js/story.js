@@ -24,4 +24,21 @@ if (root && tapId) {
     },
     reload,
   );
+
+  // A reading grows old without any event. Only the Admin view shows the fill, and so a status.
+  const status = document.querySelector("[data-story-status]");
+  const refreshStatus = async () => {
+    try {
+      const response = await fetch(`/api/public/taps/${encodeURIComponent(tapId)}/story`);
+      if (!response.ok) return;
+      const message = (await response.json()).currentFill.statusMessage ?? "";
+      if (message === status.textContent) return;
+      // The server decides what the page shows beside a status, so only its wording changes here.
+      if (message === "" || status.textContent === "") reload();
+      else status.textContent = message;
+    } catch {
+      // The header already says when the server cannot be reached.
+    }
+  };
+  if (status) window.setInterval(refreshStatus, 60_000);
 }

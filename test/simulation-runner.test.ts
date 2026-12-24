@@ -96,7 +96,7 @@ function harness(
     errors,
     faults,
     time,
-    seed: () => seedSimulation(dependencies),
+    seed: () => seedSimulation(dependencies, clock),
     advance(milliseconds: number, step = 100) {
       assert.equal(milliseconds % step, 0);
       for (let elapsed = 0; elapsed < milliseconds; elapsed += step) {
@@ -139,16 +139,16 @@ function warm(h: ReturnType<typeof harness>) {
   // Tap 5's scale reports every 10 s, so its first five readings take 40 s.
   assert.deepEqual(
     h.runner.listSensors().map((sensor) => sensor.status),
-    ["ready", "ready", "ready", "ready", "settling"],
+    ["ready", "ready", "ready", "ready", "settling", "offline"],
   );
   h.advance(38_000);
   assert.deepEqual(
     h.runner.listSensors().map((sensor) => sensor.status),
-    Array<string>(5).fill("ready"),
+    [...Array<string>(5).fill("ready"), "offline"],
   );
 }
 
-void test("simulation seeds five ordinary assignments and two On Deck once, with catalog glasses", () => {
+void test("simulation seeds five ordinary assignments, a quiet one and two On Deck once, with catalog glasses", () => {
   const h = harness();
   try {
     const first = h.seed();
@@ -156,13 +156,13 @@ void test("simulation seeds five ordinary assignments and two On Deck once, with
       .listTaps()
       .filter((tap) => first.some((sensor) => sensor.tapId === tap.id));
     const assignments = sensorTaps.map((tap) => tap.activeAssignment);
-    assert.equal(first.length, 5);
-    assert.equal(new Set(first.map((sensor) => sensor.sourceId)).size, 5);
-    assert.equal(new Set(first.map((sensor) => sensor.remainingMl)).size, 5);
-    assert.equal(new Set(assignments.map((assignment) => assignment!.fillId)).size, 5);
-    assert.equal(new Set(assignments.map((assignment) => assignment!.kegId)).size, 5);
+    assert.equal(first.length, 6);
+    assert.equal(new Set(first.map((sensor) => sensor.sourceId)).size, 6);
+    assert.equal(new Set(first.map((sensor) => sensor.remainingMl)).size, 6);
+    assert.equal(new Set(assignments.map((assignment) => assignment!.fillId)).size, 6);
+    assert.equal(new Set(assignments.map((assignment) => assignment!.kegId)).size, 6);
     assert.equal(h.fillService.listFills({ state: "on_deck" }).length, 2);
-    assert.equal(count(h.database, "simulation_fill_volumes"), 7);
+    assert.equal(count(h.database, "simulation_fill_volumes"), 8);
     // The sample household is in New York, so its Admin dates show EST/EDT, not UTC.
     assert.equal(h.displayService.getSettings().timeZone, "America/New_York");
     for (const tap of sensorTaps)
@@ -180,7 +180,7 @@ void test("simulation seeds five ordinary assignments and two On Deck once, with
       (assignment) =>
         h.beverageService.getBeverage(assignment!.beverageId).effectivePresentation.fillGlass,
     );
-    assert.equal(new Set(glasses).size, 5);
+    assert.equal(new Set(glasses).size, 6);
     assert.ok(glasses.every((glass) => VESSEL_IDS.some((known) => known === glass)));
     assert.deepEqual(h.seed(), first);
     // Each permanent action has an allowed case: a never-used, hidden spare Tap, a kicked Filled
@@ -197,10 +197,14 @@ void test("simulation seeds five ordinary assignments and two On Deck once, with
         .map((source) => source.name),
       ["Simulation spare sensor"],
     );
-    assert.equal(count(h.database, "taps"), 6);
-    assert.equal(count(h.database, "beverages"), 8);
+    assert.equal(count(h.database, "taps"), 7);
+    assert.equal(count(h.database, "beverages"), 9);
     assert.equal(count(h.database, "pours"), 0);
-    assert.equal(count(h.database, "telemetry_measurements"), 0);
+    // Only the quiet Tap has readings yet, and it stopped five hours ago.
+    const quiet = h.tapService.listTaps().find((tap) => tap.name === "Sample Quiet Tap")!;
+    assert.equal(count(h.database, "telemetry_measurements"), 8);
+    assert.equal(count(h.database, "telemetry_measurements", quiet.id), 8);
+    assert.equal(first.find((sensor) => sensor.tapId === quiet.id)?.online, false);
     assert.equal(readSettings(h.database).seeded, true);
   } finally {
     h.close();
@@ -224,6 +228,7 @@ void test("sample Taps send pressure, and Taps 3 and 4 pour through a flow meter
         [true, true, false],
         [true, true, true],
         [false, true, true],
+        [true, true, false],
         [true, true, false],
       ],
     );
@@ -262,7 +267,7 @@ void test("sample Taps send pressure, and Taps 3 and 4 pour through a flow meter
     assert.equal(count(h.database, "pours"), 2);
     assert.deepEqual(
       h.runner.listSensors().map((sensor) => sensor.status),
-      Array<string>(5).fill("ready"),
+      [...Array<string>(5).fill("ready"), "offline"],
     );
     // A restarted simulator's meters count from zero again, which is a reset, not a pour.
     h.runner.stop();
@@ -308,7 +313,7 @@ void test("default detector records each sized pour once through real ingestion 
   const h = harness();
   try {
     warm(h);
-    const before = h.runner.listSensors();
+    const before = h.runner.listSensors().filter((sensor) => sensor.online);
     // A 64 oz growler takes 32 seconds; Tap 5 pours past a scale that reports every 10 s.
     const ounces = [64, 12, 16, 1, 32];
     for (const [index, sensor] of before.entries()) h.runner.pour(sensor.tapId, ounces[index]!);
@@ -346,7 +351,11 @@ void test("default detector records each sized pour once through real ingestion 
     }
     h.advance(10_000);
     assert.equal(count(h.database, "pours"), 5);
-    assert.ok(h.runner.listSensors().every((sensor) => sensor.status === "ready"));
+    assert.ok(
+      h.runner
+        .listSensors()
+        .every((sensor) => sensor.status === (sensor.online ? "ready" : "offline")),
+    );
     const fractionalSensor = h.runner.listSensors()[0]!;
     h.runner.pour(fractionalSensor.tapId, 7.3);
     h.advance(25_000, 125);
@@ -376,7 +385,11 @@ void test("default detector records each sized pour once through real ingestion 
     );
     h.advance(10_000);
     assert.equal(count(h.database, "pours"), 6);
-    assert.ok(h.runner.listSensors().every((sensor) => sensor.status === "ready"));
+    assert.ok(
+      h.runner
+        .listSensors()
+        .every((sensor) => sensor.status === (sensor.online ? "ready" : "offline")),
+    );
     assert.ok(count(h.database, "telemetry_ingest_receipts") > 100);
     // Tap 4's flow meter sends no keg-level reading.
     assert.deepEqual(
@@ -396,15 +409,18 @@ void test("deterministic idle noise causes no false pours and stalled ticks stay
   const h = harness();
   try {
     warm(h);
-    const before = h.runner.listSensors();
+    // The quiet Tap reports nothing while it is off.
+    const online = () => h.runner.listSensors().filter((sensor) => sensor.online);
+    const before = online();
+    assert.equal(before.length, 5);
     for (const sensor of before) h.runner.setNoise(sensor.tapId, true);
     h.advance(30_000);
     assert.equal(count(h.database, "pours"), 0);
     assert.deepEqual(
-      h.runner.listSensors().map((sensor) => sensor.remainingMl),
+      online().map((sensor) => sensor.remainingMl),
       before.map((sensor) => sensor.remainingMl),
     );
-    assert.ok(h.runner.listSensors().every((sensor) => sensor.status === "ready"));
+    assert.ok(online().every((sensor) => sensor.status === "ready"));
     const acceptedBefore = count(h.database, "telemetry_measurements");
     h.time.now += 60_000;
     assert.equal(h.runner.tick(), 5);
@@ -454,8 +470,8 @@ void test("pause, stop and a real-file restart retain hardware state and never r
     }
     h.advance(15_000);
     assert.equal(count(h.database, "pours"), 1);
-    assert.equal(count(h.database, "taps"), 6);
-    assert.equal(count(h.database, "beverages"), 8);
+    assert.equal(count(h.database, "taps"), 7);
+    assert.equal(count(h.database, "beverages"), 9);
     assert.equal(readSensor(h.database, offline!.tapId)!.sequence, sequence);
     assert.equal(readSensor(h.database, offline!.tapId)!.noiseEnabled, true);
     assert.equal(readSensor(h.database, offline!.tapId)!.temperatureC, 8);
@@ -638,7 +654,7 @@ void test("normal renumber, move, kick and unused-tap deletion do not leave stal
     h.tapService.deleteTap(unused.id, { confirmation: tapDeletionConfirmationLabel(unused) });
     h.advance(15_000);
     assert.equal(h.errors.length, 0);
-    assert.equal(h.runner.listSensors().length, 5);
+    assert.equal(h.runner.listSensors().length, 6);
     assert.equal(readSensor(h.database, unused.id), undefined);
     assert.equal(readSensor(h.database, moved!.tapId)!.remainingMl, movedRemaining);
     assert.equal(readSensor(h.database, kicked!.tapId)!.remainingMl, kickedRemaining);
@@ -751,7 +767,7 @@ void test("Fill volume follows moves and replacement switches, and survives a ru
     assert.equal(readFillVolume(h.database, replacement.id), replacementRemaining);
     assert.equal(readSensor(h.database, destination.tapId)!.remainingMl, originalRemaining);
     assert.equal(count(h.database, "pours"), 2);
-    assert.equal(count(h.database, "simulation_fill_volumes"), 8);
+    assert.equal(count(h.database, "simulation_fill_volumes"), 9);
     assert.equal(h.errors.length, 0);
   } finally {
     h.close();
@@ -869,8 +885,13 @@ void test("history snapshots retain selected batch values and real brewing/barre
       .map(({ beverage }) => h.beverageService.getBeverage(beverage.id));
     assert.deepEqual(
       new Set(details.map((d) => d.effectivePresentation.name)),
-      // Plus the cider nobody pours yet, which has a custom recipe instead of a snapshot.
-      new Set([...HISTORY_BEERS.map((b) => b.profile.name), "Sample Orchard Cider"]),
+      // Plus the cider nobody pours yet, which has a custom recipe instead of a snapshot, and the
+      // quiet Tap's long-named stout, which has no recipe.
+      new Set([
+        ...HISTORY_BEERS.map((b) => b.profile.name),
+        "Sample Orchard Cider",
+        "Grandpa Ferdinand's Bourbon Barrel-Aged Russian Imperial Stout",
+      ]),
     );
     for (const beer of HISTORY_BEERS) {
       const detail = details.find((d) => d.effectivePresentation.name === beer.profile.name)!;
@@ -892,7 +913,7 @@ void test("history snapshots retain selected batch values and real brewing/barre
         assert.ok(flavor.processTags.includes("Bourbon barrel-aged"));
       }
     }
-    assert.equal(h.telemetryService.listSources().length, 6);
+    assert.equal(h.telemetryService.listSources().length, 7);
   } finally {
     h.close();
   }

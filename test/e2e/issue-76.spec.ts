@@ -56,7 +56,8 @@ test("authoritative SSR works without JavaScript and keeps private APIs protecte
   await expect(page.locator("main")).toHaveCount(1);
   await expect(page.locator("footer")).toHaveCount(1);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Tapboard");
-  await expect(page.getByRole("link", { name: /Connected|Partial|Disconnected/u })).toBeVisible();
+  await expect(page.locator("header").getByRole("link", { name: "Settings" })).toBeVisible();
+  await expect(page.locator("header")).not.toContainText(/Connected|Partial|Disconnected/u);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   await expect(page.locator("[data-tap-id]")).toHaveCount(6);
@@ -569,7 +570,7 @@ test("a missed event is reconciled from the authoritative dashboard on reconnect
   await publicPage.route("**/api/public/events", (route) => route.abort());
   await publicPage.goto("/");
   await expect(publicPage.locator('[data-tap-number="2"] [data-field="tap-name"]')).toHaveText(
-    "Empty Tap",
+    "Nothing on this Tap",
   );
   const publicBrand = publicPage.locator(".public-brand");
   const originalSharedName = (await publicBrand.textContent())?.trim();

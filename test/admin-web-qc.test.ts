@@ -572,6 +572,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
           revealHistory: false,
         };
       },
+      getFillMystery: () => ({ enabled: false }),
       getTapDeletionImpact: () => ({
         tapId: TAP_ID,
         tapNumber: 3,
@@ -1523,7 +1524,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   );
   assert.deepEqual(tapAssignCalls.at(-1), {
     id: TAP_ID,
-    input: { fillId: FILL_ID },
+    input: { fillId: FILL_ID, mystery: false },
     actor: { actorType: "admin", sessionId: SESSION_ID },
   });
 

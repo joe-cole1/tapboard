@@ -12,7 +12,7 @@ import {
 export type DisplayStylesheetFont = DisplayFont | "all";
 // Bump whenever the generated CSS changes shape, so browsers never pair a cached
 // stylesheet with newer static CSS.
-export const DISPLAY_STYLESHEET_VERSION = "4" as const;
+export const DISPLAY_STYLESHEET_VERSION = "5" as const;
 
 type FontWeight = number | `${number} ${number}`;
 
@@ -68,8 +68,8 @@ const DARK_STATUS = {
 } as const;
 const LIGHT_STATUS = {
   danger: "#bb303d",
-  warning: "#a15c00",
-  success: "#147d4d",
+  warning: "#8c5000",
+  success: "#0f6b40",
   unknown: UNKNOWN_HEALTH,
 } as const;
 /** Lighter status colours for dark themes whose grounds are not near-black. */
