@@ -68,9 +68,11 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
   const clock = () => new Date(now);
   const database = openDatabase(path, { migrations });
   // Today's services also note connections. A database from before those tables gets stand-ins
-  // that vanish when it closes, so the upgrade under test starts from the real old schema.
-  if (migrations !== MIGRATIONS)
+  // (and v37's column) that vanish when it closes, so the upgrade under test starts from the real old schema.
+  const older = migrations !== MIGRATIONS;
+  if (older)
     database.execute(`
+      ALTER TABLE telemetry_epoch_flow_state ADD COLUMN reading_interval_ms INTEGER;
       CREATE TEMP TABLE connections (id TEXT PRIMARY KEY, adapter_id TEXT, created_at TEXT);
       CREATE TEMP TABLE connection_log (
         id INTEGER PRIMARY KEY, connection_id TEXT, kind TEXT, outcome TEXT, code TEXT,
@@ -176,7 +178,11 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
         )
         .all(),
     phase: (tapIndex = 0) => detector.diagnostics(taps[tapIndex]!.id).detector!.phase,
-    close: () => database.close(),
+    close: () => {
+      if (older)
+        database.execute("ALTER TABLE telemetry_epoch_flow_state DROP COLUMN reading_interval_ms");
+      database.close();
+    },
   };
 }
 
@@ -410,7 +416,8 @@ void test("upgrade: customized detector settings become automatic and other sett
   try {
     h.detector.reconcileActiveAssignments();
     assert.deepEqual(h.detector.getGlobalConfig().config, DEFAULT_DETECTOR_CONFIG);
-    assert.equal(h.detector.getGlobalConfig().revision, revision + 1);
+    // Once for v33, and once for the longer flow pour of v37.
+    assert.equal(h.detector.getGlobalConfig().revision, revision + 2);
     for (const tap of h.taps) {
       assert.equal(h.detector.getTapOverride(tap.id), undefined);
       assert.equal(h.detector.scaleDetection(tap.id).typedFields.size, 0);

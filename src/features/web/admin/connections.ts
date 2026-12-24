@@ -1,7 +1,7 @@
 import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
-import type { ConnectionSummary } from "../../connectors/types.ts";
+import { hasMapping, type ConnectionSummary } from "../../connectors/types.ts";
 import type { EventType } from "../../events/types.ts";
 import type { OutboundService } from "../../outbound/service.ts";
 import {
@@ -25,8 +25,10 @@ import {
   validateSetBrewfatherSyncEnabledInput,
 } from "../../beverages/beverage-validation.ts";
 import { validateCreateTelemetrySourceInput } from "../../telemetry/telemetry-validation.ts";
+import { POLL_INTERVALS, type PollingInput } from "../../signals/polling.ts";
 import { WEBHOOK_PATH } from "../../signals/routes.ts";
 import {
+  type AdminActionResult,
   type AdminPageRequest,
   autosaveFieldStrings,
   registerAdminAction,
@@ -86,6 +88,11 @@ const CONNECTION_KINDS = [
     text: "Any device that posts its own JSON. You choose what each field means.",
   },
   {
+    key: "json-polling",
+    label: "JSON address",
+    text: "Tapboard reads JSON from a device on your network.",
+  },
+  {
     key: "brewfather",
     label: "Brewfather",
     text: "Brings in your beers and their recipes.",
@@ -125,6 +132,8 @@ function kindLabel(connection: ConnectionSummary): string {
       return "Scale or sensor";
     case "json-webhook":
       return "JSON webhook";
+    case "json-polling":
+      return "JSON address";
     case "brewfather":
       return "Brewfather";
     case "home-assistant":
@@ -278,6 +287,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
           credentialStorage: status.credentialStorage,
           eventFields: EVENT_FIELDS,
           maxHeaderRows: MAX_HEADER_ROWS,
+          pollIntervals: POLL_INTERVAL_OPTIONS,
         },
       );
     },
@@ -307,7 +317,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
         repeats:
           entry.repeatCount > 1 &&
           entry.code !== "telemetry.rate_limited" &&
-          !entry.code.startsWith("signal.")
+          !/^(?:signal|polling)\./u.test(entry.code)
             ? `${entry.repeatCount} times since ${timestampLabel(entry.firstAt, timeZone)}`
             : null,
       }));
@@ -347,14 +357,24 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
             connection.connectorId === "tapboard-telemetry"
               ? scaleDetail(dependencies, connection, time)
               : null,
+          mapping: hasMapping(connection.connectorId)
+            ? mappingDetail(dependencies, connection, now)
+            : null,
           webhook:
             connection.connectorId === "json-webhook"
               ? {
                   ...scaleDetail(dependencies, connection, time),
-                  ...mappingDetail(dependencies, connection, now),
                   ...webhookAddress(dependencies, connection.id),
                 }
               : null,
+          polling:
+            connection.connectorId === "json-polling"
+              ? {
+                  ...scaleDetail(dependencies, connection, time),
+                  ...dependencies.pollingService.getSettings(connection.id),
+                }
+              : null,
+          pollIntervals: POLL_INTERVAL_OPTIONS,
           brewfather:
             connection.connectorId === "brewfather" ? brewfatherDetail(dependencies, time) : null,
           destination:
@@ -545,6 +565,48 @@ export function registerConnectionMutations(
       "Connection added.",
       { maxBytes: 16_384, maxFields: 100 },
     );
+
+  /** Reads a JSON address once after it was saved, and says at once if that doesn't work. */
+  const readAfterSaving = async (
+    id: string,
+    saved: string,
+    mapNow: boolean,
+  ): Promise<AdminActionResult> => {
+    const result = await dependencies.pollingService.test(id);
+    return result.outcome === "problem"
+      ? {
+          path: connectionPath(id),
+          error: `${saved} Reading it failed: ${problemSentence(result.code)}.`,
+        }
+      : { path: `${connectionPath(id)}${mapNow ? "/mapping" : ""}`, notice: saved };
+  };
+  registerAdminAction(
+    dependencies,
+    `${CONNECTIONS_PATH}/new/json-polling`,
+    `${CONNECTIONS_PATH}/new/json-polling`,
+    async (form, context) => {
+      const { name } = validateCreateTelemetrySourceInput({ name: form.name });
+      const { id } = dependencies.pollingService.create(
+        { name, ...pollingFromForm(form) },
+        actor(context),
+      );
+      return readAfterSaving(id, "Connection added.", true);
+    },
+    undefined,
+    { maxBytes: 16_384, maxFields: 20 },
+  );
+  registerAdminAction(
+    dependencies,
+    `${CONNECTIONS_PATH}/:id/polling`,
+    pathFromParams,
+    async (form, _context, params) => {
+      const id = params.id ?? "";
+      dependencies.pollingService.change(id, pollingFromForm(form), form.revision ?? "");
+      return readAfterSaving(id, "Settings saved.", false);
+    },
+    undefined,
+    { maxBytes: 16_384, maxFields: 20 },
+  );
 
   const saveSettings = (
     form: Readonly<Record<string, string>>,
@@ -744,7 +806,8 @@ export function registerConnectionMutations(
       const { id, connectorId } = connectionService.get(params.id ?? "");
       if (connectorId === "brewfather")
         invalidForm("Remove the API key to stop Brewfather updates.");
-      if (isTelemetrySource({ connectorId }))
+      if (connectorId === "json-polling") dependencies.pollingService.remove(id, actor(context));
+      else if (isTelemetrySource({ connectorId }))
         dependencies.telemetryService.disableSource(id, actor(context));
       else requireOutboundService(dependencies).retire(id);
       return CONNECTIONS_PATH;
@@ -969,6 +1032,23 @@ export function registerConnectionMutations(
     page: ({ source, token, webhook }, page) =>
       showKey(page, "Key replaced", source, token, webhook),
   });
+}
+
+const POLL_INTERVAL_OPTIONS = POLL_INTERVALS.map((seconds) => ({
+  value: seconds,
+  label:
+    seconds < 60 ? `${seconds} seconds` : seconds === 60 ? "1 minute" : `${seconds / 60} minutes`,
+}));
+
+/** The settings of a JSON address, on its add form and on its page. */
+function pollingFromForm(form: Readonly<Record<string, string>>): PollingInput {
+  return {
+    url: form.url ?? "",
+    intervalSeconds: Number(form.interval ?? ""),
+    allowPrivateNetwork: form.allowPrivateNetwork === "on",
+    headerName: form.headerName ?? "",
+    headerValue: form.headerValue ?? "",
+  };
 }
 
 /** Where a JSON webhook's device puts its key. */

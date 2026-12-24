@@ -116,6 +116,20 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
     assert.deepEqual([after.signal_inputs, after.signal_mappings], [[], []]);
     delete after.signal_inputs;
     delete after.signal_mappings;
+    // v37 adds the polled addresses, and raises only the untouched limit on a flow pour.
+    assert.deepEqual(after.signal_polls, []);
+    delete after.signal_polls;
+    const [detector] = after.detector_global_config as Record<string, unknown>[];
+    assert.equal(detector!.hard_timeout_ms, 600_000);
+    const [detectorBefore] = before.detector_global_config as Record<string, unknown>[];
+    after.detector_global_config = [
+      {
+        ...detector,
+        hard_timeout_ms: 15_000,
+        revision: (detector!.revision as number) - 1,
+        updated_at: detectorBefore!.updated_at,
+      },
+    ];
     after.tap_assignment_mystery = [];
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);

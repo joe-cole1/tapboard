@@ -1,0 +1,42 @@
+<%/* What the last message of a JSON webhook or address said, and what it becomes. */%>
+<% const m = it.mapping; %>
+<section aria-labelledby="connection-latest-heading">
+  <%~ include("/partials/section-heading", { id: "connection-latest-heading", title: "Latest data",
+    ...(m.received ? { intro: "Last message", introTime: m.received } : {}),
+    actions: it.connection.removed ? [] : [{ label: "Edit mapping", href: m.mappingHref, primary: !m.mapped }] }) %>
+  <% if (m.mapped) { %>
+    <table class="table">
+      <caption class="sr-only">What each mapped field becomes</caption>
+      <thead><tr><th scope="col">Field</th><th scope="col">Received</th><th scope="col">Becomes</th><th scope="col">Goes to</th></tr></thead>
+      <tbody>
+        <% for (const row of m.rows) { %>
+          <tr>
+            <th scope="row"><code><%= row.field %></code></th>
+            <td><%= row.received %><% if (row.at) { %><br /><small class="muted"><%~ include("/partials/timestamp", row.at) %></small><% } %></td>
+            <td><%= row.becomes || "Nothing" %></td>
+            <td><%= row.goesTo %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+    <% if (m.missing) { %><p class="muted"><%= m.missing %></p><% } %>
+  <% } else if (!m.shape) { %>
+    <%~ include("/partials/empty-state", { text: it.polling ? "No answer yet." : "No messages yet." }) %>
+  <% } %>
+  <% if (m.shape) { %>
+    <p><%= m.mapped ? "The last message had none of the mapped fields. It had these:" : "The last message had these fields. Edit the mapping to choose what they mean." %></p>
+    <% if (m.shape.length === 0) { %>
+      <p class="muted">None: it was empty.</p>
+    <% } else { %>
+      <table class="table">
+        <caption class="sr-only">Fields of the last message</caption>
+        <thead><tr><th scope="col">Field</th><th scope="col">Type</th></tr></thead>
+        <tbody>
+          <% for (const { field, type } of m.shape) { %>
+            <tr><th scope="row"><code><%= field %></code></th><td><%= type %></td></tr>
+          <% } %>
+        </tbody>
+      </table>
+    <% } %>
+  <% } %>
+</section>

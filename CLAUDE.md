@@ -41,8 +41,8 @@ requirements.
   SQL), `*-validation.ts`, `types.ts`, `routes.ts`.
 - Telemetry in: `telemetry/` (`/api/v1/telemetry`, contract in `openapi/telemetry-v1.json`) →
   `telemetry/detector.ts` (pure pour detector) → pours, forecasts, and `health/` incidents.
-- `signals/`: a device's own JSON in (`/api/v1/webhooks`, contract in
-  `openapi/json-webhook-v1.json`), mapped to readings that go through `telemetry/`.
+- `signals/`: a device's own JSON in, posted (`/api/v1/webhooks`, contract in
+  `openapi/json-webhook-v1.json`) or read from its address (`polling.ts`), mapped to readings that go through `telemetry/`.
 - Events out: `events/` (envelope) → `outbox/` → `outbound/` (Home Assistant and webhook
   transports).
 - `connectors/`: the registry of connection kinds, their status words, Test and history. Each

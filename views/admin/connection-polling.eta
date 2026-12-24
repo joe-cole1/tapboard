@@ -1,0 +1,11 @@
+<%/* A JSON address's settings. */%>
+<% if (!it.connection.removed) { %>
+  <section aria-labelledby="connection-settings-heading">
+    <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: "Settings" }) %>
+    <form class="form" action="<%= it.base %>/polling" method="post">
+      <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "revision", value: it.polling.revision }] }) %>
+      <%~ include("/partials/polling-fields", it) %>
+      <div class="form-actions"><button class="button button--<%= it.mapping.mapped ? "primary" : "secondary" %>" type="submit">Save settings</button></div>
+    </form>
+  </section>
+<% } %>

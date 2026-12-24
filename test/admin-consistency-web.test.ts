@@ -85,10 +85,30 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
   });
   const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
   await admin.request("POST", address, { body: '{"temp":4.1,"door":"closed"}' });
+  const pollingPage = await admin.post("/admin/connections/new/json-polling", {
+    name: "Flow meter",
+    url: "http://192.168.1.50/status",
+    interval: "10",
+    allowPrivateNetwork: "on",
+  });
+  const pollingId = /connections\/([0-9a-f-]{36})\/mapping/u.exec(pollingPage)![1]!;
   const destination = database
     .prepare<[], { id: string }>("SELECT id FROM outbound_destinations")
     .get()!;
-  return { admin, taps, fills, tap, spare, porter, lager, bitter, source, destination, webhookId };
+  return {
+    admin,
+    taps,
+    fills,
+    tap,
+    spare,
+    porter,
+    lager,
+    bitter,
+    source,
+    destination,
+    webhookId,
+    pollingId,
+  };
 }
 
 type Taproom = Awaited<ReturnType<typeof taproom>>;
@@ -137,6 +157,9 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     ["/admin/connections/new/json-webhook", "Add JSON webhook · Connections", "Add JSON webhook"],
     [`/admin/connections/${room.webhookId}`, "Fridge · Connections", "Fridge"],
     [`/admin/connections/${room.webhookId}/mapping`, "Fridge · Edit mapping", "Edit mapping"],
+    ["/admin/connections/new/json-polling", "Add JSON address · Connections", "Add JSON address"],
+    [`/admin/connections/${room.pollingId}`, "Flow meter · Connections", "Flow meter"],
+    [`/admin/connections/${room.pollingId}/mapping`, "Flow meter · Edit mapping", "Edit mapping"],
     [
       "/admin/connections/new/home-assistant",
       "Add Home Assistant · Connections",

@@ -122,10 +122,11 @@ void test("global defaults seed exactly, revisions change only effectively, and 
   try {
     const seeded = repo.readDetectorGlobalConfig(f.db);
     assert.deepEqual(seeded.config, DEFAULT_DETECTOR_CONFIG);
-    assert.equal(seeded.revision, 1);
-    assert.equal(repo.updateDetectorGlobalConfig(f.db, seeded.config, "later").revision, 1);
+    // v37 raised the longest flow pour once.
+    assert.equal(seeded.revision, 2);
+    assert.equal(repo.updateDetectorGlobalConfig(f.db, seeded.config, "later").revision, 2);
     const changed = { ...seeded.config, quietPeriodMs: 6000 };
-    assert.equal(repo.updateDetectorGlobalConfig(f.db, changed, "later").revision, 2);
+    assert.equal(repo.updateDetectorGlobalConfig(f.db, changed, "later").revision, 3);
     f.db.close();
     const reopened = openDatabase(f.path);
     assert.deepEqual(repo.readDetectorGlobalConfig(reopened).config, changed);

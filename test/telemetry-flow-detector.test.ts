@@ -46,7 +46,12 @@ const pours = (effects: readonly FlowDetectorEffect[]) =>
 void test("the first reading sets the baseline and records no pour", () => {
   const { state, effects } = run([[0, 12_345]]);
   assert.deepEqual(effects, [{ type: "flow_baseline_established", counterMl: 12_345 }]);
-  assert.deepEqual(state, { counterMl: 12_345, counterAtMs: 0, pour: null });
+  assert.deepEqual(state, {
+    counterMl: 12_345,
+    counterAtMs: 0,
+    readingIntervalMs: null,
+    pour: null,
+  });
 });
 
 void test("a single pour is the counter delta, from the first to the last increase", () => {
@@ -76,7 +81,12 @@ void test("a single pour is the counter delta, from the first to the last increa
       completedAtMs: 63_000,
     },
   ]);
-  assert.deepEqual(closed.state, { counterMl: 1_473, counterAtMs: 64_000, pour: null });
+  assert.deepEqual(closed.state, {
+    counterMl: 1_473,
+    counterAtMs: 64_000,
+    readingIntervalMs: 1_000,
+    pour: null,
+  });
 });
 
 void test("a pause shorter than the quiet period stays one pour", () => {
@@ -257,5 +267,10 @@ void test("a pour may reach the keg's capacity but not grow past it", () => {
       completedAtMs: 1_000,
     },
   ]);
-  assert.deepEqual(past.state, { counterMl: capacityMl + 1, counterAtMs: 2_000, pour: null });
+  assert.deepEqual(past.state, {
+    counterMl: capacityMl + 1,
+    counterAtMs: 2_000,
+    readingIntervalMs: 1_000,
+    pour: null,
+  });
 });

@@ -1,0 +1,16 @@
+<%/* The settings of a JSON address. it.polling: the saved ones, or null to add; it.pollIntervals */%>
+<% const p = it.polling || { url: "", intervalSeconds: 10, allowPrivateNetwork: false, headerName: null, headerValueSaved: false }; %>
+<label class="field">Address <input name="url" type="url" maxlength="2048" value="<%= p.url %>" placeholder="http://192.168.1.50/status" required autocomplete="off" /></label>
+<p class="muted">Tapboard shows this address in Admin, so put a password or key in the header below, not here. Use the device's IP address if its name ends in <code>.local</code>.</p>
+<label class="field">Read every <select name="interval">
+  <% for (const { value, label } of it.pollIntervals) { %>
+    <option value="<%= value %>"<% if (value === p.intervalSeconds) { %> selected<% } %>><%= label %></option>
+  <% } %>
+</select></label>
+<p class="muted">Use 10 seconds or less for a flow meter, so each pour is counted on its own.</p>
+<%~ include("/partials/outbound-private-network", { allowPrivateNetwork: p.allowPrivateNetwork, use: "Needed for a device on your home network or VPN." }) %>
+<div class="auto-grid auto-grid--md">
+  <label class="field">Secret header name (optional) <input name="headerName" maxlength="128" value="<%= p.headerName || "" %>" placeholder="Authorization" autocomplete="off" spellcheck="false" /></label>
+  <label class="field">Secret header value <input name="headerValue" type="password" maxlength="2048"<% if (p.headerValueSaved) { %> placeholder="Saved"<% } %> autocomplete="new-password" /></label>
+</div>
+<p class="muted">Tapboard never shows the value again.<% if (p.headerValueSaved) { %> Leave it empty to keep it. An address with another host or port discards it.<% } %></p>

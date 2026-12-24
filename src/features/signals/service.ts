@@ -85,7 +85,7 @@ interface RowState {
  */
 interface LiveState {
   message?: LastMessage;
-  problem?: { readonly code: SignalProblem; readonly since: string };
+  problem?: { readonly code: string; readonly since: string };
   rows: Map<number, RowState>;
   readonly notedAt: Map<string, number>;
 }
@@ -121,9 +121,9 @@ const sameSignal = (left: StoredMappingRow | undefined, right: StoredMappingRow 
   left?.offset === right?.offset;
 
 /**
- * JSON webhooks: a device posts its own JSON, and a mapping says which field is which reading of
- * which Tap. Each one is also a telemetry source, so its readings take the ordinary path to the
- * detectors, with the same receipts, order rules and Tap roles.
+ * A device's own JSON, posted to a JSON webhook or read from its address: a mapping says which
+ * field is which reading of which Tap. Each connection is also a telemetry source, so its readings
+ * take the ordinary path to the detectors, with the same receipts, order rules and Tap roles.
  */
 export class SignalService {
   readonly #database: DatabaseConnection;
@@ -202,7 +202,7 @@ export class SignalService {
     );
   }
 
-  /** The jobs every JSON webhook is mapped to on a Tap, if any. */
+  /** The jobs every connection with a mapping has on a Tap, if any. */
   mappedRoles(tapId: string): ReadonlyMap<string, ReadonlySet<TelemetryAuthorityRole>> {
     const roles = new Map<string, Set<TelemetryAuthorityRole>>();
     for (const { connectionId, metric } of listMappedMetrics(this.#database, tapId)) {
@@ -335,6 +335,17 @@ export class SignalService {
     if (live.problem?.code !== code) live.problem = { code, since: now.toISOString() };
     this.#note(id, "problem", code, now);
     return { outcome: "problem", code };
+  }
+
+  /** The device's address keeps failing (null: that is over); its next message clears it too. */
+  unreachable(id: string, problem: { readonly code: string; readonly since: string } | null): void {
+    const live = this.#liveState(id);
+    if (problem === null) {
+      delete live.problem;
+      return;
+    }
+    live.problem = problem;
+    this.#note(id, "problem", problem.code, this.#clock());
   }
 
   receive(source: TelemetrySource, text: string): ReceivedMessage {

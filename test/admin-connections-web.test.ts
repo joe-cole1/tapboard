@@ -166,8 +166,13 @@ function writtenCodes(): readonly string[] {
   read("beverages/brewfather/adapter.ts", /["'`](brewfather\.[a-z_]+)["'`]/gu);
   read("telemetry/service.ts", /outcome: "rejected",\s*code: "([a-z_.]+)"/gu);
   read("telemetry/service.ts", /code: "(taps\.[a-z_]+)"/gu);
-  for (const file of ["signals/message.ts", "signals/service.ts"])
-    read(file, /"(signal\.[a-z_]+)"/gu);
+  for (const file of [
+    "signals/message.ts",
+    "signals/service.ts",
+    "signals/polling.ts",
+    "signals/fetch-json.ts",
+  ])
+    read(file, /"((?:signal|polling)\.[a-z_]+|secret[a-z_.]+)"/gu);
   codes.delete("signal.message_arrived"); // Not a problem; checked with the others that worked.
   for (const metric of Object.keys(MAPPED_METRICS))
     for (const state of ["not_a_number", "out_of_bounds"]) codes.add(`signal.${state}.${metric}`);

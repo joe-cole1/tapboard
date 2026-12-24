@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { addWebhook, signIn } from "./helpers.ts";
+import { addAddress, addWebhook, signIn } from "./helpers.ts";
 
 // Admin pages share one look: section headings have one size, table words stay whole, and what
 // belongs together sits together.
@@ -29,6 +29,7 @@ const HEADING_PAGES = [
   "/admin/connections/new",
   "/admin/connections/new/webhook",
   "/admin/connections/new/json-webhook",
+  "/admin/connections/new/json-polling",
   "/admin/display",
   "/admin/display/shared",
   "/admin/system",
@@ -37,11 +38,14 @@ const HEADING_PAGES = [
   "/admin/simulator",
 ];
 
-/** A JSON webhook's page and its mapping, with a message to show. */
-async function webhookPages(page: Page): Promise<readonly string[]> {
+/** A JSON webhook's and a JSON address's page and mapping, with a message to show. */
+async function mappedPages(page: Page): Promise<readonly string[]> {
   const { path, send } = await addWebhook(page, `Webhook ${Date.now()}`);
   await send({ sensors: { keg1: { temperature: 4.1 } }, door: "closed" });
-  return [path, `${path}/mapping`];
+  await addAddress(page, `Address ${Date.now()}`, "http://device.example/status");
+  await expect(page.getByRole("heading", { level: 1, name: "Edit mapping" })).toBeVisible();
+  const mapping = new URL(page.url()).pathname;
+  return [path, `${path}/mapping`, mapping.replace(/\/mapping$/u, ""), mapping];
 }
 
 /** Ordinary words that a table cell draws over two lines, and name cells under 8rem. */
@@ -74,7 +78,7 @@ for (const width of [768, 1024, 1280]) {
   test(`Admin tables keep their words whole at ${width}px`, async ({ page }) => {
     await signIn(page);
     await page.setViewportSize({ width, height: 900 });
-    for (const path of [...TABLE_PAGES, ...(await webhookPages(page))]) {
+    for (const path of [...TABLE_PAGES, ...(await mappedPages(page))]) {
       await page.goto(path);
       expect.soft(await brokenCells(page), `${path} at ${width}px`).toEqual([]);
       const overflow = await page.evaluate(
@@ -89,7 +93,7 @@ test("every Admin section heading has the same size", async ({ page }) => {
   await signIn(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   const sizes = new Map<string, string[]>();
-  for (const path of [...HEADING_PAGES, ...(await webhookPages(page))]) {
+  for (const path of [...HEADING_PAGES, ...(await mappedPages(page))]) {
     await page.goto(path);
     const headings = await page.locator("main h2:not(.sr-only)").evaluateAll((nodes) =>
       nodes

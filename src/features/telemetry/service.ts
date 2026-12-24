@@ -170,7 +170,10 @@ function mapTelemetrySourceWithKey(
 const TELEMETRY_MAINTENANCE_SAMPLE_INTERVAL = 100;
 
 /** The kinds of connection that send readings, each through its own address. */
-export type SourceConnectorId = Extract<ConnectorId, "tapboard-telemetry" | "json-webhook">;
+export type SourceConnectorId = Extract<
+  ConnectorId,
+  "tapboard-telemetry" | "json-webhook" | "json-polling"
+>;
 
 export interface TelemetryActorOptions {
   readonly actorType?: string | undefined;
@@ -371,6 +374,13 @@ export class TelemetryService {
           details: { sourceId },
         });
       }
+
+      if (readConnectorId(this.database, sourceId) === "json-polling")
+        throw new ApplicationError({
+          category: "conflict",
+          code: "telemetry.source_has_no_key",
+          clientMessage: "Tapboard reads this device itself, so it has no key to replace.",
+        });
 
       const issued = this.machineKeyService.rotate(source.current_machine_key_id, source.name, {
         now: this.clock,

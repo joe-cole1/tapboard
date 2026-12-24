@@ -2,7 +2,7 @@
 <%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
 <% const c = it.connection; %>
 <% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
-<% const source = it.scale || it.webhook; %>
+<% const source = it.scale || it.webhook || it.polling; %>
 <% const switched = it.destination || it.brewfather; %>
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", it.header) %>
@@ -37,7 +37,11 @@
   <% if (it.scale) { %>
     <%~ include("/admin/connection-scale", it) %>
   <% } else if (it.webhook) { %>
+    <%~ include("/admin/connection-latest", it) %>
     <%~ include("/admin/connection-webhook", it) %>
+  <% } else if (it.polling) { %>
+    <%~ include("/admin/connection-latest", it) %>
+    <%~ include("/admin/connection-polling", it) %>
   <% } else if (it.brewfather) { %>
     <%~ include("/admin/connection-brewfather", it) %>
   <% } else { %>
@@ -68,7 +72,9 @@
       <%~ include("/partials/section-heading", { id: "connection-remove-heading", title: "Remove this connection" }) %>
       <%~ include("/partials/permanent-action", { id: "connection-remove",
         blockers: source ? source.removeBlockers : [],
-        impact: source
+        impact: it.polling
+          ? "Tapboard stops reading it, and it can't be turned on again. Its history stays."
+          : source
           ? "Its key stops working for good, and it can't be turned on again. Its history stays."
           : "It gets nothing more, waiting events are dropped, and it can't be turned on again. Its history stays.",
         action: `${it.base}/remove`, hiddenFields: csrf, disclosure: "Remove connection",

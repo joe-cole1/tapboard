@@ -1,46 +1,6 @@
-<%/* What a JSON webhook's page shows between Status and History. */%>
+<%/* A JSON webhook's settings. */%>
 <% const w = it.webhook; %>
 <% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
-<section aria-labelledby="connection-latest-heading">
-  <%~ include("/partials/section-heading", { id: "connection-latest-heading", title: "Latest data",
-    ...(w.received ? { intro: "Last message", introTime: w.received } : {}),
-    actions: it.connection.removed ? [] : [{ label: "Edit mapping", href: w.mappingHref, primary: !w.mapped }] }) %>
-  <% if (w.mapped) { %>
-    <table class="table">
-      <caption class="sr-only">What each mapped field becomes</caption>
-      <thead><tr><th scope="col">Field</th><th scope="col">Received</th><th scope="col">Becomes</th><th scope="col">Goes to</th></tr></thead>
-      <tbody>
-        <% for (const row of w.rows) { %>
-          <tr>
-            <th scope="row"><code><%= row.field %></code></th>
-            <td><%= row.received %><% if (row.at) { %><br /><small class="muted"><%~ include("/partials/timestamp", row.at) %></small><% } %></td>
-            <td><%= row.becomes || "Nothing" %></td>
-            <td><%= row.goesTo %></td>
-          </tr>
-        <% } %>
-      </tbody>
-    </table>
-    <% if (w.missing) { %><p class="muted"><%= w.missing %></p><% } %>
-  <% } else if (!w.shape) { %>
-    <%~ include("/partials/empty-state", { text: "No messages yet." }) %>
-  <% } %>
-  <% if (w.shape) { %>
-    <p><%= w.mapped ? "The last message had none of the mapped fields. It had these:" : "The last message had these fields. Edit the mapping to choose what they mean." %></p>
-    <% if (w.shape.length === 0) { %>
-      <p class="muted">None: it was empty.</p>
-    <% } else { %>
-      <table class="table">
-        <caption class="sr-only">Fields of the last message</caption>
-        <thead><tr><th scope="col">Field</th><th scope="col">Type</th></tr></thead>
-        <tbody>
-          <% for (const { field, type } of w.shape) { %>
-            <tr><th scope="row"><code><%= field %></code></th><td><%= type %></td></tr>
-          <% } %>
-        </tbody>
-      </table>
-    <% } %>
-  <% } %>
-</section>
 <% if (!it.connection.removed) { %>
   <section aria-labelledby="connection-settings-heading">
     <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: "Settings" }) %>

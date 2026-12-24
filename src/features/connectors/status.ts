@@ -14,7 +14,7 @@ export interface TelemetryStatusInput {
   /** When the source's newest reading for each Tap arrived, whether or not the Tap uses it. */
   readonly lastReceivedAt: ReadonlyMap<number, string>;
   readonly history: readonly ConnectionLogEntry[];
-  /** JSON webhook only: what its messages themselves say. */
+  /** With a mapping only: what its messages themselves say. */
   readonly signal?: SignalStatus;
 }
 

@@ -29,19 +29,6 @@ export function readConnectorId(database: DatabaseExecutor, id: string): Connect
     .get(id)?.adapter_id;
 }
 
-/** The IDs of every connection of one kind, removed ones included. */
-export function listConnectionIds(
-  database: DatabaseExecutor,
-  connectorId: ConnectorId,
-): ReadonlySet<string> {
-  return new Set(
-    database
-      .prepare<[string], { readonly id: string }>("SELECT id FROM connections WHERE adapter_id = ?")
-      .all(connectorId)
-      .map(({ id }) => id),
-  );
-}
-
 export interface ConnectionResultInput {
   readonly connectionId: string;
   readonly kind: ConnectionResultKind;

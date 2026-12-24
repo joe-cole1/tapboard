@@ -7,9 +7,15 @@ import type { SignalService } from "../signals/service.ts";
 import type { TapService } from "../taps/service.ts";
 import { TELEMETRY_AUTHORITY_ROLES } from "../telemetry/types.ts";
 import type { SourceConnectorId, TelemetryService } from "../telemetry/service.ts";
-import { listConnectionIds, listConnectionLog } from "./repository.ts";
+import { listConnectionLog, readConnectorId } from "./repository.ts";
 import { brewfatherStatus, destinationStatus, telemetryStatus } from "./status.ts";
-import type { ConnectionSummary, ConnectionTestResult, Connector, ConnectorId } from "./types.ts";
+import {
+  hasMapping,
+  type ConnectionSummary,
+  type ConnectionTestResult,
+  type Connector,
+  type ConnectorId,
+} from "./types.ts";
 
 export interface ConnectorDependencies {
   readonly database: DatabaseExecutor;
@@ -24,6 +30,8 @@ export interface ConnectorDependencies {
   readonly outboundService: Pick<OutboundService, "list">;
   /** Sends a destination's test. The Simulation has no destinations, so it has none. */
   readonly testDestination?: (destinationId: string) => Promise<ConnectionTestResult>;
+  /** Reads a JSON address once. The Simulation never uses the network, so it has none. */
+  readonly testPolling?: (connectionId: string) => Promise<ConnectionTestResult>;
   readonly now?: () => Date;
 }
 
@@ -32,6 +40,7 @@ function telemetryConnector(
   dependencies: ConnectorDependencies,
   id: SourceConnectorId,
   label: string,
+  test?: Connector["test"],
 ): Connector {
   const { database, telemetryService, signalService, tapService, healthService } = dependencies;
   return {
@@ -41,10 +50,9 @@ function telemetryConnector(
       const now = (dependencies.now ?? (() => new Date()))();
       const tapsById = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
       const authorities = telemetryService.listAuthorities();
-      const webhooks = listConnectionIds(database, "json-webhook");
       const sources = telemetryService
         .listSources()
-        .filter((source) => webhooks.has(source.id) === (id === "json-webhook"));
+        .filter((source) => (readConnectorId(database, source.id) ?? "tapboard-telemetry") === id);
       return sources.map((source): ConnectionSummary => {
         const taps = authorities.flatMap((authority) => {
           const roles = TELEMETRY_AUTHORITY_ROLES.filter(
@@ -78,7 +86,7 @@ function telemetryConnector(
               })),
             lastReceivedAt,
             history: listConnectionLog(database, source.id),
-            ...(id === "json-webhook" ? { signal: signalService.status(source.id) } : {}),
+            ...(hasMapping(id) ? { signal: signalService.status(source.id) } : {}),
           }),
           taps: taps
             .map(({ tapNumber, roles, retired }) => ({ tapNumber, roles, retired }))
@@ -89,6 +97,7 @@ function telemetryConnector(
         };
       });
     },
+    ...(test === undefined ? {} : { test }),
   };
 }
 
@@ -159,6 +168,7 @@ export function createConnectorRegistry(dependencies: ConnectorDependencies): re
   return [
     telemetryConnector(dependencies, "tapboard-telemetry", "Scale or sensor"),
     telemetryConnector(dependencies, "json-webhook", "JSON webhook"),
+    telemetryConnector(dependencies, "json-polling", "JSON address", dependencies.testPolling),
     brewfatherConnector(dependencies),
     destinationConnector(dependencies, "home-assistant", "Home Assistant", "home_assistant"),
     destinationConnector(dependencies, "webhook", "Webhook", "webhook"),

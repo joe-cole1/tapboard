@@ -51,6 +51,8 @@ import { registerTapRoutes } from "./features/taps/routes.ts";
 import { createMachineKeyService } from "./features/machine-keys/service.ts";
 import { TelemetryService, registerTelemetryRoutes } from "./features/telemetry/index.ts";
 import { DetectorService } from "./features/telemetry/detector-service.ts";
+import type { FetchJson } from "./features/signals/fetch-json.ts";
+import { PollingService } from "./features/signals/polling.ts";
 import { registerSignalRoutes } from "./features/signals/routes.ts";
 import { SignalService } from "./features/signals/service.ts";
 import {
@@ -232,6 +234,8 @@ export interface CreateApplicationOptions {
   readonly createOutboundRuntime?: OutboundRuntimeFactory;
   /** Inject only the transport router while retaining the real worker. */
   readonly outboundTransportRouter?: OutboundTransportRouter;
+  /** Inject a fake device behind every JSON address. */
+  readonly fetchJson?: FetchJson;
 }
 
 export interface Application {
@@ -251,6 +255,7 @@ class FoundationApplication implements Application {
   readonly #createHttpServer: HttpServerFactory;
   readonly #createOutboundRuntime: OutboundRuntimeFactory;
   readonly #outboundTransportRouter: OutboundTransportRouter | undefined;
+  readonly #fetchJson: FetchJson | undefined;
   #state: ApplicationState = "new";
   #database: DatabaseConnection | undefined;
   #renderer: Renderer | undefined;
@@ -260,6 +265,7 @@ class FoundationApplication implements Application {
   #healthService: HealthService | undefined;
   #systemService: SystemService | undefined;
   #outboundRuntime: OutboundRuntime | undefined;
+  #pollingService: PollingService | undefined;
   #liveUpdates: LiveUpdateService | undefined;
   #stopConnectivityMonitor: (() => void) | undefined;
   #address: HttpServerAddress | undefined;
@@ -277,6 +283,7 @@ class FoundationApplication implements Application {
       options.createHttpServer ?? ((serverOptions) => new HttpServer(serverOptions));
     this.#createOutboundRuntime = options.createOutboundRuntime ?? createDefaultOutboundRuntime;
     this.#outboundTransportRouter = options.outboundTransportRouter;
+    this.#fetchJson = options.fetchJson;
   }
 
   start(): Promise<HttpServerAddress> {
@@ -837,6 +844,15 @@ class FoundationApplication implements Application {
         telemetryService: this.#workspaceHooks.simulation ? rawTelemetryService : telemetryService,
         detectorService,
       });
+      const pollingService = new PollingService({
+        database: this.#database,
+        telemetryService,
+        signalService,
+        secretsService,
+        ...(this.#fetchJson === undefined ? {} : { fetch: this.#fetchJson }),
+        onError: () => this.#logger.error("Reading a JSON address failed"),
+      });
+      this.#pollingService = pollingService;
       const forecastService = createForecastService(this.#database);
       const rawSystemService = new SystemService({
         database: this.#database,
@@ -925,6 +941,9 @@ class FoundationApplication implements Application {
         ...(outboundWorker?.testDestination === undefined
           ? {}
           : { testDestination: (id: string) => outboundWorker.testDestination!(id) }),
+        ...(this.#workspaceHooks.simulation
+          ? {}
+          : { testPolling: (id: string) => pollingService.test(id) }),
       });
 
       const router = new Router(this.#logger);
@@ -967,6 +986,7 @@ class FoundationApplication implements Application {
         tapService,
         telemetryService,
         signalService,
+        pollingService,
         detectorService,
         healthService,
         liveUpdates,
@@ -986,6 +1006,7 @@ class FoundationApplication implements Application {
         tapService,
         telemetryService: this.#workspaceHooks.simulation ? rawTelemetryService : telemetryService,
         signalService,
+        pollingService,
         detectorService,
         displayService,
         liveUpdates,
@@ -1115,7 +1136,10 @@ class FoundationApplication implements Application {
         if (this.#outboundRuntime.start !== undefined) this.#outboundRuntime.start();
         else this.#outboundRuntime.worker.start();
       }
-      if (!this.#workspaceHooks.simulation) beverageService.startPeriodicSync();
+      if (!this.#workspaceHooks.simulation) {
+        beverageService.startPeriodicSync();
+        pollingService.start();
+      }
       return address;
     } catch (error) {
       this.#state = "failed";
@@ -1169,6 +1193,7 @@ class FoundationApplication implements Application {
     const system = this.#systemService;
     const connectivity = this.#stopConnectivityMonitor;
     const outbound = this.#outboundRuntime;
+    const polling = this.#pollingService;
     const live = this.#liveUpdates;
     const beverages = this.#beverageService;
     const health = this.#healthService;
@@ -1178,6 +1203,7 @@ class FoundationApplication implements Application {
     this.#systemService = undefined;
     this.#stopConnectivityMonitor = undefined;
     this.#outboundRuntime = undefined;
+    this.#pollingService = undefined;
     this.#liveUpdates = undefined;
     this.#beverageService = undefined;
     this.#healthService = undefined;
@@ -1209,6 +1235,7 @@ class FoundationApplication implements Application {
       if (outbound?.stop !== undefined) outbound.stop();
       else outbound?.worker.stop();
     });
+    stop("polling", () => polling?.stop());
     stop("live", () => live?.stop());
     stop("beverages", () => beverages?.dispose());
     stop("health", () => health?.stopMaintenance());
