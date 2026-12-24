@@ -1,6 +1,10 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import type { EventEnvelope, EventType } from "../events/types.ts";
 import type { EquipmentCheckId, HealthCheckId, HealthIncidentTarget } from "../health/types.ts";
+import type { DestinationFilter, EventSeverity } from "./filter.ts";
+import type { LiveStateReader } from "./live-state.ts";
+import type { StateMessage } from "./messages.ts";
+import type { MessageTemplates } from "./template.ts";
 import type { TransportAttemptResult } from "./transport-types.ts";
 
 /** The two provider-neutral outbound transports supported by v2. */
@@ -30,7 +34,33 @@ export interface OutboundUrlSummary {
   readonly port: number | null;
 }
 
-export interface HomeAssistantConfig {
+/** The body of a webhook message. `template` uses the operator's own JSON. */
+export const PAYLOAD_FORMATS = ["standard", "names", "discord", "template"] as const;
+export type PayloadFormat = (typeof PAYLOAD_FORMATS)[number];
+
+/** When a destination gets the current state, rather than only what happened. */
+export interface LiveStateSettings {
+  /** Taps follow the destination's filter; Equipment is only sent when it is chosen here. */
+  readonly equipmentIds: readonly string[];
+  /** The smallest changes worth a message. */
+  readonly minPercent: number;
+  readonly minTemperatureC: number;
+  /** For one Tap, not sooner after the last message than this. */
+  readonly minGapSeconds: number;
+  /** Repeated this often when nothing changes. */
+  readonly repeatSeconds: number;
+}
+
+/** What a destination gets, for either transport. */
+export interface SendingSettings {
+  readonly filter: DestinationFilter;
+  /** Off by default: names a Mystery Tap hides are sent to this destination all the same. */
+  readonly showMysteryNames: boolean;
+  /** `null` while live state is off. */
+  readonly liveState: LiveStateSettings | null;
+}
+
+export interface HomeAssistantConfig extends SendingSettings {
   readonly transport: "home_assistant";
   readonly baseUrl: string;
   readonly urlSummary: OutboundUrlSummary;
@@ -40,9 +70,10 @@ export interface HomeAssistantConfig {
   readonly secretHeaders: readonly OutboundSecretHeader[];
 }
 
-export interface WebhookConfig {
+export interface WebhookConfig extends SendingSettings {
   readonly transport: "webhook";
-  readonly payloadFormat: "standard" | "discord";
+  readonly payloadFormat: PayloadFormat;
+  readonly templates: MessageTemplates;
   /** Opt-in: also deliver to RFC 1918, 100.64.0.0/10, and fc00::/7 addresses. */
   readonly allowPrivateNetwork: boolean;
   readonly urlSummary: OutboundUrlSummary;
@@ -124,7 +155,7 @@ export interface CreateOutboundDestinationInput {
   readonly subscriptions?: readonly EventType[];
   readonly baseUrl?: string;
   readonly webhookUrl?: string;
-  readonly payloadFormat?: "standard" | "discord";
+  readonly payloadFormat?: PayloadFormat;
   readonly allowPrivateNetwork?: boolean;
   readonly staticHeaders?: readonly OutboundHeader[];
   readonly secretHeaders?: readonly OutboundSecretHeaderInput[];
@@ -137,9 +168,14 @@ export interface OutboundSettingsInput {
   readonly label?: string;
   readonly subscriptions?: readonly EventType[];
   /** Webhook only. */
-  readonly payloadFormat?: "standard" | "discord";
+  readonly payloadFormat?: PayloadFormat;
+  /** Webhook only. */
+  readonly templates?: MessageTemplates;
   /** Webhook only. */
   readonly allowPrivateNetwork?: boolean;
+  readonly filter?: DestinationFilter;
+  readonly showMysteryNames?: boolean;
+  readonly liveState?: LiveStateSettings | null;
 }
 
 /** Where a destination sends. A new origin discards its stored credentials. */
@@ -157,7 +193,12 @@ export interface OutboundHeadersInput {
 }
 
 export interface OutboundAdmissionPort {
-  admit(database: DatabaseExecutor, event: EventEnvelope): OutboundAdmissionResult;
+  /** `severities`: a warning's severity now and before, for destinations that filter on it. */
+  admit(
+    database: DatabaseExecutor,
+    event: EventEnvelope,
+    severities?: readonly EventSeverity[],
+  ): OutboundAdmissionResult;
   assignmentOpened(
     database: DatabaseExecutor,
     context: AssignmentOpenedEventContext,
@@ -302,7 +343,10 @@ export interface OutboundTransportSendInput {
   /** Logical credential revision for persistent connection evidence. Contains no secret values. */
   readonly bindingGeneration?: string;
   readonly endpoint?: string;
-  readonly payloadFormat?: "standard" | "discord";
+  readonly payloadFormat?: PayloadFormat;
+  readonly templates?: MessageTemplates;
+  /** Both the claimed and the current version allow the names a Mystery Tap hides. */
+  readonly showMysteryNames?: boolean;
   /** Webhook only: both the claimed and the current version allow private-network targets. */
   readonly allowPrivateNetwork?: boolean;
 }
@@ -334,6 +378,14 @@ export interface OutboundTransportRouter {
     | TransportAttemptResult
     | OutboundTransportOutcome
     | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
+  /** A Tap's or Equipment's current state, for destinations with live state on. */
+  sendState?(
+    input: Omit<OutboundTransportSendInput, "envelope">,
+    state: StateMessage,
+  ):
+    | TransportAttemptResult
+    | OutboundTransportOutcome
+    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
   closeDestination?(destinationId: string): void;
   stop?(): void;
 }
@@ -354,6 +406,8 @@ export interface OutboundWorkerOptions {
   readonly pollIntervalMs?: number;
   readonly clock?: OutboundWorkerClock;
   readonly onError?: (error: unknown) => void;
+  /** What live state reads. Without it only events are sent. */
+  readonly liveState?: LiveStateReader;
   /** Called inside the short SQLite status transaction; it must not perform network I/O. */
   readonly onStatusChanged?: (
     database: DatabaseExecutor,

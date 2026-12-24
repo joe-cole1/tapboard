@@ -99,6 +99,24 @@
       </div>
       <p class="muted simulator-help">Pause a sensor to stop its readings. Noise adds small changes to the weight between pours.</p>
     </section>
+    <section aria-labelledby="simulator-messages-heading">
+      <%~ include("/partials/section-heading", {
+        id: "simulator-messages-heading",
+        title: "Live state",
+        intro: "What a connection with live state would get now: the last message about each sample Tap and the sample tank. Nothing leaves Tapboard.",
+      }) %>
+      <% if (simulation.messages.length === 0) { %>
+        <%~ include("/partials/empty-state", { text: "No message yet. Reload this page in a few seconds." }) %>
+      <% } %>
+      <div class="stack">
+        <% for (const [index, message] of simulation.messages.entries()) { %>
+          <details class="disclosure"<% if (index === 0) { %> open<% } %>>
+            <summary><%= message.label %></summary>
+            <pre class="message-preview" tabindex="0" role="region" aria-label="Live state of <%= message.label %>"><code data-simulation-message="<%= message.key %>"><%= message.json %></code></pre>
+          </details>
+        <% } %>
+      </div>
+    </section>
     <section class="simulator-reset" aria-labelledby="simulation-reset-heading">
       <div><%~ include("/partials/section-heading", { id: "simulation-reset-heading", title: "Start fresh" }) %><p>Reset restores the original sample Taps, beverages and kegs. It replaces all changes and history in this simulation.</p></div>
       <form class="form" action="/admin/simulation/reset" method="post" data-workspace-action>

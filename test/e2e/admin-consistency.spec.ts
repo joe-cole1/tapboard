@@ -6,6 +6,7 @@ import {
   addAddress,
   addEquipment,
   addHomeAssistant,
+  addReceiver,
   addWebhook,
   belongsTo,
   signIn,
@@ -58,6 +59,7 @@ async function mappedPages(page: Page): Promise<readonly string[]> {
   await expect(page.getByRole("heading", { level: 1, name: "Edit mapping" })).toBeVisible();
   const mapping = new URL(page.url()).pathname;
   const homeAssistant = await addHomeAssistant(page, `Home Assistant ${Date.now()}`);
+  const webhook = await addReceiver(page, `Receiver ${Date.now()}`);
   return [
     equipment.path,
     path,
@@ -66,6 +68,10 @@ async function mappedPages(page: Page): Promise<readonly string[]> {
     mapping,
     homeAssistant,
     `${homeAssistant}/mapping`,
+    `${homeAssistant}/filter`,
+    `${homeAssistant}/live-state`,
+    webhook,
+    `${webhook}/format`,
   ];
 }
 

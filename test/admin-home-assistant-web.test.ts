@@ -227,3 +227,76 @@ void test("names from Home Assistant are escaped, and no value or token is kept"
   assert.doesNotMatch(stored, /private-value|fake-ha-token|Keg 1/u);
   assert.doesNotMatch(await admin.get(`${page}/mapping.json`), /private-value|token/u);
 });
+
+void test("live state reaches Home Assistant, and its sensors can't feed a Tap", async (context) => {
+  const { fake, admin, page, save, rows, revision } = await taproom(context);
+  const OWN = "sensor.tapboard_tap_2_level";
+  fake.set(OWN, { state: "62", name: "Tapboard Tap 2 level", unit: "%", fromTapboard: true });
+  assert.equal(
+    await admin.post(`${page}/live-state`, {
+      revision: /name="revision" value="([^"]*)"/u.exec(await admin.get(`${page}/live-state`))![1]!,
+      enabled: "on",
+      units: "metric",
+      minPercent: "1",
+      minTemperature: "0.5",
+      minGap: "60",
+      repeat: "15",
+    }),
+    `${page}?notice=Live%20state%20saved.`,
+  );
+  await until(
+    () => fake.states.length,
+    (n) => n === 2,
+    "both Taps arrive",
+  );
+  assert.deepEqual(
+    fake.states.map(({ type, status, tap }) => [type, status, (tap as { number: number }).number]),
+    [
+      ["tapboard.state", "empty", 1],
+      ["tapboard.state", "empty", 2],
+    ],
+  );
+  assert.deepEqual(fake.eventIds, [], "and no event with it");
+  assert.match(text(await admin.get(page)), /Live state On, last sent/u);
+  assert.match(text(await admin.get(page)), /Live state sent/u);
+
+  // After a restart of Home Assistant it gets them once more.
+  fake.drop();
+  await until(
+    () => fake.states.length,
+    (n) => n === 4,
+    "both arrive again",
+  );
+
+  const choose = await admin.get(`${page}/mapping`);
+  assert.match(choose, new RegExp(WEIGHT.replaceAll(".", "\\."), "u"));
+  assert.doesNotMatch(choose, /tapboard_tap_2_level/u);
+  const typed = [OWN, "fill_percentage:percent", "1"] as const;
+  const preview = await admin.submit(`${page}/mapping/preview`, { revision: "", ...rows(typed) });
+  assert.match(text(preview.body), /shows what Tapboard itself sends to Home Assistant/u);
+  const refused = await admin.submit(`${page}/mapping`, {
+    revision: await revision(),
+    ...rows(typed),
+  });
+  assert.equal(refused.status, 200);
+  assert.match(
+    text(refused.body),
+    /Not saved\. sensor\.tapboard_tap_2_level shows what Tapboard sends/u,
+  );
+
+  // A sensor that turns into one later is no longer read.
+  await save([WEIGHT, "total_weight:kg", "1"]);
+  await until(
+    () => admin.get(page),
+    (html) => /Last reading/u.test(text(html)),
+    "the scale is read",
+  );
+  fake.set(WEIGHT, null);
+  fake.set(WEIGHT, { state: "11", unit: "kg", fromTapboard: true });
+  await until(
+    () => admin.get(page),
+    (html) => /Not in Home Assistant|sensor\.keg_1_weight (?!11)/u.test(text(html)),
+    "it is gone",
+  );
+  assert.doesNotMatch(text(await admin.get(page)), /sensor\.keg_1_weight 11 /u);
+});

@@ -299,6 +299,8 @@ function rowPreview(
   const { mapping } = checkMapping({ timeField: "", rows: [draftRow(row)] }, targets);
   const [checked] = mapping?.rows ?? [];
   if (checked === undefined || fields === undefined) return "";
+  if (entities?.get(checked.field)?.fromTapboard)
+    return "This shows what Tapboard itself sends to Home Assistant, so it can't be used.";
   const warning = unitWarning(checked, entities?.get(checked.field)?.unit);
   const result = evaluateRow(checked, fields);
   switch (result.state) {

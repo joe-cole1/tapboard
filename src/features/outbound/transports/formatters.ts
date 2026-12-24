@@ -11,6 +11,18 @@ import type {
   KegLowData,
   PourCompletedData,
 } from "../../events/types.ts";
+import {
+  eventValues,
+  formatNamedEvent,
+  NO_NAMES,
+  stateValues,
+  type MessageNames,
+  type MessageNamesResolver,
+  type StateMessage,
+} from "../messages.ts";
+import { fillTemplate, NO_TEMPLATES, type MessageTemplates } from "../template.ts";
+import type { PayloadFormat } from "../types.ts";
+import { SAMPLES } from "../samples.ts";
 import type {
   EventEnvelopeInput,
   PublicEventContext,
@@ -74,10 +86,11 @@ function safeContext(
   identifiers: EventIdentifiers,
   data: EventData,
   resolver: PublicEventContextResolver | undefined,
+  showMystery: boolean,
 ): PublicEventContext {
   if (resolver === undefined) return {};
   try {
-    const resolved = resolver(identifiers, data);
+    const resolved = resolver(identifiers, data, showMystery);
     if (resolved === undefined || typeof resolved !== "object" || resolved === null) return {};
 
     const tapNumber =
@@ -181,10 +194,19 @@ function discordDetails(eventType: EventType, data: EventData): string {
  * queued or subscribed to, and it says nothing about the taproom.
  */
 export function formatTestEvent(
-  payloadFormat: "standard" | "discord",
+  payloadFormat: PayloadFormat,
   eventId: string,
   occurredAt: string,
+  templates: MessageTemplates = NO_TEMPLATES,
 ): string {
+  // These show what a real message looks like, with a Tap 99 that isn't in the taproom.
+  if (payloadFormat === "names" || payloadFormat === "template") {
+    const { envelope, names } = SAMPLES.pour;
+    const sample = { ...envelope, event_id: eventId, occurred_at: occurredAt };
+    if (payloadFormat === "names") return formatNamedEvent(sample, names);
+    if (templates.event !== null) return formatTemplateEvent(sample, names, templates);
+    return formatState({ ...SAMPLES.tap.state, sent_at: occurredAt }, templates);
+  }
   return JSON.stringify(
     payloadFormat === "discord"
       ? { allowed_mentions: { parse: [] }, content: "Tapboard test: this connection works." }
@@ -207,12 +229,13 @@ export function formatTestEvent(
 export function formatDiscordEvent(
   input: EventEnvelopeInput,
   resolver?: PublicEventContextResolver,
+  showMystery = false,
 ): string {
   const envelope = parseEnvelope(input);
   // Validate the complete envelope before looking at event fields.  This also
   // keeps the formatter's accepted contract aligned with the standard adapter.
   serializeEventEnvelope(envelope);
-  const context = safeContext(envelope.identifiers, envelope.data, resolver);
+  const context = safeContext(envelope.identifiers, envelope.data, resolver, showMystery);
   const title = discordTitle(envelope.event_type);
   const contextLine = contextLabel(context);
   const details = discordDetails(envelope.event_type, envelope.data);
@@ -230,4 +253,57 @@ export function formatDiscordEvent(
     },
     { maxBytes: 4_096, maxDepth: 4, maxKeys: 4, maxArrayItems: 4 },
   );
+}
+
+function eventNames(
+  { identifiers }: EventEnvelope,
+  resolver: MessageNamesResolver | undefined,
+  showMystery: boolean,
+): MessageNames {
+  try {
+    return resolver?.(identifiers, showMystery) ?? NO_NAMES;
+  } catch {
+    // Names are extra; without them the event still arrives.
+    return NO_NAMES;
+  }
+}
+
+function formatTemplateEvent(
+  envelope: EventEnvelope,
+  names: MessageNames,
+  { event, omitEmpty }: MessageTemplates,
+): string {
+  if (event === null) throw new TypeError("There is no template for events");
+  const summary = `${discordTitle(envelope.event_type)}: ${discordDetails(envelope.event_type, envelope.data)}`;
+  return fillTemplate(event, eventValues(envelope, names, summary), omitEmpty);
+}
+
+export interface EventFormat {
+  readonly payloadFormat: PayloadFormat;
+  readonly templates: MessageTemplates;
+  /** The operator lets this destination see the names a Mystery Tap hides. */
+  readonly showMystery: boolean;
+  readonly contextResolver?: PublicEventContextResolver | undefined;
+  readonly namesResolver?: MessageNamesResolver | undefined;
+}
+
+/** The body of a webhook message about an event. */
+export function formatEvent(input: EventEnvelopeInput, format: EventFormat): string {
+  const { payloadFormat, templates, showMystery } = format;
+  if (payloadFormat === "standard") return formatStandardEvent(input);
+  if (payloadFormat === "discord")
+    return formatDiscordEvent(input, format.contextResolver, showMystery);
+  const envelope = parseEnvelope(input);
+  serializeEventEnvelope(envelope);
+  const names = eventNames(envelope, format.namesResolver, showMystery);
+  return payloadFormat === "names"
+    ? formatNamedEvent(envelope, names)
+    : formatTemplateEvent(envelope, names, templates);
+}
+
+/** The body of a live state message; without a template it is the state itself. */
+export function formatState(state: StateMessage, templates?: MessageTemplates): string {
+  if (templates === undefined) return JSON.stringify(state);
+  if (templates.state === null) throw new TypeError("There is no template for live state");
+  return fillTemplate(templates.state, stateValues(state), templates.omitEmpty);
 }

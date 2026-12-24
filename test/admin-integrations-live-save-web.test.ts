@@ -53,7 +53,6 @@ void test("Outbound destination: settings and switches save live, endpoint and h
     label: "Renamed receiver",
     subscription_fill_assigned: "on",
     subscription_pour_completed: "false",
-    payloadFormat: "discord",
     allowPrivateNetwork: "false",
   });
   assert.equal(saved.status, 200);
@@ -61,7 +60,7 @@ void test("Outbound destination: settings and switches save live, endpoint and h
   assert.equal(resource.label, "Renamed receiver");
   assert.equal(resource.subscription_fill_assigned, true);
   assert.equal(resource.subscription_pour_completed, false);
-  assert.equal(resource.payloadFormat, "discord");
+  assert.equal(resource.allowPrivateNetwork, false);
   assert.equal(JSON.stringify(saved.body).includes("private-path-sentinel"), false);
   assert.match(await admin.get(base), /<h1[^>]*>Renamed receiver</u);
 

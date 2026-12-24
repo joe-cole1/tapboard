@@ -47,7 +47,6 @@
       <label class="field">Name <input name="label" maxlength="120" required value="<%= d.label %>" autocomplete="off" /></label>
       <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields, subscriptions: d.subscriptions }) %>
       <% if (!homeAssistant) { %>
-        <%~ include("/partials/outbound-payload-format", { payloadFormat: d.config.payloadFormat }) %>
         <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: d.config.allowPrivateNetwork }) %>
       <% } %>
       <div class="form-actions"><button class="button button--secondary button--small" type="submit"
@@ -61,6 +60,19 @@
         aria-hidden="true"></span>Required</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></form>
     <p class="muted">Failed deliveries to a required connection show as a connection problem on Overview.</p>
+  </section>
+
+  <section aria-labelledby="connection-outputs-heading">
+    <%~ include("/partials/section-heading", { id: "connection-outputs-heading", title: "How it gets it" }) %>
+    <table class="table">
+      <caption class="sr-only">Settings for what is sent</caption>
+      <thead><tr><th scope="col">Setting</th><th scope="col">Now</th></tr></thead>
+      <tbody>
+        <% for (const { label, value, href } of d.outputs) { %>
+          <tr><th scope="row"><a href="<%= href %>"><%= label %></a></th><td class="table__text"><%= value %></td></tr>
+        <% } %>
+      </tbody>
+    </table>
   </section>
 
   <section aria-labelledby="connection-settings-heading">

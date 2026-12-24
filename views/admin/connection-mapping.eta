@@ -21,7 +21,7 @@
         : it.hasMessage
         ? "The previews use the last message. Fields left as Not used are ignored."
         : "Send one message from the device and reload this page to pick from its fields, or type them." }) %>
-    <form class="form form--wide" action="<%= it.action %>" method="post" data-mapping-form data-preview-action="<%= it.action %>/preview">
+    <form class="form form--wide" action="<%= it.action %>" method="post" data-preview-form data-preview-action="<%= it.action %>/preview">
       <%~ include("/partials/hidden-fields", { fields: [...csrf, { name: "revision", value: it.revision }] }) %>
       <datalist id="mapping-fields"><% for (const { value, label } of it.fieldNames) { %><option value="<%= value %>"><%= label %></option><% } %></datalist>
       <% for (const row of it.rows) { %>
@@ -45,14 +45,14 @@
               </optgroup>
             <% } %>
           </select></label>
-          <div id="mapping-row-<%= row.index %>" class="mapping-row__preview" data-mapping-live><% for (const problem of row.problems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (row.preview) { %><p class="muted"><%= row.preview %></p><% } %></div>
+          <div id="mapping-row-<%= row.index %>" class="mapping-row__preview" data-preview-live><% for (const problem of row.problems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (row.preview) { %><p class="muted"><%= row.preview %></p><% } %></div>
         </div>
       <% } %>
       <p class="muted">A value becomes <%= it.homeAssistant ? "sensor" : "field" %> × scale + offset, in the unit you choose. Preview adds more empty rows.</p>
       <% if (!it.homeAssistant) { %><label class="field">Time field (optional) <input name="timeField" value="<%= it.timeField %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-time-help mapping-time" />
         <small id="mapping-time-help" class="field__help">When the device measured. Only needed when it sends stored readings later. It can be ISO time with an offset, or Unix seconds or milliseconds.</small></label>
-      <div id="mapping-time" data-mapping-live><% for (const problem of it.timeProblems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (it.timePreview) { %><p class="muted"><%= it.timePreview %></p><% } %></div><% } %>
-      <div id="mapping-taken" data-mapping-live><% for (const job of it.taken) { %>
+      <div id="mapping-time" data-preview-live><% for (const problem of it.timeProblems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (it.timePreview) { %><p class="muted"><%= it.timePreview %></p><% } %></div><% } %>
+      <div id="mapping-taken" data-preview-live><% for (const job of it.taken) { %>
         <div class="notice"><fieldset class="fieldset">
           <legend><%= job.text %></legend>
           <% for (const { value, label } of job.answers) { %>
@@ -84,4 +84,4 @@
     </details>
   </section>
 </main>
-<script type="module" src="/assets/js/admin-mapping.js"></script>
+<script type="module" src="/assets/js/admin-preview.js"></script>

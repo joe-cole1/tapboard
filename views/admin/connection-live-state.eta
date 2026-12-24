@@ -1,0 +1,60 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<% const f = it.form; %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", { title: it.page.title,
+    intro: "Sends what is on each Tap and how much is left, when it changes and on a schedule. Only the newest state counts: after a break the connection gets it once, not everything it missed." }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.error) { %><p class="error" role="alert"><%= it.error %></p><% } %>
+  <% if (it.discord) { %>
+    <p class="notice">Discord messages have no live state. To use it, choose another <a href="<%= it.back %>/format">message format</a> first.</p>
+  <% } else if (it.noTemplate) { %>
+    <p class="notice">Your own JSON has no template for live state yet, so none is sent. Write one under <a href="<%= it.back %>/format">Message format</a>.</p>
+  <% } %>
+  <section aria-label="Live state settings">
+    <form class="form" action="<%= it.action %>" method="post">
+      <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "revision", value: it.revision }, { name: "units", value: it.units }] }) %>
+      <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="enabled" value="on"<% if (f.enabled === "on") { %> checked<% } %>
+        /><span>Send live state <small><%= it.filtered ? "For the Taps its filter allows." : "For every Tap that is turned on." %></small></span></label>
+      <fieldset class="fieldset">
+        <legend>Equipment</legend>
+        <p class="muted">Choose what else to send. Equipment never shows on public pages.</p>
+        <% if (it.equipment.length === 0) { %><p class="muted">There is no Equipment yet.</p><% } %>
+        <% for (const { name, label } of it.equipment) { %>
+          <label class="choice"><input type="checkbox" name="<%= name %>" value="on"<% if (f[name] === "on") { %> checked<% } %> /> <span><%= label %></span></label>
+        <% } %>
+      </fieldset>
+      <fieldset class="fieldset">
+        <legend>When</legend>
+        <div class="auto-grid auto-grid--md">
+          <label class="field">Level change (%) <input name="minPercent" type="number" step="any" min="0" value="<%= f.minPercent %>" required /></label>
+          <label class="field">Temperature change (<%= it.temperatureUnit %>) <input name="minTemperature" type="number" step="any" min="0" value="<%= f.minTemperature %>" required /></label>
+          <label class="field">Shortest gap (seconds) <input name="minGap" type="number" step="any" min="0" value="<%= f.minGap %>" required /></label>
+          <label class="field">Repeat after (minutes) <input name="repeat" type="number" step="any" min="0" value="<%= f.repeat %>" required /></label>
+        </div>
+        <p class="muted">Smaller changes than these wait for the next repeat. The gap and the repeat count for each Tap. Another keg, a Mystery change, and readings that stop or come back are sent within seconds.</p>
+      </fieldset>
+      <% if (it.homeAssistant) { %>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="showMysteryNames" value="on"<% if (f.showMysteryNames === "on") { %> checked<% } %>
+          /><span>Show Mystery Taps' real names <small>Anyone who sees them in Home Assistant can then learn what a Mystery Tap is.</small></span></label>
+      <% } %>
+      <div class="form-actions">
+        <button class="button button--primary" type="submit">Save live state</button>
+        <a class="button button--secondary" href="<%= it.back %>">Cancel</a>
+      </div>
+    </form>
+  </section>
+  <% if (it.homeAssistant) { %>
+    <section aria-labelledby="ha-sensors-heading">
+      <%~ include("/partials/section-heading", { id: "ha-sensors-heading", title: "Sensors for Home Assistant",
+        intro: "Tapboard sends each state as the event tapboard_state. These sensors show it, and keep their value when Home Assistant restarts." }) %>
+      <% if (it.yaml) { %>
+        <label class="field">For configuration.yaml <textarea class="code-text" rows="16" readonly spellcheck="false"><%= it.yaml %></textarea></label>
+        <p class="muted">Paste this into configuration.yaml and restart Home Assistant. If the file already has a line "template:", put everything below that line under yours. Come back for a new copy after you add a Tap or Equipment.</p>
+        <p class="muted">Tapboard recognizes these sensors and never reads them as a scale. It can't recognize a sensor you calculate from them, so don't choose such a sensor for a Tap. If Tapboard stops, they keep their last value.</p>
+      <% } else { %>
+        <%~ include("/partials/empty-state", { text: it.yaml === "" ? "There is nothing to show yet. Add a Tap, or allow one in the filter." : "Turn on live state and save to get them." }) %>
+      <% } %>
+    </section>
+  <% } %>
+</main>

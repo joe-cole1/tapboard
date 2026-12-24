@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":38}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":39}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -81,6 +81,8 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
 - **Connections.** One list shows every scale, JSON webhook, JSON address, Brewfather, Home Assistant and webhook connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
 - **Outbound events.** Pours, keg changes, low kegs, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
+- **Live state.** Home Assistant or a webhook can also get what is on each Tap and how much is left, when it changes and on a schedule, for example to show your Taps on a Home Assistant dashboard or in Brewfather's Custom Stream.
+- **Filters and message formats.** Each connection chooses which Taps, Equipment, events and warnings it gets. A webhook gets Tapboard's standard JSON, the same with names, a Discord message, or JSON you write yourself.
 - **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).
 

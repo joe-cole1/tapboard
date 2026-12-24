@@ -84,6 +84,7 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   webhook_dns_failed: "Can't find that address",
   webhook_dns_unsafe: ADDRESS_NOT_ALLOWED,
   webhook_invalid_configuration: "The address or headers can't be used",
+  webhook_message_too_large: "The message was too long to send",
   webhook_invalid_status: "The receiver sent an answer Tapboard can't read",
   webhook_redirect: "The receiver points to another address, and Tapboard doesn't follow that",
   webhook_request_error: "Can't reach that address",
@@ -200,12 +201,15 @@ export function historySentence(entry: ConnectionLogEntry, connectorId?: Connect
   if (entry.outcome === "problem") {
     const problem = problemSentence(entry.code, entry, connectorId);
     if (entry.kind === "test") return `Test failed: ${problem}`;
+    if (entry.kind === "state") return `Live state not sent: ${problem}`;
     return event === null ? problem : `${event} not sent: ${problem}`;
   }
   const target = targetLabel(entry, "removed Equipment");
   switch (entry.code) {
     case "delivered":
       return event === null ? "Event sent" : `Sent ${event}`;
+    case "state_sent":
+      return "Live state sent";
     case "connected":
       return "Connected to Home Assistant";
     case "tested":

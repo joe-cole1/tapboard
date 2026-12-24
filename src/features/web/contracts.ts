@@ -96,6 +96,7 @@ export type RegisterConnectionPagesDependencies = Pick<
   | "canonicalOrigin"
   | "connectionService"
   | "displayService"
+  | "equipmentService"
   | "homeAssistantSensors"
   | "logger"
   | "outboundService"
@@ -286,6 +287,21 @@ export type RegisterConnectionMappingDependencies = Pick<
   | "signalService"
   | "tapService"
 >;
+export type ConnectionOutputsDependencies = Pick<
+  WebRouteDependencies,
+  "displayService" | "equipmentService" | "tapService"
+>;
+export type RegisterConnectionOutputsDependencies = ConnectionOutputsDependencies &
+  Pick<
+    WebRouteDependencies,
+    | "authService"
+    | "canonicalOrigin"
+    | "connectionService"
+    | "logger"
+    | "outboundService"
+    | "renderer"
+    | "router"
+  >;
 export type RegisterAdminFormPageDependencies = Pick<
   WebRouteDependencies,
   "authService" | "canonicalOrigin" | "logger" | "router"

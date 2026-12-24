@@ -15,12 +15,20 @@ export interface SimulationSensorView {
   readonly error: string | null;
 }
 
+/** The last live-state message about a sample Tap or the sample tank. */
+export interface SimulationMessageView {
+  readonly key: string;
+  readonly label: string;
+  readonly json: string;
+}
+
 export interface SimulationStatus {
   readonly enabled: boolean;
   readonly revision: number;
   readonly changing: boolean;
   readonly unitSystem: UnitSystem;
   readonly sensors: readonly SimulationSensorView[];
+  readonly messages: readonly SimulationMessageView[];
 }
 
 export interface SimulationController {

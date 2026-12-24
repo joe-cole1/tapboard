@@ -675,7 +675,7 @@ void test("v19 outbound destination constraints preserve immutable configuration
           .prepare<[string, string, string, string]>(
             "INSERT INTO outbound_destination_subscriptions (version_id, destination_id, event_type, created_at) VALUES (?, ?, ?, ?)",
           )
-          .run("version-1", "destination-1", "unknown.event", "2026-01-01T00:00:00.000Z"),
+          .run("version-1", "destination-1", "Unknown event", "2026-01-01T00:00:00.000Z"),
       /CHECK constraint/,
     );
     assert.throws(
@@ -1047,6 +1047,7 @@ void test("an exact v1 database upgrades to v22 with all ledger entries", (conte
         { version: 36, name: "signal-mappings" },
         { version: 37, name: "signal-polling" },
         { version: 38, name: "equipment-and-fallback" },
+        { version: 39, name: "event-subscriptions" },
       ],
     );
   } finally {

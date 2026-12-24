@@ -207,7 +207,7 @@ Wait for a sensor to say **Ready**, then pour 4, 12, 16, or a custom 1–64 fl o
 
 Turning the switch off saves the sample data and returns to normal operation; enabling it again resumes the same samples and history. **Reset simulation** asks for confirmation and replaces only the sample workspace. Normal data, integration configuration, and the PIN are untouched, and browser display preferences are kept separately for each mode. Switching keeps the initiating browser signed in and signs out other Admin sessions.
 
-The sample database sits beside the normal one with `.simulation.sqlite3` appended to its filename, in the same data volume, and uses the same migrations. No extra container, port, environment variable, or service is needed. In Simulation, Connections shows the sample scales but nothing can be added or changed there, and nothing is delivered. Devices keep updating the normal installation. The selected mode and sample data survive restarts; a pour running at shutdown stops at its last submitted volume. If the saved Simulation cannot open, Tapboard returns to the normal workspace and logs an error.
+The sample database sits beside the normal one with `.simulation.sqlite3` appended to its filename, in the same data volume, and uses the same migrations. No extra container, port, environment variable, or service is needed. In Simulation, Connections shows the sample scales but nothing can be added or changed there, and nothing is delivered. The Simulation page's **Live state** section shows the messages a connection would get about the sample Taps and the CO₂ tank. Devices keep updating the normal installation. The selected mode and sample data survive restarts; a pour running at shutdown stops at its last submitted volume. If the saved Simulation cannot open, Tapboard returns to the normal workspace and logs an error.
 
 ## System administration
 
@@ -260,6 +260,16 @@ A **JSON address** works the same way, but Tapboard does the asking. It needs at
 - "That address is on a private network or this server": turn on **Allow private network address** for a device on your home network or VPN. Tapboard's own server is always refused.
 - "Can't find that address": names ending in `.local` often don't work inside Docker. Use the device's IP address, and give the device a fixed one in your router.
 - "Can't reach that address": the Tapboard server must be able to reach the device. A server outside your home, such as a VPS, needs a VPN to it; a JSON webhook, which the device sends itself, doesn't.
+
+**Filter**, **Message format** and **Live state** each have a page, linked from the connection's page:
+
+- **Filter** chooses the Taps, the Equipment and the lowest severity of warnings. Without one, a connection gets everything its event switches allow. Saving a filter doesn't take back events that already wait to be sent.
+- **Message format** (webhooks) is Tapboard's standard JSON, the same with names, a Discord message, or JSON you write, with a preview from made-up data. **Start from** has a ready-made template for Brewfather's Custom Stream, which accepts one message per 15 minutes for each device, so set both times under **Live state** to 15 minutes. For a service that needs a different address per Tap, add one connection per Tap and filter each to its Tap.
+- **Live state** sends what is on each Tap and how much is left: when a level moved by 1% of the keg or a temperature by 0.5 °C (at most once a minute per Tap), within seconds after a new keg or a Mystery change, and again every 15 minutes. You can change these numbers. For Home Assistant, the page shows sensors to paste into `configuration.yaml`. Only the newest state counts, so after a break a receiver gets each state once.
+
+A Mystery Tap stays hidden in every format unless you turn on **Show Mystery Taps' real names** for that connection.
+
+If the history says "Live state not sent", events may still work: the two are sent separately. A receiver that answers with an error for one message keeps getting the others.
 
 Events Tapboard stopped trying to send are under **Not delivered** on the connection's page. A slow or failing destination never holds up the others, and an event that keeps failing is retried for up to 24 hours. When a destination's queue is full, new events for it are dropped and the Activity log says "Delivery queue is full, so new events are not queued" once; "Delivery queue has room again" follows when the queue is at most 80% full. "A stored event could not be read" usually follows going back to an older image; upgrade again, then choose Retry. If a proxy in front of Home Assistant needs a login, save it as a secret header on the destination. Tapboard turns off a connection whose token or secret header value is missing; enter it again and turn it on.
 

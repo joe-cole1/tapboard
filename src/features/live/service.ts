@@ -25,13 +25,17 @@ export interface LiveUpdateServiceOptions {
   readonly maxQueuedEvents?: number;
   readonly maxQueuedBytes?: number;
   readonly adminRevalidateMs?: number;
+  /** Also told about every change, in this process. */
+  readonly onPublished?: (event: PublicLiveEvent) => void;
 }
 
 export class LiveUpdateService {
+  readonly #onPublished: LiveUpdateServiceOptions["onPublished"];
   readonly #publicHub: SseHub;
   readonly #adminHub: SseHub<AdminSseContext>;
 
   constructor(authService: AuthService, options: LiveUpdateServiceOptions = {}) {
+    this.#onPublished = options.onPublished;
     const shared = {
       heartbeatMs: options.heartbeatMs ?? 15_000,
       maxQueuedEvents: options.maxQueuedEvents ?? 64,
@@ -59,6 +63,7 @@ export class LiveUpdateService {
   }
 
   publish(event: PublicLiveEvent): void {
+    this.#onPublished?.(event);
     const payload = "tapId" in event ? { tapId: event.tapId } : { target: event.target };
     const dirtyKey =
       "tapId" in event ? `${event.name}:tap:${event.tapId}` : `${event.name}:${event.target}`;

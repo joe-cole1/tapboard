@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import { EVENT_TYPES, type EventType } from "../events/types.ts";
+import { EVENT_TYPES, type EventEnvelope, type EventType } from "../events/types.ts";
 import {
   applyDeliveryResult,
   claimDue,
@@ -11,18 +11,26 @@ import {
   type OutboxIntent,
   type QueueResult,
 } from "../outbox/repository.ts";
-import type {
-  OutboundConfig,
-  OutboundDestination,
-  OutboundDestinationVersion,
-  OutboundDeliveryHistoryItem,
-  OutboundFailureClass,
-  OutboundFailureSummary,
-  OutboundHeader,
-  OutboundSecretHeader,
-  OutboundTransport,
+import {
+  PAYLOAD_FORMATS,
+  type OutboundConfig,
+  type OutboundDestination,
+  type OutboundDestinationVersion,
+  type OutboundDeliveryHistoryItem,
+  type OutboundFailureClass,
+  type OutboundFailureSummary,
+  type OutboundHeader,
+  type OutboundSecretHeader,
+  type OutboundTransport,
 } from "./types.ts";
-import { type NormalizedDestinationConfig, validateOutboundId } from "./outbound-validation.ts";
+import { passesFilter, type EventSeverity } from "./filter.ts";
+import type { LiveStateOptions } from "./live-state.ts";
+import {
+  type NormalizedDestinationConfig,
+  readFilter,
+  readSettings,
+  validateOutboundId,
+} from "./outbound-validation.ts";
 
 const MAX_HISTORY = 100;
 const FAILURE_CODE = /^[a-z0-9][a-z0-9_.:-]{0,119}$/u;
@@ -176,7 +184,9 @@ function parseConfig(
   const parsed = jsonObject(configJson, "configJson");
   const summary = parseSummary(safeSummary);
   const headers = parseHeaders(parsed.staticHeaders ?? parsed.headers, parsed.secretHeaders);
-  const payloadFormat = parsed.payloadFormat === "discord" ? "discord" : "standard";
+  const payloadFormat =
+    PAYLOAD_FORMATS.find((format) => format === parsed.payloadFormat) ?? "standard";
+  const { templates, ...settings } = readSettings(parsed);
   const authConfigured = (secrets ?? []).some(
     (item) =>
       item.integrationType === "outbound" &&
@@ -231,6 +241,7 @@ function parseConfig(
       authAvailable,
       staticHeaders: headers.staticHeaders,
       secretHeaders,
+      ...settings,
     };
   }
   return {
@@ -242,6 +253,8 @@ function parseConfig(
     endpointAvailable,
     staticHeaders: headers.staticHeaders,
     secretHeaders,
+    ...settings,
+    templates,
   };
 }
 
@@ -634,17 +647,27 @@ export function listDestinations(
   );
 }
 
+/** The destinations that get an event, each with the settings it is queued under. */
 export function resolveTargets(
   database: DatabaseExecutor,
-  eventType: EventType,
+  { event_type: eventType, identifiers }: EventEnvelope,
+  severities: readonly EventSeverity[] = [],
 ): readonly { readonly destinationId: string; readonly destinationVersionId: string }[] {
   if (!(EVENT_TYPES as readonly string[]).includes(eventType))
     invalid("eventType", "is not registered");
   return database
-    .prepare<[string], { readonly destination_id: string; readonly version_id: string | null }>(
-      `SELECT d.id AS destination_id, p.current_version_id AS version_id
+    .prepare<
+      [string],
+      {
+        readonly destination_id: string;
+        readonly version_id: string;
+        readonly config_json: string;
+      }
+    >(
+      `SELECT d.id AS destination_id, c.version_id, c.config_json
        FROM outbound_destinations d
        JOIN outbound_destination_profiles p ON p.destination_id = d.id
+       JOIN outbound_destination_configs c ON c.version_id = p.current_version_id
        JOIN outbound_destination_subscriptions s
          ON s.destination_id = d.id AND s.version_id = p.current_version_id
        WHERE d.enabled = 1 AND p.retired_at IS NULL AND p.disabled_at IS NULL
@@ -652,11 +675,50 @@ export function resolveTargets(
        ORDER BY d.created_at, d.id LIMIT 32`,
     )
     .all(eventType)
-    .filter(
-      (row): row is { readonly destination_id: string; readonly version_id: string } =>
-        row.version_id !== null,
-    )
+    .filter((row) => {
+      const config = jsonObject(row.config_json, "configJson");
+      // My own JSON without a template for events: this destination only gets live state.
+      if (config.payloadFormat === "template" && readSettings(config).templates.event === null)
+        return false;
+      return passesFilter(readFilter(config), identifiers, severities);
+    })
     .map((row) => ({ destinationId: row.destination_id, destinationVersionId: row.version_id }));
+}
+
+/** The destinations that get live state now, with the settings that say what and when. */
+export function listLiveStateDestinations(database: DatabaseExecutor): readonly {
+  readonly id: string;
+  readonly versionId: string;
+  readonly options: LiveStateOptions;
+}[] {
+  return database
+    .prepare<
+      [],
+      { readonly id: string; readonly version_id: string; readonly config_json: string }
+    >(
+      `SELECT d.id, c.version_id, c.config_json
+       FROM outbound_destinations d
+       JOIN outbound_destination_profiles p ON p.destination_id = d.id
+       JOIN outbound_destination_configs c ON c.version_id = p.current_version_id
+       WHERE d.enabled = 1 AND p.retired_at IS NULL AND p.disabled_at IS NULL
+         AND json_type(c.config_json, '$.liveState') = 'object'
+       ORDER BY d.created_at, d.id`,
+    )
+    .all()
+    .flatMap((row) => {
+      const config = jsonObject(row.config_json, "configJson");
+      const { liveState, templates, filter, showMysteryNames } = readSettings(config);
+      if (liveState === null || config.payloadFormat === "discord") return [];
+      // My own JSON without a template for live state.
+      if (config.payloadFormat === "template" && templates.state === null) return [];
+      return [
+        {
+          id: row.id,
+          versionId: row.version_id,
+          options: { liveState, filter, showMysteryNames },
+        },
+      ];
+    });
 }
 
 export function setEnabledState(

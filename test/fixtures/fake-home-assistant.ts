@@ -6,6 +6,8 @@ interface FakeEntity {
   readonly state: string;
   readonly name?: string;
   readonly unit?: string;
+  /** It shows what Tapboard sent as live state. */
+  readonly fromTapboard?: boolean;
 }
 
 /** A loopback-only Home Assistant WebSocket endpoint that records what it was sent. */
@@ -21,6 +23,8 @@ export interface FakeHomeAssistant {
   readonly upgrades: IncomingHttpHeaders[];
   /** `event_data.event_id` of each fired event, in order. */
   readonly eventIds: string[];
+  /** The live state messages it got, in order. */
+  readonly states: Record<string, unknown>[];
   close(): Promise<void>;
 }
 
@@ -56,9 +60,11 @@ function takeFrame(buffer: Buffer): { opcode: number; text: string; rest: Buffer
 export async function startFakeHomeAssistant(port = 0): Promise<FakeHomeAssistant> {
   const upgrades: IncomingHttpHeaders[] = [];
   const eventIds: string[] = [];
+  const states: Record<string, unknown>[] = [];
   const subscriptions: (readonly string[])[] = [];
   const entities = new Map<string, FakeEntity>();
-  const attributes = ({ name, unit }: FakeEntity) => ({
+  const attributes = ({ name, unit, fromTapboard }: FakeEntity) => ({
+    ...(fromTapboard === undefined ? {} : { tapboard_state: fromTapboard }),
     ...(name === undefined ? {} : { friendly_name: name }),
     ...(unit === undefined ? {} : { unit_of_measurement: unit }),
   });
@@ -95,6 +101,7 @@ export async function startFakeHomeAssistant(port = 0): Promise<FakeHomeAssistan
         const message = JSON.parse(frame.text) as {
           readonly type: string;
           readonly id?: number;
+          readonly event_type?: string;
           readonly event_data?: { readonly event_id: string };
           readonly entity_ids?: readonly string[];
         };
@@ -102,7 +109,9 @@ export async function startFakeHomeAssistant(port = 0): Promise<FakeHomeAssistan
           socket.write(textFrame({ id: message.id, type: "result", success: true, result }));
         if (message.type === "auth") socket.write(textFrame({ type: "auth_ok" }));
         if (message.type === "fire_event") {
-          eventIds.push(message.event_data!.event_id);
+          if (message.event_type === "tapboard_state")
+            states.push(message.event_data as unknown as Record<string, unknown>);
+          else eventIds.push(message.event_data!.event_id);
           answer();
         }
         if (message.type === "ping") socket.write(textFrame({ id: message.id, type: "pong" }));
@@ -138,6 +147,7 @@ export async function startFakeHomeAssistant(port = 0): Promise<FakeHomeAssistan
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     upgrades,
     eventIds,
+    states,
     subscriptions,
     set: (id, entity) => {
       const known = entities.has(id);

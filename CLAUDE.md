@@ -15,10 +15,10 @@ requirements.
 - Hands-off: prefer automation over features that need regular manual data entry.
 - No single hard dependency: Tapboard keeps working when Home Assistant, Brewfather, or a
   destination is down. Integrations are optional edges, never the core.
-- Flexible edges: any device can supply data and any destination can receive it. A device that
-  posts its own JSON is connected in Admin, where you choose what each field means. Filters and
-  complex logic, such as combining conditions over time, still belong in Home Assistant, n8n or
-  Node-RED.
+- Flexible edges: any device can supply data and any destination can receive it. Connections are
+  set up in Admin: what their fields mean, what they send, when, in which format and with which
+  filters. Complex logic, such as combining conditions over time, still belongs in Home
+  Assistant, n8n or Node-RED.
 - Real data runs on the operator's VPS: every change must upgrade existing databases safely.
 
 ## Commands
@@ -46,7 +46,7 @@ requirements.
   Assistant (`home-assistant.ts`), mapped to readings that go through `telemetry/`.
 - `equipment/`: sensors that belong to no Tap, fed by mappings, with alerts through `health/`.
 - Events out: `events/` (envelope) → `outbox/` → `outbound/` (Home Assistant and webhook
-  transports).
+  transports). Live state out: `outbound/live-state.ts`, in memory and beside the outbox.
 - `connectors/`: the registry of connection kinds, their status words, Test and history. Each
   kind's own feature still owns its settings and secrets.
 - Brewfather: `beverages/brewfather/`. Flavor: `story/flavor/` (pure functions). To add or update a

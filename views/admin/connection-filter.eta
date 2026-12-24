@@ -1,0 +1,38 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<% const f = it.form; %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", { title: it.page.title,
+    intro: "Choose which Taps, Equipment and warnings this connection hears about. The switches on its page still decide which kinds of event it gets." }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.error) { %><p class="error" role="alert"><%= it.error %></p><% } %>
+  <section aria-label="Filter">
+    <form class="form" action="<%= it.action %>" method="post">
+      <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "revision", value: it.revision }] }) %>
+      <% for (const list of [
+        { field: "taps", legend: "Taps", all: "All Taps, also new ones", chosen: "Only these Taps", boxes: it.taps, none: "There are no Taps yet." },
+        { field: "equipment", legend: "Equipment", all: "All Equipment, also new", chosen: "Only this Equipment", boxes: it.equipment, none: "There is no Equipment yet." },
+      ]) { %>
+        <fieldset class="fieldset choice-group">
+          <legend><%= list.legend %></legend>
+          <label class="choice"><input type="radio" name="<%= list.field %>" value="all"<% if (f[list.field] !== "chosen") { %> checked<% } %> /> <span><%= list.all %></span></label>
+          <label class="choice"><input type="radio" name="<%= list.field %>" value="chosen"<% if (f[list.field] === "chosen") { %> checked<% } %> /> <span><%= list.chosen %></span></label>
+          <div class="choice-group__list">
+            <% if (list.boxes.length === 0) { %><p class="muted"><%= list.none %></p><% } %>
+            <% for (const { name, label } of list.boxes) { %>
+              <label class="choice"><input type="checkbox" name="<%= name %>" value="on"<% if (f[name] === "on") { %> checked<% } %> /> <span><%= label %></span></label>
+            <% } %>
+          </div>
+        </fieldset>
+      <% } %>
+      <label class="field">Health warnings and low kegs <select name="minSeverity">
+        <% for (const { value, label } of it.severities) { %><option value="<%= value %>"<% if ((f.minSeverity || "") === value) { %> selected<% } %>><%= label %></option><% } %>
+      </select><small class="field__help">A connection that was told about a warning is also told when it ends.</small></label>
+      <p class="muted">A change of a connection's status belongs to no Tap or Equipment, so only its own switch counts. Events that already wait to be sent still go out.</p>
+      <div class="form-actions">
+        <button class="button button--primary" type="submit">Save filter</button>
+        <a class="button button--secondary" href="<%= it.back %>">Cancel</a>
+      </div>
+    </form>
+  </section>
+</main>

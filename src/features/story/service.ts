@@ -14,6 +14,7 @@ import type { FillService } from "../fills/service.ts";
 import type { AdminFillView } from "../fills/types.ts";
 import type { ForecastService } from "../forecasting/service.ts";
 import type { HealthService } from "../health/service.ts";
+import type { BeverageNames, MessageNames, TapNames } from "../outbound/messages.ts";
 import type { TapService } from "../taps/service.ts";
 import type {
   ActiveAssignmentDetails,
@@ -70,6 +71,8 @@ const DEFAULT_MYSTERY: TapAssignmentMysteryConfig = {
   revealHistory: false,
 };
 
+/** From the first drop until the level counts as steady again. */
+const POURING_PHASES: readonly string[] = ["candidate", "pouring", "cooldown"];
 const NOTHING_ON_TAP = "Nothing on this Tap";
 
 export interface PublicStoryServiceDependencies {
@@ -111,11 +114,32 @@ interface RuntimeProjection {
   readonly capacityMl: number | null;
   readonly temperatureC: number | null;
   readonly waitingForMeasurement: boolean;
+  readonly measuredAt: string | null;
+  /** False while a pour may be going on, so the level is still moving. */
+  readonly settled: boolean;
   readonly statusMessage: string | null;
   readonly servingsRemaining: number | null;
   readonly daysRemaining: number | null;
   readonly fillPercent: number | null;
   readonly health: PublicTapCardView["health"];
+}
+
+/** What a Tap shows right now, for messages to destinations. */
+export interface StoryTapState {
+  readonly tap: TapNames;
+  /** Null while nothing is on the Tap. */
+  readonly beverage: BeverageNames | null;
+  /** Tells one keg from the next. It must not go into a message. */
+  readonly fillId: string | null;
+  readonly settled: boolean;
+  readonly fillPercent: number | null;
+  readonly remainingVolumeMl: number | null;
+  readonly capacityMl: number | null;
+  readonly servingsRemaining: number | null;
+  readonly temperatureC: number | null;
+  readonly measuredAt: string | null;
+  /** How old a reading may get before it no longer counts as current. */
+  readonly oldAfterMs: number;
 }
 
 type SafeSnapshotState = "linked_current" | "detached" | "superseded";
@@ -378,6 +402,16 @@ function isFillNew(fillDate: string, now: Date): boolean {
   return ageDays >= -1 && ageDays <= 6;
 }
 
+/** The result, or undefined when the Tap, keg or beverage no longer exists. */
+function orMissing<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (isApplicationError(error) && error.category === "not_found") return undefined;
+    throw error;
+  }
+}
+
 export class PublicStoryService {
   readonly #dependencies: PublicStoryServiceDependencies;
   readonly #now: () => Date;
@@ -469,6 +503,99 @@ export class PublicStoryService {
       }
       throw error;
     }
+  }
+
+  /**
+   * What a message may call a Tap and the keg an event is about, with everything hidden that
+   * Mystery hides now. Null IDs, and ones that no longer exist, have no name.
+   */
+  getMessageNames(
+    tapId: string | null,
+    fillId: string | null,
+  ): Pick<MessageNames, "tap" | "beverage" | "hideIds"> {
+    return this.#messageNames(tapId, fillId, false);
+  }
+
+  /**
+   * The same with nothing hidden. Only for a destination where the operator turned on "Show
+   * Mystery Taps' real names"; never for a public page.
+   */
+  getRevealedMessageNames(
+    tapId: string | null,
+    fillId: string | null,
+  ): Pick<MessageNames, "tap" | "beverage" | "hideIds"> {
+    return this.#messageNames(tapId, fillId, true);
+  }
+
+  /** What a Tap shows now; undefined for one that is off or removed. Mystery stays hidden. */
+  getTapState(tapId: string): StoryTapState | undefined {
+    return this.#tapState(tapId, false);
+  }
+
+  /** The same with nothing hidden, under the same rule as `getRevealedMessageNames`. */
+  getRevealedTapState(tapId: string): StoryTapState | undefined {
+    return this.#tapState(tapId, true);
+  }
+
+  #messageNames(
+    tapId: string | null,
+    fillId: string | null,
+    reveal: boolean,
+  ): Pick<MessageNames, "tap" | "beverage" | "hideIds"> {
+    const { tapService, fillService, beverageService } = this.#dependencies;
+    const tap = tapId === null ? undefined : orMissing(() => tapService.getTap(tapId));
+    const fill = fillId === null ? undefined : orMissing(() => fillService.getFill(fillId));
+    const beverage =
+      fill && orMissing(() => beverageService.getBeverage(fill.beverageId).effectivePresentation);
+    const isMystery = fillId !== null && tapService.getFillMystery(fillId).enabled;
+    // The keg on the Tap now may be another one, and its Mystery hides the Tap's name too.
+    const onTapNow = tap !== undefined && tapService.getAssignmentMystery(tap.id).enabled;
+    return {
+      tap: tap
+        ? { number: tap.tapNumber, name: !reveal && (isMystery || onTapNow) ? null : tap.name }
+        : null,
+      beverage:
+        beverage === undefined || fillId === null
+          ? null
+          : this.#beverageNames(beverage, tapService.getFillMystery(fillId), reveal),
+      // Without the keg nobody knows any more whether it was a Mystery.
+      hideIds: !reveal && fillId !== null && (isMystery || fill === undefined),
+    };
+  }
+
+  #beverageNames(
+    presentation: EffectiveBeveragePresentation,
+    mystery: TapAssignmentMysteryConfig,
+    reveal: boolean,
+  ): BeverageNames {
+    const policy = mysteryVisibilityPolicy(reveal ? DEFAULT_MYSTERY : mystery);
+    const shown = this.#presentation(presentation, policy);
+    return {
+      name: policy.title ?? presentation.name,
+      style: shown.style,
+      abv: shown.abv,
+      mystery: mystery.enabled,
+    };
+  }
+
+  #tapState(tapId: string, reveal: boolean): StoryTapState | undefined {
+    const context = orMissing(() => this.#contextForTap(tapId));
+    if (context === undefined || !context.tap.enabled || context.tap.isRetired) return undefined;
+    const { tap, beverage, mystery, assignment } = context;
+    const runtime = this.#runtimeFor(context, undefined);
+    return {
+      tap: { number: tap.tapNumber, name: mystery.enabled && !reveal ? null : tap.name },
+      beverage: beverage && this.#beverageNames(beverage.effectivePresentation, mystery, reveal),
+      fillId: assignment?.fillId ?? null,
+      settled: runtime.settled,
+      fillPercent: runtime.fillPercent,
+      remainingVolumeMl: runtime.remainingVolumeMl,
+      capacityMl: runtime.capacityMl,
+      servingsRemaining: runtime.servingsRemaining,
+      temperatureC: runtime.temperatureC,
+      measuredAt: runtime.measuredAt,
+      oldAfterMs: this.#dependencies.healthService.readingFreshnessMs(tapId),
+    };
   }
 
   listLegacyTaps(): readonly PublicTapView[] {
@@ -619,6 +746,8 @@ export class PublicStoryService {
         capacityMl: null,
         temperatureC: null,
         waitingForMeasurement: false,
+        measuredAt: null,
+        settled: true,
         statusMessage: NOTHING_ON_TAP,
         servingsRemaining: null,
         daysRemaining: null,
@@ -632,12 +761,14 @@ export class PublicStoryService {
     let temperatureC: number | null = null;
     let waitingForMeasurement = true;
     let measuredAt: string | null = null;
+    let settled = true;
     try {
       const diagnostics = this.#dependencies.detectorService.diagnostics(context.tap.id);
       remainingVolumeMl = finiteNumber(diagnostics.measurement?.publicVolumeMl);
       capacityMl = finiteNumber(diagnostics.epoch?.snapshots.capacityMl);
       waitingForMeasurement = diagnostics.detector?.waitingForMeasurement ?? true;
       measuredAt = diagnostics.measurement?.measuredAt ?? null;
+      settled = !POURING_PHASES.includes(diagnostics.detector?.phase ?? "ready");
     } catch (error) {
       // Identity remains useful when telemetry enhancement is unavailable.
       this.#degraded("story.detector_diagnostics", { tapId: context.tap.id }, error);
@@ -687,6 +818,8 @@ export class PublicStoryService {
       capacityMl,
       temperatureC,
       waitingForMeasurement,
+      measuredAt,
+      settled,
       statusMessage,
       servingsRemaining,
       daysRemaining,

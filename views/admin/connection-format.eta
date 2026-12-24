@@ -1,0 +1,74 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<% const f = it.form; %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", { title: it.page.title,
+    intro: "Choose what a message looks like. The previews use made-up data, and nothing is sent." }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.error) { %><p class="error" role="alert"><%= it.error %></p><% } %>
+  <form class="form form--wide" action="<%= it.action %>" method="post" data-preview-form data-preview-action="<%= it.action %>/preview">
+    <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "revision", value: it.revision }] }) %>
+    <section class="stack" aria-labelledby="format-heading">
+      <%~ include("/partials/section-heading", { id: "format-heading", title: "Format" }) %>
+      <label class="field">Message format <select name="payloadFormat">
+        <% for (const { value, label } of it.formats) { %><option value="<%= value %>"<% if (it.payloadFormat === value) { %> selected<% } %>><%= label %></option><% } %>
+      </select></label>
+      <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="showMysteryNames" value="on"<% if (f.showMysteryNames === "on") { %> checked<% } %>
+        /><span>Show Mystery Taps' real names <small>Anyone who sees these messages can then learn what a Mystery Tap is. The standard format never has names.</small></span></label>
+    </section>
+    <section class="stack" aria-labelledby="own-json-heading">
+      <%~ include("/partials/section-heading", { id: "own-json-heading", title: "My own JSON",
+        intro: "Only used with that format. Write the JSON the receiver expects and put fields in it, like \"{{tap.name}}\"." }) %>
+      <div class="cluster" role="group" aria-label="Start from">
+        <span>Start from</span>
+        <% for (const { key, label } of it.starts) { %>
+          <button class="button button--secondary button--small" type="submit" formaction="<%= it.action %>/preview" name="start" value="<%= key %>"><%= label %></button>
+        <% } %>
+      </div>
+      <% for (const { label, note } of it.starts) { if (note) { %><p class="muted"><%= label %>: <%= note %></p><% } } %>
+      <div class="auto-grid auto-grid--lg">
+        <label class="field">Template for events <textarea class="code-text" name="eventTemplate" rows="10" spellcheck="false" autocapitalize="none" aria-describedby="event-problem"><%= f.eventTemplate || "" %></textarea></label>
+        <label class="field">Template for live state <textarea class="code-text" name="stateTemplate" rows="10" spellcheck="false" autocapitalize="none" aria-describedby="state-problem"><%= f.stateTemplate || "" %></textarea></label>
+      </div>
+      <div id="event-problem" data-preview-live><% if (it.problems.event) { %><p class="mapping-row__problem"><%= it.problems.event %></p><% } %></div>
+      <div id="state-problem" data-preview-live><% if (it.problems.state) { %><p class="mapping-row__problem"><%= it.problems.state %></p><% } %></div>
+      <p class="muted">Leave one empty to send nothing of that kind. A template can be up to <%= it.maxTemplateKb %> KB.</p>
+      <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="omitEmpty" value="on"<% if (f.omitEmpty === "on") { %> checked<% } %>
+        /><span>Leave out fields without a value <small>For receivers that refuse an empty value.</small></span></label>
+      <details class="disclosure">
+        <summary>Fields you can use</summary>
+        <table class="table">
+          <caption class="sr-only">Fields for templates</caption>
+          <thead><tr><th scope="col">Field</th><th scope="col">What it is</th><th scope="col">Template for</th></tr></thead>
+          <tbody><% for (const field of it.fields) { %><tr><th scope="row"><code><%= field.name %></code></th><td class="table__text"><%= field.meaning %></td><td><%= field.where %></td></tr><% } %></tbody>
+        </table>
+      </details>
+    </section>
+    <section class="stack" aria-labelledby="preview-heading">
+      <%~ include("/partials/section-heading", { id: "preview-heading", title: "Preview" }) %>
+      <div class="auto-grid auto-grid--lg">
+        <% for (const part of [
+          { kind: "event", title: "Event", field: "eventSample", options: it.eventSamples, none: "This connection gets no events, because the template is empty or has a mistake." },
+          { kind: "state", title: "Live state", field: "stateSample", options: it.stateSamples,
+            none: it.payloadFormat === "discord" ? "Discord gets no live state." : "This connection gets no live state, because the template is empty or has a mistake." },
+        ]) { %>
+          <div class="stack">
+            <label class="field"><%= part.title %> <select name="<%= part.field %>">
+              <% for (const { value, label } of part.options) { %><option value="<%= value %>"<% if (it.samples[part.kind] === value) { %> selected<% } %>><%= label %></option><% } %>
+            </select></label>
+            <div id="<%= part.kind %>-preview" data-preview-live>
+              <% if (it.previews[part.kind] === null) { %><p class="muted"><%= part.none %></p><% } else { %><pre class="message-preview" tabindex="0" role="region" aria-label="<%= part.title %> preview"><code><%= it.previews[part.kind] %></code></pre><% } %>
+            </div>
+          </div>
+        <% } %>
+      </div>
+      <% if (!it.liveStateOn) { %><p class="muted">Live state is off for this connection. Turn it on under Live state on the connection's page.</p><% } %>
+    </section>
+    <div class="form-actions">
+      <button class="button button--primary" type="submit">Save format</button>
+      <button class="button button--secondary" type="submit" formaction="<%= it.action %>/preview">Preview</button>
+      <a class="button button--secondary" href="<%= it.back %>">Cancel</a>
+    </div>
+  </form>
+</main>
+<script type="module" src="/assets/js/admin-preview.js"></script>

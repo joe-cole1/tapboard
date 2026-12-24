@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import type { TestContext } from "node:test";
 
-import { createApplication } from "../../src/application.ts";
+import { createApplication, type CreateApplicationOptions } from "../../src/application.ts";
 import { createAuthService } from "../../src/features/auth/service.ts";
 import type { FetchJson } from "../../src/features/signals/fetch-json.ts";
 import type { DatabaseConnection } from "../../src/infrastructure/database/connection.ts";
@@ -41,7 +41,11 @@ class CapturedResponse extends EventEmitter {
 export async function adminApp(
   context: TestContext,
   database: DatabaseConnection,
-  options: { readonly secretKey?: string; readonly fetchJson?: FetchJson } = {},
+  options: {
+    readonly secretKey?: string;
+    readonly fetchJson?: FetchJson;
+    readonly createOutboundRuntime?: NonNullable<CreateApplicationOptions["createOutboundRuntime"]>;
+  } = {},
 ) {
   const auth = createAuthService(database, { canonicalOrigin: ORIGIN });
   await auth.setPin("1234");
@@ -62,6 +66,9 @@ export async function adminApp(
     fetchJson:
       options.fetchJson ?? (() => Promise.resolve({ text: '{"liters":12.5,"door":"closed"}' })),
     logger: createLogger({ sink: () => undefined }),
+    ...(options.createOutboundRuntime === undefined
+      ? {}
+      : { createOutboundRuntime: options.createOutboundRuntime }),
     openDatabase: () => database,
     createHttpServer: (options) => {
       router = options.router;

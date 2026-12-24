@@ -66,6 +66,11 @@ if (page?.dataset.simulationEnabled === "true") {
         noiseButton.disabled = blocked;
       }
     }
+    for (const { key, json } of state.messages ?? []) {
+      const message = page.querySelector(`[data-simulation-message="${CSS.escape(key)}"]`);
+      // Writing the same text again would drop what someone selected.
+      if (message && message.textContent !== json) message.textContent = json;
+    }
     page.querySelectorAll("[data-workspace-action] button").forEach((button) => {
       button.disabled = state.changing || authorizationFailed;
     });

@@ -1,6 +1,6 @@
-// Edit mapping: updates the previews while you type. The Preview button does the same without
+// A form with previews: updates them while you type. The Preview button does the same without
 // JavaScript, and this asks the server for exactly that page.
-const form = document.querySelector("[data-mapping-form]");
+const form = document.querySelector("[data-preview-form]");
 const PAUSE_MS = 400;
 
 if (form instanceof HTMLFormElement) {
@@ -21,7 +21,7 @@ if (form instanceof HTMLFormElement) {
       });
       if (!response.ok) return;
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
-      for (const current of form.querySelectorAll("[data-mapping-live]")) {
+      for (const current of form.querySelectorAll("[data-preview-live]")) {
         const next = page.getElementById(current.id);
         // Never replaces what the operator is using, such as the answer about a job another connection has.
         if (next === null || current.contains(document.activeElement)) continue;

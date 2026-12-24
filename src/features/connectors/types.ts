@@ -18,7 +18,7 @@ export const hasMapping = (connectorId: ConnectorId): boolean =>
   connectorId === "home-assistant";
 
 /** What produced a history entry. */
-export type ConnectionResultKind = "reading" | "sync" | "connect" | "delivery" | "test";
+export type ConnectionResultKind = "reading" | "sync" | "connect" | "delivery" | "state" | "test";
 
 /**
  * One line of a connection's history. It holds codes only, so a payload, an address or a
@@ -94,6 +94,10 @@ export interface ConnectionSummary {
   readonly readings: readonly ConnectionReading[];
   /** Webhook only: it sends Discord messages. */
   readonly discord: boolean;
+  /** With live state on: when it last arrived, since Tapboard started. */
+  readonly liveState: { readonly sentAt: string | null } | null;
+  /** How many Taps it is only told about; null for all of them. */
+  readonly onlyTaps: number | null;
 }
 
 /** `changed`: the settings were edited while the test ran, so its result says nothing about them. */

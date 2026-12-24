@@ -18,6 +18,7 @@ import { SimulationRunner } from "./runner.ts";
 import { unitSystemOf } from "../web/admin/units.ts";
 import { registerSimulationRoutes } from "./routes.ts";
 import type { SimulationController, SimulationStatus } from "./ui-types.ts";
+import { SimulationLiveState } from "./live-state.ts";
 import type { SimulationRuntimeServices, WorkspaceRuntimeHooks } from "./runtime-types.ts";
 
 type RuntimeFactory = (
@@ -49,6 +50,7 @@ export class WorkspaceApplication implements Application, SimulationController {
   #liveRouter: Pick<Router, "handle"> | undefined;
   #simulationRouter: Pick<Router, "handle"> | undefined;
   #runner: SimulationRunner | undefined;
+  #liveState: SimulationLiveState | undefined;
   #enabled = false;
   #revision = 0;
   #changing = false;
@@ -182,6 +184,7 @@ export class WorkspaceApplication implements Application, SimulationController {
         ...sensor,
         error: sensor.error ?? null,
       })),
+      messages: (this.#enabled ? this.#liveState?.messages() : undefined) ?? [],
     };
   }
 
@@ -217,8 +220,10 @@ export class WorkspaceApplication implements Application, SimulationController {
           simulation &&
           ((path.startsWith("/admin/connections") &&
             request.method !== "GET" &&
-            // Both only draw the form again; saving it is refused.
-            !/^\/admin\/connections\/[^/]+\/mapping\/(?:preview|load)$/u.test(path)) ||
+            // These only draw the form again; saving it is refused.
+            !/^\/admin\/connections\/[^/]+\/(?:mapping\/(?:preview|load)|format\/preview)$/u.test(
+              path,
+            )) ||
             path.startsWith("/admin/connections/new") ||
             path.includes("/brewfather") ||
             path.startsWith("/api/admin/outbound"))
@@ -412,10 +417,17 @@ export class WorkspaceApplication implements Application, SimulationController {
       {
         simulation: true,
         authService: live.authService,
+        onTapChanged: (tapId) => this.#liveState?.tapChanged(tapId),
         onComposed: (services) => {
           this.#simulation = services;
           seedSimulation(services);
+          const liveState = new SimulationLiveState(
+            services.liveState,
+            services.equipmentService.list().map(({ id }) => id),
+          );
+          this.#liveState = liveState;
           this.#runner = new SimulationRunner(services, {
+            onTick: (now) => liveState.sendDue(now.getTime()),
             onSampleCommitted: (tapId) =>
               services.liveUpdates.publish({ name: "telemetry.updated", tapId }),
             onError: () => this.#logger.error("Simulation sensor failed"),
@@ -434,6 +446,7 @@ export class WorkspaceApplication implements Application, SimulationController {
       this.#simulationApp = undefined;
       this.#simulationRouter = undefined;
       this.#runner = undefined;
+      this.#liveState = undefined;
       try {
         runner?.stop();
       } catch {
@@ -478,6 +491,7 @@ export class WorkspaceApplication implements Application, SimulationController {
     this.#simulation = undefined;
     this.#simulationRouter = undefined;
     this.#runner = undefined;
+    this.#liveState = undefined;
     let failure: { readonly error: unknown } | undefined;
     try {
       runner?.stop();
@@ -497,6 +511,7 @@ export class WorkspaceApplication implements Application, SimulationController {
       this.#stopping = true;
       const runner = this.#runner;
       this.#runner = undefined;
+      this.#liveState = undefined;
       let failure: { readonly error: unknown } | undefined;
       try {
         runner?.stop();
