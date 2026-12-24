@@ -6,10 +6,13 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
 import { createApplication } from "../src/application.ts";
+import { createAuthService } from "../src/features/auth/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
+import { createOutboundService } from "../src/features/outbound/service.ts";
 import { WebhookTransport } from "../src/features/outbound/transports/webhook.ts";
 import type { OutboundTransportSendInput } from "../src/features/outbound/types.ts";
 import { OutboundWorker } from "../src/features/outbound/worker.ts";
+import { ReadKeyService } from "../src/features/read-api/service.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
@@ -52,13 +55,12 @@ const targetRows = (database: DatabaseExecutor, sql: string) =>
     assert.equal(equipmentId, null);
     return row;
   });
-/** The rows of a table. Version 40 gave keys a permission: each older one can only write. */
+/** The rows of a table. Version 40 gave keys a permission, and `write` to each older one. */
 const tableRows = (database: DatabaseExecutor, table: string, order = "") =>
   rows(database, `SELECT * FROM ${table} ${order}`).map((row) => {
     if (table !== "machine_api_keys") return row;
     const { permission = "write", ...key } = row;
-    assert.equal(permission, "write");
-    return key;
+    return permission === "write" ? key : row;
   });
 const snapshot = (database: DatabaseExecutor) =>
   Object.fromEntries(
@@ -401,13 +403,26 @@ for (const version of [34, 35, 36, 37])
     }
   });
 
-/** Every table with rows of its own, except the migration ledger and version 40's new table. */
-const everything = (database: DatabaseExecutor): Record<string, unknown> =>
+/** What version 41 added. */
+const SIGN_IN_TABLES = ["known_browsers", "sign_in_failures"];
+
+/** Every table with rows of its own, except the migration ledger and tables made since version 39. */
+const everything = (
+  database: DatabaseExecutor,
+  except: readonly string[] = [...SIGN_IN_TABLES, "read_clients"],
+): Record<string, unknown> =>
   Object.fromEntries(
     rows(
       database,
-      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('schema_migrations', 'read_clients') ORDER BY name",
-    ).map(({ name }) => [name, tableRows(database, name as string)]),
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations' ORDER BY name",
+    )
+      .filter(({ name }) => !except.includes(name as string))
+      .map(({ name }) => [
+        name,
+        except.includes("read_clients")
+          ? tableRows(database, name as string)
+          : rows(database, `SELECT * FROM ${name as string}`),
+      ]),
   ) as Record<string, unknown>;
 
 void test("a version 38 database keeps every row, and takes event types it doesn't know yet", (context) => {
@@ -416,7 +431,7 @@ void test("a version 38 database keeps every row, and takes event types it doesn
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'machine_api_keys', 'read_clients') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 38, (database) => {
     earlier = everything(database);
@@ -603,7 +618,7 @@ void test("a version 39 database keeps every row, and every key it has can only 
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('machine_api_keys', 'read_clients') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 39, (database) => {
     earlier = everything(database);
@@ -612,7 +627,10 @@ void test("a version 39 database keeps every row, and every key it has can only 
   for (const start of ["upgrade", "restart"]) {
     const database = openDatabase(path);
     try {
-      assert.equal(database.pragma<number>("user_version", { simple: true }), 40);
+      assert.equal(
+        database.pragma<number>("user_version", { simple: true }),
+        CURRENT_SCHEMA_VERSION,
+      );
       assert.deepEqual(everything(database), earlier, start);
       assert.deepEqual(rows(database, "SELECT * FROM read_clients"), []);
       assert.deepEqual(
@@ -708,7 +726,135 @@ void test("after upgrading version 39 keys, secrets and sensors work, and each q
   }
 });
 
-for (const version of [34, 35, 36, 37, 38, 39])
+void test("a version 40 database keeps every row, and has no wrong PINs or known browsers yet", (context) => {
+  let earlier: unknown;
+  let schema: unknown;
+  const schemaOf = (database: DatabaseExecutor) =>
+    rows(
+      database,
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('known_browsers', 'sign_in_failures') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+    );
+  const { path } = taproomAt(context, 40, (database) => {
+    // Somebody typed five wrong PINs just before the upgrade.
+    database.execute(
+      "UPDATE login_throttle SET attempt_count = 5, attempt_sequence = 5, window_started_at = '2026-12-25T18:30:00.000Z', blocked_until = '2026-12-25T18:45:00.000Z'",
+    );
+    earlier = everything(database, SIGN_IN_TABLES);
+    schema = schemaOf(database);
+  });
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.equal(database.pragma<number>("user_version", { simple: true }), 41);
+      assert.deepEqual(everything(database, SIGN_IN_TABLES), earlier, start);
+      assert.deepEqual(schemaOf(database), schema, start);
+      for (const table of SIGN_IN_TABLES)
+        assert.deepEqual(rows(database, `SELECT * FROM ${table}`), []);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+      for (const [browser, address] of [
+        ["NULL", "NULL"],
+        ["zeroblob(32)", "'192.0.2.1'"],
+        ["zeroblob(32)", "NULL"],
+      ])
+        assert.throws(
+          () =>
+            database.execute(
+              `INSERT INTO sign_in_failures (browser_digest, address, failed_at) VALUES (${browser}, ${address}, '2026-12-25T18:30:00.000Z')`,
+            ),
+          /constraint/iu,
+        );
+    } finally {
+      database.close();
+    }
+  }
+});
+
+void test("after upgrading version 40 the PIN, keys, secrets, broker and queued events all work as before", async (context) => {
+  const { path } = taproomAt(context, 40);
+  const sent = (await deliverQueued(path)).filter(({ body }) => !/293ec117|Tap 2/u.test(body));
+  // Every message to the byte, as the version 40 code sent them.
+  assert.equal(
+    createHash("sha256")
+      .update(
+        sent
+          .map(({ to, body }) => `${to} ${body}`)
+          .sort()
+          .join("\n"),
+      )
+      .digest("hex"),
+    "9c2f47d5616fb8963dea81a17709e55632a8cc1b13248a2b1601beaec8426ada",
+  );
+
+  const database = openDatabase(path);
+  try {
+    const now = () => new Date("2026-12-25T19:00:00.000Z");
+    const auth = createAuthService(database, { now });
+    assert.equal(auth.listActiveSessions().length, 1, "nobody is signed out");
+    assert.equal((await auth.authenticate("1234")).authenticated, true);
+
+    const key = (name: string) => new RegExp(`${name} = (tbk_\\S+)`, "u").exec(fixture(40))![1]!;
+    const machineKeyService = createMachineKeyService(database);
+    const readKeys = new ReadKeyService({ database, machineKeyService });
+    const [first, second] = rows(database, "SELECT id FROM taps ORDER BY tap_number");
+    const [tank] = rows(database, "SELECT id FROM equipment");
+    assert.ok(first && second);
+    assert.deepEqual(readKeys.authenticate(key("Fake display"))?.scope, {
+      tapIds: null,
+      equipmentIds: [],
+      showMysteryNames: false,
+    });
+    assert.deepEqual(readKeys.authenticate(key("Fake program"))?.scope, {
+      tapIds: [second.id],
+      equipmentIds: [tank!.id],
+      showMysteryNames: true,
+    });
+    assert.equal(
+      readKeys.authenticate(key("Fake replaced program, now"))?.name,
+      "Fake replaced program",
+    );
+    for (const name of ["Fake removed program", "Fake replaced program, first", "Fake scale 1"])
+      assert.equal(readKeys.authenticate(key(name)), undefined, name);
+
+    const telemetry = new TelemetryService({ database, machineKeyService });
+    assert.equal(telemetry.authenticateSourceToken(key("Fake scale 1"))?.name, "Fake scale 1");
+    for (const name of ["Fake removed scale", "Fake display", "Fake program"])
+      assert.equal(telemetry.authenticateSourceToken(key(name)), undefined, name);
+    for (const name of ["Fake webhook meter", "Fake tank scale"])
+      assert.equal(telemetry.authenticateSourceToken(key(name), "json-webhook")?.name, name);
+
+    const secrets = createSecretsService(database, { rootKey: ROOT_KEY });
+    const broker = createOutboundService(database, { secrets })
+      .list()
+      .find(({ label }) => label === "Fake broker")!;
+    const { config } = broker.currentVersion!;
+    assert.ok(config.transport === "mqtt");
+    assert.equal(broker.enabled, true);
+    assert.equal(config.passwordAvailable, true);
+    assert.equal(config.username, "fake-user");
+    assert.equal(config.topicWord, "fake-taproom");
+    assert.equal(config.discovery, true);
+    assert.deepEqual(config.liveState?.equipmentIds, [tank!.id]);
+    assert.equal(
+      rows(database, "SELECT field FROM signal_mappings ORDER BY connection_id, position").filter(
+        ({ field }) => /^\["(?:scales|co2)\//u.test(field as string),
+      ).length,
+      2,
+    );
+    const revealed = database
+      .prepare<[], { type: string; record: string; field: string }>(
+        "SELECT integration_type AS type, record_id AS record, field_name AS field FROM encrypted_secrets",
+      )
+      .all()
+      .map(({ type, record, field }) => secrets.revealPrivileged(type, record, field));
+    assert.equal(revealed.length, 25);
+    assert.ok(revealed.includes("FAKE_BROKER_PASSWORD"));
+    assert.ok(revealed.includes("FAKE_BREWFATHER_KEY"));
+  } finally {
+    database.close();
+  }
+});
+
+for (const version of [34, 35, 36, 37, 38, 39, 40])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);

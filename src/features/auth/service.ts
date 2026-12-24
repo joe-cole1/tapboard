@@ -4,26 +4,39 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
 import {
+  clearSignInFailures,
+  countSignInFailures,
+  deleteBrowserFailures,
+  deleteSignInFailure,
+  forgetBrowsers,
   insertCredential,
   insertSession,
+  insertSignInFailure,
+  isKnownBrowser,
   limitSessionLifetimes,
   listActiveSessionSummaries,
   pruneSessions,
+  pruneSignInFailures,
   readCredential,
   readSessionByDigest,
   readSessionById,
   readSessionPolicy,
+  rememberBrowser,
   replaceCredential,
-  resetThrottle,
-  reserveAttempt,
   revokeAllSessions,
   revokeSession,
   conditionalTouchSession,
   updateSessionPolicy as persistSessionPolicy,
   type SessionRecord,
+  type SignInSource,
 } from "./repository.ts";
 import { hashPin, verifyPin, type PinVerifier } from "./pin.ts";
-import { serializeSessionCookie } from "../../infrastructure/http/security/cookie.ts";
+import { countedAddress } from "../../infrastructure/http/security/client-address.ts";
+import {
+  ADMIN_BROWSER_SECONDS,
+  serializeBrowserCookie,
+  serializeSessionCookie,
+} from "../../infrastructure/http/security/cookie.ts";
 import {
   authorizeCookieMutation as authorizeCookieMutationGuard,
   type CookieMutationInput,
@@ -32,6 +45,14 @@ import { parseCanonicalOrigin } from "../../infrastructure/http/security/origin.
 
 const DAY_MS = 86_400_000;
 const MAX_TIMEOUT_MS = 31_536_000_000;
+/** Wrong PINs allowed for one browser that has signed in before, or for one other address. */
+const SOURCE_LIMITS = [
+  { failures: 5, withinMs: 15 * 60_000 },
+  { failures: 20, withinMs: DAY_MS },
+] as const;
+/** Wrong PINs a day from all addresses together. It never applies to a recognized browser. */
+const EVERY_ADDRESS_LIMIT = 50;
+const MAX_KNOWN_BROWSERS = 50;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DUMMY_VERIFIER: PinVerifier = {
   verifierVersion: 1,
@@ -83,7 +104,6 @@ export interface AuthServiceOptions extends AuthClockOptions {
   readonly idFactory?: () => string;
   readonly randomBytes?: (size: number) => Uint8Array;
   readonly canonicalOrigin?: string;
-  readonly externalOrigin?: string;
 }
 
 export interface CredentialStatus {
@@ -91,15 +111,23 @@ export interface CredentialStatus {
   readonly revision: number | null;
 }
 
+/** Where a sign-in comes from. */
+export interface SignInOrigin {
+  readonly address?: string;
+  /** The token from an earlier sign-in that recognizes this browser. */
+  readonly browser?: string | undefined;
+  /** The session this browser already has, which a new one replaces. */
+  readonly session?: string | undefined;
+}
+
 export interface AuthenticationResult {
   readonly authenticated: boolean;
-  readonly success: boolean;
   readonly throttled: boolean;
   readonly session?: string;
   readonly csrfToken?: string;
-  readonly csrf?: string;
   readonly sessionId?: string;
   readonly cookie?: string;
+  readonly browserCookie?: string;
   readonly expiresAt?: string;
   readonly absoluteExpiresAt?: string;
 }
@@ -274,6 +302,10 @@ function tokenFromBytes(value: Uint8Array): string {
   return Buffer.from(value).toString("base64url");
 }
 
+function before(now: string, ms: number): string {
+  return new Date(Date.parse(now) - ms).toISOString();
+}
+
 function canonicalTimestamp(value: string): number | undefined {
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== value) return undefined;
@@ -325,7 +357,7 @@ function publicSession(row: SessionRecord): AuthenticatedSession {
 }
 
 function genericResult(throttled: boolean): AuthenticationResult {
-  return { authenticated: false, success: false, throttled };
+  return { authenticated: false, throttled };
 }
 
 export class AuthService {
@@ -334,15 +366,10 @@ export class AuthService {
   readonly #settings: SessionSettings;
 
   constructor(database: DatabaseExecutor, options: AuthServiceOptions = {}) {
-    const configuredOrigin = options.canonicalOrigin ?? options.externalOrigin;
     if (
       options.canonicalOrigin !== undefined &&
-      options.externalOrigin !== undefined &&
-      options.canonicalOrigin !== options.externalOrigin
+      parseCanonicalOrigin(options.canonicalOrigin) === undefined
     ) {
-      throw new TypeError("Conflicting external origins");
-    }
-    if (configuredOrigin !== undefined && parseCanonicalOrigin(configuredOrigin) === undefined) {
       throw new TypeError("Invalid canonical external origin");
     }
     this.#database = database;
@@ -355,10 +382,6 @@ export class AuthService {
     return credential === undefined
       ? { configured: false, revision: null }
       : { configured: true, revision: credential.revision };
-  }
-
-  status(): CredentialStatus {
-    return this.getCredentialStatus();
   }
 
   getSessionPolicy(): SessionPolicy {
@@ -478,11 +501,15 @@ export class AuthService {
     return this.getCredentialStatus();
   }
 
+  /**
+   * Signs out and forgets every browser, as someone who knew the old PIN may have used one. The
+   * browser that changed it stays recognized, so nobody's wrong PINs can keep it out.
+   */
   async changePin(
     currentPin: unknown,
     newPin: unknown,
     options: CredentialChangeOptions = {},
-  ): Promise<CredentialStatus> {
+  ): Promise<{ readonly browserCookie: string }> {
     const current = readCredential(this.#database);
     if (current === undefined || !(await verifyPin(currentPin, current))) {
       throw new Error("Credential change was rejected");
@@ -492,7 +519,7 @@ export class AuthService {
       options.randomBytes === undefined ? {} : { randomBytes: options.randomBytes },
     );
     const now = timestamp(options.now ?? this.#options.now);
-    this.#database.withTransaction(() => {
+    return this.#database.withTransaction(() => {
       const latest = readCredential(this.#database);
       if (latest === undefined || latest.revision !== current.revision) {
         throw new Error("Credential change was rejected");
@@ -511,8 +538,9 @@ export class AuthService {
       }
       revokeAllSessions(this.#database, now);
       this.#activity("credential_changed", options, now);
+      forgetBrowsers(this.#database);
+      return { browserCookie: this.#rememberBrowser(undefined, now) };
     });
-    return this.getCredentialStatus();
   }
 
   async resetPin(pin: unknown, options: CredentialChangeOptions = {}): Promise<CredentialStatus> {
@@ -548,6 +576,8 @@ export class AuthService {
         throw new Error("Credential reset was rejected");
       }
       revokeAllSessions(this.#database, now);
+      clearSignInFailures(this.#database);
+      forgetBrowsers(this.#database);
       this.#activity("operator_pin_reset", options, now, actorType);
     });
     return this.getCredentialStatus();
@@ -559,67 +589,83 @@ export class AuthService {
 
   async authenticate(
     pin: unknown,
-    presentedSession?: unknown,
+    from: SignInOrigin = {},
     options: AuthClockOptions = {},
   ): Promise<AuthenticationResult> {
-    const nowDate = dateNow(options.now ?? this.#options.now);
-    const now = nowDate.toISOString();
-    const reservation = this.#database.withTransaction(() => {
-      const credential = readCredential(this.#database);
-      const throttle = reserveAttempt(this.#database, now);
-      return { credential, throttle };
+    const now = timestamp(options.now ?? this.#options.now);
+    const browser = from.browser === undefined ? undefined : digest(from.browser);
+    // Counted as wrong until the PIN proves right, so guesses sent together can't pass the limit.
+    const { credential, known, attempt } = this.#database.withTransaction(() => {
+      pruneSignInFailures(this.#database, before(now, DAY_MS), now);
+      const known = browser !== undefined && isKnownBrowser(this.#database, browser);
+      const source = known ? { browser } : { address: countedAddress(from.address ?? "unknown") };
+      return {
+        credential: readCredential(this.#database),
+        known,
+        attempt: this.#reserveAttempt(source, now),
+      };
     });
-    const verifier = reservation.throttle.allowed
-      ? (reservation.credential ?? DUMMY_VERIFIER)
-      : DUMMY_VERIFIER;
-    const validPin = await verifyPin(pin, verifier);
-    if (!reservation.throttle.allowed) {
-      return genericResult(true);
-    }
-    if (!validPin || reservation.credential === undefined) {
-      if (reservation.throttle.attemptCount === 5 && reservation.throttle.blockedUntil !== null) {
-        this.#recordLoginActivity("auth_throttled", now);
-      } else if (reservation.throttle.attemptCount === 1) {
-        this.#recordLoginActivity("auth_login_failed", now);
-      }
+    // Every answer takes one scrypt, also when the attempt is already refused.
+    const validPin = await verifyPin(
+      pin,
+      attempt === undefined ? DUMMY_VERIFIER : (credential ?? DUMMY_VERIFIER),
+    );
+    if (attempt === undefined) return genericResult(true);
+    if (!validPin || credential === undefined) {
+      if (attempt.last) this.#recordLoginActivity("auth_throttled", now);
+      else if (attempt.first) this.#recordLoginActivity("auth_login_failed", now);
       return genericResult(false);
     }
 
-    const material = this.#database.withTransaction(() => {
-      const latest = readCredential(this.#database);
-      if (
-        latest === undefined ||
-        latest.revision !== reservation.credential?.revision ||
-        !resetThrottle(this.#database, reservation.throttle.generation)
-      ) {
-        return undefined;
-      }
-      const presentedBytes = parseSessionToken(presentedSession);
-      if (presentedBytes !== undefined) {
-        const old = readSessionByDigest(this.#database, digest(tokenFromBytes(presentedBytes)));
+    const signedIn = this.#database.withTransaction(() => {
+      if (readCredential(this.#database)?.revision !== credential.revision) return undefined;
+      deleteSignInFailure(this.#database, attempt.id);
+      if (known && browser !== undefined) deleteBrowserFailures(this.#database, browser);
+      const previous = parseSessionToken(from.session);
+      if (previous !== undefined) {
+        const old = readSessionByDigest(this.#database, digest(tokenFromBytes(previous)));
         if (old !== undefined) revokeSession(this.#database, old.id, now);
       }
-      const created = this.#makeSession(latest.revision, now);
+      const created = this.#makeSession(credential.revision, now);
       insertSession(this.#database, created.record);
       this.#activity("auth_login_succeeded", options, now, "admin", created.record.id);
-      return created;
+      return {
+        ...created.public,
+        browserCookie: this.#rememberBrowser(known ? from.browser : undefined, now),
+      };
     });
-    if (material === undefined) {
+    if (signedIn === undefined) {
       this.#recordLoginActivity("auth_login_failed", now);
       return genericResult(false);
     }
-    return {
-      authenticated: true,
-      success: true,
-      throttled: false,
-      session: material.public.session,
-      csrfToken: material.public.csrfToken,
-      csrf: material.public.csrfToken,
-      sessionId: material.public.sessionId,
-      cookie: material.public.cookie,
-      expiresAt: material.public.expiresAt,
-      absoluteExpiresAt: material.public.absoluteExpiresAt,
-    };
+    return { authenticated: true, throttled: false, ...signedIn };
+  }
+
+  /** Counts an attempt before its PIN is checked, or returns undefined when a limit is reached. */
+  #reserveAttempt(
+    source: SignInSource,
+    now: string,
+  ): { readonly id: number | bigint; readonly first: boolean; readonly last: boolean } | undefined {
+    const left = SOURCE_LIMITS.map(
+      ({ failures, withinMs }) =>
+        failures - countSignInFailures(this.#database, source, before(now, withinMs)),
+    );
+    const first = left[0] === SOURCE_LIMITS[0].failures;
+    if ("address" in source)
+      left.push(
+        EVERY_ADDRESS_LIMIT -
+          countSignInFailures(this.#database, "every address", before(now, DAY_MS)),
+      );
+    const least = Math.min(...left);
+    if (least <= 0) return undefined;
+    return { id: insertSignInFailure(this.#database, source, now), first, last: least === 1 };
+  }
+
+  /** Keeps a recognized browser's token, or gives a new browser one. */
+  #rememberBrowser(token: string | undefined, now: string): string {
+    const kept = token ?? tokenFromBytes(randomBytes(32));
+    rememberBrowser(this.#database, digest(kept), now, MAX_KNOWN_BROWSERS);
+    return serializeBrowserCookie(kept, { secure: this.#secure() });
   }
 
   authenticateSession(
@@ -736,19 +782,21 @@ export class AuthService {
     });
   }
 
-  prune(options: AuthClockOptions = {}): number {
-    return pruneSessions(this.#database, timestamp(options.now ?? this.#options.now), 1_000);
-  }
-
+  /** Also drops old wrong PINs and forgets browsers whose cookie has expired. */
   pruneExpiredSessions(options: AuthClockOptions = {}): number {
-    return this.prune(options);
+    const now = timestamp(options.now ?? this.#options.now);
+    return this.#database.withTransaction(() => {
+      pruneSignInFailures(this.#database, before(now, DAY_MS), now);
+      forgetBrowsers(this.#database, before(now, ADMIN_BROWSER_SECONDS * 1_000));
+      return pruneSessions(this.#database, now, 1_000);
+    });
   }
 
   authorizeCookieMutation(
     input: CookieMutationInput,
     options: AuthClockOptions = {},
   ): AuthenticatedSession | undefined {
-    const canonicalOrigin = this.#options.canonicalOrigin ?? this.#options.externalOrigin;
+    const { canonicalOrigin } = this.#options;
     return this.#database.withTransaction(() => {
       let token: string | undefined;
       return authorizeCookieMutationGuard(
@@ -796,10 +844,6 @@ export class AuthService {
     ).toISOString();
     const id = (this.#options.idFactory ?? randomUUID)();
     if (!UUID.test(id)) throw new TypeError("Invalid session identifier");
-    const configuredOrigin = parseCanonicalOrigin(
-      this.#options.canonicalOrigin ?? this.#options.externalOrigin,
-    );
-    const secure = configuredOrigin !== undefined && configuredOrigin.startsWith("https:");
     const record = rawSessionRecord(
       id,
       digest(token),
@@ -814,12 +858,19 @@ export class AuthService {
       public: {
         session: token,
         csrfToken,
-        cookie: serializeSessionCookie(token, absolute, { now: new Date(now), secure }),
+        cookie: serializeSessionCookie(token, absolute, {
+          now: new Date(now),
+          secure: this.#secure(),
+        }),
         sessionId: id,
         expiresAt: expires,
         absoluteExpiresAt: absolute,
       },
     };
+  }
+
+  #secure(): boolean {
+    return this.#options.canonicalOrigin?.startsWith("https:") === true;
   }
 
   #activity(

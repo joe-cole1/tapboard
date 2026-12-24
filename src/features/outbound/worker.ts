@@ -29,7 +29,6 @@ import type {
   OutboundFailureClass,
   OutboundIntegrationState,
   OutboundSecretStore,
-  OutboundTransportOutcome,
   OutboundTransportRouter,
   OutboundTransportSendInput,
   OutboundWorkerClock,
@@ -79,13 +78,13 @@ function descriptors(
   }));
 }
 
-function normalizeResult(value: TransportAttemptResult | OutboundTransportOutcome): {
-  readonly outcome: "success" | "retry" | "failure" | "permanent";
+function normalizeResult(value: TransportAttemptResult): {
+  readonly outcome: "success" | "retry" | "permanent";
   readonly code: string;
   readonly failureClass: OutboundFailureClass;
 } {
   if (value.outcome === "success") return { outcome: "success", code: "", failureClass: "unknown" };
-  if (value.outcome === "retryable_failure" || value.outcome === "retry") {
+  if (value.outcome === "retryable_failure") {
     return {
       outcome: "retry",
       code: boundedErrorCode(value.errorCode),
@@ -93,7 +92,7 @@ function normalizeResult(value: TransportAttemptResult | OutboundTransportOutcom
     };
   }
   const code = boundedErrorCode(value.errorCode, "delivery_failed");
-  const status = "status" in value ? value.status : undefined;
+  const { status } = value;
   const authentication =
     code.includes("auth") ||
     code.includes("token") ||
@@ -102,7 +101,7 @@ function normalizeResult(value: TransportAttemptResult | OutboundTransportOutcom
     status === 401 ||
     status === 403;
   return {
-    outcome: value.outcome === "permanent_failure" ? "permanent" : "failure",
+    outcome: "permanent",
     code,
     // A permanent delivery outcome (for example an ordinary webhook 4xx) is
     // still meaningful transport evidence. It must remain visible and start
@@ -331,15 +330,15 @@ export class OutboundWorker {
     const destination = this.#readDestination(id, item.message.sent_at);
     const version = destination?.currentVersion;
     if (destination === undefined || version == null) return false;
-    let result: TransportAttemptResult | OutboundTransportOutcome;
+    let result: TransportAttemptResult;
     try {
       const input = this.#transportInput(destination, version);
       result = await promiseLike(this.#transports.sendState!(input, item.message));
     } catch (error) {
       result =
         error instanceof MissingSecretError
-          ? { outcome: "retry", errorCode: MISSING_SECRET_CODES[error.missing] }
-          : { outcome: "retry", errorCode: "transport_exception" };
+          ? { outcome: "retryable_failure", errorCode: MISSING_SECRET_CODES[error.missing] }
+          : { outcome: "retryable_failure", errorCode: "transport_exception" };
     }
     if (!this.#isCurrent(generation)) return false;
     const { outcome, code, failureClass } = normalizeResult(result);
@@ -411,7 +410,7 @@ export class OutboundWorker {
     const tried = await this.#tryOut(destinationId, test);
     if ("missing" in tried) {
       const at = now(this.#clock).toISOString();
-      const result = { outcome: "failure", code: tried.missing } as const;
+      const result = { outcome: "permanent", code: tried.missing } as const;
       this.#recordResult(destinationId, "test", result, at);
       return { outcome: "problem", code: tried.missing };
     }
@@ -458,10 +457,7 @@ export class OutboundWorker {
     destinationId: string,
     attempt: (
       input: Omit<OutboundTransportSendInput, "envelope">,
-    ) =>
-      | TransportAttemptResult
-      | OutboundTransportOutcome
-      | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>,
+    ) => TransportAttemptResult | PromiseLike<TransportAttemptResult>,
   ): Promise<
     | { readonly missing: string }
     | {
@@ -495,7 +491,7 @@ export class OutboundWorker {
         if (!(error instanceof MissingSecretError)) throw error;
         return { missing: MISSING_SECRET_CODES[error.missing] };
       }
-      let result: TransportAttemptResult | OutboundTransportOutcome;
+      let result: TransportAttemptResult;
       try {
         result = await promiseLike(attempt(input));
       } catch {
@@ -631,7 +627,7 @@ export class OutboundWorker {
       throw error;
     }
 
-    let result: TransportAttemptResult | OutboundTransportOutcome;
+    let result: TransportAttemptResult;
     try {
       result = await promiseLike(this.#transports.send(input));
     } catch {
@@ -694,7 +690,7 @@ export class OutboundWorker {
       this.#recordResult(
         destinationId,
         "connect",
-        { outcome: "failure", code: MISSING_SECRET_CODES[missing] },
+        { outcome: "permanent", code: MISSING_SECRET_CODES[missing] },
         timestamp,
       );
       if (missing === "token") markTokenMissing(this.#database, destinationId, timestamp);
@@ -871,7 +867,7 @@ export class OutboundWorker {
       this.#disableForMissingSecret(destinationId, error.missing, timestamp);
       return;
     }
-    let result: TransportAttemptResult | OutboundTransportOutcome | undefined;
+    let result: TransportAttemptResult | undefined;
     try {
       result = await promiseLike(this.#transports.ensureHealthy(input));
     } catch {

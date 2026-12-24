@@ -81,7 +81,6 @@ export class NullFillAssignmentLifecyclePort implements FillAssignmentLifecycleP
     _fillId: string,
     _endedAt: string,
   ): FillAssignmentClosedContext | undefined {
-    // No-op for #70
     return undefined;
   }
 }
@@ -687,14 +686,8 @@ export class FillService {
         fillId: fill.id,
         beverageId: fill.beverageId,
         kegId: fill.kegId,
-        assignmentId:
-          closedAssignment !== undefined && typeof closedAssignment === "object"
-            ? closedAssignment.assignmentId
-            : null,
-        tapId:
-          closedAssignment !== undefined && typeof closedAssignment === "object"
-            ? closedAssignment.tapId
-            : null,
+        assignmentId: closedAssignment?.assignmentId ?? null,
+        tapId: closedAssignment?.tapId ?? null,
         occurredAt: nowIso,
         reason: "kicked",
       });
@@ -915,14 +908,8 @@ export class FillService {
         fillId: fill.id,
         beverageId: fill.beverageId,
         kegId: fill.kegId,
-        assignmentId:
-          closedAssignment !== undefined && typeof closedAssignment === "object"
-            ? closedAssignment.assignmentId
-            : null,
-        tapId:
-          closedAssignment !== undefined && typeof closedAssignment === "object"
-            ? closedAssignment.tapId
-            : null,
+        assignmentId: closedAssignment?.assignmentId ?? null,
+        tapId: closedAssignment?.tapId ?? null,
         occurredAt: nowIso,
         reason: "deleted",
       });

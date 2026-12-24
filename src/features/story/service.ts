@@ -547,9 +547,11 @@ export class PublicStoryService {
     const fill = fillId === null ? undefined : orMissing(() => fillService.getFill(fillId));
     const beverage =
       fill && orMissing(() => beverageService.getBeverage(fill.beverageId).effectivePresentation);
-    const isMystery = fillId !== null && tapService.getFillMystery(fillId).enabled;
+    const isMystery =
+      fillId !== null && mysteryVisibilityPolicy(tapService.getFillMystery(fillId)).enabled;
     // The keg on the Tap now may be another one, and its Mystery hides the Tap's name too.
-    const onTapNow = tap !== undefined && tapService.getAssignmentMystery(tap.id).enabled;
+    const onTapNow =
+      tap !== undefined && mysteryVisibilityPolicy(tapService.getAssignmentMystery(tap.id)).enabled;
     return {
       tap: tap
         ? { number: tap.tapNumber, name: !reveal && (isMystery || onTapNow) ? null : tap.name }
@@ -574,7 +576,7 @@ export class PublicStoryService {
       name: policy.title ?? presentation.name,
       style: shown.style,
       abv: shown.abv,
-      mystery: mystery.enabled,
+      mystery: mysteryVisibilityPolicy(mystery).enabled,
     };
   }
 
@@ -583,8 +585,9 @@ export class PublicStoryService {
     if (context === undefined || !context.tap.enabled || context.tap.isRetired) return undefined;
     const { tap, beverage, mystery, assignment } = context;
     const runtime = this.#runtimeFor(context, undefined);
+    const hidden = mysteryVisibilityPolicy(mystery).enabled && !reveal;
     return {
-      tap: { number: tap.tapNumber, name: mystery.enabled && !reveal ? null : tap.name },
+      tap: { number: tap.tapNumber, name: hidden ? null : tap.name },
       beverage: beverage && this.#beverageNames(beverage.effectivePresentation, mystery, reveal),
       fillId: assignment?.fillId ?? null,
       settled: runtime.settled,

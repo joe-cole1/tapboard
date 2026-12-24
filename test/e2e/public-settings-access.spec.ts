@@ -165,7 +165,7 @@ test("reconnect reveals empty guidance after tap removals missed by the public d
   page,
   tapVisibility,
 }) => {
-  await page.route("**/api/public/events", (route) => route.abort());
+  await page.route("**/api/public/events*", (route) => route.abort());
   await page.goto("/");
   const cards = page.locator("[data-tap-grid] > [data-tap-id]");
   const emptyState = page.locator("[data-dashboard-empty]");
@@ -178,7 +178,7 @@ test("reconnect reveals empty guidance after tap removals missed by the public d
     (response) =>
       new URL(response.url()).pathname === "/api/public/dashboard" && response.status() === 200,
   );
-  await page.unroute("**/api/public/events");
+  await page.unroute("**/api/public/events*");
   await refreshed;
   await expect(cards).toHaveCount(0);
   await expect(emptyState).toBeVisible();

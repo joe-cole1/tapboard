@@ -92,6 +92,7 @@ export async function adminApp(
     const input = Object.assign(Readable.from(body ? [Buffer.from(body)] : []), {
       method: values === undefined ? "GET" : "POST",
       url: path,
+      socket: { remoteAddress: "127.0.0.1" },
       headers: {
         cookie: `tapboard_admin_session=${login.session!}`,
         origin: ORIGIN,

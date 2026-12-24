@@ -31,6 +31,8 @@ export interface WebRouteDependencies {
   readonly router: Router;
   readonly renderer: Renderer;
   readonly canonicalOrigin?: string;
+  /** Proxies whose `X-Forwarded-For` names the visitor. */
+  readonly trustedProxies?: readonly string[];
   readonly authService: AuthService;
   readonly dashboardService: DashboardService;
   readonly storyService: PublicStoryService;
@@ -75,7 +77,13 @@ export type RegisterPublicRoutesDependencies = Pick<
 >;
 export type RegisterAuthenticationRoutesDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "displayService" | "logger" | "renderer" | "router"
+  | "authService"
+  | "canonicalOrigin"
+  | "displayService"
+  | "logger"
+  | "renderer"
+  | "router"
+  | "trustedProxies"
 >;
 export type RegisterOverviewPagesDependencies = Pick<
   WebRouteDependencies,
@@ -170,6 +178,7 @@ export type RegisterTapWarsPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
   | "displayService"
+  | "liveUpdates"
   | "logger"
   | "publicTapWarsService"
   | "renderer"
@@ -192,6 +201,7 @@ export type RegisterSystemPagesDependencies = Pick<
   | "renderer"
   | "router"
   | "systemService"
+  | "trustedProxies"
 >;
 export type RegisterAdminEventRoutesDependencies = Pick<
   WebRouteDependencies,

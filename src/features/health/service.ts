@@ -135,7 +135,6 @@ export interface HealthServiceOptions {
   readonly idFactory?: () => string;
   readonly sweepIntervalMs?: number;
   readonly onError?: (error: unknown) => void;
-  readonly onIncidentOpened?: (db: DatabaseExecutor, incident: HealthIncidentRecord) => void;
   readonly onMaintenanceRecorded?: (
     db: DatabaseExecutor,
     record: HealthMaintenanceRecordWithSession,
@@ -367,7 +366,6 @@ export class HealthService
   readonly #ids: () => string;
   readonly #intervalMs: number;
   readonly #onError: (error: unknown) => void;
-  readonly #onIncidentOpened?: HealthServiceOptions["onIncidentOpened"];
   readonly #onMaintenanceRecorded?: HealthServiceOptions["onMaintenanceRecorded"];
   readonly #onTargetedUpdate?: HealthServiceOptions["onTargetedUpdate"];
   readonly #onHealthTransition?: HealthServiceOptions["onHealthTransition"];
@@ -387,7 +385,6 @@ export class HealthService
       throw new RangeError("Health sweep interval must be a positive integer");
     }
     this.#onError = options.onError ?? (() => {});
-    this.#onIncidentOpened = options.onIncidentOpened;
     this.#onMaintenanceRecorded = options.onMaintenanceRecorded;
     this.#onTargetedUpdate = options.onTargetedUpdate;
     this.#onHealthTransition = options.onHealthTransition;
@@ -654,10 +651,8 @@ export class HealthService
             capacityMl: epoch.capacityMl,
             stabilizedVolumeMl: epochState.lastStabilizedVolumeMl,
             diagnosticCode: epochState.lastDiagnosticCode,
-            lastDiagnosticCode: epochState.lastDiagnosticCode,
             phase: epochState.phase,
             lastMeasuredAtMs: epochState.lastMeasuredAtMs,
-            lastStabilizedVolumeMl: epochState.lastStabilizedVolumeMl,
           };
     const latestPourAtMs =
       !effective.suspected_leak.enabled || epoch === undefined
@@ -705,30 +700,14 @@ export class HealthService
         latestScaleMeasurement,
         latestTemperatureMeasurement,
         latestConditionMeasurements,
-        latestAuthoritativeMeasurement: measurement,
         currentEpoch,
-        currentEpochEvidence: currentEpoch,
         latestCompletedPourAtMs: latestPourAtMs,
-        recentPourAtMs: latestPourAtMs,
         lineCleanedAtMs: latestCleaning?.performedAtMs ?? null,
-        lineCleaningBaselineAtMs: latestCleaning?.performedAtMs ?? null,
         lineCleaningDueAtMs: currentLineDueAtMs,
-        latestLineCleaning:
-          latestCleaning === undefined
-            ? null
-            : {
-                cleanedAtMs: latestCleaning.performedAtMs,
-                dueAtMs: currentLineDueAtMs,
-              },
         previous:
           previous === undefined
             ? null
             : this.#previous(previous, storedSamples, authorityReset || epochReset),
-        leakSamples: storedSamples.map(({ epochId, atMs, volumeMl }) => ({
-          epochId,
-          atMs,
-          volumeMl,
-        })),
       };
       const evaluation = evaluateHealthCheck(checkId, input, effective);
       checks.push(evaluation);
@@ -1523,8 +1502,6 @@ export class HealthService
         details: { transition: "opened", check_id: evaluation.checkId, severity },
         occurredAt: iso(atMs),
       });
-      const incidentCallback = this.#onIncidentOpened?.(database, incident);
-      assertSynchronousCompletion(incidentCallback, "Health incident callback");
       return;
     }
     if (openRecord === undefined) return;

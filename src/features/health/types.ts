@@ -128,19 +128,9 @@ export type HealthConfigInheritance = {
   };
 };
 
-export type HealthConfigInherited = {
-  readonly [K in HealthCheckId]: {
-    readonly [F in keyof HealthConfig[K]]: boolean;
-  };
-};
-
 export interface EffectiveHealthConfig {
   readonly effective: HealthConfig;
-  /** Alias retained for service code that names the resolved value explicitly. */
-  readonly effectiveConfig: HealthConfig;
   readonly inheritance: HealthConfigInheritance;
-  readonly sources: HealthConfigInheritance;
-  readonly inherited: HealthConfigInherited;
   readonly override: HealthConfigOverride | null;
 }
 
@@ -167,12 +157,8 @@ export interface HealthCurrentEpochEvidence {
   readonly capacityMl: number | null;
   readonly stabilizedVolumeMl: number | null;
   readonly diagnosticCode?: HealthDiagnosticCode;
-  /** Telemetry state projections use this persisted name. */
-  readonly lastDiagnosticCode?: HealthDiagnosticCode;
   readonly phase: HealthEpochPhase;
   readonly lastMeasuredAtMs: number | null;
-  /** Compatibility alias for the persisted epoch-state projection. */
-  readonly lastStabilizedVolumeMl?: number | null;
 }
 
 export interface HealthLeakSample {
@@ -197,11 +183,6 @@ export interface HealthPreviousState {
   readonly severity?: HealthSeverity;
   readonly evaluatedAtMs?: number | null;
   readonly timers?: Partial<HealthEvaluationTimers>;
-  readonly lowKegBelowSinceMs?: number | null;
-  readonly scaleUnavailableSinceMs?: number | null;
-  readonly temperatureOutsideSinceMs?: number | null;
-  readonly temperatureLastMeasuredAtMs?: number | null;
-  readonly leakSuppressedUntilMs?: number | null;
   readonly leakSamples?: readonly HealthLeakSample[];
 }
 
@@ -222,11 +203,10 @@ export interface HealthEvaluationInput {
   /** When the Tap's condition source (serving temperature) was assigned; null when it has none. */
   readonly temperatureAuthorityChangedAtMs: number | null;
   readonly latestMeasurement?: HealthAuthoritativeMeasurement | null;
-  /** Explicit scale freshness input; null intentionally suppresses alias fallback. */
+  /** The scale's own latest reading; null means it has none, whatever `latestMeasurement` says. */
   readonly latestScaleMeasurement?: HealthAuthoritativeMeasurement | null;
   /**
-   * Explicit serving-temperature input: the latest temperature reading, which may arrive
-   * without a keg-level reading. Null intentionally suppresses alias fallback.
+   * The latest temperature reading, which may arrive without a keg-level reading.
    */
   readonly latestTemperatureMeasurement?: HealthAuthoritativeMeasurement | null;
   /**
@@ -234,35 +214,12 @@ export interface HealthEvaluationInput {
    * keyed by metric. A missing metric has no current reading.
    */
   readonly latestConditionMeasurements?: Readonly<Record<string, HealthConditionMeasurement>>;
-  readonly latestAuthoritativeMeasurement?: HealthAuthoritativeMeasurement | null;
-  /** Compatibility alias used by repository projections. */
-  readonly measurement?: HealthAuthoritativeMeasurement | null;
   readonly currentEpoch?: HealthCurrentEpochEvidence | null;
-  readonly currentEpochEvidence?: HealthCurrentEpochEvidence | null;
-  /** Compatibility alias used by telemetry projections. */
-  readonly epoch?: HealthCurrentEpochEvidence | null;
   readonly latestCompletedPourAtMs?: number | null;
-  readonly recentPourAtMs?: number | null;
   readonly lineCleanedAtMs?: number | null;
-  readonly latestLineCleanedAtMs?: number | null;
-  readonly lineCleaningBaselineAtMs?: number | null;
-  /**
-   * Persisted maintenance due dates are historical; service evaluation may
-   * supply a current-policy recomputation.
-   */
+  /** The due date under today's settings; without it, it is counted from the last cleaning. */
   readonly lineCleaningDueAtMs?: number | null;
-  readonly lineDueAtMs?: number | null;
-  readonly latestLineCleaning?: {
-    readonly cleanedAtMs: number | null;
-    readonly dueAtMs: number | null;
-  } | null;
   readonly previous?: HealthPreviousState | null;
-  readonly previousCurrentState?: HealthPreviousState | null;
-  readonly previousState?: HealthPreviousState | null;
-  readonly previousTimers?: Partial<HealthEvaluationTimers> | null;
-  readonly leakSamples?: readonly HealthLeakSample[];
-  /** The detector can supply this explicitly when phase is projected elsewhere. */
-  readonly pourActive?: boolean;
 }
 
 export type HealthReason =
@@ -315,13 +272,7 @@ export type HealthEvidence = {
   readonly [K in HealthEvidenceKey]?: HealthEvidenceScalar;
 };
 
-export interface HealthEvaluationContinuation {
-  readonly timers: HealthEvaluationTimers;
-  readonly leakSamples: readonly HealthLeakSample[];
-}
-
 export interface HealthEvaluation {
-  readonly id: HealthCheckId;
   readonly checkId: HealthCheckId;
   readonly state: HealthState;
   readonly severity: HealthSeverity;
@@ -330,8 +281,7 @@ export interface HealthEvaluation {
   readonly evidence: HealthEvidence;
   /** A check-local key; it never contains source IDs or raw input payloads. */
   readonly incidentKey: string | null;
-  readonly continuation: HealthEvaluationContinuation;
-  /** Convenience aliases for callers persisting the reducer result. */
+  /** What the next evaluation needs of this one. */
   readonly nextTimers: HealthEvaluationTimers;
   readonly nextLeakSamples: readonly HealthLeakSample[];
 }

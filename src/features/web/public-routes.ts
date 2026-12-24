@@ -7,7 +7,7 @@ import { ApplicationError, isApplicationError } from "../../shared/errors.ts";
 import { errorStatus, reportFailure } from "../../shared/diagnostics.ts";
 import { displayStylesheetHref, displayThemeColors } from "../display/palette.ts";
 import { buildSensoryRadar } from "../story/index.ts";
-import { adminContext, messageLocation } from "./admin/context.ts";
+import { adminContext, messageLocation, requestUrl } from "./admin/context.ts";
 import {
   dateLabel,
   pourHistoryEntry,
@@ -63,6 +63,8 @@ export function storyLabels(story: PublicStoryView, timeZone: string) {
 export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependencies): void {
   dependencies.router.get("/", (request, response) => {
     const isAdmin = adminContext(request, dependencies.authService) !== undefined;
+    // Read before the data, so a change in between is sent once too often rather than missed.
+    const livePosition = dependencies.liveUpdates.position();
     const dashboard = dependencies.dashboardService.getDashboard();
     const { theme, accent, font } = dashboard.sharedDisplay;
     sendHtml(
@@ -73,12 +75,14 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         themeColors: displayThemeColors(theme),
         displayStylesheetHref: displayStylesheetHref(theme, accent, font),
         adminPourPreview: isAdmin,
+        livePosition,
       }),
       { vary: "Cookie" },
     );
   });
   dependencies.router.get("/taps/:tapId/story", (request, response, params) => {
     const isAdmin = adminContext(request, dependencies.authService) !== undefined;
+    const livePosition = dependencies.liveUpdates.position();
     const story = dependencies.storyService.getStory(params.tapId!);
     const sharedDisplay = dependencies.dashboardService.getDisplayDefaults();
     const themeColors = displayThemeColors(sharedDisplay.theme);
@@ -114,6 +118,7 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         displayStylesheetHref: stylesheetHref,
         header: dependencies.dashboardService.getHeader(),
         ssePath: isAdmin ? "/api/admin/events" : "/api/public/events",
+        livePosition,
         tapId: params.tapId,
         isAdmin,
         sensoryRadar: buildSensoryRadar(story.sensory),
@@ -208,8 +213,8 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
     }
     sendJson(response, 200, { ...story });
   });
-  dependencies.router.get("/api/public/events", (_request, response) => {
-    dependencies.liveUpdates.connectPublic(response);
+  dependencies.router.get("/api/public/events", (request, response) => {
+    dependencies.liveUpdates.connectPublic(response, requestUrl(request).searchParams.get("since"));
   });
 }
 

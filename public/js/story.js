@@ -23,6 +23,7 @@ if (root && tapId) {
       }
     },
     reload,
+    root.dataset.livePosition,
   );
 
   // A reading grows old without any event. Only the Admin view shows the fill, and so a status.

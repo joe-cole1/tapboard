@@ -4,7 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 
 /** public/js/sse.js with a fake clock, fake streams and the page's Offline element. */
-async function liveConnection() {
+async function liveConnection(renderedAt?: string) {
   let now = 0;
   let nextTimer = 0;
   const timers = new Map<number, { at: number; callback: () => void }>();
@@ -17,7 +17,9 @@ async function liveConnection() {
   class FakeStream {
     readonly listeners = new Map<string, (event: unknown) => void>();
     closed = false;
-    constructor() {
+    readonly path: string;
+    constructor(path: string) {
+      this.path = path;
       streams.push(this);
     }
     addEventListener(name: string, listener: (event: unknown) => void) {
@@ -46,11 +48,17 @@ async function liveConnection() {
       addEventListener: (name: string, listener: () => void) => windowListeners.set(name, listener),
       removeEventListener: (name: string) => windowListeners.delete(name),
     },
-  }) as (path: string, onEvent: (name: string) => void, onReconnect: () => void) => () => void;
+  }) as (
+    path: string,
+    onEvent: (name: string) => void,
+    onReconnect: () => void,
+    renderedAt?: string,
+  ) => () => void;
   const stop = connect(
     "/api/public/events",
     (name) => events.push(name),
     () => void (reconnects += 1),
+    renderedAt,
   );
   return {
     streams,
@@ -154,6 +162,30 @@ void test("a stopped connection leaves no timer and no listener behind", async (
   live.browserOffline();
   assert.equal(live.offline, false);
   assert.equal(live.streams.length, 1);
+});
+
+void test("a page says how current it is on its first connection only", async () => {
+  const live = await liveConnection("run-7");
+  assert.equal(live.current.path, "/api/public/events?since=run-7");
+  live.current.emit("open");
+  assert.equal(live.reconnects, 0, "nothing was missed, so nothing is fetched again");
+  live.current.emit("tap.updated");
+  assert.deepEqual(live.events, ["tap.updated"]);
+
+  // A reconnect fetches everything, so the old number says nothing any more.
+  live.current.emit("error");
+  live.advance(1_500);
+  assert.equal(live.current.path, "/api/public/events");
+  live.current.emit("open");
+  assert.equal(live.reconnects, 1);
+});
+
+void test("a page the server can't place is refreshed once", async () => {
+  const live = await liveConnection("another-run-7");
+  live.current.emit("open");
+  live.current.emit("resync");
+  assert.equal(live.reconnects, 1);
+  assert.deepEqual(live.events, [], "it is not an update of one thing");
 });
 
 void test("an open Story page notices that its reading has gone old", async () => {

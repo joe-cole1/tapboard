@@ -245,3 +245,72 @@ void test("tap live-event coalescing retains distinct header-affecting semantics
   assert.ok(writes.includes(`event: fill.updated\ndata: {"tapId":"${tapId}"}\n\n`));
   live.stop();
 });
+
+/** What a page gets that connects saying it was rendered at `since`. */
+function missed(live: LiveUpdateService, since: string | null | undefined): readonly string[] {
+  const writes: string[] = [];
+  const response = {
+    setHeader: () => undefined,
+    write: (chunk: string) => writes.push(chunk) > 0,
+    end: () => undefined,
+    on: () => undefined,
+  };
+  assert.equal(live.connectPublic(response as never, since), true);
+  return writes.slice(1);
+}
+
+void test("a page that connects late gets only what changed since it was rendered", () => {
+  const options = { heartbeatMs: 0, adminRevalidateMs: 0 };
+  const live = new LiveUpdateService({ validateSession: () => undefined } as never, options);
+  const first = "00000000-0000-4000-8000-000000000001";
+  const second = "00000000-0000-4000-8000-000000000002";
+  const start = live.position();
+  assert.deepEqual(missed(live, start), [], "nothing has changed");
+
+  live.publish({ name: "tap.updated", tapId: first });
+  const rendered = live.position();
+  assert.notEqual(rendered, start);
+  assert.deepEqual(missed(live, rendered), [], "it was rendered after the change");
+
+  // Many changes of one kind are one event, in the order of the latest.
+  live.publish({ name: "ondeck.updated", target: "ondeck" });
+  live.publish({ name: "tap.updated", tapId: second });
+  live.publish({ name: "ondeck.updated", target: "ondeck" });
+  const events = [
+    `event: tap.updated\ndata: {"tapId":"${second}"}\n\n`,
+    'event: ondeck.updated\ndata: {"target":"ondeck"}\n\n',
+  ];
+  assert.deepEqual(missed(live, rendered), events);
+  assert.deepEqual(missed(live, start), [
+    `event: tap.updated\ndata: {"tapId":"${first}"}\n\n`,
+    ...events,
+  ]);
+
+  // A client that says nothing gets nothing extra, as before.
+  assert.deepEqual(missed(live, null), []);
+  assert.deepEqual(missed(live, undefined), []);
+  live.stop();
+});
+
+void test("a page from another run, or with an unreadable position, is told to refresh", () => {
+  const options = { heartbeatMs: 0, adminRevalidateMs: 0 };
+  const auth = { validateSession: () => undefined } as never;
+  const before = new LiveUpdateService(auth, options);
+  before.publish({ name: "tap_wars.updated", target: "tap-wars" });
+  const live = new LiveUpdateService(auth, options);
+  live.publish({ name: "tap_wars.updated", target: "tap-wars" });
+  const [run] = live.position().split(".");
+  for (const since of [
+    before.position(),
+    "",
+    "x",
+    `${run}.`,
+    `${run}.-1`,
+    `${run}.1e3`,
+    `${run}.99`,
+    "x".repeat(10_000),
+  ])
+    assert.deepEqual(missed(live, since), ["event: resync\ndata: {}\n\n"], since.slice(0, 60));
+  before.stop();
+  live.stop();
+});

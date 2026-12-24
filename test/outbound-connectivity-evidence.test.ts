@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { TransportAttemptResult } from "../src/features/outbound/transport-types.ts";
+
 import { openDatabase, type DatabaseExecutor } from "../src/infrastructure/database/connection.ts";
 import { createOutboundService } from "../src/features/outbound/service.ts";
 import { createOutboundWorker } from "../src/features/outbound/worker.ts";
@@ -13,7 +15,6 @@ import { createSecretsService } from "../src/features/secrets/service.ts";
 import { requiredDestinationConnectivity } from "../src/features/dashboard/connectivity.ts";
 import type {
   OutboundFailureClass,
-  OutboundTransportOutcome,
   OutboundTransportRouter,
 } from "../src/features/outbound/types.ts";
 
@@ -137,8 +138,8 @@ for (const change of ["endpoint", "static_header", "header_secret", "ha_token"] 
     const { database, service, admit, worker, assertPending, setNow, delivered } = setup(
       change === "ha_token" ? "home_assistant" : "webhook",
     );
-    let resolveSend!: (result: OutboundTransportOutcome) => void;
-    const firstSend = new Promise<OutboundTransportOutcome>((resolve) => {
+    let resolveSend!: (result: TransportAttemptResult) => void;
+    const firstSend = new Promise<TransportAttemptResult>((resolve) => {
       resolveSend = resolve;
     });
     let sends = 0;
@@ -256,7 +257,7 @@ void test("persistent HA evidence requires the current credential generation and
   try {
     const versionId = service.get(DESTINATION)!.currentVersion!.id;
     const originalGeneration = readDestinationCredentialRevision(database, DESTINATION);
-    const evidence = (generation: string | undefined, result: OutboundTransportOutcome) => {
+    const evidence = (generation: string | undefined, result: TransportAttemptResult) => {
       outboundWorker.onConnectionState({
         destinationId: DESTINATION,
         destinationVersionId: versionId,
@@ -273,7 +274,7 @@ void test("persistent HA evidence requires the current credential generation and
     service.setRequired(DESTINATION, false);
     service.setRequired(DESTINATION, true);
     assert.equal(readDestinationCredentialRevision(database, DESTINATION), originalGeneration);
-    evidence(originalGeneration, { outcome: "retry", errorCode: "ha_socket_closed" });
+    evidence(originalGeneration, { outcome: "retryable_failure", errorCode: "ha_socket_closed" });
     assert.equal(service.get(DESTINATION)!.failure?.code, "ha_socket_closed");
     evidence(originalGeneration, { outcome: "success" });
     assert.equal(requiredDestinationConnectivity(service.get(DESTINATION)!), "healthy");
@@ -283,7 +284,7 @@ void test("persistent HA evidence requires the current credential generation and
     assertPending();
     evidence(undefined, { outcome: "success" });
     evidence(originalGeneration, { outcome: "success" });
-    evidence(originalGeneration, { outcome: "retry", errorCode: "stale_socket" });
+    evidence(originalGeneration, { outcome: "retryable_failure", errorCode: "stale_socket" });
     assertPending();
     assert.equal(service.get(DESTINATION)!.failure, null);
     const replacementGeneration = readDestinationCredentialRevision(database, DESTINATION);
@@ -305,12 +306,12 @@ void test("HA probes carry credential generations and reject a replaced credenti
   const { database, service, worker, assertPending, delivered } = setup("home_assistant");
   const probes: Array<{
     readonly input: Parameters<NonNullable<OutboundTransportRouter["ensureHealthy"]>>[0];
-    readonly resolve: (value: OutboundTransportOutcome) => void;
+    readonly resolve: (value: TransportAttemptResult) => void;
   }> = [];
   const outboundWorker = worker({
     send: () => ({ outcome: "success" }),
     ensureHealthy: (input) =>
-      new Promise<OutboundTransportOutcome>((resolve) => {
+      new Promise<TransportAttemptResult>((resolve) => {
         probes.push({ input, resolve });
       }),
   });

@@ -76,7 +76,7 @@
       </section>
       <% if (it.pourHistory) { %><section class="story-operations" aria-labelledby="story-history"><h2 id="story-history">Fill history</h2><% if (it.pourHistory.length === 0) { %><p>No pour history recorded.</p><% } else { %><ol><% for (const item of it.pourHistory) { %><li data-field="history-volume"><span data-unit="metric"><%= item.volumeLabels.metric %></span><span data-unit="us"><%= item.volumeLabels.us %></span> · <%= item.relativeLabel %> — <time datetime="<%= item.completedAt %>"><%= item.absoluteLabel %></time></li><% } %></ol><% } %></section><% } %>
     <% } %>
-    <div data-story data-tap-id="<%= it.tapId %>" data-sse-path="<%= it.ssePath %>"></div>
+    <div data-story data-tap-id="<%= it.tapId %>" data-sse-path="<%= it.ssePath %>" data-live-position="<%= it.livePosition %>"></div>
   <% } %>
 </main>
 <% if (it.story) { %><script type="module" src="/assets/js/story.js"></script><% } %>

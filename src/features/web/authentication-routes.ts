@@ -1,8 +1,10 @@
 import { readFormBody } from "../../infrastructure/http/form.ts";
 import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
+import { clientAddress } from "../../infrastructure/http/security/client-address.ts";
 import {
   clearCsrfCookie,
   clearSessionCookie,
+  parseBrowserCookie,
   parseSessionCookie,
   serializeCsrfCookie,
 } from "../../infrastructure/http/security/cookie.ts";
@@ -44,20 +46,28 @@ export function registerAuthenticationRoutes(
     try {
       requireMutationOrigin(request.headers.origin, dependencies.canonicalOrigin);
       const form = await readFormBody(request, { maxFields: 4, maxBytes: 1_024 });
-      const previous = cookieValue(request, parseSessionCookie);
-      const result = await dependencies.authService.authenticate(form.pin, previous);
+      const result = await dependencies.authService.authenticate(form.pin, {
+        address: clientAddress(request, dependencies.trustedProxies),
+        browser: cookieValue(request, parseBrowserCookie),
+        session: cookieValue(request, parseSessionCookie),
+      });
       if (
         !result.authenticated ||
         result.cookie === undefined ||
+        result.browserCookie === undefined ||
         result.csrfToken === undefined ||
         result.absoluteExpiresAt === undefined
       ) {
-        redirect(response, messageLocation("/admin/login", "error", "Sign-in failed."));
+        const message = result.throttled
+          ? "Too many wrong PINs. Try again later."
+          : "Sign-in failed.";
+        redirect(response, messageLocation("/admin/login", "error", message));
         return;
       }
       const secure = dependencies.canonicalOrigin?.startsWith("https://") === true;
       response.setHeader("set-cookie", [
         result.cookie,
+        result.browserCookie,
         serializeCsrfCookie(result.csrfToken, result.absoluteExpiresAt, { secure }),
       ]);
       redirect(response, "/admin/overview");

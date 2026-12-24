@@ -378,11 +378,13 @@ void test("leak detector suppresses pours, resets epoch/movement, caps samples, 
   assert.equal(moved.reason, "leak_movement_reset");
   const bounded = evaluateSuspectedLeak(
     input({
-      leakSamples: Array.from({ length: 100 }, (_, index) => ({
-        epochId: "epoch-1",
-        atMs: NOW + index,
-        volumeMl: 500,
-      })),
+      previous: {
+        leakSamples: Array.from({ length: 100 }, (_, index) => ({
+          epochId: "epoch-1",
+          atMs: NOW + index,
+          volumeMl: 500,
+        })),
+      },
     }),
     { suspected_leak: { enabled: true, maxSamples: 3 } },
   );

@@ -150,6 +150,11 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
     // v40 adds the read keys.
     assert.deepEqual(after.read_clients, []);
     delete after.read_clients;
+    // v41 adds the wrong PINs and the browsers that have signed in.
+    for (const table of ["known_browsers", "sign_in_failures"]) {
+      assert.deepEqual(after[table], []);
+      delete after[table];
+    }
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);
 

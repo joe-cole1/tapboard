@@ -2,6 +2,9 @@ import { ApplicationError } from "../../../shared/errors.ts";
 
 export const ADMIN_SESSION_COOKIE = "tapboard_admin_session";
 export const ADMIN_CSRF_COOKIE = "tapboard_admin_csrf";
+/** Recognizes a browser that has signed in before. It never signs anyone in. */
+export const ADMIN_BROWSER_COOKIE = "tapboard_admin_browser";
+export const ADMIN_BROWSER_SECONDS = 365 * 86_400;
 const MAX_COOKIE_BYTES = 8 * 1024;
 const MAX_COOKIE_PAIRS = 50;
 
@@ -90,6 +93,22 @@ export function clearCsrfCookie(options: Pick<CookieSerializeOptions, "secure"> 
   ].join("; ");
 }
 
+/** Sent only with the sign-in form, and kept after signing out. */
+export function serializeBrowserCookie(
+  token: string,
+  options: Pick<CookieSerializeOptions, "secure"> = {},
+): string {
+  if (!canonicalToken(token)) throw cookieError();
+  return [
+    `${ADMIN_BROWSER_COOKIE}=${token}`,
+    "HttpOnly",
+    "Path=/admin/login",
+    "SameSite=Strict",
+    ...(options.secure === true ? ["Secure"] : []),
+    `Max-Age=${ADMIN_BROWSER_SECONDS}`,
+  ].join("; ");
+}
+
 function headerValue(header: string | readonly string[] | undefined): string | undefined {
   if (header === undefined) return undefined;
   if (Array.isArray(header)) {
@@ -148,5 +167,12 @@ export function parseCsrfCookie(
   header: string | readonly string[] | undefined,
 ): string | undefined {
   const token = parseCookieHeader(header).get(ADMIN_CSRF_COOKIE);
+  return token !== undefined && canonicalToken(token) ? token : undefined;
+}
+
+export function parseBrowserCookie(
+  header: string | readonly string[] | undefined,
+): string | undefined {
+  const token = parseCookieHeader(header).get(ADMIN_BROWSER_COOKIE);
   return token !== undefined && canonicalToken(token) ? token : undefined;
 }

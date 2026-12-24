@@ -291,7 +291,7 @@ function buildDependencies(): {
     kegService: {},
     fillService: {},
     detectorService: {},
-    liveUpdates: {},
+    liveUpdates: { position: () => "run.0" },
     tapWarsService: {},
     publicTapWarsService: {},
   } as unknown as WebRouteDependencies;

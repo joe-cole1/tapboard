@@ -675,7 +675,7 @@ test("a live update with no Tap War running keeps the start form (#220)", async 
   );
   await page.evaluate(() => {
     const sources = (window as unknown as { recordedSources: EventSource[] }).recordedSources;
-    const admin = sources.filter((source) => source.url.endsWith("/api/admin/events"));
+    const admin = sources.filter((source) => new URL(source.url).pathname === "/api/admin/events");
     admin.at(-1)?.dispatchEvent(new Event("error"));
   });
   await refreshed;

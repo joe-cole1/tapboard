@@ -1,4 +1,5 @@
 import { CURRENT_SCHEMA_VERSION } from "../../../infrastructure/database/migrations.ts";
+import { clientAddress } from "../../../infrastructure/http/security/client-address.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { APPLICATION_VERSION } from "../../../shared/version.ts";
 import type { SystemService } from "../../system/index.ts";
@@ -109,6 +110,7 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
           display,
           timeZoneGroups: timeZoneGroups(timeZone),
           sessionPolicy: dependencies.authService.getSessionPolicy(),
+          browserAddress: clientAddress(request, dependencies.trustedProxies),
         },
       },
     );
@@ -221,19 +223,21 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       validationFields: validationFieldsFor(sessionPolicyFields),
     },
   );
-  registerAdminAction(
-    dependencies,
-    "/admin/system/pin",
-    "/admin/system",
-    async (form, context) => {
-      systemFormFields(form, ["currentPin", "newPin", "confirmPin"]);
-      if (form.newPin !== form.confirmPin) invalidForm("The new PINs must match.");
-      if (!/^\d{4}$/u.test(form.newPin ?? "")) invalidForm("Use exactly four digits, 0 to 9.");
-      await dependencies.authService.changePin(form.currentPin, form.newPin, actor(context));
-      return "/admin/login";
-    },
-    "PIN changed. Sign in again.",
-  );
+  registerAdminAction(dependencies, "/admin/system/pin", "/admin/system", async (form, context) => {
+    systemFormFields(form, ["currentPin", "newPin", "confirmPin"]);
+    if (form.newPin !== form.confirmPin) invalidForm("The new PINs must match.");
+    if (!/^\d{4}$/u.test(form.newPin ?? "")) invalidForm("Use exactly four digits, 0 to 9.");
+    const { browserCookie } = await dependencies.authService.changePin(
+      form.currentPin,
+      form.newPin,
+      actor(context),
+    );
+    return {
+      path: "/admin/login",
+      notice: "PIN changed. Sign in again.",
+      cookie: browserCookie,
+    };
+  });
 }
 
 export function requireSystemService(

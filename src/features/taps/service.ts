@@ -1177,21 +1177,21 @@ export class TapService {
       hasActiveAssignment: (fillId: string): boolean => {
         return findActiveAssignmentByFillId(this.#database, fillId) !== undefined;
       },
-      closeForFillEnd: (database: DatabaseExecutor, fillId: string, endedAt: string): void => {
+      closeForFillEnd: (database, fillId, endedAt) => {
         const assignment = findActiveAssignmentByFillId(database, fillId);
-        if (assignment) {
-          closeAssignmentLifecycle(database, assignment.id, endedAt, "fill_ended");
-          assertSynchronousCompletion(
-            this.#extensionPort.onAssignmentClosed(database, {
-              assignmentId: assignment.id,
-              tapId: assignment.tapId,
-              fillId,
-              occurredAt: endedAt,
-              reason: "fill_ended",
-            }),
-            "Tap assignment extensions",
-          );
-        }
+        if (assignment === undefined) return undefined;
+        closeAssignmentLifecycle(database, assignment.id, endedAt, "fill_ended");
+        assertSynchronousCompletion(
+          this.#extensionPort.onAssignmentClosed(database, {
+            assignmentId: assignment.id,
+            tapId: assignment.tapId,
+            fillId,
+            occurredAt: endedAt,
+            reason: "fill_ended",
+          }),
+          "Tap assignment extensions",
+        );
+        return { assignmentId: assignment.id, tapId: assignment.tapId };
       },
     };
   }

@@ -54,6 +54,14 @@ TAPBOARD_EXTERNAL_ORIGIN=http://192.168.1.50:3005
 
 For a same-host HTTPS proxy, keep loopback publishing and set the HTTPS origin, for example `TAPBOARD_EXTERNAL_ORIGIN=https://tapboard.example.com`. An `https` origin makes session cookies Secure. Set `TAPBOARD_TRUSTED_PROXIES` to the exact source address the proxy connects from; wildcards and CIDR ranges are not accepted, and forwarded headers never replace the configured origin. Serve Tapboard at the root of its origin, preserve the Host header, and pass SSE through without buffering: `/api/public/events` and `/api/admin/events` are long-lived connections.
 
+The proxy must also send `X-Forwarded-For` with the visitor's address, because Tapboard counts wrong PINs for each address. In nginx:
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+Tapboard reads the header only from a connection that comes from an address in `TAPBOARD_TRUSTED_PROXIES`. To check it, open **Admin → System**: under the PIN it says at which address Tapboard sees your browser. If that is the proxy's address, add exactly that address to the setting, or make the proxy send the header. Until then everyone behind the proxy counts as one address.
+
 Tapboard's routes fall into two groups:
 
 | Restrict at the proxy (Admin)                  | Keep reachable (public and devices)                                                                      |
@@ -94,7 +102,7 @@ printf '%s\n' "$TAPBOARD_NEW_PIN" | docker compose --env-file "${TAPBOARD_ENV_FI
 unset TAPBOARD_NEW_PIN
 ```
 
-The same command recovers a forgotten PIN; it also revokes every session. Changing the PIN in **Admin → System** requires the current PIN and also revokes every session.
+The same command recovers a forgotten PIN; it also revokes every session and clears all wrong PINs. Changing the PIN in **Admin → System** requires the current PIN and also revokes every session.
 
 Normal updates keep the project and its data volume:
 
@@ -110,7 +118,17 @@ Use the LAN or proxy URL instead when selected. Readiness reports only local app
 
 ## Protect the PIN and encryption key
 
-The four-digit PIN uses scrypt and durable throttling; it has limited offline resistance if its verifier is stolen. The encryption root key, `TAPBOARD_SECRET_KEY`, is independent of the PIN: it is a canonical 32-byte base64url value (43 characters) that encrypts integration credentials such as Brewfather API keys and outbound tokens. A missing or wrong key disables those credentials and leaves everything else working; encrypted rows are kept. Restore the correct key rather than deleting rows. Never put the key in command arguments, logs, screenshots, issues, or browser input.
+Sign-in is blocked for a while after too many wrong PINs:
+
+| Who is trying                                  | Wrong PINs allowed                                                        |
+| ---------------------------------------------- | ------------------------------------------------------------------------- |
+| A browser that has signed in before            | 5 in 15 minutes and 20 in 24 hours, counted for that browser alone        |
+| Any other browser                              | 5 in 15 minutes and 20 in 24 hours, for its address (an IPv6 /64 network) |
+| All browsers that have not signed in, together | 50 in 24 hours                                                            |
+
+Nobody else's wrong PINs can block a browser that has signed in before. Tapboard recognizes it by a cookie that lasts a year from its last sign-in and signs nobody in; it remembers the newest 50. Clearing cookies makes a browser a stranger again. So does changing the PIN, except for the browser that changed it. If all you have is a new browser while someone is guessing, the reset command [above](#initialize-and-update) clears every count. Wrong PINs and their addresses are deleted after 24 hours and never shown, but a database backup holds those of its last day.
+
+The four-digit PIN uses scrypt; it has limited offline resistance if its verifier is stolen. The encryption root key, `TAPBOARD_SECRET_KEY`, is independent of the PIN: it is a canonical 32-byte base64url value (43 characters) that encrypts integration credentials such as Brewfather API keys and outbound tokens. A missing or wrong key disables those credentials and leaves everything else working; encrypted rows are kept. Restore the correct key rather than deleting rows. Never put the key in command arguments, logs, screenshots, issues, or browser input.
 
 To rotate the key, pipe the old and new keys over stdin. The command verifies the old key and re-encrypts every credential in one transaction:
 

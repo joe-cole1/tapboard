@@ -22,23 +22,17 @@ export interface FillSettings {
 
 export interface FillAssignmentLifecyclePort {
   hasActiveAssignment(fillId: string): boolean;
-  /**
-   * Close the active assignment, if any, and return its canonical identifiers.
-   * The void branch keeps older TapService adapters source-compatible while
-   * callers migrate to the richer transaction-local context.
-   */
+  /** Closes the active assignment, if any, and says which one it was. */
   closeForFillEnd(
     database: DatabaseExecutor,
     fillId: string,
     endedAt: string,
-  ): FillAssignmentClosedContext | void;
+  ): FillAssignmentClosedContext | undefined;
 }
 
 export interface FillAssignmentClosedContext {
   readonly assignmentId: string;
   readonly tapId: string;
-  readonly fillId: string;
-  readonly endedAt: string;
 }
 
 export interface FillEndedContext {

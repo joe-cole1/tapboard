@@ -390,12 +390,12 @@ void test("acknowledgement is idempotent and cooldown is persisted on the matchi
   database.close();
 });
 
-void test("failed incident callbacks roll back the incident, health state, and first use atomically", () => {
-  const { database, tap, health, tapService } = setup({
-    onIncidentOpened: () => {
-      throw new Error("incident callback failed");
-    },
-  });
+void test("an incident that can't be recorded rolls back with its health state and first use", () => {
+  const { database, tap, health, tapService } = setup();
+  database.execute(`
+    CREATE TRIGGER refuse_incident BEFORE INSERT ON activity_log
+    WHEN NEW.entity_type = 'health_incident'
+    BEGIN SELECT RAISE(ABORT, 'incident refused'); END`);
   try {
     enableLineCleaning(health);
     assert.throws(
@@ -408,7 +408,7 @@ void test("failed incident callbacks roll back the incident, health state, and f
           },
           actor(),
         ),
-      /incident callback failed/,
+      /incident refused/,
     );
     assert.equal(health.listIncidents(tap.id, 200).length, 0);
     assert.equal(health.getMaintenanceHistory(tap.id).records.length, 0);

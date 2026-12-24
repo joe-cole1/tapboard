@@ -710,6 +710,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       connectPublic: () => undefined,
       connectAdmin: () => undefined,
       stats: () => ({ connected: 0 }),
+      position: () => "run.0",
     },
   } as unknown as WebRouteDependencies;
   Object.assign(dependencies, {

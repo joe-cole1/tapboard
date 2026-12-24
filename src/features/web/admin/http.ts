@@ -256,7 +256,10 @@ export async function runAdminAutosave(
 }
 
 /** Where a form post lands, if not at its usual place, and what it says there. */
-export type AdminActionResult = { readonly path?: string } & (
+export type AdminActionResult = {
+  readonly path?: string;
+  readonly cookie?: string;
+} & (
   | { readonly notice: string }
   /** It was saved, but something about it needs attention. */
   | { readonly error: string }
@@ -325,6 +328,7 @@ export function registerAdminAction(
               ...(typeof handlerResult === "string" ? { path: handlerResult } : {}),
             };
       const destination = result.path ?? destinationFor();
+      if (result.cookie !== undefined) response.setHeader("set-cookie", result.cookie);
       redirect(
         response,
         "error" in result

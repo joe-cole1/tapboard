@@ -1021,6 +1021,7 @@ connect(
     }
   },
   reconnectRefresh,
+  root.dataset.livePosition,
 );
 
 const badgeDayRefresh = watchUtcDayChanges(refreshCards);
