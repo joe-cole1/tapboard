@@ -41,7 +41,7 @@ async function saveSharedTapboardName(page: Page, name: string): Promise<void> {
   await page.goto("/admin/display/shared");
   const form = page.locator("form[data-shared-display-form]");
   await form.getByLabel("Tapboard name").fill(name);
-  await saveLive(form, "Save Default Theme");
+  await saveLive(form, "Save default theme");
 }
 
 test("authoritative SSR works without JavaScript and keeps private APIs protected", async ({
@@ -154,24 +154,25 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
   const page = await context.newPage();
   await login(page);
 
-  const quickActions = await page.locator("#quick-actions-heading").boundingBox();
-  const healthSummary = await page.locator("#attention-heading").boundingBox();
-  expect(quickActions).not.toBeNull();
-  expect(healthSummary).not.toBeNull();
-  expect(quickActions!.y).toBeLessThan(healthSummary!.y);
+  // What needs attention comes first, and only when something does.
+  const attention = page.locator("#attention-heading");
+  if (await attention.count()) {
+    const taps = (await page.locator("#tap-summary-heading").boundingBox())!;
+    expect((await attention.boundingBox())!.y).toBeLessThan(taps.y);
+  }
 
   await page.goto("/admin/keg-room");
   expect(await page.getByRole("table", { name: /Filled Kegs$/u }).count()).toBeGreaterThanOrEqual(
     2,
   );
-  const referenceAction = page.getByRole("link", { name: "Assign to a Tap", exact: true }).first();
+  const referenceAction = page.getByRole("link", { name: "Put on a Tap", exact: true }).first();
   await expect(referenceAction).toBeVisible();
   const referenceHeight = await referenceAction.evaluate(
     (node) => node.getBoundingClientRect().height,
   );
 
   await page.goto("/admin/keg-room/kegs");
-  await expect(page.getByRole("table", { name: "Physical Keg inventory" })).toBeVisible();
+  await expect(page.getByRole("table", { name: "Kegs" })).toBeVisible();
   const inventoryAction = page.getByRole("link", { name: /^Open Keg /u }).first();
   await expect(inventoryAction).toBeVisible();
   const inventoryHeight = await inventoryAction.evaluate(
@@ -200,9 +201,9 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
     .locator("summary")
     .filter({ hasText: /^Advanced settings/u })
     .click();
-  await expect(page.getByRole("heading", { name: "Pour detector" })).toBeVisible();
-  await expect(page.getByText("Detection start", { exact: true })).toBeVisible();
-  await expect(page.getByText("Candidate loss (mL)", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pour detection" })).toBeVisible();
+  await expect(page.getByText("When a pour starts", { exact: true })).toBeVisible();
+  await expect(page.getByText("Smallest drop (fl oz)", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Health rules" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Low keg level" })).toBeVisible();
   await expect(page.locator("main")).not.toContainText("candidateLossMl");
@@ -756,7 +757,7 @@ test("shared changes update inherited fields but retain explicit local overrides
   await admin.getByLabel("Tapboard name").fill("Shared renamed Tapboard");
   await admin.getByText("Cyberpunk", { exact: true }).click();
   await admin.getByText("Blue", { exact: true }).click();
-  await saveLive(admin.locator("form[data-shared-display-form]"), "Save Default Theme");
+  await saveLive(admin.locator("form[data-shared-display-form]"), "Save default theme");
   await expect(display.locator("html")).toHaveAttribute("data-theme", "warm_pub");
   await expect(display.locator("html")).toHaveAttribute("data-accent", "blue");
   await expect(display.locator(".public-header h1")).toHaveText("Shared renamed Tapboard");
@@ -803,7 +804,7 @@ test("six cards remain collision-free at supported display sizes and more than s
   await expect(page).toHaveURL(/\/admin\/taps\/new$/u);
   await page.getByLabel("Tap number").fill("7");
   await page.getByLabel("Name").fill("Seventh Tap");
-  await page.getByRole("button", { name: "Create Tap" }).click();
+  await page.getByRole("button", { name: "Add Tap" }).click();
   await page.goto("/");
   await expect(page.locator("[data-tap-id]")).toHaveCount(7);
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -977,7 +978,7 @@ test("failed targeted updates recover through bounded snapshots and preserve car
       response.url().endsWith(`/api/public/dashboard/taps/${tap2Id}`) && response.status() === 404,
   );
   await saveLive(
-    admin.locator('form[action$="/update"]').filter({ has: admin.getByLabel("Public display") }),
+    admin.locator('form[action$="/update"]').filter({ has: admin.getByLabel("On the display") }),
     "Save Tap details",
   );
   await notPublic;
@@ -986,7 +987,7 @@ test("failed targeted updates recover through bounded snapshots and preserve car
 
   await admin.locator('select[name="enabled"]').selectOption("true");
   await saveLive(
-    admin.locator('form[action$="/update"]').filter({ has: admin.getByLabel("Public display") }),
+    admin.locator('form[action$="/update"]').filter({ has: admin.getByLabel("On the display") }),
     "Save Tap details",
   );
   await expect(tap2).toHaveCount(1);

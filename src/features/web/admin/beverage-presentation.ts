@@ -19,7 +19,9 @@ import {
 } from "../../beverages/types.ts";
 import type { BeverageDetailResult } from "../../beverages/service.ts";
 import { invalidForm, nullableNumber } from "./forms.ts";
-import { humanizeAdminIdentifier } from "./detector-presentation.ts";
+import { catalogGapLabel, flavorNotes } from "./flavor-notes.ts";
+import { volume } from "./presentation.ts";
+import type { UnitSystem } from "./units.ts";
 
 const BEVERAGE_TYPE_LABELS: Readonly<Record<BeverageType, string>> = {
   beer: "Beer",
@@ -73,7 +75,7 @@ export function recipeFromForm(
   try {
     parsed = JSON.parse(serialized) as unknown;
   } catch {
-    invalidForm("Recipe must contain valid JSON.");
+    invalidForm("The recipe is not valid JSON.");
   }
   if (parsed === null) return null;
   if (typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -82,22 +84,29 @@ export function recipeFromForm(
   return parsed;
 }
 
+/** Flavor values are stored from 0 to 10 and shown everywhere from 0 to 5. */
+const SENSORY_STORED_PER_SHOWN = 2;
+
+/** A stored flavor value as the form shows it; empty when the recipe decides. */
+export function sensoryInput(stored: number | null | undefined): string {
+  return stored === null || stored === undefined ? "" : String(stored / SENSORY_STORED_PER_SHOWN);
+}
+
 export function sensoryOverridesFromForm(
   form: Readonly<Record<string, string>>,
 ): UpdateCustomBeverageInput["sensoryOverrides"] | undefined {
   if (!BEVERAGE_SENSORY_AXES.some((axis) => form[axis] !== undefined)) return undefined;
   return Object.fromEntries(
     BEVERAGE_SENSORY_AXES.flatMap((axis) => {
-      const value = nullableNumber(form[axis]);
+      const typed = nullableNumber(form[axis]);
+      if (typed === undefined) return [];
+      const value = typed === null ? null : typed * SENSORY_STORED_PER_SHOWN;
       if (
-        value !== undefined &&
         value !== null &&
-        (!Number.isFinite(value) ||
-          value < BEVERAGE_SENSORY_CANONICAL_MIN ||
-          value > BEVERAGE_SENSORY_CANONICAL_MAX)
+        !(value >= BEVERAGE_SENSORY_CANONICAL_MIN && value <= BEVERAGE_SENSORY_CANONICAL_MAX)
       )
-        invalidForm("Sensory overrides must be numbers from 0 to 10.", axis);
-      return value === undefined ? [] : [[axis, value]];
+        invalidForm("Use a number from 0 to 5.", axis);
+      return [[axis, value]];
     }),
   );
 }
@@ -110,7 +119,7 @@ export function vesselFromForm(
   const trimmed = value.trim();
   if (trimmed === "") return null;
   if (!(VESSEL_IDS as readonly string[]).includes(trimmed)) {
-    invalidForm("Fill Glass must be selected from the supported catalog.", field);
+    invalidForm("Choose a glass from the list.", field);
   }
   return trimmed;
 }
@@ -147,8 +156,8 @@ export function displayColourPicker(input: {
 }) {
   const isBeer = (input.beverageType ?? "beer").trim().toLowerCase() === "beer";
   const choice = srmChoice(input.srm);
-  const inherited = input.linked ? "From Brewfather" : isBeer ? "Matches SRM" : "Default colour";
-  const overridden = input.linked ? "This beverage only" : "Custom colour";
+  const inherited = input.linked ? "From Brewfather" : isBeer ? "Matches SRM" : "Default color";
+  const overridden = input.linked ? "This beverage only" : "Custom color";
   return {
     showSrm: isBeer,
     linked: input.linked,
@@ -165,10 +174,10 @@ export function displayColourPicker(input: {
     colourOverridden: input.colourOverridden,
     colourLabels: { inherited, overridden },
     colourResetLabel: input.linked
-      ? "Reset display colour to the Brewfather value"
+      ? "Reset display color to the Brewfather value"
       : isBeer
-        ? "Reset display colour to match SRM"
-        : "Reset display colour to the default",
+        ? "Reset display color to match SRM"
+        : "Reset display color to the default",
   };
 }
 
@@ -306,7 +315,68 @@ function boundedStrings(value: unknown, limit = 20): string[] {
       })
     : [];
 }
-export function safeAdminFlavorDetails(value: unknown) {
+
+const FLAVOR_SCALARS = [
+  ["og", "Original gravity"],
+  ["fg", "Final gravity"],
+  ["abv", "ABV"],
+  ["ibu", "IBU"],
+  ["color", "Color"],
+  ["volume", "Batch size"],
+  ["carbonation", "Carbonation"],
+  ["reportedAttenuation", "Attenuation, measured"],
+  ["recipeAttenuation", "Attenuation, from the recipe"],
+  ["apparentAttenuation", "Attenuation, from the gravities"],
+] as const;
+const FLAVOR_INGREDIENTS = [
+  ["fermentables", "Malts and sugars"],
+  ["hops", "Hops"],
+  ["yeasts", "Yeast"],
+  ["miscs", "Other ingredients"],
+] as const;
+const FLAVOR_PROVENANCE: Readonly<Record<string, string>> = {
+  operator_override: "Entered here",
+  batch_reported: "Measured in the batch",
+  batch_calculated: "Worked out from the batch",
+  batch_estimate: "Estimated for the batch",
+  recipe_target: "Recipe target",
+  legacy: "Older copy of the recipe",
+};
+const FLAVOR_SUPPORT: Readonly<Record<string, string>> = {
+  supported: "Good estimate",
+  limited: "Rough estimate",
+  unavailable: "No estimate",
+};
+const SENSORY_SOURCES: Readonly<Record<string, string>> = {
+  manual: "Your value",
+  recipe_prediction: "Estimated from the recipe",
+  style_baseline: "Typical for the style",
+};
+
+function joinNotes(value: unknown): string {
+  return [...new Set(flavorNotes(boundedStrings(value, 8)))].join("; ");
+}
+
+/** A flavor input with its unit, in the units Admin shows. */
+function flavorScalarLabel(value: number | null, unit: string | null, system: UnitSystem): string {
+  if (value === null) return "Unknown";
+  switch (unit) {
+    case "sg":
+      return value.toFixed(3);
+    case "percent":
+      return `${Number(value.toFixed(1))}%`;
+    case "l":
+      return volume(value * 1_000, system);
+    case "vol_co2":
+      return `${Number(value.toFixed(1))} volumes of CO₂`;
+    case "srm":
+      return `${Number(value.toFixed(1))} SRM`;
+    default:
+      return String(Number(value.toFixed(1)));
+  }
+}
+
+export function safeAdminFlavorDetails(value: unknown, unitSystem: UnitSystem) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const raw = object(value);
   const scalars = object(raw.scalars);
@@ -315,34 +385,23 @@ export function safeAdminFlavorDetails(value: unknown) {
   return {
     modelVersion: boundedAdminString(raw.modelVersion, 80),
     catalogVersion: boundedAdminString(raw.catalogVersion, 80),
-    scalars: [
-      "og",
-      "fg",
-      "abv",
-      "ibu",
-      "color",
-      "volume",
-      "carbonation",
-      "reportedAttenuation",
-      "recipeAttenuation",
-      "apparentAttenuation",
-    ].map((key) => {
+    scalars: FLAVOR_SCALARS.map(([key, label]) => {
       const item = object(scalars[key]);
-      const provenance = boundedAdminString(item.provenance, 40);
+      const value = boundedAdminNumber(item.value);
       return {
         key,
-        value: boundedAdminNumber(item.value),
-        unit: boundedAdminString(item.unit, 24),
-        provenance,
-        provenanceLabel: humanizeAdminIdentifier(provenance, "Unavailable"),
-        sourcePath: boundedAdminString(item.sourcePath, 160),
-        limitations: boundedStrings(item.limitations, 5),
+        label,
+        value,
+        valueLabel: flavorScalarLabel(value, boundedAdminString(item.unit, 24), unitSystem),
+        provenanceLabel:
+          FLAVOR_PROVENANCE[boundedAdminString(item.provenance, 40) ?? ""] ?? "Not recorded",
+        limitations: flavorNotes(boundedStrings(item.limitations, 5)),
       };
     }),
-    coverage: ["fermentables", "hops", "yeasts", "miscs"].map((key) => {
+    coverage: FLAVOR_INGREDIENTS.map(([key, label]) => {
       const item = object(coverage[key]);
       return {
-        key,
+        label,
         present: item.present === true,
         complete: item.complete === true,
         acceptedCount: boundedAdminNumber(item.acceptedCount),
@@ -352,25 +411,23 @@ export function safeAdminFlavorDetails(value: unknown) {
     }),
     axes: BEVERAGE_SENSORY_AXES.map((key) => {
       const item = object(axes[key]);
-      const reasons = boundedStrings(item.reasons, 8);
-      const limitations = boundedStrings(item.limitations, 8);
       return {
         key,
         value: boundedAdminNumber(item.value),
-        source: boundedAdminString(item.source, 40),
-        support: boundedAdminString(item.support, 24),
-        reasons,
-        reasonsLabel: reasons.map((reason) => humanizeAdminIdentifier(reason)).join("; "),
-        limitations,
-        limitationsLabel: limitations.map((reason) => humanizeAdminIdentifier(reason)).join("; "),
+        supportLabel: FLAVOR_SUPPORT[boundedAdminString(item.support, 24) ?? ""] ?? "No estimate",
+        reasonsLabel: joinNotes(item.reasons),
+        limitationsLabel: joinNotes(item.limitations),
       };
     }),
-    diagnostics: boundedStrings(raw.diagnostics, 30),
-    catalogGaps: boundedStrings(raw.catalogGaps, 30),
+    diagnostics: flavorNotes(boundedStrings(raw.diagnostics, 30)),
+    catalogGaps: boundedStrings(raw.catalogGaps, 30).map(catalogGapLabel),
   };
 }
 
-export function safeAdminGuidance(value: unknown): {
+export function safeAdminGuidance(
+  value: unknown,
+  unitSystem: UnitSystem,
+): {
   readonly sensory: Readonly<
     Record<
       string,
@@ -378,8 +435,6 @@ export function safeAdminGuidance(value: unknown): {
         readonly value: number | null;
         readonly source: string;
         readonly sourceLabel: string;
-        readonly confidence: string | null;
-        readonly evidence: string;
       }
     >
   >;
@@ -401,8 +456,6 @@ export function safeAdminGuidance(value: unknown): {
       readonly value: number | null;
       readonly source: string;
       readonly sourceLabel: string;
-      readonly confidence: string | null;
-      readonly evidence: string;
     }
   > = {};
   for (const axis of BEVERAGE_SENSORY_AXES) {
@@ -412,9 +465,7 @@ export function safeAdminGuidance(value: unknown): {
     sensory[axis] = {
       value: boundedAdminNumber(result.value),
       source,
-      sourceLabel: humanizeAdminIdentifier(source),
-      confidence: boundedAdminString(result.confidence, 32),
-      evidence: boundedAdminString(result.evidence, 240) ?? "Guidance unavailable.",
+      sourceLabel: SENSORY_SOURCES[source] ?? "Not enough recipe data",
     };
   }
   const rawSourceRecipes = Array.isArray(record.sourceRecipes) ? record.sourceRecipes : [];
@@ -432,6 +483,7 @@ export function safeAdminGuidance(value: unknown): {
               name,
               amount: boundedAdminNumber(ingredient.amount),
               unit: boundedAdminString(ingredient.unit, 32),
+              type: boundedAdminString(ingredient.type, 32),
               note: boundedAdminString(ingredient.note, 255),
             },
           ];
@@ -482,7 +534,7 @@ export function safeAdminGuidance(value: unknown): {
     customRecipe: safeAdminRecipe(record.customRecipe),
     sourceRecipes,
     activeSourceLabel: boundedAdminString(record.activeSourceLabel, 120),
-    flavorDetails: safeAdminFlavorDetails(record.flavorDetails),
+    flavorDetails: safeAdminFlavorDetails(record.flavorDetails, unitSystem),
     brewingEnrichmentPending: record.brewingEnrichmentPending === true,
   };
 }
@@ -533,6 +585,7 @@ export function adminBeverageDetailDto(
   usage: { readonly current: number; readonly total: number },
   deletionImpacts: readonly { readonly code: string; readonly count: number }[],
   guidance: unknown,
+  unitSystem: UnitSystem,
 ): Record<string, unknown> {
   const effective = detail.effectivePresentation;
   const source = detail.brewfatherSourceProfile;
@@ -630,7 +683,7 @@ export function adminBeverageDetailDto(
           : detail.customRecipe != null
             ? "unavailable"
             : "available",
-    guidance: safeAdminGuidance(guidance),
+    guidance: safeAdminGuidance(guidance, unitSystem),
     deletionImpact: deletionImpactSentence(
       deletionImpacts.map((impact) => ({
         code: boundedAdminString(impact.code, 80) ?? "related",

@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 // #253 PR 3 and #258: Beverage detail as link tabs with live save and the display colour
-// picker, and Keg detail with its everyday forms open and the tare behind Advanced settings,
+// picker, and Keg detail with its everyday forms open and the empty weight behind Advanced settings,
 // each with and without JavaScript.
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
@@ -43,7 +43,7 @@ for (const javaScriptEnabled of [true, false]) {
     await page.goto("/admin/beverages/new");
     await page.getByRole("textbox", { name: "Name" }).fill(name);
     await swatch(page, "10").click();
-    await page.getByRole("button", { name: "Create beverage" }).click();
+    await page.getByRole("button", { name: "Add beverage" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
 
     // Six link tabs, each a real URL that names the Beverage in the breadcrumb.
@@ -69,9 +69,9 @@ for (const javaScriptEnabled of [true, false]) {
     await tabs.getByRole("link", { name: "Presentation", exact: true }).click();
     await expect(page.locator("details.disclosure")).toHaveCount(0);
     await expect(page.getByRole("radio", { name: "10", exact: true })).toBeChecked();
-    const colour = page.getByRole("textbox", { name: "Display colour", exact: true });
+    const colour = page.getByRole("textbox", { name: "Display color", exact: true });
     const source = page.locator("[data-colour-source]");
-    const reset = page.getByRole("button", { name: "Reset display colour to match SRM" });
+    const reset = page.getByRole("button", { name: "Reset display color to match SRM" });
     await expect(colour).toHaveValue("#a73d00");
     await expect(source).toHaveText("Matches SRM");
     await expect(reset).toBeHidden();
@@ -91,9 +91,9 @@ for (const javaScriptEnabled of [true, false]) {
     // A picked colour overrides SRM, and its reset clears the override.
     urlBefore = page.url();
     await colour.fill("#336699");
-    if (!javaScriptEnabled) await page.getByRole("button", { name: "Save colour" }).click();
+    if (!javaScriptEnabled) await page.getByRole("button", { name: "Save color" }).click();
     await expectSaved(page, javaScriptEnabled, urlBefore);
-    await expect(source).toHaveText("Custom colour");
+    await expect(source).toHaveText("Custom color");
     await expect(reset).toBeVisible();
     const box = (await reset.boundingBox())!;
     expect(box.width).toBeGreaterThanOrEqual(24);
@@ -106,19 +106,19 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(colour).toHaveValue("#530c00");
     if (javaScriptEnabled) await expect(colour).toBeFocused();
 
-    // Sensory overrides save live too.
+    // Your own flavor values save live too.
     await tabs.getByRole("link", { name: "Sensory", exact: true }).click();
     const overrides = page.locator("form", {
       has: page.getByRole("spinbutton", { name: "Malt character" }),
     });
-    await overrides.getByRole("spinbutton", { name: "Malt character" }).fill("6");
-    await saveLive(overrides, "Save sensory overrides");
+    await overrides.getByRole("spinbutton", { name: "Malt character" }).fill("4.5");
+    await saveLive(overrides, "Save your values");
     await page.reload();
-    await expect(page.getByRole("spinbutton", { name: "Malt character" })).toHaveValue("6");
+    await expect(page.getByRole("spinbutton", { name: "Malt character" })).toHaveValue("4.5");
     await page.context().close();
   });
 
-  test(`Keg detail keeps everyday forms open and the tare behind Advanced settings (JavaScript ${mode})`, async ({
+  test(`Keg detail keeps everyday forms open and the empty weight behind Advanced settings (JavaScript ${mode})`, async ({
     browser,
   }) => {
     const page = await signIn(browser, javaScriptEnabled);
@@ -126,7 +126,7 @@ for (const javaScriptEnabled of [true, false]) {
     const number = String(1_000 + ((Date.now() * 2 + (javaScriptEnabled ? 1 : 0)) % 8_000));
     await page.goto("/admin/keg-room/kegs/new");
     await page.getByRole("spinbutton", { name: "Keg number" }).fill(number);
-    await page.getByRole("spinbutton", { name: "Capacity (mL)" }).fill("19000");
+    await page.getByRole("spinbutton", { name: "Capacity (gal)" }).fill("5");
     await page.getByRole("button", { name: "Add Keg" }).click();
     await page.getByRole("link", { name: new RegExp(`^Open Keg ${number}$`, "u") }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Keg ${number}`);
@@ -136,28 +136,30 @@ for (const javaScriptEnabled of [true, false]) {
     await label.getByRole("textbox", { name: "Label" }).fill("Spare");
     await saveLive(label, "Save label");
     const details = page.locator("form", {
-      has: page.getByRole("spinbutton", { name: "Capacity (mL)" }),
+      has: page.getByRole("spinbutton", { name: "Capacity (gal)" }),
     });
-    await details.getByRole("spinbutton", { name: "Capacity (mL)" }).fill("18500");
+    await details.getByRole("spinbutton", { name: "Capacity (gal)" }).fill("4.9");
     await saveLive(details, "Save details");
     expect(new URL(page.url()).pathname).toBe(kegPage);
 
-    // Tare is expert tuning: closed until opened, and its reason travels with the change.
+    // The empty weight is expert tuning: closed until opened, and its reason travels with the change.
     const advanced = page.locator("details.disclosure", { hasText: "Advanced settings" });
     await expect(advanced).not.toHaveAttribute("open", "");
     await advanced.locator("summary").click();
-    const tare = page.locator("form", { has: page.getByRole("spinbutton", { name: "Tare (g)" }) });
+    const tare = page.locator("form", {
+      has: page.getByRole("spinbutton", { name: "Empty keg weight (lb)" }),
+    });
     await tare.getByRole("textbox", { name: "Correction reason" }).fill("Weighed empty");
-    await tare.getByRole("spinbutton", { name: "Tare (g)" }).fill("4250");
-    await saveLive(tare, "Save tare");
+    await tare.getByRole("spinbutton", { name: "Empty keg weight (lb)" }).fill("9.5");
+    await saveLive(tare, "Save weight");
     await page.reload();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(`Keg ${number} — Spare`);
-    await expect(page.getByRole("spinbutton", { name: "Capacity (mL)" })).toHaveValue("18500");
+    await expect(page.getByRole("spinbutton", { name: "Capacity (gal)" })).toHaveValue("4.9");
     await page
       .locator("details.disclosure", { hasText: "Advanced settings" })
       .locator("summary")
       .click();
-    await expect(page.getByText(/→ 4250 g .* Weighed empty/u)).toBeVisible();
+    await expect(page.getByText(/→ 9\.5 lb .*Weighed empty/u)).toBeVisible();
     await page.context().close();
   });
 }

@@ -89,7 +89,7 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
           badge:
             activeCount > 0
               ? { label: `${activeCount} active`, tone: "healthy" }
-              : { label: "Not configured", tone: "muted" },
+              : { label: "Not set up", tone: "muted" },
         },
         // Each source keeps its own status; source-specific settings stay on its own page.
         beverageSources: [
@@ -97,9 +97,9 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
             name: "Brewfather",
             badge: brewfatherConnectionBadge(brewfather),
             summary: !brewfather.apiKeyConfigured
-              ? "Add an API key to import and refresh beverage data."
+              ? "Add an API key to bring in your beers."
               : brewfather.account?.enabled === true
-                ? "Beverage data is available for linking."
+                ? "Your Brewfather batches can be added as beverages."
                 : "Sync is off. Linked beverages keep their last Brewfather data.",
             count: { label: "Linked beverages", value: brewfather.totalLinkedBeverages },
             link: { label: "Open Brewfather", href: "/admin/integrations/brewfather" },
@@ -108,7 +108,7 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
             name: "Recipe files",
             badge: { label: "Available", tone: "muted" },
             summary:
-              "Import a Brewfather, BeerJSON or BeerXML file into a Custom beverage. No account needed.",
+              "Import a Brewfather, BeerJSON or BeerXML file into a beverage. No account needed.",
             count: {
               label: "Imported recipes",
               value: dependencies.beverageService.countImportedRecipes(),
@@ -163,7 +163,7 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
         request,
         context,
         "/admin/integrations-outbound-new",
-        "New outbound destination",
+        transport === "webhook" ? "Add webhook" : "Add Home Assistant",
         "/admin/integrations/outbound/new",
         {
           breadcrumbParents: [OUTBOUND_CRUMB],
@@ -199,10 +199,11 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
         `/admin/integrations/outbound/${encodeURIComponent(destination.id)}`,
         {
           breadcrumbParents: [OUTBOUND_CRUMB],
+          documentTitle: `${destination.label} · Outbound destination`,
           header: {
             title: destination.label,
             titleField: "label",
-            intro: `${destination.transport === "home_assistant" ? "Home Assistant" : "Webhook"} destination. Endpoint and credential values are never displayed.`,
+            intro: `${destination.transport === "home_assistant" ? "Home Assistant" : "Webhook"} destination. Its address, token and secret headers are never shown.`,
           } satisfies PageHeader,
           available: true,
           destination: presentation,
@@ -267,7 +268,7 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
         request,
         context,
         "/admin/integrations-telemetry-new",
-        "New telemetry source",
+        "Add telemetry source",
         "/admin/integrations/telemetry/new",
         { breadcrumbParents: [TELEMETRY_CRUMB] },
       );
@@ -376,6 +377,7 @@ export function registerIntegrationPages(dependencies: RegisterIntegrationPagesD
         `/admin/integrations/telemetry-sources/${encodeURIComponent(source.id)}`,
         {
           breadcrumbParents: [TELEMETRY_CRUMB],
+          documentTitle: `${source.name} · Telemetry source`,
           disableBlockers: telemetryDisableBlockers(usingTaps),
           source: {
             id: source.id,
@@ -411,7 +413,7 @@ export function registerOutboundMutations(
     (form) => {
       requireOutboundService(dependencies).create(outboundCreateFromForm(form));
     },
-    "Outbound destination created.",
+    "Outbound destination added.",
     { maxBytes: 16_384, maxFields: 100 },
   );
 
@@ -560,7 +562,7 @@ export function registerOutboundMutations(
     (_form, _context, params) => {
       requireOutboundService(dependencies).removeToken(params.id ?? "");
     },
-    "Home Assistant token removed and delivery disabled.",
+    "Home Assistant token removed. Delivery is off.",
   );
 
   registerAdminAction(
@@ -570,10 +572,10 @@ export function registerOutboundMutations(
     (form, _context, params) => {
       const slot = (form.slot ?? "").trim();
       const secret = form.secret ?? "";
-      if (slot === "" || secret === "") invalidForm("A header secret replacement is required.");
+      if (slot === "" || secret === "") invalidForm("Enter the new value for the secret header.");
       requireOutboundService(dependencies).setHeaderSecret(params.id ?? "", slot, secret);
     },
-    "Header secret replaced.",
+    "Secret header replaced.",
     { maxBytes: 16_384, maxFields: 20 },
   );
 
@@ -583,10 +585,10 @@ export function registerOutboundMutations(
     outboundDestinationPath,
     (form, _context, params) => {
       const slot = (form.slot ?? "").trim();
-      if (slot === "") invalidForm("A header secret slot is required.");
+      if (slot === "") invalidForm("Choose a secret header.");
       requireOutboundService(dependencies).removeHeaderSecret(params.id ?? "", slot);
     },
-    "Header secret removed and delivery disabled.",
+    "Secret header removed. Delivery is off.",
   );
 
   registerAdminAction(
@@ -672,7 +674,7 @@ export function registerIntegrationMutations(
       });
       dependencies.beverageService.setBrewfatherAccount(input, actor(context));
     },
-    "Brewfather account saved. Stored secrets are never displayed.",
+    "Brewfather account saved.",
   );
   const saveBrewfatherEnabled = (
     form: Readonly<Record<string, string>>,
@@ -729,7 +731,7 @@ export function registerIntegrationMutations(
         actor(context),
       );
     },
-    "Brewfather discovery statuses updated.",
+    "Batch statuses saved.",
     {},
     {
       handle: (body, context) => {
@@ -772,7 +774,7 @@ export function registerIntegrationMutations(
         throw new ApplicationError({
           category: failure?.category ?? "unavailable",
           code: failure?.code ?? "brewfather.sync_failed",
-          clientMessage: `Brewfather refresh incomplete. ${failure?.message ?? "The provider could not complete the refresh. Try again later."}`,
+          clientMessage: `Brewfather refresh incomplete. ${failure?.message ?? "Brewfather did not answer. Try again later."}`,
           ...(failure
             ? {
                 details: {
@@ -850,7 +852,7 @@ export function registerIntegrationMutations(
             machineKeyPageData(
               dependencies,
               context,
-              "Telemetry key created",
+              "Telemetry source added",
               issued.source.name,
               issued.initialToken,
             ),
@@ -875,11 +877,11 @@ export function registerIntegrationMutations(
                       ...failure,
                       expected: true,
                       message:
-                        "Telemetry source and key created, but the token could not be shown. Rotate the key again to get a replacement; rotation invalidates the previous key.",
+                        "Telemetry source added, but its key could not be shown. Rotate the key to get a new one.",
                     },
                     "",
                   )
-                : adminFailureMessage(failure, "Telemetry source could not be created."),
+                : adminFailureMessage(failure, "Telemetry source could not be added."),
           ),
         );
       }
@@ -945,7 +947,7 @@ export function registerIntegrationMutations(
                       ...failure,
                       expected: true,
                       message:
-                        "Telemetry key rotated, but the token could not be shown. Rotate the key again to get a replacement; rotation invalidates the previous key.",
+                        "Telemetry key rotated, but the new key could not be shown. Rotate it again to get another.",
                     },
                     "",
                   )
@@ -962,7 +964,7 @@ export function registerIntegrationMutations(
     (_form, context, params) => {
       dependencies.telemetryService.disableSource(params.id!, actor(context));
     },
-    "Telemetry source disabled and its current key revoked.",
+    "Telemetry source disabled. Its key no longer works.",
   );
 }
 
@@ -972,19 +974,23 @@ export function telemetryEndpointUrl(canonicalOrigin: string | undefined): strin
 }
 
 export const OUTBOUND_EVENT_FIELDS = [
-  { eventType: "fill.assigned", name: "subscription_fill_assigned", label: "Fill assigned" },
-  { eventType: "fill.ended", name: "subscription_fill_ended", label: "Fill ended" },
-  { eventType: "pour.completed", name: "subscription_pour_completed", label: "Pour completed" },
-  { eventType: "keg.low", name: "subscription_keg_low", label: "Keg low" },
+  {
+    eventType: "fill.assigned",
+    name: "subscription_fill_assigned",
+    label: "Filled Keg put on a Tap",
+  },
+  { eventType: "fill.ended", name: "subscription_fill_ended", label: "Keg kicked" },
+  { eventType: "pour.completed", name: "subscription_pour_completed", label: "Pour finished" },
+  { eventType: "keg.low", name: "subscription_keg_low", label: "Low keg level" },
   {
     eventType: "health.transitioned",
     name: "subscription_health_transitioned",
-    label: "Health transitioned",
+    label: "Health warning started or ended",
   },
   {
     eventType: "integration.status_changed",
     name: "subscription_integration_status_changed",
-    label: "Integration status changed",
+    label: "Connection status changed",
   },
 ] as const satisfies readonly {
   readonly eventType: EventType;
@@ -1082,7 +1088,7 @@ function brewfatherDiscoveryResource(
 
 const BREWFATHER_CONNECTION_LABELS: Readonly<Record<string, string>> = {
   healthy: "Connected",
-  unknown: "Awaiting verification",
+  unknown: "Not checked yet",
   partial: "Refresh incomplete",
   disconnected: "Disconnected",
 };
@@ -1144,21 +1150,20 @@ export function brewfatherRefreshNotice(result: SyncResult, linkedBeverages: num
 
 /**
  * The one Brewfather status word, shown on Overview, the Integrations card and the Brewfather
- * page: Not configured, Disabled, API key required, Awaiting verification, Connected, Refresh
+ * page: Not set up, Disabled, API key required, Not checked yet, Connected, Refresh
  * incomplete or Disconnected.
  */
 export function brewfatherConnectionBadge(status: BrewfatherStatus): {
   readonly label: string;
   readonly tone: "healthy" | "degraded" | "muted";
 } {
-  if (!status.configured) return { label: "Not configured", tone: "muted" };
+  if (!status.configured) return { label: "Not set up", tone: "muted" };
   if (status.account?.enabled !== true) return { label: "Disabled", tone: "muted" };
   if (!status.apiKeyConfigured) return { label: "API key required", tone: "degraded" };
-  const label = BREWFATHER_CONNECTION_LABELS[status.connectionState] ?? "Awaiting verification";
+  const label = BREWFATHER_CONNECTION_LABELS[status.connectionState] ?? "Not checked yet";
   return {
     label,
-    tone:
-      label === "Connected" ? "healthy" : label === "Awaiting verification" ? "muted" : "degraded",
+    tone: label === "Connected" ? "healthy" : label === "Not checked yet" ? "muted" : "degraded",
   };
 }
 
@@ -1182,7 +1187,7 @@ export function requireOutboundService(
     throw new ApplicationError({
       category: "unavailable",
       code: "outbound.unavailable",
-      clientMessage: "Outbound integrations are not available in this application.",
+      clientMessage: "Outbound delivery is not available.",
     });
   }
   return service;
@@ -1208,8 +1213,15 @@ export function outboundShortId(value: string): string {
 }
 
 export function outboundStateLabel(value: string): string {
-  return humanizeAdminIdentifier(value, "Unknown");
+  return OUTBOUND_STATE_LABELS[value] ?? humanizeAdminIdentifier(value, "Unknown");
 }
+
+const OUTBOUND_STATE_LABELS: Readonly<Record<string, string>> = {
+  degraded: "Needs attention",
+  leased: "Sending now",
+  succeeded: "Delivered",
+  terminal: "Not delivered",
+};
 
 export function outboundStateClass(value: string): "healthy" | "degraded" | "muted" {
   if (value === "healthy") return "healthy";
@@ -1241,12 +1253,12 @@ export function outboundConfigPresentation(
     endpointConfigured: isHa ? config.authConfigured : config.endpointConfigured,
     endpointAvailable: isHa ? config.authAvailable : config.endpointAvailable,
     credentialStateLabel: available
-      ? "Configured"
+      ? "Saved"
       : configured
-        ? "Configured but unavailable"
+        ? "Saved, but can't be read"
         : isHa
-          ? "Token not configured"
-          : "Endpoint not configured",
+          ? "No token"
+          : "No endpoint",
     staticHeaders: config.staticHeaders.map((header) => ({ name: header.name })),
     secretHeaders: config.secretHeaders.map((header) => ({
       name: header.name,
@@ -1292,7 +1304,7 @@ export function outboundDestinationPresentation(
     lastSuccessAt: destination.lastSuccessAt,
     lastSuccessAtLabel:
       destination.lastSuccessAt === null
-        ? "No confirmed success"
+        ? "Never"
         : timestampLabel(destination.lastSuccessAt, timeZone),
     version:
       version === null
@@ -1329,7 +1341,7 @@ export function outboundHistoryPresentation(
     lastErrorCode: row.lastErrorCode,
     lastAttemptAt: row.lastAttemptAt,
     lastAttemptAtLabel:
-      row.lastAttemptAt === null ? "Not attempted" : timestampLabel(row.lastAttemptAt, timeZone),
+      row.lastAttemptAt === null ? "Not yet" : timestampLabel(row.lastAttemptAt, timeZone),
     nextAttemptAt: row.nextAttemptAt,
     nextAttemptAtLabel: timestampLabel(row.nextAttemptAt, timeZone),
     canRetry: mutable && row.state === "terminal",
@@ -1417,7 +1429,7 @@ export function outboundCreateFromForm(
       ? "webhook"
       : form.transport === "home_assistant"
         ? "home_assistant"
-        : invalidForm("Choose an outbound transport.", "transport");
+        : invalidForm("Choose Home Assistant or a webhook.", "transport");
   const common = {
     label: form.label ?? "",
     transport,
@@ -1480,6 +1492,7 @@ export function machineKeyPageData(
   return {
     page: {
       title,
+      documentTitle: `${sourceName} · ${title}`,
       path: "/admin/integrations/telemetry",
       breadcrumbs,
       csrfToken: context.csrfToken,

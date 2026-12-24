@@ -3,14 +3,14 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: "Taps",
-    intro: "A compact view of serving positions, assignments, and current health.",
+    intro: "Every faucet, what it pours and how it is doing.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
 
   <%~ include("/partials/section-heading", {
     id: "tap-list-heading",
-    title: "Tap list",
-    intro: `${it.pagination.total} tap${it.pagination.total === 1 ? "" : "s"}`,
+    title: "All Taps",
+    intro: `${it.pagination.total} Tap${it.pagination.total === 1 ? "" : "s"}`,
     actions: [{ label: "Add Tap", href: "/admin/taps/new", primary: true }],
   }) %>
 
@@ -20,8 +20,8 @@
     <%~ include("/partials/empty-state", { ...it.empty, id: "tap-empty-heading" }) %>
   <% } else { %>
       <table class="table table--wide table--library" aria-label="Taps">
-        <caption class="sr-only">Tap assignments and health</caption>
-        <thead><tr><th scope="col">Tap</th><th scope="col">Assignment</th><th scope="col">Remaining</th><th scope="col">Health</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+        <caption class="sr-only">What each Tap pours, and its health</caption>
+        <thead><tr><th scope="col">Tap</th><th scope="col">Beverage</th><th scope="col">Remaining</th><th scope="col">Health</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
         <tbody>
           <% for (const tap of it.taps) { %>
             <tr data-tap-id="<%= tap.id %>">
@@ -31,21 +31,19 @@
                   <% } else { %>
                   <div class="library-cell__preview" aria-hidden="true"></div>
                 <% } %>
-                <a class="library-cell__name" href="/admin/taps/<%= tap.id %>">Tap <%= tap.tapNumber %><% if (tap.name) { %> — <%= tap.name %><% } else { %> — Unnamed Tap<% } %></a>
-                <span class="library-cell__type"><%= tap.previewLabel %></span>
+                <a class="library-cell__name" href="/admin/taps/<%= tap.id %>">Tap <%= tap.tapNumber %><% if (tap.name) { %> — <%= tap.name %><% } %></a>
               </div></th>
-              <td data-label="Assignment"><% if (tap.assignment) { %><a
+              <td data-label="Beverage"><% if (tap.assignment) { %><a
                 href="/admin/keg-room/fills/<%= tap.assignment.fillId %>"><%= tap.assignmentLabel %></a><% if (tap.assignment.kegId) { %><span
                 class="muted"> · <a href="/admin/keg-room/kegs/<%= tap.assignment.kegId %>">Keg
                 <%= tap.assignment.kegNumber %><% if (tap.assignment.kegLabel) { %> —
-                <%= tap.assignment.kegLabel %><% } %></a></span><% } %><% } else { %>Unassigned<% } %></td>
+                <%= tap.assignment.kegLabel %><% } %></a></span><% } %><% } else { %>Empty<% } %></td>
               <td data-label="Remaining"><%= tap.remaining %></td>
               <td data-label="Health"><%~ include("/partials/status-badge", tap.healthBadge) %></td>
               <td data-label="Status"><%~ include("/partials/status-badge", tap.statusBadge) %></td>
               <td><a class="button button--secondary button--small"
                 href="/admin/taps/<%= tap.id %>">Open<span class="sr-only"> Tap
-                <%= tap.tapNumber %><% if (tap.name) { %> — <%= tap.name %><% } else { %> — Unnamed
-                Tap<% } %></span></a></td>
+                <%= tap.tapNumber %><% if (tap.name) { %> — <%= tap.name %><% } %></span></a></td>
             </tr>
           <% } %>
         </tbody>

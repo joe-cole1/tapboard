@@ -88,6 +88,7 @@ void test("Beverages list and detail use a beer's SRM colour unless an explicit 
     { current: 0, total: 0 },
     [],
     null,
+    "us",
   );
   assert.equal(detail["resolvedColor"], SRM_40);
   // The edit form still shows only the stored explicit colour.

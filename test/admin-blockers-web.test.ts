@@ -136,7 +136,7 @@ void test("blocker lines put the permanent reason first and always name the way 
       ],
       "kegs",
     ),
-    "This also deletes 1 tare correction, 3 maintenance records and 1 Filled Keg and its pours.",
+    "This also deletes 1 weight correction, 3 maintenance records and 1 Filled Keg and its pours.",
   );
   assert.equal(
     deletionImpactSentence([{ code: "kegs", count: 1 }], "kegs"),
@@ -180,7 +180,7 @@ void test("Tap deletion and retiring show a linked blocker or the inline copy-th
   );
   assert.deepEqual(blockers(section(usedHtml, "lifecycle-heading")), [
     {
-      text: "Tap 2 has a Filled Keg on it, so it can't be retired yet. Take it off in Assignment →",
+      text: "Tap 2 has a Filled Keg on it, so it can't be retired yet. Take it off tap →",
       href: "#assignment",
     },
   ]);
@@ -255,7 +255,7 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
     "delete-filled-keg",
   );
   assert.deepEqual(blockers(endedDelete), []);
-  assert.match(endedDelete, /<summary>Delete Filled Keg permanently<\/summary>/u);
+  assert.match(endedDelete, /<summary>Delete Filled Keg<\/summary>/u);
   assert.match(endedDelete, /class="confirm-prompt__value">Sentence Stout — Keg 1</u);
 
   const endedKegDelete = section(

@@ -18,13 +18,15 @@ import {
 import {
   fallbackAdminTapPage,
   safeDashboardTap,
-  safeHealthOverview,
+  tapHealth,
   tapRemainingLabel,
+  tapStatusBadge,
 } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
-import { filterForm, numberedPageNavigation, type StatusBadge } from "./presentation.ts";
-import { renderTapDetail, TAP_TABS, tapPagePath } from "./tap-detail.ts";
-import { nullable, nullableNumber, invalidForm } from "./forms.ts";
+import { filterForm, numberedPageNavigation } from "./presentation.ts";
+import { renderTapDetail, TAP_TABS, tapFormUnits, tapPagePath } from "./tap-detail.ts";
+import { nullable, invalidForm } from "./forms.ts";
+import { formUnitSystem, measurementFromForm, unitSystemOf, type Measurement } from "./units.ts";
 import { actor, type AdminContext } from "./context.ts";
 import { tapCardOverrideFromForm } from "./presentation-overrides.ts";
 import { detectorOverrideFromForm, healthOverrideFromForm } from "./detector-presentation.ts";
@@ -53,26 +55,18 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
         item.id,
         dependencies.logger,
       );
-      const health = safeHealthOverview(dependencies.healthService, item.id, dependencies.logger);
+      const health = tapHealth(dependencies.healthService, item.id, dependencies.logger);
       return {
         ...item,
         assignmentLabel:
-          item.assignment === null
-            ? "Unassigned"
-            : (item.assignment.beverageName ?? "Assigned fill"),
+          item.assignment === null ? "Empty" : (item.assignment.beverageName ?? "Filled Keg"),
         kegLabel:
           item.assignment === null || item.assignment.kegNumber === null
             ? null
             : `Keg ${item.assignment.kegNumber}${item.assignment.kegLabel ? ` — ${item.assignment.kegLabel}` : ""}`,
         remaining: tapRemainingLabel(publicCard, item.assignment !== null),
-        healthLabel: tapHealthLabel(String(health.state)),
-        statusLabel: item.isRetired ? "Retired" : item.enabled ? "Enabled" : "Disabled",
-        healthBadge: tapHealthBadge(health),
-        statusBadge: {
-          label: item.isRetired ? "Retired" : item.enabled ? "Enabled" : "Disabled",
-          ...(item.enabled && !item.isRetired ? { tone: "active" } : {}),
-        } satisfies StatusBadge,
-        previewLabel: publicCard === null ? "No public preview" : "Public card preview",
+        healthBadge: health.badge,
+        statusBadge: tapStatusBadge(item),
         vessel:
           publicCard === null
             ? null
@@ -88,7 +82,6 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
                 displayColor: publicCard.displayColor,
                 tapNumber: item.tapNumber,
               },
-        health,
       };
     });
     renderAdmin(dependencies, response, request, context, "/admin/taps", "Taps", "/admin/taps", {
@@ -96,7 +89,7 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
       filter: filterForm({
         action: "/admin/taps",
         label: "Filter Taps",
-        search: { value: index.query, placeholder: "Tap number, name, assignment, or keg" },
+        search: { value: index.query, placeholder: "Tap number, name, beverage, or Keg" },
         selects: [
           {
             name: "state",
@@ -105,9 +98,9 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
             defaultValue: "all",
             options: [
               { value: "all", label: "All" },
-              { value: "assigned", label: "Assigned" },
-              { value: "unassigned", label: "Unassigned" },
-              { value: "disabled", label: "Disabled" },
+              { value: "assigned", label: "With a Filled Keg" },
+              { value: "unassigned", label: "Empty" },
+              { value: "disabled", label: "Hidden" },
               { value: "retired", label: "Retired" },
             ],
           },
@@ -117,13 +110,11 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
         index.query || index.state !== "all"
           ? {
               title: "No matching Taps",
-              text: "Try a different search or state filter.",
-              actions: [{ label: "Add a Tap", href: "/admin/taps/new", primary: true }],
+              text: "Try a different search or filter.",
             }
           : {
-              title: "No Taps are configured",
-              text: "Create a Tap to establish a serving position.",
-              actions: [{ label: "Create the first Tap", href: "/admin/taps/new", primary: true }],
+              title: "No Taps yet",
+              text: "Add a Tap for each faucet you pour from.",
             },
       pageNavigation: numberedPageNavigation(
         "Tap pages",
@@ -149,8 +140,9 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
       request,
       context,
       "/admin/tap-new",
-      "New Tap",
+      "Add Tap",
       "/admin/taps/new",
+      { units: tapFormUnits(unitSystemOf(dependencies.displayService.getSettings())) },
     );
   });
 
@@ -173,18 +165,41 @@ const TAP_DETAIL_FIELDS = [
   "servingPressureKpa",
   "lineLengthMm",
   "lineDiameterMm",
+  "units",
   "notes",
   "acknowledgeTelemetryEndpointImpact",
 ] as const;
 
-/** The JSON body's string fields whose names start with `prefix` (the override forms). */
+/** The posted serving setup, converted from the form's units. Blank clears a value. */
+function servingSetupFromForm(
+  form: Readonly<Record<string, string>>,
+  current?: Readonly<
+    Record<"servingPressureKpa" | "lineLengthMm" | "lineDiameterMm", number | null>
+  >,
+) {
+  const system = formUnitSystem(form);
+  const read = (
+    kind: Measurement,
+    field: "servingPressureKpa" | "lineLengthMm" | "lineDiameterMm",
+  ): number | null | undefined => {
+    const raw = nullable(form[field]);
+    return typeof raw === "string" ? measurementFromForm(kind, raw, system, current?.[field]) : raw;
+  };
+  return {
+    servingPressureKpa: read("pressure", "servingPressureKpa"),
+    lineLengthMm: read("lineLength", "lineLengthMm"),
+    lineDiameterMm: read("lineDiameter", "lineDiameterMm"),
+  };
+}
+
+/** The JSON body's `units` and string fields whose names start with `prefix` (the override forms). */
 function prefixedFieldStrings(
   body: Readonly<Record<string, unknown>>,
   prefix: string,
 ): Record<string, string> {
   return autosaveFieldStrings(
     body,
-    Object.keys(body).filter((key) => key.startsWith(prefix)),
+    Object.keys(body).filter((key) => key === "units" || key.startsWith(prefix)),
   );
 }
 
@@ -221,9 +236,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         name: nullable(form.name),
         enabled: form.enabled === "true",
         gasType: nullable(form.gasType),
-        servingPressureKpa: nullableNumber(form.servingPressureKpa),
-        lineLengthMm: nullableNumber(form.lineLengthMm),
-        lineDiameterMm: nullableNumber(form.lineDiameterMm),
+        ...servingSetupFromForm(form, dependencies.tapService.getTap(params.id!)),
         notes: nullable(form.notes),
         acknowledgeTelemetryEndpointImpact: form.acknowledgeTelemetryEndpointImpact === "true",
       },
@@ -269,11 +282,14 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
       actor(context),
     );
     return requiresFreshBaseline
-      ? "Telemetry sources updated; a fresh baseline is required."
-      : "Telemetry sources updated.";
+      ? "Sources saved. The next steady reading sets the new level."
+      : "Sources saved.";
   };
   const saveDetector = (form: TapForm, context: AdminContext, params: TapParams) => {
-    const override = detectorOverrideFromForm(form);
+    const override = detectorOverrideFromForm(
+      form,
+      dependencies.detectorService.getTapOverride(params.id!)?.override ?? {},
+    );
     if (Object.keys(override).length === 0) {
       dependencies.detectorService.clearTapOverride(params.id!, actor(context));
       return;
@@ -286,8 +302,10 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     dependencies.detectorService.setTapOverride(params.id!, override, actor(context));
   };
   const saveHealth = (form: TapForm, context: AdminContext, params: TapParams) => {
-    const effective = dependencies.healthService.getEffectiveConfig(params.id!).effective;
-    const override = healthOverrideFromForm(form, effective);
+    const override = healthOverrideFromForm(
+      form,
+      dependencies.healthService.getEffectiveConfig(params.id!),
+    );
     if (override === null) {
       dependencies.healthService.clearTapOverride(params.id!, actor(context));
       return;
@@ -306,15 +324,13 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
           name: nullable(form.name),
           enabled: form.enabled !== "false",
           gasType: nullable(form.gasType),
-          servingPressureKpa: nullableNumber(form.servingPressureKpa),
-          lineLengthMm: nullableNumber(form.lineLengthMm),
-          lineDiameterMm: nullableNumber(form.lineDiameterMm),
+          ...servingSetupFromForm(form),
           notes: nullable(form.notes),
         },
         actor(context),
       );
     },
-    "Tap created.",
+    "Tap added.",
   );
   registerAdminAction(
     dependencies,
@@ -372,7 +388,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Fill assigned.",
+    "Filled Keg put on the Tap.",
   );
   registerAdminAction(
     dependencies,
@@ -411,7 +427,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Tap-card display override saved.",
+    "Saved for this Tap.",
     {},
     {
       handle: (body, context, params) => {
@@ -464,7 +480,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     (_form, context, params) => {
       dependencies.tapService.unassign(params.id!, actor(context));
     },
-    "Tap unassigned.",
+    "Filled Keg taken off the Tap.",
   );
   registerAdminAction(
     dependencies,
@@ -476,7 +492,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         throw new ApplicationError({
           category: "conflict",
           code: "tap.unassigned",
-          clientMessage: "The Tap has no Fill to move.",
+          clientMessage: "This Tap has no Filled Keg to move.",
         });
       }
       dependencies.tapService.moveFill(
@@ -485,14 +501,14 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Fill moved to the selected Tap.",
+    "Filled Keg moved.",
   );
   registerAdminAction(
     dependencies,
     "/admin/taps/:id/authority",
     (params) => tapPagePath(params.id ?? "", "sensors"),
     (form, context, params) => ({ notice: saveAuthority(form, context, params) }),
-    "Telemetry sources updated.",
+    "Sources saved.",
     {},
     tapAutosave(
       (body) => autosaveFieldStrings(body, ["levelSourceId", "conditionSourceId", "flowSourceId"]),
@@ -505,7 +521,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     "/admin/taps/:id/detector-config",
     (params) => tapPagePath(params.id ?? "", "sensors"),
     saveDetector,
-    "Pour-detector override updated.",
+    "Pour detection saved.",
     {},
     tapAutosave((body) => prefixedFieldStrings(body, "detector."), saveDetector),
   );
@@ -514,7 +530,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     "/admin/taps/:id/health-config",
     (params) => tapPagePath(params.id ?? "", "sensors"),
     saveHealth,
-    "Health override updated.",
+    "Health rules saved.",
     {},
     tapAutosave((body) => prefixedFieldStrings(body, "health."), saveHealth),
   );
@@ -525,7 +541,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     (_form, context, params) => {
       dependencies.detectorService.manualRebaseline(params.id!, actor(context));
     },
-    "Tap rebaseline requested.",
+    "Keg level reset. The next steady reading sets the new level.",
   );
   registerAdminAction(
     dependencies,
@@ -560,7 +576,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     (form, context, params) => {
       const confirmation = form.confirmation ?? "";
       if (confirmation.trim().length === 0) {
-        invalidForm("Type the exact visible Tap label to confirm permanent deletion.");
+        invalidForm("Type the Tap's name exactly as shown to delete it.");
       }
       const service = dependencies.tapService as TapService & {
         readonly deleteTapConfirmed?: (
@@ -597,33 +613,4 @@ export function isTapNameOnlyForm(form: Readonly<Record<string, string>>): boole
   return Object.keys(form).every(
     (field) => field === "_csrf" || field === "updatedAt" || field === "name",
   );
-}
-
-function tapHealthLabel(state: string): string {
-  return state === "healthy"
-    ? "Healthy"
-    : state === "degraded"
-      ? "Degraded"
-      : state === "not_configured"
-        ? "Not configured"
-        : state === "active"
-          ? "Active"
-          : "Unknown";
-}
-
-/** The Health column: the state, then the severity when there is one. */
-function tapHealthBadge(health: Readonly<Record<string, unknown>>): StatusBadge {
-  const state = String(health.state);
-  const severity = String(health.severity);
-  return {
-    label: `${tapHealthLabel(state)}${severity !== "none" ? ` · ${String(health.severityLabel)}` : ""}`,
-    tone:
-      severity === "critical"
-        ? "critical"
-        : severity === "warning" || state === "degraded"
-          ? "warning"
-          : state === "healthy"
-            ? "healthy"
-            : "muted",
-  };
 }

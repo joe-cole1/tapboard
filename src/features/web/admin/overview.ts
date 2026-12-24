@@ -1,8 +1,8 @@
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { registerAdminGet } from "./http.ts";
-import { isActionableHealth, type StatTile, type StatusBadge } from "./presentation.ts";
+import type { StatTile, StatusBadge } from "./presentation.ts";
+import { tapHealth, tapStatusBadge } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
-import { humanizeAdminIdentifier, healthCheckPresentation } from "./detector-presentation.ts";
 import { adminContext } from "./context.ts";
 import { brewfatherConnectionBadge } from "./integrations.ts";
 import type {
@@ -14,10 +14,13 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
   registerAdminGet(dependencies, "/admin/overview", (request, response, context) => {
     const taps = dependencies.tapService.listTaps();
     const fills = dependencies.fillService.listFills();
-    const health = dependencies.healthService.listAdminOverview();
-    const actionableHealth = health.filter((item) =>
-      isActionableHealth(item.aggregate.state, item.aggregate.severity),
-    );
+    const health = taps
+      .filter((tap) => !tap.isRetired)
+      .map((tap) => ({
+        tap,
+        health: tapHealth(dependencies.healthService, tap.id, dependencies.logger),
+      }));
+    const attention = health.filter((item) => item.health.needsAttention);
     const kegs = dependencies.kegService.listKegs();
     const brewfather = dependencies.beverageService.getBrewfatherStatus();
     const header = dependencies.dashboardService.getHeader();
@@ -31,84 +34,57 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
       "Overview",
       "/admin/overview",
       {
-        metrics: [
-          {
-            label: "Enabled taps",
-            value: taps.filter((tap) => tap.enabled && !tap.isRetired).length,
-            href: "/admin/taps",
-          },
-          {
-            label: "Active fills",
-            value: fills.filter((fill) => fill.state !== "ended").length,
-            href: "/admin/keg-room?state=active",
-          },
-          {
-            label: "On deck",
-            value: fills.filter((fill) => fill.state === "on_deck").length,
-            href: "/admin/keg-room?state=on_deck",
-          },
-          { label: "Health warnings", value: actionableHealth.length, href: "#attention-heading" },
-        ] satisfies readonly StatTile[],
         taps: taps.map((tap) => {
-          const isPublic = tap.enabled && !tap.isRetired;
           return {
-            id: tap.id,
-            title: `#${tap.tapNumber}${tap.name ? ` — ${tap.name}` : ""}`,
-            assignmentLabel: tap.activeAssignment?.beverageName || "Unassigned",
-            badge: {
-              label: tap.isRetired ? "Retired" : tap.enabled ? "Enabled" : "Disabled",
-              tone: isPublic ? "healthy" : "muted",
-            } satisfies StatusBadge,
-            publicLabel: isPublic ? "Enabled" : "Hidden",
+            title: `Tap ${tap.tapNumber}${tap.name ? ` — ${tap.name}` : ""}`,
+            assignmentLabel: tap.activeAssignment?.beverageName || "Empty",
+            badge: tapStatusBadge(tap),
             href: `/admin/taps/${encodeURIComponent(tap.id)}`,
           };
         }),
-        health: actionableHealth.map((item) => ({
-          tapId: item.tapId,
-          tapNumber: taps.find((tap) => tap.id === item.tapId)?.tapNumber ?? null,
-          tapLabel: `Tap ${taps.find((tap) => tap.id === item.tapId)?.tapNumber ?? "unknown"}`,
-          tapName: item.name,
-          href: `/admin/taps/${encodeURIComponent(item.tapId)}`,
-          badge: healthBadge(item.aggregate.state, item.aggregate.severity),
-          state: item.aggregate.state,
-          stateLabel: humanizeAdminIdentifier(item.aggregate.state),
-          severity: item.aggregate.severity,
-          severityLabel: humanizeAdminIdentifier(item.aggregate.severity),
-          checksLabel: (item.checks ?? [])
-            .filter((check) => isActionableHealth(check.state, check.severity))
-            .map((check) => healthCheckPresentation(check.checkId).title)
-            .join(", "),
-          checks: (item.checks ?? [])
-            .filter((check) => isActionableHealth(check.state, check.severity))
-            .map((check) => ({
-              id: check.checkId,
-              label: healthCheckPresentation(check.checkId).title,
-              state: check.state,
-              stateLabel: humanizeAdminIdentifier(check.state),
-              severity: check.severity,
-              severityLabel: humanizeAdminIdentifier(check.severity),
-              reason: check.reason,
-              reasonLabel: check.reason === null ? null : humanizeAdminIdentifier(check.reason),
-            })),
+        attention: attention.map(({ tap, health: { badge, checks } }) => ({
+          title: `Tap ${tap.tapNumber}${tap.name ? ` — ${tap.name}` : ""}`,
+          href: `/admin/taps/${encodeURIComponent(tap.id)}/sensors`,
+          badge,
+          // A check that can't tell says why ("the last reading is old"), not that its warning is on.
+          checksLabel: [
+            ...new Set(
+              checks
+                .filter((check) => check.needsAttention)
+                .map(({ warning, reasonLabel, label }) =>
+                  warning || reasonLabel === null
+                    ? label
+                    : reasonLabel[0]!.toUpperCase() + reasonLabel.slice(1),
+                ),
+            ),
+          ].join(", "),
         })),
+        healthSummary:
+          attention.length > 0 || health.length === 0
+            ? null
+            : health.every((item) => item.health.reported)
+              ? "All Taps are healthy."
+              : health.some((item) => item.health.reported)
+                ? "No Tap needs attention."
+                : "No Tap reports its health yet.",
         kegRoom: [
           {
-            label: "Active kegs",
+            label: "Active Kegs",
             value: kegs.filter((keg) => keg.isActive).length,
             href: "/admin/keg-room/kegs?status=active",
           },
           {
-            label: "On tap",
+            label: "On Tap",
             value: fills.filter((fill) => fill.state === "on_tap").length,
             href: "/admin/keg-room?state=on_tap",
           },
           {
-            label: "On deck",
+            label: "On Deck",
             value: fills.filter((fill) => fill.state === "on_deck").length,
             href: "/admin/keg-room?state=on_deck",
           },
           {
-            label: "Available fills",
+            label: "Available Filled Kegs",
             value: fills.filter((fill) => fill.state === "available").length,
             href: "/admin/keg-room?state=available",
           },
@@ -139,31 +115,9 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
             href: "/admin/integrations/brewfather",
           },
         ] satisfies readonly StatTile[],
-        quickLinks: [
-          { label: "Manage Taps", href: "/admin/taps" },
-          { label: "Open Keg Room", href: "/admin/keg-room" },
-          { label: "Manage Beverages", href: "/admin/beverages" },
-          { label: "Configure Integrations", href: "/admin/integrations" },
-          { label: "Adjust Display", href: "/admin/display" },
-        ],
       },
     );
   });
-}
-
-/** A Tap's overall health as a badge: severity first, then state. */
-function healthBadge(state: string, severity: string): StatusBadge {
-  return {
-    label: humanizeAdminIdentifier(severity === "none" ? state : severity),
-    tone:
-      severity === "critical"
-        ? "critical"
-        : severity === "warning"
-          ? "warning"
-          : state === "active"
-            ? "active"
-            : "degraded",
-  };
 }
 
 export function registerAdminEventRoutes(dependencies: RegisterAdminEventRoutesDependencies): void {

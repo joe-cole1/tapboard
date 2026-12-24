@@ -150,7 +150,7 @@ for (const colorScheme of ["dark", "light"] as const) {
 test("Overview's integration tiles open the pages they describe", async ({ page }) => {
   await signIn(page);
   await page.goto("/admin/overview");
-  const section = page.getByRole("region", { name: "Connectivity and integrations" });
+  const section = page.getByRole("region", { name: "Integrations" });
   await expect(section.getByRole("link", { name: /Telemetry sources/u })).toHaveAttribute(
     "href",
     "/admin/integrations/telemetry",

@@ -387,7 +387,7 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   await admin.goto("/admin/taps");
   const normalAdminRow = admin.locator(`tr[data-tap-id="${normalTapId}"]`);
   await normalAdminRow.getByRole("link", { name: /^Open Tap /u }).click();
-  await admin.getByLabel("Enable Mystery Tap").check();
+  await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).check();
   await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
 
   await expect(storyPage.getByRole("heading", { name: "Mystery Tap" })).toBeVisible();
@@ -398,7 +398,7 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   await admin.goto("/admin/taps");
   const cleanupRow = admin.locator(`tr[data-tap-id="${normalTapId}"]`);
   await cleanupRow.getByRole("link", { name: /^Open Tap /u }).click();
-  await admin.getByLabel("Enable Mystery Tap").uncheck();
+  await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).uncheck();
   await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
   await context.close();
 });
@@ -477,7 +477,7 @@ test("Mystery redaction, reveal, finite graphics, and stable roots", async ({ br
   await admin.goto("/admin/taps");
   const normalAdminRow = admin.locator(`tr[data-tap-id="${normalTapId}"]`);
   await normalAdminRow.getByRole("link", { name: /^Open Tap /u }).click();
-  await admin.getByLabel("Enable Mystery Tap").check();
+  await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).check();
   await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
   const findMysteryFrame = async (): Promise<string | null> =>
     page.evaluate(
@@ -592,7 +592,7 @@ test("Mystery redaction, reveal, finite graphics, and stable roots", async ({ br
   await context.close();
 });
 
-test("the manual density override autosaves and survives a reload (#227)", async ({ page }) => {
+test("the density autosaves and survives a reload (#227)", async ({ page }) => {
   await login(page);
   await page.goto("/admin/beverages");
   const beverageLink = page
@@ -603,7 +603,7 @@ test("the manual density override autosaves and survives a reload (#227)", async
   expect(beverageHref).toMatch(/^\/admin\/beverages\/[^/]+$/u);
   await beverageLink.click();
   const presentationForm = page.locator('form[action$="/update"][data-autosave="blur"]');
-  const density = presentationForm.getByLabel("Manual density override");
+  const density = presentationForm.getByLabel("Density");
   const autosave = async (value: string) => {
     await expect(presentationForm).toHaveAttribute("data-autosave-initialized", "true");
     const request = page.waitForRequest(

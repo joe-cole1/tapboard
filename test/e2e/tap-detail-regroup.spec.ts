@@ -85,7 +85,7 @@ test("the Tap page is five tabs that work without JavaScript, each with open eve
   // Public card: the preview and its display options first.
   await expect(tabs.nth(0)).toHaveAttribute("aria-current", "page");
   await expect(page.locator("[data-display-preview]")).toBeVisible();
-  await expect(page.getByLabel("Enable Mystery Tap")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Mystery Tap", exact: true })).toBeVisible();
   await expect(page.getByLabel("Tap name")).toHaveCount(0);
   // The metric switches sit side by side on a wide screen.
   const switches = page.getByRole("list", { name: "On the public card" }).getByRole("switch");
@@ -100,7 +100,7 @@ test("the Tap page is five tabs that work without JavaScript, each with open eve
   await expect(page).toHaveURL(/\/identity$/u);
   await expect(page.getByLabel("Tap name")).toBeVisible();
   await expect(page.getByLabel("Gas type")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Assignment" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Filled Keg", exact: true })).toBeVisible();
   await expect(page.locator(".admin-breadcrumbs__trail")).toContainText("Tap 5");
 
   await page.getByRole("link", { name: "Maintenance", exact: true }).click();
@@ -114,8 +114,8 @@ test("the Tap page is five tabs that work without JavaScript, each with open eve
   await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
 
   await page.getByRole("link", { name: "Sensors", exact: true }).click();
-  await expect(page.getByLabel(/^Level source/u)).toBeVisible();
-  const detector = page.getByRole("heading", { name: "Pour detector" });
+  await expect(page.getByLabel(/^Scale/u)).toBeVisible();
+  const detector = page.getByRole("heading", { name: "Pour detection" });
   await expect(detector).toBeHidden();
   await page
     .locator("summary")
@@ -123,7 +123,7 @@ test("the Tap page is five tabs that work without JavaScript, each with open eve
     .click();
   await expect(detector).toBeVisible();
   await expect(page.getByRole("heading", { name: "Health rules" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Manual rebaseline" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reset keg level" })).toBeVisible();
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     expect(

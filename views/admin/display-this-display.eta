@@ -9,7 +9,7 @@
   <%~ include("/partials/tabs", { tabs: it.tabs }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <section aria-labelledby="local-settings-heading">
-    <h2 id="local-settings-heading">Local overrides</h2>
+    <%~ include("/partials/section-heading", { id: "local-settings-heading", title: "Look and units" }) %>
     <form class="form display-settings-form" data-display-preferences action="/admin/display/this-display" method="post" hidden>
       <%~ include("/partials/display-theme-cards", { options: it.themeOptions, selected: "", inherit: true }) %>
       <%~ include("/partials/display-font-cards", { options: it.fontOptions, selected: "", inherit: true }) %>
@@ -22,13 +22,13 @@
       </select></label>
       <label class="field">More than six Taps <select name="layoutMode">
       <option value="">Use default</option>
-      <option value="scroll">Responsive and scroll</option>
-      <option value="rotation">Automatic rotation</option>
+      <option value="scroll">Scroll</option>
+      <option value="rotation">Rotate automatically</option>
       </select></label>
       <div class="form-actions"><button class="button button--secondary" type="button" data-reset-preferences>Reset to default theme</button></div>
     </form>
     <p data-display-preference-status role="status" aria-live="polite"></p>
-    <noscript><p class="warning">JavaScript is required to save browser-local overrides. The public display remains fully usable without JavaScript.</p></noscript>
+    <noscript><p class="warning">Turn on JavaScript to give this browser its own look. The display itself works without it.</p></noscript>
   </section>
 </main>
 <script type="module" src="/assets/js/admin-display.js"></script>

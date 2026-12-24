@@ -135,14 +135,14 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
       kegHref!,
       [
         ["Keg Room", "/admin/keg-room"],
-        ["Physical Kegs", "/admin/keg-room/kegs"],
+        ["Kegs", "/admin/keg-room/kegs"],
       ],
     ],
     [
       "/admin/keg-room/kegs/new",
       [
         ["Keg Room", "/admin/keg-room"],
-        ["Physical Kegs", "/admin/keg-room/kegs"],
+        ["Kegs", "/admin/keg-room/kegs"],
       ],
     ],
     ["/admin/keg-room/fills/new", [["Keg Room", "/admin/keg-room"]]],
@@ -201,7 +201,7 @@ test("tabs are real links that mark the current page, with and without JavaScrip
       else await signInWithoutJavaScript(page);
       for (const [start, section, tab, url] of [
         ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
-        ["/admin/keg-room", "Keg Room", "Physical Kegs", /\/admin\/keg-room\/kegs$/u],
+        ["/admin/keg-room", "Keg Room", "Kegs", /\/admin\/keg-room\/kegs$/u],
         ["/admin/integrations", "Integrations", "Telemetry", /\/admin\/integrations\/telemetry$/u],
         ["/admin/display", "Display", "This display", /\/admin\/display\/this-display$/u],
         ["/admin/logs", "Logs", "Retention", /\/admin\/logs\/retention$/u],

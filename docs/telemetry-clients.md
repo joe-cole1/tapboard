@@ -10,9 +10,9 @@ device or bridge side. The machine contract is [`openapi/telemetry-v1.json`](../
 1. In Admin, open **Integrations → Telemetry** and choose **Add source**. Give it a name (for
    example `Keg scale 1`); its key is labelled with that name. The machine key (`tbk_…`) is shown
    **once**; store it in the device or bridge configuration, not in a shared document.
-2. Open the Tap in Admin (**Taps → the Tap → Sensors**), choose a **Level source**
-   (the scale: keg level, and pours unless the Tap has a flow source), a **Condition source**
-   (temperature, pressure) and a **Flow source** (a flow meter: pours), and save. Each role is
+2. Open the Tap in Admin (**Taps → the Tap → Sensors**), choose a **Scale**
+   (the level role: keg level, and pours unless the Tap has a flow meter), a source for
+   **Temperature and pressure** (the condition role) and a **Flow meter** (the flow role: pours). Each role is
    optional. One device can hold several roles; a separate probe can hold the condition role for
    a Tap whose scale is another device. Changing the level or flow source needs a fresh baseline;
    changing the condition source does not.
@@ -21,7 +21,7 @@ device or bridge side. The machine contract is [`openapi/telemetry-v1.json`](../
      condition role to a probe.
    - A sample with no reading of a role the source holds is rejected as
      `telemetry.not_authoritative`.
-3. Rotating the key (source page → **Key actions**) issues a new secret and revokes the old one.
+3. Rotating the key (source page → **Rotate key**) issues a new secret and revokes the old one.
    The source, its Tap assignments, and its idempotency history are kept.
 
 The examples below read the base URL and key from the environment:

@@ -3,37 +3,36 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: "Retention",
-    intro: "How long Tapboard keeps activity, telemetry and delivery history.",
+    intro: "How long Tapboard keeps activity, readings and delivery history.",
   }) %>
   <%~ include("/partials/tabs", { tabs: it.tabs }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <% if (it.workspace?.enabled) { %><p class="muted">These settings belong to the saved simulation workspace.</p><% } %>
   <section aria-labelledby="system-retention-heading">
-    <h2 id="system-retention-heading" class="sr-only">Retention settings</h2>
-    <p>Automatic pruning uses small batches. Kegs, fills, completed pours, telemetry epochs, calibration, maintenance,
-      deletion audits, and a Tap's first-use history remain protected. Queued and leased deliveries remain
-      protected.</p>
+    <h2 id="system-retention-heading" class="sr-only">How long to keep records</h2>
+    <p>Older records are deleted automatically. Kegs, Filled Kegs, pours, maintenance and deliveries that are still
+      waiting are never deleted this way.</p>
     <form action="/admin/logs/retention" method="post" class="form form--wide" data-autosave="blur"
       data-autosave-fields="activityDays,rawSeconds,receiptSeconds,reconnectSeconds,hourlyRollupDays,dailyRollupDays,outboxDays">
       <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
       <div class="auto-grid auto-grid--md">
-        <label class="field">Activity Log (days)<input type="number" name="activityDays" min="1" max="3650" step="1" required value="<%= it.retention.activity.retentionDays %>" /></label>
-        <label class="field">Raw telemetry (seconds)<input type="number" name="rawSeconds" min="300" max="86400" step="1" required value="<%= it.retention.telemetry.rawRetentionSeconds %>" /></label>
-        <label class="field">Deduplication receipts (seconds)<input type="number" name="receiptSeconds" min="3600"
-          max="604800" step="1" required value="<%= it.retention.telemetry.receiptRetentionSeconds %>" /></label>
-        <label class="field">Reconnect horizon (seconds)<input type="number" name="reconnectSeconds" min="60"
-          max="86400" step="1" required value="<%= it.retention.telemetry.reconnectHorizonSeconds %>" /></label>
-        <label class="field">Hourly reading history (days)<input type="number" name="hourlyRollupDays" min="1" max="365"
-          step="1" required value="<%= it.retention.telemetry.hourlyRollupRetentionDays %>" /></label>
-        <label class="field">Daily reading history (days)<input type="number" name="dailyRollupDays" min="1" max="3650"
-          step="1" required value="<%= it.retention.telemetry.dailyRollupRetentionDays %>" /></label>
-        <label class="field">Terminal outbound history (days)<input type="number" name="outboxDays" min="1" max="3650" step="1" required value="<%= it.retention.outbox.retentionDays %>" /></label>
+        <label class="field">Activity log (days)<input type="number" name="activityDays" min="1" max="3650" step="1" required value="<%= it.retention.activityDays %>" /></label>
+        <label class="field">Individual readings (hours)<input type="number" name="rawSeconds" min="0.08" max="24" step="any" required value="<%= it.retention.rawSeconds %>" /></label>
+        <label class="field">Duplicate checks (hours)<input type="number" name="receiptSeconds" min="1"
+          max="168" step="any" required value="<%= it.retention.receiptSeconds %>" /></label>
+        <label class="field">Accept late readings for (hours)<input type="number" name="reconnectSeconds" min="0.01"
+          max="24" step="any" required value="<%= it.retention.reconnectSeconds %>" /></label>
+        <label class="field">Hourly averages (days)<input type="number" name="hourlyRollupDays" min="1" max="365"
+          step="1" required value="<%= it.retention.hourlyRollupDays %>" /></label>
+        <label class="field">Daily averages (days)<input type="number" name="dailyRollupDays" min="1" max="3650"
+          step="1" required value="<%= it.retention.dailyRollupDays %>" /></label>
+        <label class="field">Finished deliveries (days)<input type="number" name="outboxDays" min="1" max="3650" step="1" required value="<%= it.retention.outboxDays %>" /></label>
       </div>
-      <p class="muted">Receipt retention must cover both the raw-telemetry retention and the accepted reconnect horizon.
-        Old raw measurements are pruned before their receipts. Reading history keeps hourly and daily minimum, maximum,
-        mean and last values per Tap and metric after raw measurements are pruned.</p>
-      <div class="form-actions"><button class="button button--primary" type="submit"
-        data-autosave-fallback>Save retention settings</button><output class="autosave-status" data-autosave-status
+      <p class="muted">A device that was offline can send its readings later. Duplicate checks stop such a reading from
+        counting twice, so keep them at least as long as individual readings and late readings. After individual
+        readings are deleted, each Tap keeps its hourly and daily lowest, highest, average and last values.</p>
+      <div class="form-actions"><button class="button button--secondary" type="submit"
+        data-autosave-fallback>Save</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
   </section>

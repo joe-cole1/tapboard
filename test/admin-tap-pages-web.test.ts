@@ -192,6 +192,7 @@ void test("every Tap setting saves live as JSON, keeping the Tap's revision curr
 
   // Tap details: a new number still needs the acknowledgement, which the answer then clears.
   const details = {
+    units: "metric",
     tapNumber: "8",
     enabled: "true",
     gasType: "CO2",
@@ -230,9 +231,12 @@ void test("every Tap setting saves live as JSON, keeping the Tap's revision curr
     flowSourceId: "",
   });
   assert.equal(sources.status, 200);
-  assert.equal(sources.body.message, "Telemetry sources updated.");
+  assert.equal(sources.body.message, "Sources saved.");
   for (const action of ["detector-config", "health-config"]) {
-    const cleared = await admin.autosave(path(action), { updatedAt: revision() });
+    const cleared = await admin.autosave(path(action), {
+      units: "metric",
+      updatedAt: revision(),
+    });
     assert.equal(cleared.status, 200, action);
     assert.equal(cleared.body.message, "Saved.", action);
   }

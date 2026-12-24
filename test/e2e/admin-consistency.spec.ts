@@ -1,0 +1,121 @@
+/// <reference lib="dom" />
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { signIn } from "./helpers.ts";
+
+// Admin pages share one look: section headings have one size, table words stay whole, and what
+// belongs together sits together.
+
+const TABLE_PAGES = [
+  "/admin/overview",
+  "/admin/taps",
+  "/admin/beverages",
+  "/admin/keg-room",
+  "/admin/keg-room?state=ended",
+  "/admin/keg-room/kegs",
+  "/admin/logs",
+];
+
+const HEADING_PAGES = [
+  ...TABLE_PAGES,
+  "/admin/taps/new",
+  "/admin/beverages/new",
+  "/admin/keg-room/kegs/new",
+  "/admin/keg-room/fills/new",
+  "/admin/tap-wars",
+  "/admin/integrations",
+  "/admin/integrations/brewfather",
+  "/admin/integrations/telemetry",
+  "/admin/integrations/outbound",
+  "/admin/display",
+  "/admin/display/shared",
+  "/admin/system",
+  "/admin/logs/sessions",
+  "/admin/logs/retention",
+  "/admin/simulator",
+];
+
+/** Ordinary words that a table cell draws over two lines, and name cells under 8rem. */
+function brokenCells(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const problems: string[] = [];
+    for (const cell of document.querySelectorAll("main table tbody :is(th, td)")) {
+      if (!cell.checkVisibility()) continue;
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.parentElement!.checkVisibility() || node.parentElement!.closest(".sr-only"))
+          continue;
+        // A line may end after a hyphen or a slash; an id or a very long name may break anywhere.
+        for (const match of node.textContent!.matchAll(/(?<![^\s/-])[^\s/-]{2,20}(?![^\s/-])/gu)) {
+          const range = document.createRange();
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          const lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+          if (lines.size > 1) problems.push(`"${match[0]}" is drawn over ${lines.size} lines`);
+        }
+      }
+      if (cell.matches('th[scope="row"]') && cell.getBoundingClientRect().width < 127)
+        problems.push(`name column is ${Math.round(cell.getBoundingClientRect().width)}px wide`);
+    }
+    return problems;
+  });
+}
+
+for (const width of [768, 1024, 1280]) {
+  test(`Admin tables keep their words whole at ${width}px`, async ({ page }) => {
+    await signIn(page);
+    await page.setViewportSize({ width, height: 900 });
+    for (const path of TABLE_PAGES) {
+      await page.goto(path);
+      expect.soft(await brokenCells(page), `${path} at ${width}px`).toEqual([]);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect.soft(overflow, `${path} at ${width}px scrolls sideways`).toBeLessThanOrEqual(0);
+    }
+  });
+}
+
+test("every Admin section heading has the same size", async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const sizes = new Map<string, string[]>();
+  for (const path of HEADING_PAGES) {
+    await page.goto(path);
+    const headings = await page.locator("main h2:not(.sr-only)").evaluateAll((nodes) =>
+      nodes
+        // A public card previewed in Admin, or a dialog, keeps its own look.
+        .filter((node) => node.checkVisibility() && !node.closest(".tap-card, dialog, .preview"))
+        .map((node) => [getComputedStyle(node).fontSize, node.textContent.trim()] as const),
+    );
+    for (const [size, text] of headings)
+      sizes.set(size, [...(sizes.get(size) ?? []), `${path}: ${text}`]);
+  }
+  expect([...sizes.keys()], JSON.stringify([...sizes], null, 1)).toHaveLength(1);
+});
+
+test("System's status badge sits beside its button", async ({ page }) => {
+  await signIn(page);
+  for (const width of [1280, 1024, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/admin/system");
+    const row = page.locator(".header-row").filter({ has: page.locator("#system-status-heading") });
+    const badge = (await row.locator(".badge").boundingBox())!;
+    const button = (await row.locator(".button").boundingBox())!;
+    const middle = (box: { y: number; height: number }): number => box.y + box.height / 2;
+    expect(Math.abs(middle(badge) - middle(button)), `at ${width}px`).toBeLessThan(6);
+    expect(button.x, `at ${width}px`).toBeGreaterThan(badge.x + badge.width);
+  }
+});
+
+test("the sign-in card ends under its button", async ({ page }) => {
+  for (const height of [700, 1000, 1400]) {
+    await page.setViewportSize({ width: 1280, height });
+    await page.goto("/admin/login");
+    const card = (await page.locator("main").boundingBox())!;
+    const button = (await page.getByRole("button", { name: "Sign in" }).boundingBox())!;
+    const below = card.y + card.height - (button.y + button.height);
+    expect(below, `space under the button at ${height}px`).toBeLessThan(48);
+  }
+});

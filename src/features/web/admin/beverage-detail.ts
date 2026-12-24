@@ -11,8 +11,12 @@ import {
   SENSORY_AXIS_OPTIONS,
   fillGlassOptions,
   safeColorForDisplay,
+  sensoryInput,
 } from "./beverage-presentation.ts";
+import { recipeAmount } from "../recipe-presentation.ts";
+import { unitSystemOf } from "./units.ts";
 import {
+  dateLabel,
   fillStateLabel,
   timestampLabel,
   type AutosaveForm,
@@ -132,10 +136,11 @@ export function renderBeverageDetail(
       : undefined;
   const impacts =
     tab === "delete" ? dependencies.beverageService.getDeletionImpact(id).impacts : [];
-  const beverage = adminBeverageDetailDto(detail, usage, impacts, guidance);
   const name = detail.effectivePresentation.name;
   const current = BEVERAGE_TABS.find((item) => item.id === tab)!;
-  const { timeZone } = dependencies.displayService.getSettings();
+  const display = dependencies.displayService.getSettings();
+  const { timeZone } = display;
+  const beverage = adminBeverageDetailDto(detail, usage, impacts, guidance, unitSystemOf(display));
 
   renderAdmin(
     dependencies,
@@ -169,6 +174,7 @@ export function renderBeverageDetail(
           current: item.id === tab,
         })),
       },
+      documentTitle: `${name} · ${current.label}`,
       ...(tab === "info"
         ? {}
         : { breadcrumbParents: [{ label: name, href: beveragePagePath(id, "info") }] }),
@@ -183,17 +189,22 @@ export function renderBeverageDetail(
       beverageTypes: BEVERAGE_TYPE_OPTIONS,
       linked: detail.beverage.ownershipType === "brewfather",
       forms: beverageForms(id),
-      sensoryAxes: SENSORY_AXIS_OPTIONS,
+      sensoryAxes: SENSORY_AXIS_OPTIONS.map((axis) => ({
+        ...axis,
+        value: sensoryInput(detail.sensoryOverrides?.[axis.key]),
+      })),
+      recipeAmount: (row: Parameters<typeof recipeAmount>[0] & { readonly type: string | null }) =>
+        recipeAmount(row, unitSystemOf(display), row.type ?? ""),
       axisLabels: SENSORY_LABELS,
       recipeImportHeading:
         beverage.recipeImport === "imported"
           ? {
               title: "Imported recipe",
               intro:
-                "Read-only and permanent. To use a different recipe, create a new Custom beverage and import it there.",
+                "Read-only and permanent. To use a different recipe, add another beverage and import it there.",
             }
           : {
-              title: "Source recipe",
+              title: "Brewfather recipe",
               intro: "Read-only recipe kept from the beverage's earlier Brewfather link.",
             },
       ...(tab === "presentation" ? presentationTab(detail) : {}),
@@ -221,8 +232,8 @@ function presentationTab(detail: BeverageDetailResult) {
     fillGlassOptions: fillGlassOptions(),
     colourPicker,
     colourIntro: colourPicker.showSrm
-      ? "Pick the beer's SRM, and a colour only if the display should show something else."
-      : "SRM describes beer only, so this beverage uses the default colour until you pick one.",
+      ? "Pick the beer's SRM, and a color only if the display should show something else."
+      : "SRM describes beer only, so this beverage uses the default color until you pick one.",
     overrideModes: Object.fromEntries(overrideModes(overrides).map((item) => [item.field, item])),
   };
 }
@@ -247,6 +258,7 @@ function usageTab(
   return {
     currentFills: currentFills.map((fill) => ({
       ...fill,
+      fillDate: dateLabel(String(fill.fillDate)),
       badge: { label: fillStateLabel(fill.state), tone: fill.state },
     })),
     availableKegs,

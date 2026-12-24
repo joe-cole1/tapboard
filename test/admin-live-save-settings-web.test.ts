@@ -135,25 +135,38 @@ void test("System › Calculation defaults save live and keep the whole form", a
   const path = "/admin/system/calculation";
   const page = await admin.get("/admin/system");
   assert.match(form(page, path), /data-autosave="blur"/u);
-  assert.match(form(page, path), /data-autosave-fallback>Save calculation defaults/u);
+  assert.match(form(page, path), /data-autosave-fallback>Save default values/u);
 
-  const saved = await admin.autosave(path, { fallbackFg: "1.012", servingSizeMl: "355" });
+  const saved = await admin.autosave(path, {
+    units: "metric",
+    fallbackFg: "1.012",
+    servingSizeMl: "355",
+  });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.body.resource, { fallbackFg: 1.012, servingSizeMl: 355 });
+  assert.deepEqual(saved.body.resource, { fallbackFg: 1.012, servingSizeMl: "355" });
   assert.equal(saved.body.revision, undefined);
   const after = await admin.get("/admin/system");
   assert.equal(inputValue(after, "fallbackFg"), "1.012");
-  assert.equal(inputValue(after, "servingSizeMl"), "355");
+  // The page itself follows the Units setting, which is US here.
+  assert.equal(inputValue(after, "servingSizeMl"), "12");
 
-  const invalid = await admin.autosave(path, { fallbackFg: "heavy", servingSizeMl: "355" });
+  const invalid = await admin.autosave(path, {
+    units: "metric",
+    fallbackFg: "heavy",
+    servingSizeMl: "355",
+  });
   assert.equal(invalid.status, 422);
   assert.deepEqual(Object.keys(invalid.body.fields as object), ["fallbackFg"]);
-  const outOfRange = await admin.autosave(path, { fallbackFg: "1.012", servingSizeMl: "0" });
+  const outOfRange = await admin.autosave(path, {
+    units: "metric",
+    fallbackFg: "1.012",
+    servingSizeMl: "0",
+  });
   assert.equal(outOfRange.status, 422);
   assert.deepEqual(Object.keys(outOfRange.body.fields as object), ["servingSizeMl"]);
-  const partial = await admin.autosave(path, { servingSizeMl: "300" });
+  const partial = await admin.autosave(path, { units: "metric", servingSizeMl: "300" });
   assert.equal(partial.status, 422);
-  assert.equal(inputValue(await admin.get("/admin/system"), "servingSizeMl"), "355");
+  assert.equal(inputValue(await admin.get("/admin/system"), "servingSizeMl"), "12");
 });
 
 void test("System › Units save live with the display revision", async (context) => {
@@ -231,7 +244,7 @@ void test("System › Session lifetimes save live, check the revision and never 
   });
   assert.equal(inverted.status, 422);
   assert.deepEqual(inverted.body.fields, {
-    inactivityMinutes: "Inactivity can't be longer than the absolute lifetime.",
+    inactivityMinutes: "Signing out when idle can't take longer than signing out in any case.",
   });
   const tooLong = await admin.autosave(path, {
     expectedRevision: String(saved.body.revision),
@@ -272,20 +285,27 @@ void test("Logs › Retention saves live as a whole form", async (context) => {
   assert.equal(saved.status, 200);
   assert.deepEqual(
     saved.body.resource,
-    Object.fromEntries(fields.map((field) => [field, Number({ ...values, activityDays }[field])])),
+    // The answer is written back into the form, so its hours read as the form shows them.
+    Object.fromEntries(
+      fields.map((field) => {
+        const value = { ...values, activityDays }[field]!;
+        return [field, field.endsWith("Seconds") ? value : Number(value)];
+      }),
+    ),
   );
   assert.equal(inputValue(await admin.get(path), "activityDays"), activityDays);
 
-  // Receipts must outlast raw telemetry and the reconnect horizon.
+  // Duplicate checks must outlast individual readings and late readings.
   const invalid = await admin.autosave(path, {
     ...values,
-    rawSeconds: "86400",
-    reconnectSeconds: "86400",
-    receiptSeconds: "3600",
+    rawSeconds: "24",
+    reconnectSeconds: "24",
+    receiptSeconds: "1",
   });
   assert.equal(invalid.status, 422);
   assert.deepEqual(invalid.body.fields, {
-    receiptSeconds: "Keep receipts at least as long as raw telemetry and the reconnect horizon.",
+    receiptSeconds:
+      "Keep duplicate checks at least as long as individual readings and late readings.",
   });
   assert.equal(inputValue(await admin.get(path), "receiptSeconds"), values.receiptSeconds);
   // A field out of range is reported on that field.
@@ -309,7 +329,7 @@ void test("Display › Default theme saves live, keeps System's units and shares
   const theme = form(await admin.get(path), path);
   assert.match(theme, /data-autosave="blur"/u);
   assert.match(theme, /data-autosave-revision="expectedRevision"/u);
-  assert.match(theme, /data-autosave-fallback>Save Default Theme/u);
+  assert.match(theme, /data-autosave-fallback>Save default theme/u);
   const revision = inputValue(theme, "expectedRevision");
   assert.equal(revision, String(units.body.revision));
   const values = {
@@ -397,7 +417,7 @@ void test("Display › Tap-card metrics save live and redraw the preview", async
   const page = await admin.get("/admin/display/shared");
   const metrics = form(page, path);
   assert.match(metrics, /data-autosave="blur"/u);
-  assert.match(metrics, /data-autosave-fallback>Save Tap-card settings/u);
+  assert.match(metrics, /data-autosave-fallback>Save Tap cards/u);
   assert.doesNotMatch(page, /data-metric-key="srm"/u);
   const revision = inputValue(metrics, "expectedRevision");
   const values = {

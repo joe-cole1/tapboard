@@ -61,7 +61,7 @@ void test("tabs mark exactly the current page", () => {
     tabs.items.map((item) => [item.label, item.current]),
     [
       ["Filled Kegs", false],
-      ["Physical Kegs", false],
+      ["Kegs", false],
       ["History", true],
     ],
   );

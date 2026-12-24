@@ -679,7 +679,7 @@ void test("Keg deletion is blocked while holding an un-ended Filled Keg and casc
   );
   assert.match(blockedPage, new RegExp(`/admin/keg-room/fills/${activeFill.id}`));
   assert.match(blockedPage, /Open the Filled Keg/);
-  assert.doesNotMatch(blockedPage, /Permanently delete Keg/);
+  assert.doesNotMatch(blockedPage, />Delete Keg<\/button>/);
 
   const blockedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
     confirmation: "Keg 10 — Serving Keg",
@@ -718,7 +718,7 @@ void test("Keg deletion is blocked while holding an un-ended Filled Keg and casc
   await fillService.kickFill(activeFill.id, { reason: "Kicked" });
   const unblockedPage = await admin.get(`/admin/keg-room/kegs/${kegActive.id}`);
   assert.match(unblockedPage, /This also deletes .*1 Filled Keg and its pours\./);
-  assert.match(unblockedPage, /Permanently delete Keg/);
+  assert.match(unblockedPage, />Delete Keg<\/button>/);
 
   const deletedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
     confirmation: "Keg 10 — Serving Keg",

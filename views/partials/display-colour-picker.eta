@@ -27,7 +27,7 @@
         </div>
       </fieldset>
     <% if (live) { %>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit" data-autosave-fallback>Save SRM</button></div>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit" data-autosave-fallback>Save SRM</button></div>
     </form>
     <% } %>
     <% if (live && picker.linked) { %>
@@ -38,15 +38,15 @@
   <div class="cluster">
     <% if (live) { %>
       <form class="cluster" <%~ include("/partials/autosave-attributes", form("displayColor")) %> data-colour-form><%~ include("/partials/hidden-fields", { fields: hiddenFields }) %>
-        <label class="field">Display colour <input type="color" name="displayColor" value="<%= picker.colour %>" /></label>
+        <label class="field">Display color <input type="color" name="displayColor" value="<%= picker.colour %>" /></label>
         <small class="muted" data-colour-source data-label-inherited="<%= picker.colourLabels.inherited %>" data-label-overridden="<%= picker.colourLabels.overridden %>"><%= picker.colourOverridden ? picker.colourLabels.overridden : picker.colourLabels.inherited %></small>
-        <button class="button button--primary button--small" type="submit" data-autosave-fallback>Save colour</button>
+        <button class="button button--secondary button--small" type="submit" data-autosave-fallback>Save color</button>
       </form>
       <form <%~ include("/partials/autosave-attributes", form(picker.linked ? "displayColorMode" : "displayColor")) %> data-colour-reset<% if (!picker.colourOverridden) { %> hidden<% } %>><%~ include("/partials/hidden-fields", { fields: hiddenFields }) %><% if (picker.linked) { %><input type="hidden" name="displayColorMode" value="inherit" /><% } else { %><input type="hidden" name="displayColor" value="" /><% } %><button type="submit" class="button button--secondary button--icon" aria-label="<%= picker.colourResetLabel %>" title="<%= picker.colourResetLabel %>"><%~ resetIcon %></button></form>
     <% } else { %>
-      <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="displayColorCustom" value="true" data-colour-custom /> Pick a display colour</label>
-      <label class="field">Display colour <input type="color" name="displayColor" value="<%= picker.colour %>" /></label>
-      <small class="muted">Off, a beer's colour matches its SRM.</small>
+      <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="displayColorCustom" value="true" data-colour-custom /> Pick a display color</label>
+      <label class="field">Display color <input type="color" name="displayColor" value="<%= picker.colour %>" /></label>
+      <small class="muted">Off, a beer's color matches its SRM.</small>
     <% } %>
   </div>
   <% if (live) { %><output id="<%= statusId %>" class="autosave-status" data-autosave-status aria-live="polite"></output><% } %>

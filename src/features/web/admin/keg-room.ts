@@ -23,6 +23,7 @@ import { safePublicTapCards } from "./tap-presentation.ts";
 import { adminTabs, renderAdmin } from "./layout.ts";
 import {
   filterForm,
+  dateLabel,
   fillStateLabel,
   timestampLabel,
   capacityLabel,
@@ -32,6 +33,7 @@ import {
   type AutosaveForm,
   type PageHeader,
   type PageNavigation,
+  type StatusBadge,
 } from "./presentation.ts";
 import { reportFailure } from "../../../shared/diagnostics.ts";
 import {
@@ -39,7 +41,17 @@ import {
   type ForecastHistoryCursor,
 } from "../../forecasting/forecast-validation.ts";
 import { deletionImpactSentence, fillDeletionBlockers, kegDeletionBlockers } from "./blockers.ts";
-import { nullable, optionalNumber, invalidForm } from "./forms.ts";
+import { nullable, invalidForm } from "./forms.ts";
+import {
+  formUnitSystem,
+  measurementFromForm,
+  measurementInput,
+  measurementText,
+  unitLabel,
+  unitSystemOf,
+  type Measurement,
+  type UnitSystem,
+} from "./units.ts";
 import { actor, type AdminContext } from "./context.ts";
 import { safeVesselForDisplay, boundedAdminString } from "./beverage-presentation.ts";
 import type {
@@ -48,13 +60,30 @@ import type {
 } from "../contracts.ts";
 
 const POUR_HISTORY_PAGE_SIZE = 25;
-const PHYSICAL_KEGS_CRUMB = { label: "Physical Kegs", href: "/admin/keg-room/kegs" } as const;
+const PHYSICAL_KEGS_CRUMB = { label: "Kegs", href: "/admin/keg-room/kegs" } as const;
 /** The Keg settings saved by `updateKeg`; the label saves on its own. */
-const KEG_SETTINGS_FIELDS = ["kegNumber", "capacityMl", "isActive", "currentTareG", "reason"];
+const KEG_SETTINGS_FIELDS = [
+  "kegNumber",
+  "capacityMl",
+  "isActive",
+  "currentTareG",
+  "reason",
+  "units",
+];
+
+/** The units a Keg form asks for: the system it posts back, and each field's unit. */
+function kegFormUnits(system: UnitSystem) {
+  return { system, capacity: unitLabel("kegVolume", system), weight: unitLabel("weight", system) };
+}
 
 /** A Physical Keg's page, where each of its forms returns. */
 function kegPagePath(params: Readonly<Record<string, string>>): string {
   return `${PHYSICAL_KEGS_CRUMB.href}/${encodeURIComponent(params.id ?? "")}`;
+}
+
+/** Whether a Keg can be filled: one word on the list and on its page. */
+function kegStatusBadge(isActive: boolean): StatusBadge {
+  return isActive ? { label: "Active", tone: "active" } : { label: "Inactive", tone: "muted" };
 }
 
 /** One page of a Fill's pours, newest first, paged by the forecast history cursor. */
@@ -128,6 +157,26 @@ function fillPourHistory(
   }
 }
 
+/** What a Filled Keg still needs, as an empty state that links to it; null when nothing is missing. */
+function missingForFill(noBeverage: boolean, noKeg: boolean) {
+  if (!noBeverage && !noKeg) return null;
+  return {
+    title: noBeverage && noKeg ? "Add a beverage and a Keg first" : "Almost ready",
+    text: [
+      ...(noBeverage ? ["A Filled Keg needs a beverage."] : []),
+      ...(noKeg ? ["There is no empty Keg to fill."] : []),
+    ].join(" "),
+    actions: [
+      ...(noBeverage
+        ? [{ label: "Add beverage", href: "/admin/beverages/new", primary: true }]
+        : []),
+      ...(noKeg
+        ? [{ label: "Add Keg", href: "/admin/keg-room/kegs/new", primary: !noBeverage }]
+        : []),
+    ],
+  };
+}
+
 /** A live-saving part of a Physical Keg's page. */
 function kegForm(id: string, fields: string): AutosaveForm {
   return { action: `/admin/kegs/${id}/update`, mode: "blur", resource: `keg:${id}`, fields };
@@ -156,29 +205,24 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
       "/admin/keg-room",
       {
         fills,
-        sections: [
-          {
-            id: "available",
-            title: "Available",
-            eyebrow: "Ready to serve",
-            items: section("available"),
-          },
-          { id: "on-deck", title: "On Deck", eyebrow: "Queued next", items: section("on_deck") },
-          { id: "on-tap", title: "On Tap", eyebrow: "Serving now", items: section("on_tap") },
-          ...(page.state === "ended" || page.state === "all"
-            ? [
-                {
-                  id: "history",
-                  title: "History",
-                  eyebrow: "Audit trail",
-                  items: section("ended"),
-                },
-              ]
-            : []),
-        ].map((item) => ({
-          ...item,
-          itemIds: item.items.map((fill) => String(fill.id)).join(","),
-        })),
+        sections: (
+          [
+            { id: "available", title: "Available", state: "available" },
+            { id: "on-deck", title: "On Deck", state: "on_deck" },
+            { id: "on-tap", title: "On Tap", state: "on_tap" },
+            { id: "history", title: "History", state: "ended" },
+          ] as const
+        )
+          .filter(
+            ({ state }) =>
+              page.state === state ||
+              page.state === "all" ||
+              (page.state === "active" && state !== "ended"),
+          )
+          .map(({ id, title, state }) => {
+            const items = section(state);
+            return { id, title, items, itemIds: items.map((fill) => String(fill.id)).join(",") };
+          }),
         filter: filterForm({
           action: "/admin/keg-room",
           label: "Find a Filled Keg",
@@ -190,7 +234,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
               value: requested.state,
               defaultValue: "active",
               options: [
-                { value: "active", label: "Active Kegs" },
+                { value: "active", label: "In use" },
                 { value: "available", label: "Available" },
                 { value: "on_deck", label: "On Deck" },
                 { value: "on_tap", label: "On Tap" },
@@ -204,7 +248,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
               value: requested.sort,
               defaultValue: "state",
               options: [
-                { value: "state", label: "State" },
+                { value: "state", label: "Where it is" },
                 { value: "name", label: "Beverage" },
                 { value: "fill_date", label: "Fill date" },
                 { value: "keg", label: "Keg number" },
@@ -226,6 +270,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
           "keg-room",
           requested.state === "ended" ? "/admin/keg-room?state=ended" : "/admin/keg-room",
         ),
+        ...(requested.state === "ended" ? { documentTitle: "History · Keg Room" } : {}),
       },
     );
   });
@@ -285,9 +330,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
         capacityLabel: capacityLabel(keg.capacityMl, unitSystem),
         tareLabel: tareLabel(keg.currentTareG, unitSystem),
         isActive: keg.isActive,
-        badge: keg.isActive
-          ? { label: "Ready", tone: "healthy" }
-          : { label: "Inactive", tone: "muted" },
+        badge: kegStatusBadge(keg.isActive),
         updatedAt: keg.updatedAt,
         currentFill: currentFill?.beverageName ?? null,
         currentFillId: currentFill?.id ?? null,
@@ -301,11 +344,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
           displayColor: currentCard?.displayColor ?? null,
           tapNumber: 0,
         },
-        fillCountLabel: `${fillHistory.length} fill record${fillHistory.length === 1 ? "" : "s"}`,
-        fillHistorySummary:
-          fillHistory.length === 0
-            ? "No fills recorded"
-            : `${fillHistory.length} fill record${fillHistory.length === 1 ? "" : "s"} · ${recentFill?.beverageName ?? "History available"}`,
+        fillCountLabel: `Filled ${fillHistory.length === 1 ? "once" : `${fillHistory.length} times`}`,
         fillHistory,
         tareHistory: (detailRecord.tareHistory ?? []).map((item) => ({
           previousTareG: item.previousTareG,
@@ -325,13 +364,13 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
       request,
       context,
       "/admin/keg-room-kegs",
-      "Physical Kegs",
+      "Kegs",
       "/admin/keg-room/kegs",
       {
         kegs,
         filter: filterForm({
           action: "/admin/keg-room/kegs",
-          label: "Find a Physical Keg",
+          label: "Find a Keg",
           search: { value: requested.q, placeholder: "Keg number or label" },
           selects: [
             {
@@ -360,7 +399,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
         }),
         pagination: { total: page.total },
         pageNavigation: numberedPageNavigation(
-          "Physical Keg pages",
+          "Keg pages",
           page.page,
           page.pageCount,
           page.page > 1 ? adminKegPageHref(requested, page.page - 1) : null,
@@ -380,9 +419,12 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
       request,
       context,
       "/admin/keg-room-keg-new",
-      "New Keg",
+      "Add Keg",
       "/admin/keg-room/kegs/new",
-      { breadcrumbParents: [PHYSICAL_KEGS_CRUMB] },
+      {
+        breadcrumbParents: [PHYSICAL_KEGS_CRUMB],
+        units: kegFormUnits(unitSystemOf(dependencies.displayService.getSettings())),
+      },
     );
   });
 
@@ -400,13 +442,15 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
       const tareHistory = detailRecord.tareHistory ?? [];
       const maintenanceHistory = detailRecord.maintenanceHistory ?? [];
       const impact = dependencies.kegService.getDeletionImpact(params.id ?? "");
-      const { timeZone } = dependencies.displayService.getSettings();
+      const display = dependencies.displayService.getSettings();
+      const { timeZone } = display;
+      const unitSystem = unitSystemOf(display);
       const fillHistory = dependencies.fillService
         .listFills({ kegId: physical.id })
         .map((fill) => ({
           id: fill.id,
           beverageName: fill.beverageName,
-          fillDate: fill.fillDate,
+          fillDate: dateLabel(fill.fillDate),
           state: fill.state,
           stateLabel: fillStateLabel(fill.state),
           endedAt: fill.endedAt,
@@ -424,15 +468,17 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
         {
           header: {
             title: `Keg ${physical.kegNumber}${physical.label ? ` — ${physical.label}` : ""}`,
-            badge: physical.isActive ? { label: "Active", tone: "active" } : { label: "Inactive" },
+            badge: kegStatusBadge(physical.isActive),
           } satisfies PageHeader,
           keg: {
             ...physical,
+            capacity: measurementInput("kegVolume", physical.capacityMl, unitSystem),
+            emptyWeight: measurementInput("weight", physical.currentTareG, unitSystem),
             updatedAtLabel: timestampLabel(physical.updatedAt, timeZone),
             confirmationLabel: kegDeletionConfirmationLabel(physical),
             tareHistory: tareHistory.map((item) => ({
               ...item,
-              changeLabel: `${item.previousTareG === null ? "Initial" : `${item.previousTareG} g`} → ${item.newTareG} g`,
+              changeLabel: `${item.previousTareG === null ? "First weight" : measurementText("weight", item.previousTareG, unitSystem)} → ${measurementText("weight", item.newTareG, unitSystem)}`,
               recordedAtLabel: timestampLabel(item.recordedAt, timeZone),
             })),
             maintenanceHistory: maintenanceHistory.map((item) => ({
@@ -450,10 +496,11 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
             currentFill,
           },
           breadcrumbParents: [PHYSICAL_KEGS_CRUMB],
+          units: kegFormUnits(unitSystem),
           forms: {
             label: kegForm(physical.id, "label"),
-            details: kegForm(physical.id, "kegNumber,capacityMl,isActive"),
-            tare: kegForm(physical.id, "currentTareG,reason"),
+            details: kegForm(physical.id, "units,kegNumber,capacityMl,isActive"),
+            tare: kegForm(physical.id, "units,currentTareG,reason"),
           },
         },
       );
@@ -468,21 +515,24 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
         .filter((fill) => fill.state !== "ended")
         .map((fill) => fill.kegId),
     );
+    const beverages = dependencies.beverageService
+      .listBeverages()
+      .map((item) => ({ id: item.beverage.id, name: item.effectivePresentation.name }));
+    const kegs = activeKegs
+      .filter((keg) => !occupiedKegIds.has(keg.id))
+      .map((keg) => ({ id: keg.id, kegNumber: keg.kegNumber, label: keg.label }));
     renderAdmin(
       dependencies,
       response,
       request,
       context,
       "/admin/keg-room-fill",
-      "Fill a Keg",
+      "Add Filled Keg",
       "/admin/keg-room/fills/new",
       {
-        beverages: dependencies.beverageService
-          .listBeverages()
-          .map((item) => ({ id: item.beverage.id, name: item.effectivePresentation.name })),
-        kegs: activeKegs
-          .filter((keg) => !occupiedKegIds.has(keg.id))
-          .map((keg) => ({ id: keg.id, kegNumber: keg.kegNumber, label: keg.label })),
+        beverages,
+        kegs,
+        missing: missingForFill(beverages.length === 0, kegs.length === 0),
       },
     );
   });
@@ -510,9 +560,10 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
         "Filled Keg",
         "/admin/keg-room",
         {
+          documentTitle: `Keg ${card.kegNumber} · ${card.beverageName} · Filled Keg`,
           header: {
-            title: "Filled Keg",
-            intro: `${String(card.beverageName)} · Keg ${String(card.kegNumber)}${typeof card.kegLabel === "string" && card.kegLabel ? ` — ${card.kegLabel}` : ""}`,
+            title: `${card.beverageName} — Keg ${card.kegNumber}`,
+            badge: { label: card.stateLabel, tone: card.state },
           } satisfies PageHeader,
           fill: card,
           fillRecord: fill,
@@ -564,14 +615,22 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
         {
           kegNumber: Number(form.kegNumber),
           label: nullable(form.label),
-          capacityMl: Number(form.capacityMl),
-          currentTareG: optionalNumber(form.currentTareG),
+          capacityMl: measurementFromForm("kegVolume", form.capacityMl ?? "", formUnitSystem(form)),
+          ...(form.currentTareG
+            ? {
+                currentTareG: measurementFromForm(
+                  "weight",
+                  form.currentTareG,
+                  formUnitSystem(form),
+                ),
+              }
+            : {}),
           isActive: form.isActive !== "false",
         },
         actor(context),
       );
     },
-    "Keg created.",
+    "Keg added.",
   );
   /**
    * Saves one Keg form: each posts only its own fields, and the rest of the Keg stays as it is.
@@ -583,14 +642,20 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
     context: AdminContext,
     params: Readonly<Record<string, string>>,
   ): boolean => {
+    const existing = dependencies.kegService.getKeg(params.id!).keg;
+    const measured = (kind: Measurement, raw: string, current: number): number =>
+      measurementFromForm(kind, raw, formUnitSystem(form), current);
     const input = {
       ...(form.kegNumber === undefined ? {} : { kegNumber: Number(form.kegNumber) }),
       ...(form.label === undefined ? {} : { label: nullable(form.label) ?? null }),
-      ...(form.capacityMl === undefined ? {} : { capacityMl: Number(form.capacityMl) }),
-      ...(form.currentTareG === undefined ? {} : { currentTareG: Number(form.currentTareG) }),
+      ...(form.capacityMl === undefined
+        ? {}
+        : { capacityMl: measured("kegVolume", form.capacityMl, existing.capacityMl) }),
+      ...(form.currentTareG === undefined
+        ? {}
+        : { currentTareG: measured("weight", form.currentTareG, existing.currentTareG) }),
       ...(form.isActive === undefined ? {} : { isActive: form.isActive === "true" }),
     };
-    const existing = dependencies.kegService.getKeg(params.id!).keg;
     if (
       Object.entries(input).every(
         ([field, value]) => existing[field as keyof typeof existing] === value,
@@ -671,7 +736,7 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
     kegPagePath,
     (form, context, params) => {
       if (form.confirmation === undefined || form.confirmation.trim() === "") {
-        invalidForm("Type the exact visible Keg number and label to confirm permanent deletion.");
+        invalidForm("Type the Keg's name exactly as shown to delete it.");
       }
       dependencies.kegService.deleteKeg(
         params.id!,
@@ -697,7 +762,7 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
         actor(context),
       );
     },
-    "Fill created.",
+    "Filled Keg added.",
   );
   // Static queue reorder path is registered before /:id action paths. The
   // browser enhancement submits the complete ordered list; the service
@@ -729,7 +794,7 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
     (_form, context, params) => {
       dependencies.fillService.markOnDeck(params.id!, actor(context));
     },
-    "Fill placed On Deck.",
+    "Filled Keg put On Deck.",
   );
   registerAdminAction(
     dependencies,
@@ -738,7 +803,7 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
     (_form, context, params) => {
       dependencies.fillService.removeFromOnDeck(params.id!, actor(context));
     },
-    "Fill removed from On Deck.",
+    "Filled Keg taken off On Deck.",
   );
   registerAdminAction(
     dependencies,
@@ -760,7 +825,7 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
     "/admin/keg-room",
     async (form, context, params) => {
       if (form.confirmKick !== "true") {
-        invalidForm("Confirm ending this fill before kicking the keg.");
+        invalidForm("Confirm that you want to kick this keg.");
       }
       await dependencies.fillService.kickFill(
         params.id!,
@@ -768,7 +833,7 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
         actor(context),
       );
     },
-    "Fill ended.",
+    "Keg kicked.",
   );
   const saveFeatured = (
     form: Readonly<Record<string, string>>,
@@ -991,7 +1056,7 @@ export function safeFillCard(
   dashboardService: DashboardService,
   timeZone: string,
   publicCards: readonly PublicTapCardView[] = safePublicTapCards(dashboardService),
-): Record<string, unknown> {
+) {
   // Match only by the non-Mystery public fillId. Public projections may hide
   // identity for Mystery Taps; their runtime metrics must not cross that
   // visibility boundary into this privileged Admin card.
@@ -1006,7 +1071,7 @@ export function safeFillCard(
   const authoritativeTapNumber = fill.tapNumber ?? publicCard?.tapNumber ?? null;
   const fillGlass = safeVesselForDisplay(fill.fillGlass);
   const graphicId = fillGlass ?? "pint_glass";
-  const beverageName = boundedAdminString(fill.beverageName, 160) ?? "Unknown Beverage";
+  const beverageName = boundedAdminString(fill.beverageName, 160) ?? "Unknown beverage";
   const displayColor = beverageDisplayColor({
     displayColor: fill.displayColor,
     srm: fill.srm,
@@ -1022,7 +1087,7 @@ export function safeFillCard(
     kegNumber: fill.kegNumber,
     kegLabel: boundedAdminString(fill.kegLabel, 120),
     confirmationLabel: fillDeletionConfirmationLabel(fill),
-    fillDate: fill.fillDate,
+    fillDate: dateLabel(fill.fillDate),
     state: fill.state,
     stateLabel: fillStateLabel(fill.state),
     onDeckOrder: fill.onDeckOrder,

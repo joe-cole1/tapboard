@@ -3,10 +3,10 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: "System",
-    intro: "Installation status, calculation defaults, units and Admin access.",
+    intro: "Status, default values, units and sign-in.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
-  <% if (it.workspace?.enabled) { %><p class="muted">Settings and diagnostics below belong to the saved simulation workspace. Admin access is shared with your real installation.</p><% } %>
+  <% if (it.workspace?.enabled) { %><p class="muted">These settings and numbers belong to the Simulation. Sign-in is shared with your real taproom.</p><% } %>
   <section aria-labelledby="system-status-heading">
     <%~ include("/partials/section-heading", {
       id: "system-status-heading",
@@ -15,57 +15,55 @@
       actions: [{ label: "Integrations", href: "/admin/integrations" }],
     }) %>
     <dl class="key-value-list">
-      <div><dt>Application version</dt><dd><%= it.system.version %></dd></div>
-      <div><dt>Schema version</dt><dd><%= it.system.schemaVersion %></dd></div>
+      <div><dt>Version</dt><dd><%= it.system.version %></dd></div>
+      <div><dt>Database version</dt><dd><%= it.system.schemaVersion %></dd></div>
       <div><dt>Integrations</dt><dd><%= it.system.connectivity %></dd></div>
-      <div><dt>Public live displays</dt><dd><%= it.system.liveClients.public.clients %></dd></div>
-      <div><dt>Admin live displays</dt><dd><%= it.system.liveClients.admin.clients %></dd></div>
-      <div><dt>Database size</dt><dd><%= (it.system.diagnostics.storage.pageCount * it.system.diagnostics.storage.pageSizeBytes / 1048576).toFixed(2) %> MiB</dd></div>
+      <div><dt>Open displays</dt><dd><%= it.system.liveClients.public.clients %></dd></div>
+      <div><dt>Open Admin pages</dt><dd><%= it.system.liveClients.admin.clients %></dd></div>
+      <div><dt>Database size</dt><dd><%= (it.system.diagnostics.storage.pageCount * it.system.diagnostics.storage.pageSizeBytes / 1000000).toFixed(1) %> MB</dd></div>
     </dl>
-    <p class="muted">This report reads local state. Your local inventory and displays remain available when an integration is disconnected.</p>
+    <p class="muted">Your taproom and its displays keep working when an integration is disconnected.</p>
   </section>
   <section aria-labelledby="system-diagnostics-heading">
-    <h2 id="system-diagnostics-heading">Diagnostics</h2>
+    <%~ include("/partials/section-heading", { id: "system-diagnostics-heading", title: "Stored records" }) %>
     <dl class="key-value-list">
-      <div><dt>Activity rows</dt><dd><%= it.system.diagnostics.counts.activity %></dd></div>
-      <div><dt>Raw telemetry rows</dt><dd><%= it.system.diagnostics.counts.rawTelemetry %></dd></div>
-      <div><dt>Ingest receipts</dt><dd><%= it.system.diagnostics.counts.ingestReceipts %></dd></div>
-      <div><dt>Reading history rows</dt><dd><%= it.system.diagnostics.counts.telemetryRollups %></dd></div>
-      <div><dt>Pending deliveries</dt><dd><%= it.system.diagnostics.counts.outboxPending %></dd></div>
-      <div><dt>Leased deliveries</dt><dd><%= it.system.diagnostics.counts.outboxLeased %></dd></div>
-      <div><dt>Retrying deliveries</dt><dd><%= it.system.diagnostics.counts.outboxRetry %></dd></div>
-      <div><dt>Terminal deliveries</dt><dd><%= it.system.diagnostics.counts.outboxTerminal %></dd></div>
-      <div><dt>Last retention pass</dt><dd><%= it.system.retention.outcome %></dd></div>
+      <div><dt>Activity log entries</dt><dd><%= it.system.diagnostics.counts.activity %></dd></div>
+      <div><dt>Individual readings</dt><dd><%= it.system.diagnostics.counts.rawTelemetry %></dd></div>
+      <div><dt>Duplicate checks</dt><dd><%= it.system.diagnostics.counts.ingestReceipts %></dd></div>
+      <div><dt>Hourly and daily averages</dt><dd><%= it.system.diagnostics.counts.telemetryRollups %></dd></div>
+      <div><dt>Deliveries waiting</dt><dd><%= it.system.diagnostics.counts.outboxPending %></dd></div>
+      <div><dt>Deliveries sending now</dt><dd><%= it.system.diagnostics.counts.outboxLeased %></dd></div>
+      <div><dt>Deliveries trying again</dt><dd><%= it.system.diagnostics.counts.outboxRetry %></dd></div>
+      <div><dt>Finished deliveries</dt><dd><%= it.system.diagnostics.counts.outboxTerminal %></dd></div>
+      <div><dt>Last cleanup</dt><dd><%= it.system.retention.outcome %></dd></div>
       <div>
-        <dt>Retention checked at</dt>
+        <dt>Last cleanup time</dt>
         <dd><% if (it.system.retention.checked) { %><%~ include("/partials/timestamp", it.system.retention.checked) %><% } else { %>—<% } %></dd>
       </div>
     </dl>
-    <p class="muted">Counts and storage totals contain no credentials, integration endpoints, raw payloads, or private
-      notes. Database backups and restores are managed by your installation operator.</p>
+    <p class="muted">Choose how long to keep these in <a href="/admin/logs/retention">Logs › Retention</a>.</p>
   </section>
   <section aria-labelledby="system-calculation-heading">
-    <h2 id="system-calculation-heading">Calculation defaults</h2>
-    <p>Fallback gravity is used when a beverage has no measured final gravity or density override. Serving size is used
-      when that beverage has no pour-size override. Completed pour history stays unchanged.</p>
-    <form action="/admin/system/calculation" method="post" class="form form--wide" data-autosave="blur" data-autosave-fields="fallbackFg,servingSizeMl">
+    <%~ include("/partials/section-heading", { id: "system-calculation-heading", title: "Default values" }) %>
+    <p>Tapboard uses the final gravity for a beverage that has none, and the serving size to count the servings left.
+      Recorded pours stay as they are.</p>
+    <form action="/admin/system/calculation" method="post" class="form form--wide" data-autosave="blur" data-autosave-fields="units,fallbackFg,servingSizeMl">
       <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
+      <input type="hidden" name="units" value="<%= it.system.calculation.units %>" />
       <div class="auto-grid auto-grid--md">
-        <label class="field">Fallback final gravity<input type="number" name="fallbackFg" min="0.5" max="2" step="any" required value="<%= it.system.calculation.fallbackFg %>" /></label>
-        <label class="field">Default serving size (mL)<input type="number" name="servingSizeMl" min="0.001" step="any" required value="<%= it.system.calculation.servingSizeMl %>" /></label>
+        <label class="field">Final gravity<input type="number" name="fallbackFg" min="0.5" max="2" step="any" required value="<%= it.system.calculation.fallbackFg %>" /></label>
+        <label class="field">Default serving size (<%= it.system.calculation.servingUnit %>)<input type="number" name="servingSizeMl" min="0.01" step="any" required value="<%= it.system.calculation.servingSize %>" /></label>
       </div>
-      <div class="form-actions"><button class="button button--primary" type="submit"
-        data-autosave-fallback>Save calculation defaults</button><output class="autosave-status" data-autosave-status
+      <div class="form-actions"><button class="button button--secondary" type="submit"
+        data-autosave-fallback>Save default values</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
-    <p class="muted">Configure health and pour detection on each Tap's page in
-      <a href="/admin/taps">Taps</a>, the <a href="/admin/display/shared">default theme</a>, and <a
-      href="/admin/integrations">integrations</a> in their settings pages.</p>
+    <p class="muted">Health rules and pour detection are on each Tap's page in <a href="/admin/taps">Taps</a>.</p>
   </section>
   <section aria-labelledby="units-heading">
-    <h2 id="units-heading">Units and readouts</h2>
-    <p>How public displays show volumes and temperatures. A browser can still choose its own units on <a href="/admin/display/this-display">This display</a>.</p>
-    <p>Admin dates and pour history use the time zone. Public displays never show it.</p>
+    <%~ include("/partials/section-heading", { id: "units-heading", title: "Units and time zone" }) %>
+    <p>Admin and the displays use these units. A display can still choose its own on <a href="/admin/display/this-display">This display</a>.</p>
+    <p>Admin dates use the time zone. Displays never show it.</p>
     <form action="/admin/system/units" method="post" class="form form--wide" data-autosave="blur"
       data-autosave-resource="display" data-autosave-revision="expectedDisplayRevision"
       data-autosave-fields="unitSystem,showServingTemperature,timeZone">
@@ -77,40 +75,40 @@
       </select></label>
       <label class="switch"><input class="switch__control" type="checkbox" role="switch"
         name="showServingTemperature" value="true"<% if (it.system.display.showServingTemperature) { %> checked<% } %>
-        />Serving temperature</label>
+        />Show serving temperature on displays</label>
       <label class="field">Time zone <select name="timeZone">
       <% for (const group of it.system.timeZoneGroups) { %><optgroup label="<%= group.label %>">
         <% for (const zone of group.options) { %><option value="<%= zone.value %>"<% if (zone.selected) { %> selected<% } %>><%= zone.label %></option><% } %>
       </optgroup><% } %>
       </select></label>
-      <div class="form-actions"><button class="button button--primary" type="submit"
+      <div class="form-actions"><button class="button button--secondary" type="submit"
         data-autosave-fallback>Save units and time zone</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
   </section>
   <section aria-labelledby="system-access-heading">
-    <h2 id="system-access-heading">Admin access</h2>
+    <%~ include("/partials/section-heading", { id: "system-access-heading", title: "Sign-in" }) %>
     <p>Signed-in browsers are listed in <a href="/admin/logs/sessions">Logs › Admin sessions</a>.</p>
-    <h3 id="system-session-lifetimes-heading">Session lifetimes</h3>
-    <p>Both limits can be one minute to one year (525,600 minutes). Inactivity cannot exceed the absolute lifetime.
-      Shortening applies immediately; lengthening preserves each existing session's original absolute deadline.</p>
+    <h3 id="system-session-lifetimes-heading">How long a sign-in lasts</h3>
+    <p>Use one minute to one year (525,600 minutes). A shorter time applies right away. A longer idle time applies the
+      next time a browser is used, and a longer “in any case” time from the next sign-in.</p>
     <form action="/admin/system/session-policy" method="post" class="form form--wide" data-autosave="blur"
       data-autosave-resource="session-policy" data-autosave-revision="expectedRevision"
       data-autosave-fields="inactivityMinutes,absoluteMinutes">
       <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
       <input type="hidden" name="expectedRevision" value="<%= it.system.sessionPolicy.revision %>" />
       <div class="auto-grid auto-grid--md">
-        <label class="field">Inactivity timeout (minutes)<input type="number" name="inactivityMinutes" min="1"
+        <label class="field">Sign out when idle for (minutes)<input type="number" name="inactivityMinutes" min="1"
           max="525600" step="any" required value="<%= it.system.sessionPolicy.inactivityMs / 60000 %>" /></label>
-        <label class="field">Absolute lifetime (minutes)<input type="number" name="absoluteMinutes" min="1" max="525600"
+        <label class="field">Sign out in any case after (minutes)<input type="number" name="absoluteMinutes" min="1" max="525600"
           step="any" required value="<%= it.system.sessionPolicy.absoluteMs / 60000 %>" /></label>
       </div>
-      <div class="form-actions"><button class="button button--primary" type="submit"
-        data-autosave-fallback>Save session lifetimes</button><output class="autosave-status" data-autosave-status
+      <div class="form-actions"><button class="button button--secondary" type="submit"
+        data-autosave-fallback>Save sign-in times</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
     <h3>Change Admin PIN</h3>
-      <p>Use exactly four ASCII digits. Changing the PIN signs out every Admin session.</p>
+      <p>Use exactly four digits, 0 to 9. Changing the PIN signs out every browser, including this one.</p>
       <form action="/admin/system/pin" method="post" class="form form--wide" autocomplete="off">
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
         <div class="auto-grid auto-grid--md">
@@ -120,7 +118,7 @@
           <label class="field">Confirm new PIN<input type="password" name="confirmPin" inputmode="numeric"
             pattern="[0-9]{4}" minlength="4" maxlength="4" required autocomplete="new-password" /></label>
         </div>
-        <button class="button button--primary" type="submit">Change PIN and sign out all sessions</button>
+        <button class="button button--secondary" type="submit">Change PIN and sign out everywhere</button>
       </form>
   </section>
 </main>

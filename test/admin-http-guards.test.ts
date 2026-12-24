@@ -423,7 +423,7 @@ void test("sensory Admin form preserves zero and clears only submitted axes", as
   assert.deepEqual(sensoryOverridesFromForm({ malt: "0", hops: "" }), { malt: 0, hops: null });
   assert.equal(sensoryOverridesFromForm({}), undefined);
   assert.throws(() => sensoryOverridesFromForm({ hops: "malformed" }));
-  const safe = safeAdminFlavorDetails({
+  const details = {
     modelVersion: "model",
     diagnostics: Array(100).fill("bounded"),
     catalogGaps: [
@@ -433,7 +433,8 @@ void test("sensory Admin form preserves zero and clears only submitted axes", as
     scalars: { fg: { value: Number.NaN, sourcePath: "recipe.fg", secret: "PRIVATE" } },
     axes: { malt: { value: 1, rawNotes: "PRIVATE" } },
     secret: "PRIVATE",
-  });
+  };
+  const safe = safeAdminFlavorDetails(details, "us");
   assert.ok(safe);
   assert.equal(safe.diagnostics.length, 30);
   assert.ok(safe.catalogGaps.length > 0 && safe.catalogGaps.length <= 30);

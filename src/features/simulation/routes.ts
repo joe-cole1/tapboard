@@ -17,10 +17,45 @@ import type { Logger } from "../../shared/logging.ts";
 import type { AuthService, AuthenticatedSession, SessionMaterial } from "../auth/service.ts";
 import { adminBreadcrumbs, adminNav } from "../web/admin/layout.ts";
 import { SIMULATION_MAX_POUR_OUNCES } from "./runner.ts";
-import type { SimulationController, SimulationStatus } from "./ui-types.ts";
+import type { SimulationController } from "./ui-types.ts";
+import { temperature } from "../web/admin/presentation.ts";
+import type { UnitSystem } from "../web/admin/units.ts";
 import { ADMIN_THEME_COLORS } from "../display/palette.ts";
 
-const POUR_SIZE_MESSAGE = `Enter a pour from 1 to ${SIMULATION_MAX_POUR_OUNCES} US fl oz.`;
+/** The pours each unit system offers. The field name states the unit its number is in. */
+const POUR_SIZES = {
+  us: {
+    field: "ounces",
+    unit: "fl oz",
+    presets: [4, 12, 16],
+    custom: 8,
+    minimum: 1,
+    maximum: SIMULATION_MAX_POUR_OUNCES,
+    perOunce: 1,
+  },
+  metric: {
+    field: "milliliters",
+    unit: "mL",
+    presets: [120, 350, 500],
+    custom: 250,
+    minimum: 30,
+    maximum: Math.floor(SIMULATION_MAX_POUR_OUNCES * ML_PER_US_FL_OZ),
+    perOunce: ML_PER_US_FL_OZ,
+  },
+} as const;
+
+/** A pour form's size in US fl oz, from the one size field it carries. */
+function pourOunces(form: Readonly<Record<string, string>>): number {
+  const size = form.milliliters === undefined ? POUR_SIZES.us : POUR_SIZES.metric;
+  const raw = form[size.field];
+  const amount =
+    raw !== undefined && /^\d{1,4}(?:\.\d{1,2})?$/u.test(raw) ? Number(raw) : Number.NaN;
+  const extra = size === POUR_SIZES.metric && form.ounces !== undefined;
+  if (extra || !(amount >= size.minimum && amount <= size.maximum)) {
+    throw validation(`Enter a pour from ${size.minimum} to ${size.maximum} ${size.unit}.`);
+  }
+  return amount / size.perOunce;
+}
 
 export interface SimulationRouteDependencies {
   readonly router: Router;
@@ -54,8 +89,23 @@ function adminContext(request: IncomingMessage, auth: AuthService): AdminContext
 }
 
 /** Project fields explicitly even if a controller implementation carries extra state. */
-function projectStatus(controller: SimulationController): SimulationStatus {
+/** The Simulation page's words for a sensor's status. */
+const SENSOR_STATUS_LABELS: Readonly<Record<string, string>> = {
+  stopped: "Stopped",
+  offline: "Paused",
+  unassigned: "No Filled Keg",
+  unavailable: "Retired",
+  settling: "Settling",
+  ready: "Ready",
+  pouring: "Pouring",
+  empty: "Empty",
+  error: "Needs attention",
+};
+
+/** What the Simulation page and its script show: finished text, so both always agree. */
+function projectStatus(controller: SimulationController) {
   const current = controller.status();
+  const { unitSystem } = current;
   return {
     enabled: current.enabled,
     revision: current.revision,
@@ -65,14 +115,30 @@ function projectStatus(controller: SimulationController): SimulationStatus {
       tapNumber: sensor.tapNumber,
       label: sensor.label,
       remainingMl: sensor.remainingMl,
-      temperatureC: sensor.temperatureC,
+      remainingLabel: remainingLabel(sensor.remainingMl, unitSystem),
+      temperatureLabel: temperature(sensor.temperatureC, unitSystem),
       online: sensor.online,
       noiseEnabled: sensor.noiseEnabled,
       pouring: sensor.pouring,
       status: sensor.status,
+      statusLabel: SENSOR_STATUS_LABELS[sensor.status] ?? "Unavailable",
+      // A one-ounce pour needs a ready, online, idle sensor with an ounce left.
+      pourBlocked:
+        current.changing ||
+        sensor.status !== "ready" ||
+        !sensor.online ||
+        sensor.pouring ||
+        sensor.remainingMl < ML_PER_US_FL_OZ,
       error: sensor.error,
     })),
   };
+}
+
+/** Two decimals, so a single pour is visible. */
+function remainingLabel(ml: number, unitSystem: UnitSystem): string {
+  return unitSystem === "metric"
+    ? `${(ml / 1_000).toFixed(2)} L`
+    : `${(ml / (128 * ML_PER_US_FL_OZ)).toFixed(2)} gal`;
 }
 
 function validation(message: string): ApplicationError {
@@ -99,7 +165,7 @@ function booleanField(form: Readonly<Record<string, string>>, name: string): boo
 function sensorId(form: Readonly<Record<string, string>>): string {
   const value = form.tapId;
   if (value === undefined || !/^[A-Za-z0-9_-]{1,128}$/u.test(value)) {
-    throw validation("Choose a valid simulated tap.");
+    throw validation("Choose a sample Tap.");
   }
   return value;
 }
@@ -214,19 +280,6 @@ function registerAction(dependencies: SimulationRouteDependencies, action: Actio
   });
 }
 
-/** The Simulation page's words for a sensor's status (public/js/simulator.js uses the same). */
-const SENSOR_STATUS_LABELS: Readonly<Record<string, string>> = {
-  stopped: "Stopped",
-  offline: "Paused",
-  unassigned: "No fill",
-  unavailable: "Retired",
-  settling: "Settling",
-  ready: "Ready",
-  pouring: "Pouring",
-  empty: "Empty",
-  error: "Needs attention",
-};
-
 export function registerSimulationRoutes(dependencies: SimulationRouteDependencies): void {
   const { controller, router } = dependencies;
   router.get("/admin/simulator", (request, response) => {
@@ -260,21 +313,7 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
           },
           nav: adminNav("/admin/simulator", breadcrumbs),
           workspace,
-          simulation: {
-            ...state,
-            maximumPourOunces: SIMULATION_MAX_POUR_OUNCES,
-            sensors: state.sensors.map((sensor) => ({
-              ...sensor,
-              statusLabel: SENSOR_STATUS_LABELS[sensor.status] ?? "Unavailable",
-              // A one-ounce pour needs a ready, online, idle sensor with an ounce left.
-              pourBlocked:
-                state.changing ||
-                sensor.status !== "ready" ||
-                !sensor.online ||
-                sensor.pouring ||
-                sensor.remainingMl < ML_PER_US_FL_OZ,
-            })),
-          },
+          simulation: { ...state, pour: POUR_SIZES[controller.status().unitSystem] },
         }),
       );
     } catch (error) {
@@ -358,7 +397,7 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
   registerAction(dependencies, {
     path: "/admin/simulation/reset",
     fields: ["confirm"],
-    notice: "Simulation reset. The original sample taps are ready.",
+    notice: "Simulation reset. The original sample Taps are ready.",
     handle: async (form, context, response) => {
       requireRunning(controller);
       if (form.confirm !== "yes") {
@@ -369,18 +408,12 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
   });
   registerAction(dependencies, {
     path: "/admin/simulation/pour",
-    fields: ["tapId", "ounces"],
+    fields: ["tapId", "ounces", "milliliters"],
     notice: "Pour started. Watch the remaining beer change on the dashboard.",
     enhance: true,
     handle: (form) => {
       requireRunning(controller);
-      const raw = form.ounces;
-      if (raw === undefined || !/^\d{1,2}(?:\.\d{1,2})?$/u.test(raw)) {
-        throw validation(POUR_SIZE_MESSAGE);
-      }
-      const ounces = Number(raw);
-      if (ounces < 1 || ounces > SIMULATION_MAX_POUR_OUNCES) throw validation(POUR_SIZE_MESSAGE);
-      controller.pour(sensorId(form), ounces);
+      controller.pour(sensorId(form), pourOunces(form));
     },
   });
   registerAction(dependencies, {

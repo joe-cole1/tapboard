@@ -203,9 +203,9 @@ void test("Beverage settings save live: identity, the colour picker, sensory and
   // Sensory overrides save the whole form and answer with the new revision.
   const sensory = await admin.autosave(path("sensory"), {
     updatedAt: revision(),
-    malt: "6",
+    malt: "3",
     hops: "",
-    bitterness: "2.5",
+    bitterness: "1.25",
   });
   assert.equal(sensory.status, 200);
   assert.equal(sensory.body.revision, revision());
@@ -213,7 +213,7 @@ void test("Beverage settings save live: identity, the colour picker, sensory and
   assert.equal(overrides?.malt, 6);
   assert.equal(overrides?.hops, null);
   assert.equal(overrides?.bitterness, 2.5);
-  const outOfRange = await admin.autosave(path("sensory"), { updatedAt: revision(), malt: "11" });
+  const outOfRange = await admin.autosave(path("sensory"), { updatedAt: revision(), malt: "5.5" });
   assert.equal(outOfRange.status, 422);
   assert.ok(Object.hasOwn(outOfRange.body.fields as object, "malt"));
 
@@ -368,8 +368,9 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   // Live: the details form saves its whole form and answers with the new revision.
   const details = await admin.autosave(action, {
     updatedAt: current().keg.updatedAt,
+    units: "metric",
     kegNumber: "6",
-    capacityMl: "20000",
+    capacityMl: "20",
     isActive: "true",
   });
   assert.equal(details.status, 200);
@@ -385,16 +386,18 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   // A reason alone changes nothing; it is recorded with the tare change, then clears.
   const before = current().keg.updatedAt;
   const reasonOnly = await admin.autosave(action, {
+    units: "metric",
     updatedAt: before,
-    currentTareG: String(current().keg.currentTareG),
+    currentTareG: String(current().keg.currentTareG / 1000),
     reason: "Weighed empty",
   });
   assert.equal(reasonOnly.status, 200);
   assert.deepEqual(reasonOnly.body.resource, {});
   assert.equal(current().keg.updatedAt, before);
   const tare = await admin.autosave(action, {
+    units: "metric",
     updatedAt: before,
-    currentTareG: "4300",
+    currentTareG: "4.3",
     reason: "Weighed empty",
   });
   assert.equal(tare.status, 200);

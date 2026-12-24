@@ -137,7 +137,7 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
     }
 
     await admin.goto(`/admin/taps/${tap.id}`);
-    await admin.getByLabel("Enable Mystery Tap").check();
+    await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).check();
     await admin.getByRole("switch", { name: "Recipe", exact: true }).check();
     await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
     await expect(page.locator("[data-recipe-sheet] h3")).toHaveText("Mystery Tap");
@@ -170,7 +170,7 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
     await expect(page.getByRole("link", { name: "View recipe", exact: true })).toHaveCount(0);
   } finally {
     await admin.goto(`/admin/taps/${tap.id}`);
-    await admin.getByLabel("Enable Mystery Tap").uncheck();
+    await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).uncheck();
     await admin.getByRole("switch", { name: "Recipe", exact: true }).uncheck();
     await admin.getByRole("switch", { name: "ABV", exact: true }).uncheck();
     await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");

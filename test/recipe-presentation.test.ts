@@ -15,6 +15,10 @@ void test("fermentable masses convert to metric and pounds with fractional ounce
   assert.equal(recipeMass(453.59, "us", "fermentables"), "1 lb 0 oz");
   assert.equal(recipeMass(907.19, "us", "fermentables"), "2 lb 0 oz");
   assert.equal(recipeMass(500, "metric", "fermentables"), "500 g");
+  // A row that never said what it is still reads like a grain bill from a kilogram up.
+  assert.equal(recipeMass(5000, "metric", ""), "5 kg");
+  assert.equal(recipeMass(5000, "us", ""), "11 lb 0.37 oz");
+  assert.equal(recipeMass(1000, "us", "hop"), "35.27 oz");
 });
 
 void test("hops use ounces in US mode while small misc doses retain metric units", () => {
@@ -40,6 +44,7 @@ void test("packages, items, unknown and missing units remain truthful", () => {
   for (const system of ["metric", "us"] as const) {
     assert.equal(recipeAmount(amount(1.5, "pkg", 99), system, "yeasts"), "1.5 pkg");
     assert.equal(recipeAmount(amount(2, "items"), system, "miscs"), "2 items");
+    assert.equal(recipeAmount(amount(1, "items"), system, "miscs"), "1 item");
     assert.equal(recipeAmount(amount(3, "scoops", 99), system, "hops"), "3 scoops");
     for (const unit of ["constructor", "__proto__"]) {
       assert.equal(recipeAmount(amount(3, unit, 99), system, "hops"), `3 ${unit}`);

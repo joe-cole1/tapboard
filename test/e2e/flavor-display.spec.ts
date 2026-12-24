@@ -161,7 +161,7 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   await expect(page.getByRole("spinbutton", { name: "Malt character", exact: true })).toHaveCount(
     1,
   );
-  await expect(page.getByRole("heading", { name: "Selected brewing inputs" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What the estimate uses" })).toBeVisible();
   await page.screenshot({
     path: "/tmp/tapboard-sensory-preview/screenshots/admin-diagnostics.png",
     fullPage: true,
@@ -171,10 +171,10 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
     sensory: Record<string, { value: number | null }>;
   };
   const overrides = page.locator('form[action$="/sensory"]');
-  await page.getByRole("spinbutton", { name: "Body", exact: true }).fill("8");
-  await saveLive(overrides, "Save sensory overrides");
+  await page.getByRole("spinbutton", { name: "Body", exact: true }).fill("4");
+  await saveLive(overrides, "Save your values");
   await page.getByRole("spinbutton", { name: "Malt character", exact: true }).fill("0");
-  await saveLive(overrides, "Save sensory overrides");
+  await saveLive(overrides, "Save your values");
   const manual = (await (await page.request.get(apiPath)).json()) as {
     sensory: Record<string, { value: number | null }>;
   };
@@ -183,14 +183,14 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   for (const axis of ["hops", "bitterness", "sweetness", "roast", "tartness", "alcohol"])
     expect(manual.sensory[axis]?.value).toBe(before.sensory[axis]?.value);
   await page.getByRole("spinbutton", { name: "Malt character", exact: true }).fill("");
-  await saveLive(overrides, "Save sensory overrides");
+  await saveLive(overrides, "Save your values");
   const cleared = (await (await page.request.get(apiPath)).json()) as {
     sensory: Record<string, { value: number | null }>;
   };
   expect(cleared.sensory.malt?.value).toBe(before.sensory.malt?.value);
   expect(cleared.sensory.body?.value).toBe(4);
   await page.getByRole("spinbutton", { name: "Body", exact: true }).fill("");
-  await saveLive(overrides, "Save sensory overrides");
+  await saveLive(overrides, "Save your values");
   const noJsContext = await browser.newContext({
     javaScriptEnabled: false,
     viewport: { width: 390, height: 900 },

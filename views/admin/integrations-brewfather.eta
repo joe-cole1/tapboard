@@ -3,7 +3,7 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: "Brewfather",
-    intro: "Connect Brewfather to import beverage data. Stored credentials are never shown.",
+    intro: "Bring in your beers from Brewfather. The saved API key is never shown.",
   }) %>
   <%~ include("/partials/tabs", { tabs: it.tabs }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
@@ -11,7 +11,6 @@
     <%~ include("/partials/section-heading", {
       id: "brewfather-status-heading",
       title: "Connection status",
-      intro: "Read-only summary of the current integration.",
       badge: { ...it.brewfather.badge, labelField: "statusLabel", toneField: "statusClass" },
     }) %>
     <% if (it.brewfather.credentialStorage && !it.brewfather.credentialStorage.available) { %>
@@ -20,8 +19,8 @@
       the original server key or use the documented key rotation procedure.</p>
     <% } %>
     <dl class="key-value-list">
-      <div><dt>Account</dt><dd><%= it.brewfather.configured ? "Configured" : "Not configured" %></dd></div>
-      <div><dt>API key</dt><dd><%= it.brewfather.apiKeyConfigured ? "Stored" : "Not stored" %></dd></div>
+      <div><dt>Account</dt><dd><%= it.brewfather.configured ? "Saved" : "Not set up" %></dd></div>
+      <div><dt>API key</dt><dd><%= it.brewfather.apiKeyConfigured ? "Saved" : "Not saved" %></dd></div>
       <div><dt>Linked beverages</dt><dd><%= it.brewfather.linkedBeverages %></dd></div>
       <% if (it.brewfather.linkedBeverages > 0) { %>
       <div><dt>Refreshed</dt><dd><%= it.brewfather.links.refreshed %></dd></div>
@@ -29,7 +28,7 @@
       <div><dt>Failed</dt><dd><%= it.brewfather.links.failed %></dd></div>
       <div><dt>Oldest refresh</dt><dd><%= it.brewfather.links.oldestRefreshAtLabel %></dd></div>
       <% } %>
-      <div><dt>Import candidates</dt><dd><%= it.brewfather.candidates %></dd></div>
+      <div><dt>Batches you can add</dt><dd><%= it.brewfather.candidates %></dd></div>
     </dl>
     <% if (it.brewfather.configured) { %>
     <form class="cluster" action="/admin/integrations/brewfather/enabled" method="post" data-autosave="submit"
@@ -46,7 +45,7 @@
     <%~ include("/partials/section-heading", {
       id: "brewfather-settings-heading",
       title: "Account",
-      intro: "The User ID and API key identify one Brewfather account, so enter them together. Leave the API key blank to keep the stored one.",
+      intro: "The User ID and API key identify one Brewfather account, so enter them together. Leave the API key blank to keep the saved one.",
     }) %>
       <form class="form" action="/admin/integrations/brewfather" method="post">
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
@@ -59,8 +58,8 @@
   <section aria-labelledby="brewfather-discovery-heading">
     <%~ include("/partials/section-heading", {
       id: "brewfather-discovery-heading",
-      title: "Batch discovery",
-      intro: "Choose which Brewfather batch statuses appear as import candidates. Already-linked beverages keep syncing regardless.",
+      title: "Batches to offer",
+      intro: "Batches with these statuses can be added on the Beverages page. Linked beverages keep updating either way.",
     }) %>
     <form class="form" <%~ include("/partials/autosave-attributes", it.discoveryForm) %>>
       <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
@@ -75,8 +74,8 @@
           <% } %>
         </div>
       </fieldset>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit"
-        data-autosave-fallback>Save discovery statuses</button><output class="autosave-status" data-autosave-status
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+        data-autosave-fallback>Save batch statuses</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
   </section>
@@ -85,22 +84,22 @@
     <%~ include("/partials/section-heading", {
       id: "brewfather-actions-heading",
       title: "Maintenance",
-      intro: "Refresh imported data or remove the stored credential.",
+      intro: "Refresh your beers now, or remove the saved API key.",
     }) %>
     <p class="muted">Each hour, Tapboard refreshes beers in kegs and batches that are new, changed or failed. The others take turns, so a large library is spread over several hours.</p>
     <p class="status-line"><strong>Last data update:</strong> <% if (it.brewfather.lastDataUpdateAt) { %><time
       datetime="<%= it.brewfather.lastDataUpdateAt %>"><%= it.brewfather.lastDataUpdateAtLabel %></time><% } else { %>Never<% } %></p>
     <% if (it.brewfather.configured) { %>
       <form action="/admin/integrations/brewfather/sync" method="post"><input type="hidden" name="_csrf"
-        value="<%= it.page.csrfToken %>" /><button class="button button--primary"
+        value="<%= it.page.csrfToken %>" /><button class="button button--secondary"
         type="submit">Refresh Brewfather now</button></form>
     <% } %>
     <% if (it.brewfather.apiKeyConfigured) { %>
       <details class="disclosure">
-        <summary>Remove stored API key</summary>
+        <summary>Remove API key</summary>
         <form action="/admin/integrations/brewfather/remove-key" method="post"><input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
-          <p class="muted">Syncing stops until a new key is saved.</p>
-          <button class="button button--danger" type="submit">Remove stored API key</button></form>
+          <p class="muted">Updates stop until you save a new key.</p>
+          <button class="button button--danger" type="submit">Remove API key</button></form>
       </details>
     <% } %>
   </section>

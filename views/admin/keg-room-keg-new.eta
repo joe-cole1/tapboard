@@ -2,19 +2,20 @@
 <%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
-    title: "Add a Physical Keg",
-    intro: "Start with the operator-facing Keg number and label. Hardware and tare maintenance stay on the detail page.",
+    title: "Add Keg",
+    intro: "Use the number written on the keg, so you can find it later.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <section aria-labelledby="new-keg-form">
-    <h2 id="new-keg-form">Physical Keg</h2>
+    <%~ include("/partials/section-heading", { id: "new-keg-form", title: "Keg details" }) %>
     <form class="form" action="/admin/kegs/create" method="post"><input type="hidden" name="_csrf"
-      value="<%= it.page.csrfToken %>" /><label class="field">Keg number <input name="kegNumber" type="number" min="1"
+      value="<%= it.page.csrfToken %>" /><input type="hidden" name="units" value="<%= it.units.system %>"
+      /><label class="field">Keg number <input name="kegNumber" type="number" min="1"
       required /></label><label class="field">Label <input name="label" maxlength="120"
-      /></label><label class="field">Capacity (mL) <input name="capacityMl" type="number" min="1" required /></label>
+      /></label><label class="field">Capacity (<%= it.units.capacity %>) <input name="capacityMl" type="number" min="0.01" step="any" required /></label>
       <details class="disclosure">
-        <summary>Advanced settings<small>Tare weight.</small></summary>
-        <label class="field">Tare (g) <input name="currentTareG" type="number" min="0" step="1" /></label></details>
+        <summary>Advanced settings<small>The empty keg's weight.</small></summary>
+        <label class="field">Empty keg weight (<%= it.units.weight %>) <input name="currentTareG" type="number" min="0" step="any" /></label></details>
       <input type="hidden" name="isActive" value="true" />
       <div class="cluster"><button class="button button--primary" type="submit">Add Keg</button><a class="button button--secondary" href="/admin/keg-room/kegs">Cancel</a></div>
     </form>

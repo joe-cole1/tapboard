@@ -7,11 +7,16 @@ import {
 } from "./http.ts";
 import { requestUrl, actor, type AdminContext } from "./context.ts";
 import { adminTabs, renderAdmin } from "./layout.ts";
-import { humanizeAdminIdentifier } from "./detector-presentation.ts";
+import { activitySentence } from "./activity-sentences.ts";
 import { invalidForm } from "./forms.ts";
 import { filterForm, timestampLabel } from "./presentation.ts";
+import { measurementFromForm, measurementInput } from "./units.ts";
 import { requireSystemService, systemFormFields, systemFormNumber } from "./system.ts";
-import { ACTIVITY_CATEGORIES } from "../../activity/types.ts";
+import {
+  ACTIVITY_CATEGORIES,
+  type ActivityActorType,
+  type ActivityCategory,
+} from "../../activity/types.ts";
 import type { SystemActivityItem, SystemRetentionSettings } from "../../system/types.ts";
 import type {
   RegisterSystemPagesDependencies,
@@ -53,13 +58,13 @@ const retentionValidationFields: AutosaveValidationFields = (error) => {
     : { [field]: error.clientMessage };
 };
 
-/** Retention settings by the form's field names. */
-function retentionFormValues(settings: SystemRetentionSettings): Record<string, number> {
+/** Retention settings by the form's field names, as the form shows them. */
+function retentionFormValues(settings: SystemRetentionSettings): Record<string, number | string> {
   return {
     activityDays: settings.activity.retentionDays,
-    rawSeconds: settings.telemetry.rawRetentionSeconds,
-    receiptSeconds: settings.telemetry.receiptRetentionSeconds,
-    reconnectSeconds: settings.telemetry.reconnectHorizonSeconds,
+    rawSeconds: measurementInput("hours", settings.telemetry.rawRetentionSeconds, "us"),
+    receiptSeconds: measurementInput("hours", settings.telemetry.receiptRetentionSeconds, "us"),
+    reconnectSeconds: measurementInput("hours", settings.telemetry.reconnectHorizonSeconds, "us"),
     hourlyRollupDays: settings.telemetry.hourlyRollupRetentionDays,
     dailyRollupDays: settings.telemetry.dailyRollupRetentionDays,
     outboxDays: settings.outbox.retentionDays,
@@ -87,14 +92,14 @@ export function registerLogsPages(dependencies: RegisterSystemPagesDependencies)
         selects: [
           {
             name: "category",
-            label: "Activity category",
+            label: "Show",
             value: category,
             defaultValue: "",
             options: [
-              { value: "", label: "All categories" },
+              { value: "", label: "Everything" },
               ...ACTIVITY_CATEGORIES.map((value) => ({
                 value,
-                label: humanizeAdminIdentifier(value),
+                label: ACTIVITY_CATEGORY_LABELS[value],
               })),
             ],
           },
@@ -104,10 +109,7 @@ export function registerLogsPages(dependencies: RegisterSystemPagesDependencies)
         ...activity,
         category,
         hasCursor: url.searchParams.has("cursor"),
-        items: presentActivityItems(
-          activity.items,
-          dependencies.displayService.getSettings().timeZone,
-        ),
+        items: presentActivityItems(activity.items, dependencies.displayService.getSettings()),
         nextHref: activity.nextCursor === null ? null : `/admin/logs?${nextQuery}`,
       },
     });
@@ -131,10 +133,10 @@ export function registerLogsPages(dependencies: RegisterSystemPagesDependencies)
             ...session,
             title: session.current ? "This session" : `Session ${session.id.slice(0, 8)}`,
             times: [
-              { term: "Created", datetime: session.createdAt },
+              { term: "Signed in", datetime: session.createdAt },
               { term: "Last used", datetime: session.lastUsedAt },
-              { term: "Expires", datetime: session.expiresAt },
-              { term: "Absolute expiry", datetime: session.absoluteExpiresAt },
+              { term: "Signs out if idle", datetime: session.expiresAt },
+              { term: "Signs out by", datetime: session.absoluteExpiresAt },
             ].map((time) => ({ ...time, label: timestampLabel(time.datetime, timeZone) })),
           })),
       },
@@ -152,7 +154,7 @@ export function registerLogsPages(dependencies: RegisterSystemPagesDependencies)
       "/admin/logs/retention",
       {
         tabs: adminTabs("logs", "/admin/logs/retention"),
-        retention: requireSystemService(dependencies).getRetentionSettings(),
+        retention: retentionFormValues(requireSystemService(dependencies).getRetentionSettings()),
       },
     );
   });
@@ -165,22 +167,29 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
     "/admin/logs/sessions",
     (form, context, params) => {
       systemFormFields(form, ["confirm"]);
-      if (form.confirm !== "revoke") invalidForm("Confirm the session revocation.");
+      if (form.confirm !== "revoke") invalidForm("Confirm that you want to sign this session out.");
       dependencies.authService.revokeSessionById(params.id, actor(context));
       return params.id === context.session.id ? "/admin/login" : "/admin/logs/sessions";
     },
-    "Session revoked.",
+    "Session signed out.",
   );
   const saveRetention = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     systemFormFields(form, RETENTION_FIELDS);
+    const current = requireSystemService(dependencies).getRetentionSettings().telemetry;
+    const seconds = (
+      field: "rawSeconds" | "receiptSeconds" | "reconnectSeconds",
+      stored: number,
+    ): number => {
+      systemFormNumber(form, field);
+      return measurementFromForm("hours", form[field]!, "us", stored);
+    };
+    const rawSeconds = seconds("rawSeconds", current.rawRetentionSeconds);
+    const receiptSeconds = seconds("receiptSeconds", current.receiptRetentionSeconds);
+    const reconnectSeconds = seconds("reconnectSeconds", current.reconnectHorizonSeconds);
     // The service checks this too, with a generic message; here it names the field and the rule.
-    const receiptSeconds = systemFormNumber(form, "receiptSeconds");
-    if (
-      receiptSeconds < systemFormNumber(form, "rawSeconds") ||
-      receiptSeconds < systemFormNumber(form, "reconnectSeconds")
-    ) {
+    if (receiptSeconds < rawSeconds || receiptSeconds < reconnectSeconds) {
       invalidForm(
-        "Keep receipts at least as long as raw telemetry and the reconnect horizon.",
+        "Keep duplicate checks at least as long as individual readings and late readings.",
         "receiptSeconds",
       );
     }
@@ -188,9 +197,9 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
       {
         activity: { retentionDays: systemFormNumber(form, "activityDays") },
         telemetry: {
-          rawRetentionSeconds: systemFormNumber(form, "rawSeconds"),
-          receiptRetentionSeconds: systemFormNumber(form, "receiptSeconds"),
-          reconnectHorizonSeconds: systemFormNumber(form, "reconnectSeconds"),
+          rawRetentionSeconds: rawSeconds,
+          receiptRetentionSeconds: receiptSeconds,
+          reconnectHorizonSeconds: reconnectSeconds,
           hourlyRollupRetentionDays: systemFormNumber(form, "hourlyRollupDays"),
           dailyRollupRetentionDays: systemFormNumber(form, "dailyRollupDays"),
         },
@@ -206,7 +215,7 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
     (form, context) => {
       saveRetention(form, context);
     },
-    "Retention settings saved. Pruning runs automatically in bounded batches.",
+    "Saved. Older records are deleted automatically, a few at a time.",
     {},
     {
       // Retention keeps no single revision, so the whole form saves as the form post does.
@@ -223,16 +232,33 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
   );
 }
 
-/** Activity log rows with readable labels and a link to each entry's resource. */
-export function presentActivityItems(items: readonly SystemActivityItem[], timeZone: string) {
+const ACTIVITY_CATEGORY_LABELS: Readonly<Record<ActivityCategory, string>> = {
+  security: "Sign-in",
+  admin: "Settings",
+  domain: "Taps, Kegs and beverages",
+  integration: "Integrations",
+  outbox: "Delivery queue",
+  system: "Command line",
+};
+
+const ACTIVITY_ACTOR_LABELS: Readonly<Record<ActivityActorType, string>> = {
+  admin: "Admin",
+  operator: "Command line",
+  system: "Tapboard",
+  machine: "Device",
+};
+
+/** Activity log rows: one sentence each, linked to the record while it exists. */
+export function presentActivityItems(
+  items: readonly SystemActivityItem[],
+  display: { readonly timeZone: string; readonly unitSystem: string },
+) {
   return items.map((item) => ({
-    ...item,
-    occurredAtLabel: timestampLabel(item.occurredAt, timeZone),
-    actionLabel: humanizeAdminIdentifier(item.action.replaceAll(".", " ")),
-    categoryLabel: humanizeAdminIdentifier(item.category),
-    actorLabel: humanizeAdminIdentifier(item.actorType),
-    entityLabel: `${humanizeAdminIdentifier(item.entityType, "—")}${item.entityId === null ? "" : ` ${item.entityId.slice(0, 8)}`}`,
-    entityHref: activityEntityHref(item.entityType, item.entityId),
+    occurredAt: item.occurredAt,
+    occurredAtLabel: timestampLabel(item.occurredAt, display.timeZone),
+    sentence: activitySentence(item, display.unitSystem),
+    actorLabel: ACTIVITY_ACTOR_LABELS[item.actorType],
+    href: item.facts.exists ? activityEntityHref(item.entityType, item.entityId) : null,
   }));
 }
 

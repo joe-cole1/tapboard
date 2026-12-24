@@ -2,18 +2,18 @@
 <%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
-    title: "New outbound destination",
-    intro: "Create a disabled destination first if you want to verify configuration before delivery begins.",
+    title: it.page.title,
+    intro: "Choose what Tapboard sends, and where.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <% if (!it.available) { %>
     <%~ include("/partials/empty-state", {
       title: "Outbound delivery is unavailable",
-      text: "The application composition has not enabled the outbound service.",
+      text: "Tapboard started without it. Restart Tapboard, then check its logs.",
     }) %>
   <% } else { %>
     <section aria-labelledby="outbound-create-heading">
-      <h2 id="outbound-create-heading"><%= it.transport === "webhook" ? "Create webhook destination" : "Create Home Assistant destination" %></h2>
+      <%~ include("/partials/section-heading", { id: "outbound-create-heading", title: "Destination" }) %>
       <%~ include("/admin/integrations-outbound-form", { page: it.page, transport: it.transport, eventFields: it.eventFields, maxHeaderRows: it.maxHeaderRows }) %>
     </section>
   <% } %>

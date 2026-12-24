@@ -685,24 +685,14 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       getTapOverride: () => undefined,
     },
     healthService: {
-      listAdminOverview: () => [
-        {
-          tapId: TAP_ID,
-          aggregate: { state: "degraded", severity: "warning" },
-          checks: [
-            { checkId: "low_keg", state: "degraded", severity: "warning", reason: "Low fill" },
-          ],
-        },
-        {
-          tapId: INFO_TAP_ID,
-          name: "Informational QC Tap",
-          aggregate: { state: "degraded", severity: "info" },
-          checks: [
-            { checkId: "low_keg", state: "degraded", severity: "info", reason: "Informational" },
-          ],
-        },
-      ],
-      getAdminOverview: () => ({ aggregate: { state: "healthy", severity: "none" } }),
+      getAdminOverview: (id: string) => {
+        const severity = id === TAP_ID ? "warning" : id === INFO_TAP_ID ? "info" : "none";
+        const state = severity === "none" ? "healthy" : "degraded";
+        return {
+          aggregate: { state, severity },
+          checks: [{ checkId: "low_keg", state, severity, reason: "low_keg_remaining" }],
+        };
+      },
       getEffectiveConfig: () => ({ effective: DEFAULT_HEALTH_CONFIG, override: null }),
     },
     tapWarsService: {
@@ -768,7 +758,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   for (const [path, heading] of [
     ["/admin/overview", "Overview"],
     ["/admin/beverages", "Beverages"],
-    ["/admin/kegs", "Physical Kegs"],
+    ["/admin/kegs", "Kegs"],
     ["/admin/taps", "Taps"],
   ] as const) {
     const response = await fetch(`${base}${path}`, { headers: getHeaders });
@@ -780,25 +770,24 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const overviewResponse = await fetch(`${base}/admin/overview`, { headers: getHeaders });
   assert.equal(overviewResponse.status, 200);
   const overviewHtml = await overviewResponse.text();
+  // What needs attention comes first.
   assert.ok(
-    overviewHtml.indexOf('id="quick-actions-heading"') <
-      overviewHtml.indexOf('id="attention-heading"'),
+    overviewHtml.indexOf('id="attention-heading"') <
+      overviewHtml.indexOf('id="tap-summary-heading"'),
   );
   assert.match(overviewHtml, /Low keg level/);
-  assert.match(overviewHtml, />Health warnings<\/span><strong [^>]*>1<\/strong>/);
-  assert.equal((overviewHtml.match(/Low keg level/g) ?? []).length, 1);
   const attentionHtml = overviewHtml.slice(
     overviewHtml.indexOf('id="attention-heading"'),
     overviewHtml.indexOf('id="tap-summary-heading"'),
   );
   assert.match(attentionHtml, /Low keg level/);
-  assert.doesNotMatch(attentionHtml, /Informational QC Tap/);
-  assert.doesNotMatch(attentionHtml, /Informational/);
+  // Overview lists the same Taps, with the same words, as the Taps list: a degraded Tap needs
+  // attention there too, whatever severity its check has.
+  assert.match(attentionHtml, /badge--warning">Warning<[\s\S]*?QC Tap/u);
+  assert.match(attentionHtml, />Needs attention<\/span>[\s\S]*?Informational QC Tap/u);
+  assert.doesNotMatch(attentionHtml, /Retired QC Tap/);
   assert.doesNotMatch(overviewHtml, />low_keg</u);
-  assert.match(
-    overviewHtml,
-    /Retired QC Tap[\s\S]*?badge badge--muted">Retired<[\s\S]*?<td data-label="Public">Hidden<\/td>/u,
-  );
+  assert.match(overviewHtml, /Retired QC Tap[\s\S]*?badge badge--muted">Retired</u);
 
   const integrationsResponse = await fetch(`${base}/admin/integrations`, { headers: getHeaders });
   assert.equal(integrationsResponse.status, 200);
@@ -825,11 +814,11 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.equal(telemetryResponse.status, 200);
   const telemetryHtml = await telemetryResponse.text();
   assert.match(telemetryHtml, /Active sources/);
-  assert.match(telemetryHtml, /Disabled source history/);
+  assert.match(telemetryHtml, /Disabled sources/);
   assert.match(telemetryHtml, /QC telemetry source/);
   assert.match(telemetryHtml, /Disabled QC source/);
-  assert.match(telemetryHtml, /Create a source and copy the machine key shown once/);
-  assert.match(telemetryHtml, /assign the source to a Tap/i);
+  assert.match(telemetryHtml, /Add a source and copy its key\. The key is shown once\./);
+  assert.match(telemetryHtml, /choose the source for its level, condition or flow/);
   assert.match(telemetryHtml, /POST \/api\/v1\/telemetry\/taps\/\{tapNumber\}/);
   assert.match(
     telemetryHtml,
@@ -863,10 +852,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   );
   assert.equal(sourceResponse.status, 200);
   const sourceHtml = await sourceResponse.text();
-  assert.match(sourceHtml, /Rotate key and show replacement once/);
+  assert.match(sourceHtml, /<summary>Rotate key<\/summary>/);
   assert.match(sourceHtml, /Disable source/);
-  assert.match(sourceHtml, /Key ID \(audit reference\)/);
-  assert.match(sourceHtml, /not sent in the URL or request/);
+  assert.match(sourceHtml, />Key ID</);
+  assert.match(sourceHtml, /It is not the key\./);
   assert.match(sourceHtml, /POST \/api\/v1\/telemetry\/taps\/\{tapNumber\}/);
   assert.match(
     sourceHtml,
@@ -922,7 +911,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   );
   assert.equal(disabledResponse.status, 200);
   const disabledHtml = await disabledResponse.text();
-  assert.match(disabledHtml, /Immutable history/);
+  assert.match(disabledHtml, /be turned on again/);
   assert.doesNotMatch(disabledHtml, /Rotate key/);
   assert.doesNotMatch(disabledHtml, /Disable source/);
 
@@ -950,7 +939,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const newTapResponse = await fetch(`${base}/admin/taps/new`, { headers: getHeaders });
   assert.equal(newTapResponse.status, 200);
   const newTapHtml = await newTapResponse.text();
-  assert.match(newTapHtml, /<h1>New Tap<\/h1>/);
+  assert.match(newTapHtml, /<h1>Add Tap<\/h1>/);
   assert.match(newTapHtml, /action="\/admin\/taps\/create"/);
   assert.doesNotMatch(newTapHtml, /Tap 3 — QC Tap/);
   assert.equal(tapGetCalls.includes("new"), false);
@@ -1004,7 +993,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.equal(sensorsHtml.match(/<details class="disclosure">/g)?.length, 1);
   assert.match(
     sensorsHtml,
-    /<details class="disclosure">\s*<summary id="advanced-heading">Advanced settings[\s\S]*?<h3>Pour detector<\/h3>[\s\S]*?<h3>Health rules<\/h3>[\s\S]*?<\/details>/u,
+    /<details class="disclosure">\s*<summary id="advanced-heading">Advanced settings[\s\S]*?<h3>Pour detection<\/h3>[\s\S]*?<h3>Health rules<\/h3>[\s\S]*?<\/details>/u,
   );
   // Sub-tabs add the Tap to the breadcrumb, linked.
   assert.match(sensorsHtml, new RegExp(`href="/admin/taps/${TAP_ID}">Tap 3 — QC Tap</a>`, "u"));
@@ -1032,11 +1021,11 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     unitSystem = "metric";
   }
   assert.match(tapDetailHtml, /<h2 id="mystery-heading">Mystery Tap<\/h2>/);
-  assert.match(tapDetailHtml, /Permanent deletion/);
+  assert.match(tapDetailHtml, /Delete Tap/);
   assert.match(tapDetailHtml, /<dt>First used<\/dt><dd>Never<\/dd>/);
   assert.match(tapDetailHtml, /Aug 1, 2026, 12:00 AM UTC/);
-  assert.match(tapDetailHtml, /Detection start/);
-  assert.match(tapDetailHtml, /Candidate loss \(mL\)/);
+  assert.match(tapDetailHtml, /When a pour starts/);
+  assert.match(tapDetailHtml, /Smallest drop \(mL\)/);
   assert.match(tapDetailHtml, /Low keg level/);
   assert.match(tapDetailHtml, /Automatic: 23\.66 mL/);
   assert.doesNotMatch(tapDetailHtml, />candidateLossMl</u);
@@ -1094,10 +1083,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   });
   assert.equal(mysteryLookupFailureResponse.status, 200);
   const mysteryLookupFailureHtml = await mysteryLookupFailureResponse.text();
-  assert.match(
-    mysteryLookupFailureHtml,
-    /No public card is available for this disabled, retired, or unassigned Tap\./u,
-  );
+  assert.match(mysteryLookupFailureHtml, /Guests see no card for this Tap\./u);
   assert.doesNotMatch(mysteryLookupFailureHtml, /class="tap-card"/u);
   assert.doesNotMatch(mysteryLookupFailureHtml, /Secret Mystery Beverage/u);
   assert.doesNotMatch(mysteryLookupFailureHtml, /normal beverage identity/u);
@@ -1113,8 +1099,8 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(kegRoomHtml, /<h1>Keg Room<\/h1>/);
   // Kicking needs the Filled Keg or Tap page; the Keg Room table only links there.
   assert.doesNotMatch(kegRoomHtml, /\/kick"/);
-  assert.match(kegRoomHtml, /href="\/admin\/keg-room\/fills\/new"[^>]*>Fill a Keg<\/a>/);
-  assert.match(kegRoomHtml, /href="\/admin\/keg-room\/kegs"[^>]*>Physical Kegs<\/a>/);
+  assert.match(kegRoomHtml, /href="\/admin\/keg-room\/fills\/new"[^>]*>Add Filled Keg<\/a>/);
+  assert.match(kegRoomHtml, /href="\/admin\/keg-room\/kegs"[^>]*>Kegs<\/a>/);
   assert.match(kegRoomHtml, /href="\/admin\/keg-room\?state=ended"[^>]*>History<\/a>/);
   assert.match(
     kegRoomHtml,
@@ -1154,10 +1140,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
 
   const physicalKegsResponse = await fetch(`${base}/admin/keg-room/kegs`, { headers: getHeaders });
   const physicalKegsHtml = await physicalKegsResponse.text();
-  assert.match(physicalKegsHtml, /href="\/admin\/keg-room\/kegs\/new"[^>]*>Add a Keg<\/a>/);
+  assert.match(physicalKegsHtml, /href="\/admin\/keg-room\/kegs\/new"[^>]*>Add Keg<\/a>/);
   assert.match(
     physicalKegsHtml,
-    /href="\/admin\/keg-room\/kegs"[^>]*aria-current="page"[^>]*>Physical Kegs<\/a>/,
+    /href="\/admin\/keg-room\/kegs"[^>]*aria-current="page"[^>]*>Kegs<\/a>/,
   );
   assert.match(physicalKegsHtml, /href="\/admin\/keg-room\?state=ended"[^>]*>History<\/a>/);
   assert.match(physicalKegsHtml, /19\.0 L/);
@@ -1170,11 +1156,11 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.doesNotMatch(physicalKegsHtml, /keg-inventory__/u);
 
   for (const [path, heading] of [
-    ["/admin/keg-room/kegs", "Physical Kegs"],
-    ["/admin/keg-room/kegs/new", "Add a Physical Keg"],
-    ["/admin/keg-room/fills/new", "Fill a Keg"],
+    ["/admin/keg-room/kegs", "Kegs"],
+    ["/admin/keg-room/kegs/new", "Add Keg"],
+    ["/admin/keg-room/fills/new", "Add Filled Keg"],
     [`/admin/keg-room/kegs/${KEG_ID}`, "Keg 7 — QC Keg"],
-    [`/admin/keg-room/fills/${FILL_ID}`, "Filled Keg"],
+    [`/admin/keg-room/fills/${FILL_ID}`, "Historical Lager — Keg 7"],
   ] as const) {
     const response = await fetch(`${base}${path}`, { headers: getHeaders });
     assert.equal(response.status, 200, path);
@@ -1196,9 +1182,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
 
   const beverageResponse = await fetch(`${base}/admin/beverages`, { headers: getHeaders });
   const beverageHtml = await beverageResponse.text();
-  assert.match(beverageHtml, /Beverage library/);
+  assert.match(beverageHtml, /All beverages/);
   assert.match(beverageHtml, /QC Custom Beverage/);
-  assert.match(beverageHtml, /Current use/);
+  assert.match(beverageHtml, /In use/);
   assert.match(beverageHtml, /href="\/admin\/beverages\/beverage-qc"/);
   assert.match(beverageHtml, /href="\/admin\/beverages\/new"/);
   assert.doesNotMatch(beverageHtml, new RegExp(rawSourceSecret));
@@ -1206,7 +1192,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const newBeverageHtml = await (
     await fetch(`${base}/admin/beverages/new`, { headers: getHeaders })
   ).text();
-  assert.match(newBeverageHtml, /<h1>New beverage<\/h1>/);
+  assert.match(newBeverageHtml, /<h1>Add beverage<\/h1>/);
   assert.match(newBeverageHtml, /action="\/admin\/beverages\/create"/);
 
   // The linked Beverage's tabs: Info, Presentation (the overrides and the colour), Delete.
@@ -1221,10 +1207,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(infoHtml, /Brewfather link/);
   assert.match(infoHtml, /Last updated <time datetime=/);
   const presentationHtml = await beverageTab("/presentation");
-  assert.match(presentationHtml, /Source:<\/strong> Source Style/);
-  assert.match(presentationHtml, /Reset to inherited/);
-  assert.match(presentationHtml, /Override/);
-  assert.match(presentationHtml, /Source:<\/strong> 5\.4%/);
+  assert.match(presentationHtml, /From recipe:<\/strong> Source Style/);
+  assert.match(presentationHtml, /The recipe.{1,6}s value/);
+  assert.match(presentationHtml, /Your value/);
+  assert.match(presentationHtml, /From recipe:<\/strong> 5\.4%/);
   // The colour shows its effective value, which follows Brewfather until overridden.
   assert.match(presentationHtml, /type="color" name="displayColor" value="#D97706"/);
   assert.match(presentationHtml, /data-colour-source[^>]*>From Brewfather</);
@@ -1271,8 +1257,8 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(activeFillDetailHtml, /role="switch" aria-checked="true"/);
 
   const kegHtml = await (await fetch(`${base}/admin/kegs`, { headers: getHeaders })).text();
-  assert.match(kegHtml, /Fill history/);
-  assert.match(kegHtml, /href="\/admin\/keg-room\/fills\/fill-qc">1 fill record<\/a>/);
+  assert.match(kegHtml, /data-label="History"/);
+  assert.match(kegHtml, /href="\/admin\/keg-room\/fills\/fill-qc">Filled once<\/a>/);
   assert.match(kegHtml, /class="table table--wide table--library"/);
   assert.match(kegHtml, /href="\/admin\/keg-room\/kegs\/keg-qc"/);
   assert.doesNotMatch(kegHtml, /class="resource-card keg-inventory-card"/);
@@ -1288,7 +1274,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(tapWarsHtml, /Start a Tap War/);
   // Fewer than two eligible Taps: the setup note replaces the pair and Start forms, so no
   // control shows that can't be used (#253).
-  assert.match(tapWarsHtml, /Two eligible Tap assignments are needed/);
+  assert.match(tapWarsHtml, /You need two Taps with a Filled Keg/);
   assert.doesNotMatch(tapWarsHtml, /data-tap-wars-start|data-tap-wars-selector/);
   assert.match(tapWarsHtml, /href="\/admin\/keg-room"/);
   assert.match(tapWarsHtml, /href="\/admin\/taps"/);
@@ -1313,7 +1299,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   }
 
   // The no-JS form sets every role source; only a level or flow change asks for a fresh
-  // baseline.
+  // starting level.
   const splitResponse = await post(`/admin/taps/${TAP_ID}/authority`, {
     updatedAt: tap.updatedAt,
     levelSourceId: "7e1e0000-0000-4000-8000-00000000000a",
@@ -1323,7 +1309,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.equal(splitResponse.status, 303);
   assert.equal(
     new URL(splitResponse.headers.get("location") ?? "", base).searchParams.get("notice"),
-    "Telemetry sources updated.",
+    "Sources saved.",
   );
   assert.deepEqual(telemetryAuthorityCalls.at(-1), {
     id: TAP_ID,
@@ -1342,7 +1328,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   });
   assert.equal(
     new URL(clearedResponse.headers.get("location") ?? "", base).searchParams.get("notice"),
-    "Telemetry sources updated; a fresh baseline is required.",
+    "Sources saved. The next steady reading sets the new level.",
   );
 
   const featuredResponse = await post(`/admin/fills/${onTapFill.id}/featured`, {
@@ -1486,12 +1472,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   });
 
   const tapUpdateResponse = await post(`/admin/taps/${TAP_ID}/update`, {
+    units: "metric",
     tapNumber: "3",
     name: "QC Tap Updated",
     enabled: "true",
     gasType: "Nitrogen",
     servingPressureKpa: "83.5",
-    lineLengthMm: "2000",
+    lineLengthMm: "2",
     lineDiameterMm: "5",
     notes: "Updated notes",
   });
@@ -1529,12 +1516,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   });
 
   const tapCreateResponse = await post("/admin/taps/create", {
+    units: "metric",
     tapNumber: "4",
     name: "Created Tap",
     enabled: "true",
     gasType: "CO2",
     servingPressureKpa: "80",
-    lineLengthMm: "1600",
+    lineLengthMm: "1.6",
     lineDiameterMm: "4",
     notes: "Created notes",
   });

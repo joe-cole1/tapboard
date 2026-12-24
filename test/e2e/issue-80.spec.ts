@@ -45,22 +45,18 @@ async function restoreSettings(page: Page, original: SavedSettings): Promise<voi
   }
   await page.locator('input[name="fallbackFg"]').fill(original.fallbackFg);
   await page.locator('input[name="servingSizeMl"]').fill(original.servingSizeMl);
-  await page.getByRole("button", { name: "Save calculation defaults" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Calculation defaults saved." }),
-  ).toBeVisible();
+  await page.getByRole("button", { name: "Save default values" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Default values saved." })).toBeVisible();
   await page.goto("/admin/logs/retention");
   for (const field of RETENTION_FIELDS) {
     await page.locator(`input[name="${field}"]`).fill(original[field]);
   }
-  await page.getByRole("button", { name: "Save retention settings" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Retention settings saved." }),
-  ).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved. Older records" })).toBeVisible();
   expect(await readSettings(page)).toEqual(original);
 }
 
-test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/self revoke and private mobile layout", async ({
+test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/self sign-out and private mobile layout", async ({
   browser,
 }) => {
   test.setTimeout(60_000);
@@ -80,7 +76,7 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
     }
     await page.goto("/admin/system");
     await expect(page.getByRole("heading", { name: "System", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Stored records", exact: true })).toBeVisible();
     original = await readSettings(page);
 
     await login(selectedPage);
@@ -93,15 +89,15 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
 
     await page.goto("/admin/system");
     // Keep gravity unchanged so shared serving fixtures retain their telemetry epochs.
-    const servingSize = original.servingSizeMl === "360" ? "375" : "360";
+    const servingSize = original.servingSizeMl === "10" ? "16" : "10";
     restoreNeeded = true;
-    await page.getByLabel("Default serving size (mL)").fill(servingSize);
-    await page.getByRole("button", { name: "Save calculation defaults" }).click();
+    await page.getByLabel("Default serving size (fl oz)").fill(servingSize);
+    await page.getByRole("button", { name: "Save default values" }).click();
     await expect(
-      page.getByRole("status").filter({ hasText: "Calculation defaults saved." }),
+      page.getByRole("status").filter({ hasText: "Default values saved." }),
     ).toBeVisible();
-    await expect(page.getByLabel("Default serving size (mL)")).toHaveValue(servingSize);
-    await expect(page.getByLabel("Fallback final gravity")).toHaveValue(original.fallbackFg);
+    await expect(page.getByLabel("Default serving size (fl oz)")).toHaveValue(servingSize);
+    await expect(page.getByLabel("Final gravity")).toHaveValue(original.fallbackFg);
 
     await page.goto("/admin/logs/retention");
     const activityDays = String(
@@ -109,22 +105,23 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
         ? Number(original.activityDays) + 1
         : Number(original.activityDays) - 1,
     );
-    await page.getByLabel("Activity Log (days)").fill(activityDays);
-    await page.getByRole("button", { name: "Save retention settings" }).click();
+    await page.getByLabel("Activity log (days)").fill(activityDays);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
-      page.getByRole("status").filter({ hasText: "Retention settings saved." }),
+      page.getByRole("status").filter({ hasText: "Saved. Older records" }),
     ).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/logs\/retention\?/u);
-    await expect(page.getByLabel("Activity Log (days)")).toHaveValue(activityDays);
+    await expect(page.getByLabel("Activity log (days)")).toHaveValue(activityDays);
 
     await page.goto("/admin/logs");
-    await page.getByLabel("Activity category").selectOption("admin");
+    await page.getByLabel("Show").selectOption("admin");
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/\/admin\/logs\?category=admin$/u);
     const rows = page.locator("#activity tbody tr");
     expect(await rows.count()).toBeGreaterThan(0);
     expect(await rows.count()).toBeLessThanOrEqual(50);
-    for (const row of await rows.all()) await expect(row.locator("td").nth(1)).toHaveText("Admin");
+    for (const row of await rows.all())
+      await expect(row.getByRole("cell").last()).toHaveText("Admin");
 
     const currentCookies = await context.cookies();
     const selectedCookies = await selectedContext.cookies();
@@ -172,9 +169,14 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
 
     await page.goto("/admin/logs/sessions");
     const selectedForm = page.locator(`form[action="${selectedAction!}"]`);
-    await selectedForm.getByRole("switch", { name: "Confirm revocation", exact: true }).check();
-    await selectedForm.getByRole("button", { name: "Revoke session", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Session revoked.");
+    // Signing a browser out waits behind a disclosure, which opens without JavaScript.
+    await page
+      .getByRole("article")
+      .filter({ has: selectedForm })
+      .locator("summary", { hasText: "Sign out that browser" })
+      .click();
+    await selectedForm.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("Session signed out.");
     await expect(page).toHaveURL(/\/admin\/logs\/sessions\?/u);
     await selectedPage.goto("/admin/logs/sessions");
     await expect(selectedPage).toHaveURL(/\/admin\/login$/u);
@@ -185,10 +187,8 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
     const currentArticle = page.getByRole("article").filter({
       has: page.getByRole("heading", { name: "This session", exact: true }),
     });
-    await currentArticle
-      .getByRole("switch", { name: "Confirm revocation of this session" })
-      .check();
-    await currentArticle.getByRole("button", { name: "Revoke this session", exact: true }).click();
+    await currentArticle.locator("summary", { hasText: "Sign out this browser" }).click();
+    await currentArticle.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
     await page.goto("/admin/system");
     await expect(page).toHaveURL(/\/admin\/login$/u);

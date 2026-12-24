@@ -12,6 +12,13 @@ import { actor, type AdminContext } from "./context.ts";
 import { renderAdmin } from "./layout.ts";
 import { invalidForm } from "./forms.ts";
 import { timestampLabel } from "./presentation.ts";
+import {
+  formUnitSystem,
+  measurementFromForm,
+  measurementInput,
+  unitLabel,
+  unitSystemOf,
+} from "./units.ts";
 import { TIME_ZONES } from "../../../shared/time-zone.ts";
 import type {
   RegisterSystemPagesDependencies,
@@ -57,6 +64,8 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
     const ready = dependencies.isReady?.() ?? true;
     const display = dependencies.displayService.getSettings();
     const { timeZone } = display;
+    const unitSystem = unitSystemOf(display);
+    const calculation = service.getCalculationSettings();
     renderAdmin(
       dependencies,
       response,
@@ -79,10 +88,10 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
           retention: {
             outcome:
               diagnostics.retention.lastOutcome === "completed"
-                ? "Completed"
+                ? "Finished"
                 : diagnostics.retention.lastOutcome === "failed"
-                  ? "Failed; will retry"
-                  : "Not yet run",
+                  ? "Failed. Tapboard will try again."
+                  : "Not yet",
             checked:
               diagnostics.retention.lastRunAt === null
                 ? null
@@ -91,7 +100,12 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
                     label: timestampLabel(diagnostics.retention.lastRunAt, timeZone),
                   },
           },
-          calculation: service.getCalculationSettings(),
+          calculation: {
+            fallbackFg: calculation.fallbackFg,
+            servingSize: measurementInput("pourVolume", calculation.servingSizeMl, unitSystem),
+            servingUnit: unitLabel("pourVolume", unitSystem),
+            units: unitSystem,
+          },
           display,
           timeZoneGroups: timeZoneGroups(timeZone),
           sessionPolicy: dependencies.authService.getSessionPolicy(),
@@ -102,16 +116,28 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
 }
 
 export function registerSystemMutations(dependencies: RegisterSystemMutationsDependencies): void {
-  const calculationFields = ["fallbackFg", "servingSizeMl"] as const;
+  const calculationFields = ["fallbackFg", "servingSizeMl", "units"] as const;
   const saveCalculation = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     systemFormFields(form, calculationFields);
-    return requireSystemService(dependencies).updateCalculationSettings(
+    const service = requireSystemService(dependencies);
+    const units = formUnitSystem(form);
+    systemFormNumber(form, "servingSizeMl");
+    const saved = service.updateCalculationSettings(
       {
         fallbackFg: systemFormNumber(form, "fallbackFg"),
-        servingSizeMl: systemFormNumber(form, "servingSizeMl"),
+        servingSizeMl: measurementFromForm(
+          "pourVolume",
+          form.servingSizeMl!,
+          units,
+          service.getCalculationSettings().servingSizeMl,
+        ),
       },
       { sessionId: context.session.id },
     );
+    return {
+      fallbackFg: saved.fallbackFg,
+      servingSizeMl: measurementInput("pourVolume", saved.servingSizeMl, units),
+    };
   };
   registerAdminAction(
     dependencies,
@@ -120,12 +146,12 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
     (form, context) => {
       saveCalculation(form, context);
     },
-    "Calculation defaults saved.",
+    "Default values saved.",
     {},
     {
       // These settings keep no revision, so the whole form saves as the form post does.
       handle: (body, context) => ({
-        resource: { ...saveCalculation(autosaveFieldStrings(body, calculationFields), context) },
+        resource: saveCalculation(autosaveFieldStrings(body, calculationFields), context),
       }),
       current: () => ({ current: requireSystemService(dependencies).getCalculationSettings() }),
       validationFields: validationFieldsFor(calculationFields),
@@ -146,7 +172,10 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
     const inactivityMs = lifetime("inactivityMinutes");
     const absoluteMs = lifetime("absoluteMinutes");
     if (inactivityMs > absoluteMs) {
-      invalidForm("Inactivity can't be longer than the absolute lifetime.", "inactivityMinutes");
+      invalidForm(
+        "Signing out when idle can't take longer than signing out in any case.",
+        "inactivityMinutes",
+      );
     }
     return dependencies.authService.updateSessionPolicy(
       {
@@ -167,8 +196,7 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
     },
     revision: policy.revision,
   });
-  const sessionPolicySaved =
-    "Session lifetimes saved. Shorter limits apply to existing sessions immediately.";
+  const sessionPolicySaved = "Sign-in times saved. Shorter times apply right away.";
   registerAdminAction(
     dependencies,
     "/admin/system/session-policy",
@@ -200,11 +228,11 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
     async (form, context) => {
       systemFormFields(form, ["currentPin", "newPin", "confirmPin"]);
       if (form.newPin !== form.confirmPin) invalidForm("The new PINs must match.");
-      if (!/^\d{4}$/u.test(form.newPin ?? "")) invalidForm("Use exactly four ASCII digits.");
+      if (!/^\d{4}$/u.test(form.newPin ?? "")) invalidForm("Use exactly four digits, 0 to 9.");
       await dependencies.authService.changePin(form.currentPin, form.newPin, actor(context));
       return "/admin/login";
     },
-    "PIN changed. Sign in again; all previous sessions were revoked.",
+    "PIN changed. Sign in again.",
   );
 }
 
@@ -254,7 +282,7 @@ export function systemDurationMinutes(
   // rejecting durations that genuinely specify fractional milliseconds.
   const tolerance = Math.max(1, Math.abs(milliseconds)) * Number.EPSILON * 4;
   if (!Number.isSafeInteger(rounded) || Math.abs(milliseconds - rounded) > tolerance) {
-    invalidForm("Session lifetimes must resolve to whole milliseconds.", field);
+    invalidForm("Use a whole number of minutes.", field);
   }
   return rounded;
 }

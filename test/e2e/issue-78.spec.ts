@@ -100,7 +100,7 @@ async function closeCurrentWar(page: Page): Promise<void> {
     await stop.click();
     await expect(page.getByRole("heading", { name: "Published result" })).toBeVisible();
   }
-  const dismiss = page.getByRole("button", { name: "Dismiss public result" });
+  const dismiss = page.getByRole("button", { name: "Hide result from guests" });
   if (await dismiss.count()) {
     await dismiss.click();
     await expect(page.getByRole("heading", { name: "Start a Tap War" })).toBeVisible();
@@ -259,8 +259,8 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
   await admin.goto(`/admin/taps/${war.side1.tapId}/identity`);
   const metadata = admin
     .locator('form[action$="/update"]')
-    .filter({ has: admin.getByLabel("Public display") });
-  await metadata.getByLabel("Public display").selectOption("false");
+    .filter({ has: admin.getByLabel("On the display") });
+  await metadata.getByLabel("On the display").selectOption("false");
   await saveLive(metadata, "Save Tap details");
   await expect.poll(async () => (await publicWar(page)).status).toBe("paused");
   await expect.poll(async () => (await publicWar(page)).side1.title).toBe("Tap Wars Amber");
@@ -270,7 +270,7 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
     headers: { Origin: new URL(page.url()).origin, Accept: "application/json" },
   });
   expect(pausedVote.ok()).toBe(false);
-  await metadata.getByLabel("Public display").selectOption("true");
+  await metadata.getByLabel("On the display").selectOption("true");
   await saveLive(metadata, "Save Tap details");
   await expect.poll(async () => (await publicWar(page)).status).toBe("paused");
   await admin.goto("/admin/tap-wars");
@@ -313,8 +313,8 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
     raceVote.ok() ? 2 : 1,
   ]);
   // Completion already triggers an SSE-driven navigation; wait for that page instead of racing it.
-  await expect(admin.getByRole("button", { name: "Dismiss public result" })).toBeVisible();
-  await admin.getByRole("button", { name: "Dismiss public result" }).click();
+  await expect(admin.getByRole("button", { name: "Hide result from guests" })).toBeVisible();
+  await admin.getByRole("button", { name: "Hide result from guests" }).click();
   await expect(page.locator("[data-tap-wars]")).toBeHidden();
   await context.close();
 });
@@ -331,14 +331,14 @@ test("Tap Wars resolves the exact disabled original title without leaking a repl
     await admin.goto(`/admin/taps/${tapId}/identity`);
     const metadata = admin
       .locator('form[action$="/update"]')
-      .filter({ has: admin.getByLabel("Public display") });
-    await metadata.getByLabel("Public display").selectOption(enabled ? "true" : "false");
+      .filter({ has: admin.getByLabel("On the display") });
+    await metadata.getByLabel("On the display").selectOption(enabled ? "true" : "false");
     await saveLive(metadata, "Save Tap details");
   };
 
   const setMysteryEnabled = async (tapId: string, enabled: boolean): Promise<void> => {
     await admin.goto(`/admin/taps/${tapId}`);
-    await admin.getByLabel("Enable Mystery Tap").setChecked(enabled);
+    await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).setChecked(enabled);
     await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
   };
 
@@ -534,8 +534,8 @@ test("a replacement assignment cannot inherit votes or resume the original compe
     .filter({ hasText: "Tap Wars Amber" })
     .getAttribute("value");
   if (replacementValue === null) throw new Error("Expected the released Tap Wars Fill.");
-  await assignment.getByLabel("Available Filled Keg").selectOption(replacementValue);
-  await assignment.getByRole("button", { name: "Assign Fill" }).click();
+  await assignment.getByLabel("Filled Keg").selectOption(replacementValue);
+  await assignment.getByRole("button", { name: "Put on this Tap" }).click();
 
   const paused = await publicWar(page);
   expect(paused.status).toBe("paused");

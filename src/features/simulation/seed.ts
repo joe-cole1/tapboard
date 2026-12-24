@@ -309,6 +309,7 @@ export function seedSimulation(
           ingredients: [
             { name: "Apple juice", amount: 20, unit: "L" },
             { name: "Cider yeast", amount: 1, unit: "packet" },
+            { name: "Cinnamon stick", amount: 1, unit: "items" },
           ],
           steps: [{ name: "Ferment", temperatureC: 16, timeMinutes: 20_160 }],
         },

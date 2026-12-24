@@ -16,6 +16,8 @@ export const SYSTEM_ACTIVITY_ENTITY_TYPES = [
   "beverage_settings",
   "beverage_pour_settings",
   "brewfather_account",
+  "detector_arbitration_group",
+  "detector_global_config",
   "display_settings",
   "fill",
   "fill_settings",
@@ -26,13 +28,16 @@ export const SYSTEM_ACTIVITY_ENTITY_TYPES = [
   "keg",
   "machine_api_key",
   "outbound_destination",
+  "pour",
   "secret",
   "system_retention_settings",
   "tap",
   "tap_card_display_settings",
   "tap_card_display_override",
+  "tap_detector_override",
   "tap_line_maintenance",
   "tap_war",
+  "telemetry_epoch",
   "telemetry_settings",
   "telemetry_source",
 ] as const;
@@ -51,6 +56,38 @@ export const SYSTEM_ACTIVITY_IDENTIFIED_ENTITY_TYPES = [
 
 export type SystemActivityEntityType = (typeof SYSTEM_ACTIVITY_ENTITY_TYPES)[number];
 
+/**
+ * What an entry's sentence needs, and nothing else: the known codes and numbers stored with it,
+ * and the names of the records it is about. A name is the record's current one, or the one stored
+ * with the entry when the record is gone. Reasons typed by people, account ids and any other
+ * stored detail are never read.
+ */
+export interface SystemActivityFacts {
+  readonly change: string | null;
+  readonly transition: string | null;
+  readonly role: string | null;
+  readonly checkId: string | null;
+  readonly severity: string | null;
+  readonly maintenanceType: string | null;
+  readonly enabled: boolean | null;
+  readonly featured: boolean | null;
+  readonly cleared: boolean | null;
+  readonly failed: boolean | null;
+  /** A keg's new state, or whether a telemetry source was assigned rather than removed. */
+  readonly active: boolean | null;
+  readonly count: number | null;
+  readonly synced: number | null;
+  readonly volumeMl: number | null;
+  readonly tapNumber: number | null;
+  readonly targetTapNumber: number | null;
+  readonly kegNumber: number | null;
+  readonly beverageName: string | null;
+  /** A telemetry source, destination or Tap group. */
+  readonly name: string | null;
+  /** The record the entry is about still exists. */
+  readonly exists: boolean;
+}
+
 /** A display projection; arbitrary Activity details and actor identifiers are excluded. */
 export interface SystemActivityItem {
   readonly id: string;
@@ -60,6 +97,7 @@ export interface SystemActivityItem {
   readonly actorType: ActivityActorType;
   readonly entityType: SystemActivityEntityType | null;
   readonly entityId: string | null;
+  readonly facts: SystemActivityFacts;
 }
 
 export interface SystemActivityCursor {

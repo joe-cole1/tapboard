@@ -8,7 +8,7 @@
 %>
 <details id="<%= pickerId %>" class="fill-glass-picker">
   <summary>
-    <span><%= it.label || "Fill Glass" %></span>
+    <span><%= it.label || "Fill glass" %></span>
     <span class="fill-glass-picker__current">
       <% if (selectedOption) { const graphic = selectedOption.graphic;  %>
         <span class="fill-glass-picker__graphic fill-glass-picker__graphic--current" aria-hidden="true">
@@ -19,7 +19,7 @@
     </span>
   </summary>
   <fieldset id="<%= pickerId %>-options">
-    <legend class="sr-only">Choose a catalog vessel</legend>
+    <legend class="sr-only">Choose a glass</legend>
     <label class="fill-glass-picker__option">
       <input type="radio" name="<%= it.name || "fillGlass" %>" value=""<% if (selected === "") { %> checked<% } %> />
       <span class="fill-glass-picker__copy"><strong>None</strong><small>Use style suggestion</small></span>

@@ -68,20 +68,22 @@ for (const javaScriptEnabled of [true, false]) {
     }
   });
 
-  test(`System Session lifetimes save ${mode}`, async ({ browser }) => {
+  test(`System sign-in times save ${mode}`, async ({ browser }) => {
     const { context, page } = await adminPage(browser, javaScriptEnabled);
     await page.goto("/admin/system");
     const form = page.locator('form[action="/admin/system/session-policy"]');
-    const inactivity = form.getByLabel("Inactivity timeout (minutes)");
-    const absolute = Number(await form.getByLabel("Absolute lifetime (minutes)").inputValue());
+    const inactivity = form.getByLabel("Sign out when idle for (minutes)");
+    const absolute = Number(
+      await form.getByLabel("Sign out in any case after (minutes)").inputValue(),
+    );
     const original = await inactivity.inputValue();
     const changed = String(Number(original) < absolute ? Number(original) + 1 : absolute - 1);
-    const save = form.getByRole("button", { name: "Save session lifetimes" });
+    const save = form.getByRole("button", { name: "Save sign-in times" });
     try {
       if (javaScriptEnabled) await expect(save).toBeHidden();
       else await expect(save).toBeVisible();
       await inactivity.fill(changed);
-      await saveLive(form, "Save session lifetimes");
+      await saveLive(form, "Save sign-in times");
       if (javaScriptEnabled) await expect(page).toHaveURL(/\/admin\/system$/u);
       else await expect(page).toHaveURL(/\/admin\/system\?notice=/u);
       await page.goto("/admin/system");
@@ -89,7 +91,7 @@ for (const javaScriptEnabled of [true, false]) {
     } finally {
       await page.goto("/admin/system");
       await inactivity.fill(original);
-      await saveLive(form, "Save session lifetimes");
+      await saveLive(form, "Save sign-in times");
       await page.goto("/admin/system");
       await expect(inactivity).toHaveValue(original);
       await context.close();
@@ -103,7 +105,7 @@ for (const javaScriptEnabled of [true, false]) {
     await page.goto("/admin/integrations/brewfather");
     const form = page.locator('form[action="/admin/integrations/brewfather/discovery-statuses"]');
     const statuses = ["Planning", "Brewing", "Fermenting", "Conditioning", "Completed", "Archived"];
-    const save = form.getByRole("button", { name: "Save discovery statuses" });
+    const save = form.getByRole("button", { name: "Save batch statuses" });
     const originals = new Map<string, boolean>();
     for (const label of statuses) {
       originals.set(label, await form.getByRole("switch", { name: label }).isChecked());
@@ -116,7 +118,7 @@ for (const javaScriptEnabled of [true, false]) {
       const target = form.getByRole("switch", { name: "Planning" });
       const flipped = !originals.get("Planning");
       await target.setChecked(flipped);
-      await saveLive(form, "Save discovery statuses");
+      await saveLive(form, "Save batch statuses");
       await page.goto("/admin/integrations/brewfather");
       await expect(form.getByRole("switch", { name: "Planning" })).toBeChecked({
         checked: flipped,
@@ -127,10 +129,10 @@ for (const javaScriptEnabled of [true, false]) {
         const toggle = form.getByRole("switch", { name: label });
         if (await toggle.isChecked()) {
           await toggle.setChecked(false);
-          if (javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+          if (javaScriptEnabled) await saveLive(form, "Save batch statuses");
         }
       }
-      if (!javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+      if (!javaScriptEnabled) await saveLive(form, "Save batch statuses");
       await page.goto("/admin/integrations/brewfather");
       for (const label of statuses) {
         await expect(form.getByRole("switch", { name: label })).not.toBeChecked();
@@ -142,10 +144,10 @@ for (const javaScriptEnabled of [true, false]) {
         const wanted = originals.get(label) ?? false;
         if ((await toggle.isChecked()) !== wanted) {
           await toggle.setChecked(wanted);
-          if (javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+          if (javaScriptEnabled) await saveLive(form, "Save batch statuses");
         }
       }
-      if (!javaScriptEnabled) await saveLive(form, "Save discovery statuses");
+      if (!javaScriptEnabled) await saveLive(form, "Save batch statuses");
       await context.close();
     }
   });
@@ -154,30 +156,26 @@ for (const javaScriptEnabled of [true, false]) {
 test("System and Logs settings save live with no Save buttons", async ({ browser }) => {
   const { context, page } = await adminPage(browser, true);
   await page.goto("/admin/system");
-  for (const name of [
-    "Save calculation defaults",
-    "Save units and time zone",
-    "Save session lifetimes",
-  ]) {
+  for (const name of ["Save default values", "Save units and time zone", "Save sign-in times"]) {
     await expect(page.getByRole("button", { name })).toBeHidden();
   }
   // The PIN change stays an explicit action.
   await expect(
-    page.getByRole("button", { name: "Change PIN and sign out all sessions" }),
+    page.getByRole("button", { name: "Change PIN and sign out everywhere" }),
   ).toBeVisible();
 
   const calculation = page.locator('form[action="/admin/system/calculation"]');
-  const serving = calculation.getByLabel("Default serving size (mL)");
+  const serving = calculation.getByLabel("Default serving size (fl oz)");
   const originalServing = await serving.inputValue();
   const retentionForm = page.locator('form[action="/admin/logs/retention"]');
-  const activity = retentionForm.getByLabel("Activity Log (days)");
+  const activity = retentionForm.getByLabel("Activity log (days)");
   let originalActivity: string | undefined;
   try {
-    await serving.fill(originalServing === "360" ? "375" : "360");
-    await saveLive(calculation, "Save calculation defaults");
+    await serving.fill(originalServing === "10" ? "16" : "10");
+    await saveLive(calculation, "Save default values");
     await expect(page).toHaveURL(/\/admin\/system$/u);
     await page.reload();
-    await expect(serving).toHaveValue(originalServing === "360" ? "375" : "360");
+    await expect(serving).toHaveValue(originalServing === "10" ? "16" : "10");
 
     // An invalid value is reported on its field and isn't saved.
     await serving.fill("0");
@@ -189,23 +187,23 @@ test("System and Logs settings save live with no Save buttons", async ({ browser
     await expect(serving).toHaveAttribute("aria-invalid", "true");
 
     await page.goto("/admin/logs/retention");
-    await expect(page.getByRole("button", { name: "Save retention settings" })).toBeHidden();
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeHidden();
     originalActivity = await activity.inputValue();
     const nextActivity = String(
       Number(originalActivity) < 3650 ? Number(originalActivity) + 1 : 3649,
     );
     await activity.fill(nextActivity);
-    await saveLive(retentionForm, "Save retention settings");
+    await saveLive(retentionForm, "Save");
     await page.reload();
     await expect(activity).toHaveValue(nextActivity);
   } finally {
     await page.goto("/admin/system");
     await serving.fill(originalServing);
-    await saveLive(calculation, "Save calculation defaults");
+    await saveLive(calculation, "Save default values");
     if (originalActivity !== undefined) {
       await page.goto("/admin/logs/retention");
       await activity.fill(originalActivity);
-      await saveLive(retentionForm, "Save retention settings");
+      await saveLive(retentionForm, "Save");
     }
     await context.close();
   }
@@ -277,7 +275,7 @@ for (const javaScriptEnabled of [true, false]) {
     const { context, page } = await adminPage(browser, javaScriptEnabled);
     await page.goto("/admin/display/shared");
     const form = page.locator("form[data-shared-display-form]");
-    const save = form.getByRole("button", { name: "Save Default Theme" });
+    const save = form.getByRole("button", { name: "Save default theme" });
     const originalTheme = await checkedValue(page, "theme");
     const theme = originalTheme === "warm_pub" ? "cyberpunk" : "warm_pub";
     try {
@@ -285,7 +283,7 @@ for (const javaScriptEnabled of [true, false]) {
       else await expect(save).toBeVisible();
       const redraw = javaScriptEnabled ? previewRedraw(page) : undefined;
       await choice(page, "theme", theme).click();
-      await saveLive(form, "Save Default Theme");
+      await saveLive(form, "Save default theme");
       if (javaScriptEnabled) {
         await redraw;
         await expect(form.getByRole("status")).toHaveText("Saved");
@@ -305,7 +303,7 @@ for (const javaScriptEnabled of [true, false]) {
       await page.goto("/admin/display/shared");
       if ((await checkedValue(page, "theme")) !== originalTheme) {
         await choice(page, "theme", originalTheme).click();
-        await saveLive(form, "Save Default Theme");
+        await saveLive(form, "Save default theme");
         await page.goto("/admin/display/shared");
         expect(await checkedValue(page, "theme")).toBe(originalTheme);
       }
@@ -326,7 +324,7 @@ for (const javaScriptEnabled of [true, false]) {
       const scrolled = await page.evaluate(() => window.scrollY);
       const redraw = javaScriptEnabled ? previewRedraw(page) : undefined;
       await srm.setChecked(!wasShown);
-      await saveLive(form, "Save Tap-card settings");
+      await saveLive(form, "Save Tap cards");
       if (javaScriptEnabled) {
         await redraw;
         await expect(form.getByRole("status")).toHaveText("Saved");
@@ -341,7 +339,7 @@ for (const javaScriptEnabled of [true, false]) {
       await page.goto("/admin/display/shared");
       if ((await srm.isChecked()) !== wasShown) {
         await srm.setChecked(wasShown);
-        await saveLive(form, "Save Tap-card settings");
+        await saveLive(form, "Save Tap cards");
         await page.goto("/admin/display/shared");
         await expect(srm).toBeChecked({ checked: wasShown });
       }

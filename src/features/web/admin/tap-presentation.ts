@@ -7,7 +7,9 @@ import type { PublicTapCardMetricSettings } from "../../story/service.ts";
 import { getVesselDescriptor } from "../../story/vessels.ts";
 import { type TapService } from "../../taps/service.ts";
 import type { AdminTapPage, AdminTapPageItem, AdminTapPageState } from "../../taps/types.ts";
-import { humanizeAdminIdentifier, healthCheckPresentation } from "./detector-presentation.ts";
+import { healthCheckPresentation } from "./detector-presentation.ts";
+import { healthReasonLabel } from "./health-presentation.ts";
+import type { StatusBadge } from "./presentation.ts";
 
 export function fallbackAdminTapPage(
   tapService: TapService,
@@ -144,67 +146,87 @@ export function previewSampleCard(metricSettings: PublicTapCardMetricSettings): 
   };
 }
 
-export function safeHealthOverview(
-  healthService: HealthService,
-  tapId: string,
-  logger?: Logger,
-): Record<string, unknown> {
+/** A Tap's health as every Admin page shows it. */
+export interface TapHealth {
+  readonly badge: StatusBadge;
+  /** Something about this Tap needs a look. */
+  readonly needsAttention: boolean;
+  /** False until a check has something to report. */
+  readonly reported: boolean;
+  readonly checks: readonly {
+    readonly label: string;
+    readonly stateLabel: string;
+    readonly reasonLabel: string | null;
+    readonly needsAttention: boolean;
+    /** The check found what it looks for, rather than being unable to tell. */
+    readonly warning: boolean;
+  }[];
+}
+
+const UNKNOWN_TAP_HEALTH: TapHealth = {
+  badge: { label: "Unknown", tone: "muted" },
+  needsAttention: false,
+  reported: false,
+  checks: [],
+};
+
+/** Whether guests see a Tap: "On display", "Hidden" or "Retired". */
+export function tapStatusBadge(tap: {
+  readonly enabled: boolean;
+  readonly isRetired: boolean;
+}): StatusBadge {
+  if (tap.isRetired) return { label: "Retired", tone: "muted" };
+  return tap.enabled
+    ? { label: "On display", tone: "healthy" }
+    : { label: "Hidden", tone: "muted" };
+}
+
+/** One word and tone for a health state, worst first. */
+function healthBadge(state: string, severity: string): StatusBadge {
+  if (severity === "critical") return { label: "Critical", tone: "critical" };
+  if (severity === "warning") return { label: "Warning", tone: "warning" };
+  if (state === "degraded" || state === "active")
+    return { label: "Needs attention", tone: "warning" };
+  if (state === "healthy") return { label: "Healthy", tone: "healthy" };
+  if (state === "not_configured") return { label: "Not set up", tone: "muted" };
+  return UNKNOWN_TAP_HEALTH.badge;
+}
+
+function needsAttention(state: string, severity: string): boolean {
+  return ["degraded", "active"].includes(state) || ["warning", "critical"].includes(severity);
+}
+
+/** The one source of Tap health for Overview, the Taps list and the Tap page. */
+export function tapHealth(healthService: HealthService, tapId: string, logger?: Logger): TapHealth {
   try {
-    const overview = healthService.getAdminOverview(tapId) as unknown as Record<string, unknown>;
-    const aggregate = overview.aggregate as Record<string, unknown> | undefined;
-    const state = typeof aggregate?.state === "string" ? aggregate.state : "unknown";
-    const severity = typeof aggregate?.severity === "string" ? aggregate.severity : "none";
+    const { aggregate, checks } = healthService.getAdminOverview(tapId);
     return {
-      state,
-      stateLabel: humanizeAdminIdentifier(state),
-      severity,
-      severityLabel: humanizeAdminIdentifier(severity),
-      activeIncidentCount:
-        typeof overview.activeIncidentCount === "number" ? overview.activeIncidentCount : 0,
-      checks: Array.isArray(overview.checks)
-        ? overview.checks.map((check) => {
-            const value = check as Record<string, unknown>;
-            const id = typeof value.checkId === "string" ? value.checkId : "unknown";
-            const state = typeof value.state === "string" ? value.state : "unknown";
-            const severity = typeof value.severity === "string" ? value.severity : "none";
-            const reason = typeof value.reason === "string" ? value.reason : null;
-            return {
-              id,
-              label: healthCheckPresentation(id).title,
-              state,
-              stateLabel: humanizeAdminIdentifier(state),
-              severity,
-              severityLabel: humanizeAdminIdentifier(severity),
-              reason,
-              reasonLabel: reason === null ? null : humanizeAdminIdentifier(reason),
-            };
-          })
-        : [],
-      lineCleaning: overview.lineCleaning ?? null,
+      badge: healthBadge(aggregate.state, aggregate.severity),
+      needsAttention: needsAttention(aggregate.state, aggregate.severity),
+      reported: aggregate.state !== "not_configured",
+      checks: checks.map((check) => ({
+        label: healthCheckPresentation(check.checkId).title,
+        stateLabel: healthBadge(check.state, check.severity).label,
+        reasonLabel: healthReasonLabel(check.reason),
+        needsAttention: needsAttention(check.state, check.severity),
+        warning: ["warning", "critical"].includes(check.severity),
+      })),
     };
   } catch (error) {
     reportFailure(error, {
       operation: "admin.projection.health_overview",
       ...(logger ? { logger } : {}),
     });
-    return {
-      state: "unknown",
-      stateLabel: "Unknown",
-      severity: "none",
-      severityLabel: "None",
-      activeIncidentCount: 0,
-      checks: [],
-      lineCleaning: null,
-    };
+    return UNKNOWN_TAP_HEALTH;
   }
 }
 
 export function tapRemainingLabel(card: PublicTapCardView | null, assigned: boolean): string {
-  if (card?.waitingForMeasurement === true) return "Waiting for measurement";
+  if (card?.waitingForMeasurement === true) return "Waiting for a reading";
   if (typeof card?.fillPercent === "number" && Number.isFinite(card.fillPercent)) {
     return `${Math.round(Math.min(100, Math.max(0, card.fillPercent)))}% remaining`;
   }
-  if (assigned) return "Measurement unavailable";
+  if (assigned) return "No reading";
   return "Not assigned";
 }
 

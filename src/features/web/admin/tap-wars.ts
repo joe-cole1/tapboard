@@ -107,7 +107,7 @@ export function registerTapWarsMutations(dependencies: RegisterTapWarsMutationsD
     (_form, context, params) => {
       dependencies.tapWarsService.stop(params.id!, actor(context));
     },
-    "Tap War completed.",
+    "Tap War stopped.",
   );
   /** Saves the switch and returns what the page announces. */
   const saveMystery = (
@@ -154,7 +154,7 @@ export function registerTapWarsMutations(dependencies: RegisterTapWarsMutationsD
     (_form, context, params) => {
       dependencies.tapWarsService.dismissPublicResult(params.id!, actor(context));
     },
-    "Tap War result dismissed.",
+    "Result hidden from guests.",
   );
 }
 
@@ -246,13 +246,13 @@ export function setTapWarMystery(
 export function tapWarUnavailabilityLabel(reason: EligibilityReason | null): string | null {
   switch (reason) {
     case "disabled":
-      return "This Tap is disabled.";
+      return "This Tap is hidden.";
     case "retired":
       return "This Tap has been retired.";
     case "original_assignment_ended_or_replaced":
-      return "The original Tap assignment ended or changed.";
+      return "It has a different Filled Keg now.";
     case "fill_ended_or_missing":
-      return "The original filled keg ended or is unavailable.";
+      return "Its Filled Keg was kicked.";
     case null:
       return null;
   }
