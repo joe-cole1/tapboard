@@ -197,6 +197,18 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
       "Choose sensors",
     ],
     [`/admin/connections/${room.destination.id}`, "Kitchen light · Connections", "Kitchen light"],
+    [`/admin/connections/${room.destination.id}/filter`, "Kitchen light · Filter", "Filter"],
+    [
+      `/admin/connections/${room.destination.id}/format`,
+      "Kitchen light · Message format",
+      "Message format",
+    ],
+    [
+      `/admin/connections/${room.destination.id}/live-state`,
+      "Kitchen light · Live state",
+      "Live state",
+    ],
+    [`/admin/connections/${room.homeAssistantId}/live-state`, "Cellar · Live state", "Live state"],
     ["/admin/display", "Display", "Display"],
     ["/admin/display/shared", "Default theme · Display", "Default theme"],
     ["/admin/display/this-display", "This display · Display", "This display"],

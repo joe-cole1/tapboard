@@ -76,7 +76,9 @@ export const SIGNAL_POLLING_SCHEMA_VERSION = 37;
 export const SIGNAL_POLLING_MIGRATION_NAME = "signal-polling";
 export const EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION = 38;
 export const EQUIPMENT_AND_FALLBACK_MIGRATION_NAME = "equipment-and-fallback";
-export const CURRENT_SCHEMA_VERSION = EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION;
+export const EVENT_SUBSCRIPTIONS_SCHEMA_VERSION = 39;
+export const EVENT_SUBSCRIPTIONS_MIGRATION_NAME = "event-subscriptions";
+export const CURRENT_SCHEMA_VERSION = EVENT_SUBSCRIPTIONS_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4824,6 +4826,15 @@ const thresholdColumnRows = (nullable: boolean) =>
     pk: 0,
   }));
 
+/** The subscriptions without a fixed list of events; `validateSubscriptions` knows which exist. */
+const EVENT_SUBSCRIPTIONS_SCHEMA_SQL = replaceOnce(
+  OUTBOUND_DESTINATION_SUBSCRIPTIONS_SCHEMA_SQL,
+  /event_type TEXT NOT NULL CHECK \(event_type IN \([^)]*\)\)/u.exec(
+    OUTBOUND_DESTINATION_SUBSCRIPTIONS_SCHEMA_SQL,
+  )![0],
+  "event_type TEXT NOT NULL CHECK (length(event_type) BETWEEN 1 AND 64 AND event_type NOT GLOB '*[^a-z0-9_.]*')",
+);
+
 function validateHealthThresholdChecksSchema(
   database: DatabaseExecutor,
   version: number = HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION,
@@ -4834,6 +4845,7 @@ function validateHealthThresholdChecksSchema(
   const signalMappings = version >= SIGNAL_MAPPINGS_SCHEMA_VERSION;
   const signalPolling = version >= SIGNAL_POLLING_SCHEMA_VERSION;
   const equipment = version >= EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION;
+  const eventSubscriptions = version >= EVENT_SUBSCRIPTIONS_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
     equipment
@@ -4847,7 +4859,7 @@ function validateHealthThresholdChecksSchema(
             : fillMystery
               ? FILL_MYSTERY_SCHEMA_OBJECTS
               : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}`,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -5187,6 +5199,28 @@ export const EQUIPMENT_AND_FALLBACK_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v39 drops the fixed list of event types from the subscriptions, and keeps older versions of
+ * Tapboard, which don't know a destination's filter or message template, off the database.
+ */
+export const EVENT_SUBSCRIPTIONS_MIGRATION: MigrationDefinition = {
+  version: EVENT_SUBSCRIPTIONS_SCHEMA_VERSION,
+  name: EVENT_SUBSCRIPTIONS_MIGRATION_NAME,
+  apply(database) {
+    const columns = "version_id, destination_id, event_type, created_at";
+    database.execute(`
+      CREATE TABLE outbound_destination_subscriptions_v38 AS
+        SELECT ${columns} FROM outbound_destination_subscriptions;
+      DROP TABLE outbound_destination_subscriptions;
+      ${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}
+      INSERT INTO outbound_destination_subscriptions (${columns})
+        SELECT ${columns} FROM outbound_destination_subscriptions_v38;
+      DROP TABLE outbound_destination_subscriptions_v38;
+    `);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -5227,6 +5261,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   SIGNAL_MAPPINGS_MIGRATION,
   SIGNAL_POLLING_MIGRATION,
   EQUIPMENT_AND_FALLBACK_MIGRATION,
+  EVENT_SUBSCRIPTIONS_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5278,7 +5313,8 @@ function applyMigration(
         migration.version === CONNECTIONS_SCHEMA_VERSION ||
         migration.version === SIGNAL_MAPPINGS_SCHEMA_VERSION ||
         migration.version === SIGNAL_POLLING_SCHEMA_VERSION ||
-        migration.version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION)
+        migration.version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION ||
+        migration.version === EVENT_SUBSCRIPTIONS_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5425,7 +5461,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === CONNECTIONS_SCHEMA_VERSION ||
     version === SIGNAL_MAPPINGS_SCHEMA_VERSION ||
     version === SIGNAL_POLLING_SCHEMA_VERSION ||
-    version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION
+    version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION ||
+    version === EVENT_SUBSCRIPTIONS_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

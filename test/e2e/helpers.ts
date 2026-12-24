@@ -146,6 +146,16 @@ export async function addHomeAssistant(page: Page, name: string): Promise<string
   return pathname;
 }
 
+/** Adds a webhook connection to an address that doesn't exist, and gives its page's path. */
+export async function addReceiver(page: Page, name: string): Promise<string> {
+  await page.goto("/admin/connections/new/webhook");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Address", { exact: true }).fill("https://receiver.invalid/hook");
+  await page.getByRole("button", { name: "Add Webhook" }).click();
+  await expect(page.getByText("Connection added.")).toBeVisible();
+  return new URL(page.url()).pathname;
+}
+
 /** Adds Equipment and gives its page's path. */
 export async function addEquipment(page: Page, name: string, kind = "Keezer or fridge") {
   await page.goto("/admin/equipment/new");

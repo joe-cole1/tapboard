@@ -7,10 +7,12 @@ import type { HomeAssistantEntity } from "../src/features/outbound/transports/ho
 import { canGiveNumbers, HomeAssistantSensors } from "../src/features/signals/home-assistant.ts";
 import type { MappingRow } from "../src/features/signals/mapping.ts";
 import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
+import { isApplicationError } from "../src/shared/errors.ts";
 import { row, signalTaproom } from "./fixtures/signal-taproom.ts";
 
 const WEIGHT = "sensor.keg_1_weight";
 const POURED = "sensor.keg_1_poured";
+const OWN_STATE = "sensor.tapboard_tap_1_volume";
 const scale = (values: Partial<MappingRow> = {}) => row({ field: WEIGHT, ...values });
 const meter = (values: Partial<MappingRow> = {}) =>
   row({ field: POURED, metric: "dispensed_volume", unit: "ml", ...values });
@@ -33,6 +35,7 @@ function taproom(context: TestContext, name = "Home Assistant") {
         calls.lists += 1;
         return Promise.resolve(calls.connected ? entities : undefined);
       },
+      isFromTapboard: (_id, entity) => entity === OWN_STATE,
       watchedEntitiesChanged: (changed) => calls.watched.push(sensors.watchedEntities(changed)),
     },
     clock: room.now,
@@ -289,6 +292,7 @@ void test("only what can be a number is suggested, and the list is kept for a mi
     name: id,
     state,
     unit,
+    fromTapboard: id === OWN_STATE,
   });
   room.offers([
     entity(WEIGHT, "23", "kg"),
@@ -297,6 +301,7 @@ void test("only what can be a number is suggested, and the list is kept for a mi
     entity("sensor.washer", "idle"),
     entity("light.bar", "on"),
     entity("sensor.Odd-name", "1", "kg"),
+    entity(OWN_STATE, "11.8", "L"),
   ]);
   const ids = async () => {
     const entities = await room.sensors.entities(room.id);
@@ -310,6 +315,18 @@ void test("only what can be a number is suggested, and the list is kept for a mi
   await room.pass(60);
   room.calls.connected = false;
   assert.deepEqual(await ids(), ["not connected"]);
+});
+
+void test("a sensor that shows Tapboard's own live state can't feed a Tap", (context) => {
+  const room = taproom(context);
+  assert.throws(
+    () => room.map(scale(), row({ field: OWN_STATE, metric: "temperature", unit: "c" })),
+    (error) =>
+      isApplicationError(error) &&
+      error.code === "signals.own_state" &&
+      error.clientMessage.includes(OWN_STATE),
+  );
+  assert.equal(room.sensors.getInput(room.id).rows.length, 0, "nothing was saved");
 });
 
 void test("a sensor can belong to Equipment, and warns through the same limits", async (context) => {

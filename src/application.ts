@@ -92,6 +92,7 @@ import {
   OutboundWorker,
   type OutboundTransportRouter,
   type OutboundTransportSendInput,
+  type OutboundWorkerClock,
   type OutboundWorkerOptions,
 } from "./features/outbound/index.ts";
 import {
@@ -101,7 +102,10 @@ import {
 import {
   WebhookTransport,
   type WebhookDestination,
+  type WebhookTransportOptions,
 } from "./features/outbound/transports/webhook.ts";
+import { LiveStateReader } from "./features/outbound/live-state.ts";
+import { NO_NAMES, type MessageNamesResolver } from "./features/outbound/messages.ts";
 import type { PublicEventContextResolver } from "./features/outbound/transport-types.ts";
 import type { SecretsService } from "./features/secrets/service.ts";
 import { BrewfatherSyncCoordinator } from "./features/beverages/brewfather/sync.ts";
@@ -117,6 +121,8 @@ export interface OutboundRuntimeFactoryOptions {
   readonly secrets: SecretsService;
   readonly outboundService: OutboundService;
   readonly publicContextResolver: PublicEventContextResolver;
+  readonly messageNamesResolver: MessageNamesResolver;
+  readonly liveState: LiveStateReader;
   readonly transportRouter?: OutboundTransportRouter;
   /** The Home Assistant entities a connection's mapping needs. */
   readonly watchedEntities?: (connectionId: string) => readonly string[];
@@ -135,6 +141,9 @@ export interface OutboundRuntime {
         | "onDestinationCredentialsChanged"
         | "onHomeAssistantConnectionState"
         | "testDestination"
+        | "onTapChanged"
+        | "onEquipmentChanged"
+        | "liveStateSentAt"
       >
     >;
   readonly start?: () => void;
@@ -151,16 +160,21 @@ const changesTap = ({
 }: Pick<SingleIngestResult, "outcome" | "code" | "duplicate">): boolean =>
   outcome === "accepted" && !duplicate && code !== STANDBY_CODE;
 
-function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): OutboundRuntime {
+/** `fakes` lets a test keep everything but the network and the clock. */
+export function createDefaultOutboundRuntime(
+  options: OutboundRuntimeFactoryOptions,
+  fakes: {
+    readonly webhook?: WebhookTransportOptions;
+    readonly clock?: OutboundWorkerClock;
+  } = {},
+): OutboundRuntime {
   const workerRef: { current?: OutboundWorker } = {};
   const homeAssistant = new HomeAssistantConnectionManager({
     onConnectionStateChanged: (event) => workerRef.current?.onHomeAssistantConnectionState(event),
     ...(options.watchedEntities === undefined ? {} : { watchedEntities: options.watchedEntities }),
   });
   const homeAssistantTests = new Set<HomeAssistantConnectionManager>();
-  const webhook = new WebhookTransport({
-    publicContextResolver: options.publicContextResolver,
-  });
+  const webhook = new WebhookTransport(fakes.webhook);
   const homeAssistantDestination = (
     input: Omit<OutboundTransportSendInput, "envelope">,
   ): HomeAssistantDestination => {
@@ -183,13 +197,21 @@ function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): O
     headers: input.headers,
     payloadFormat: input.payloadFormat ?? "standard",
     allowPrivateNetwork: input.allowPrivateNetwork === true,
+    ...(input.templates === undefined ? {} : { templates: input.templates }),
+    showMysteryNames: input.showMysteryNames === true,
     publicContextResolver: options.publicContextResolver,
+    namesResolver: options.messageNamesResolver,
   });
   const router: OutboundTransportRouter = options.transportRouter ?? {
     send(input) {
       return input.destination.transport === "home_assistant"
         ? homeAssistant.sendEvent(homeAssistantDestination(input), input.envelope)
         : webhook.sendEvent(webhookDestination(input), input.envelope);
+    },
+    sendState(input, state) {
+      return input.destination.transport === "home_assistant"
+        ? homeAssistant.sendState(homeAssistantDestination(input), state)
+        : webhook.sendState(webhookDestination(input), state);
     },
     ensureHealthy(input) {
       return homeAssistant.ensureAuthenticated(homeAssistantDestination(input));
@@ -220,9 +242,11 @@ function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): O
     database: options.database,
     transports: router,
     secrets: options.secrets,
+    liveState: options.liveState,
     onStatusChanged: (database, context) =>
       options.outboundService.integrationStatusChanged(database, context),
     ...(options.onError === undefined ? {} : { onError: options.onError }),
+    ...(fakes.clock === undefined ? {} : { clock: fakes.clock }),
   };
   const worker = new OutboundWorker(workerOptions);
   workerRef.current = worker;
@@ -374,7 +398,11 @@ class FoundationApplication implements Application {
       }
       const storyServiceRef: { current?: ReturnType<typeof createPublicStoryService> } = {};
       const equipmentRef: { current?: EquipmentService } = {};
-      const publicContextResolver: PublicEventContextResolver = (identifiers) => {
+      const publicContextResolver: PublicEventContextResolver = (
+        identifiers,
+        _data,
+        showMystery,
+      ) => {
         const { equipment_id: equipmentId } = identifiers;
         if (typeof equipmentId === "string") {
           const equipment = equipmentRef.current?.list().find(({ id }) => id === equipmentId);
@@ -383,9 +411,26 @@ class FoundationApplication implements Application {
         if (identifiers.tap_id === undefined || identifiers.tap_id === null) return undefined;
         const card = storyServiceRef.current?.getCard(identifiers.tap_id);
         if (card === undefined) return undefined;
+        const revealed =
+          showMystery === true
+            ? storyServiceRef.current?.getRevealedTapState(identifiers.tap_id)?.beverage?.name
+            : undefined;
+        const title = revealed ?? card.title;
+        return { tapNumber: card.tapNumber, ...(title === undefined ? {} : { title }) };
+      };
+      const messageNamesResolver: MessageNamesResolver = (identifiers, showMystery) => {
+        const story = storyServiceRef.current;
+        if (story === undefined) return NO_NAMES;
+        const { tap_id: tapId = null, fill_id: fillId = null } = identifiers;
+        const names = showMystery
+          ? story.getRevealedMessageNames(tapId, fillId)
+          : story.getMessageNames(tapId, fillId);
+        const equipment = equipmentRef.current
+          ?.list()
+          .find(({ id }) => id === identifiers.equipment_id);
         return {
-          tapNumber: card.tapNumber,
-          ...(card.title === undefined ? {} : { title: card.title }),
+          ...names,
+          equipment: equipment ? { name: equipment.name, kind: equipment.kind } : null,
         };
       };
       const sensorsRef: { current?: HomeAssistantSensors } = {};
@@ -406,7 +451,13 @@ class FoundationApplication implements Application {
             this.#outboundRuntime?.worker.onDestinationDisabled?.(destinationId),
         },
       });
-      const liveUpdates = new LiveUpdateService(authService);
+      const liveUpdates = new LiveUpdateService(authService, {
+        onPublished: (event) => {
+          if (!("tapId" in event)) return;
+          this.#outboundRuntime?.worker.onTapChanged?.(event.tapId);
+          this.#workspaceHooks.onTapChanged?.(event.tapId);
+        },
+      });
       this.#liveUpdates = liveUpdates;
       const rawDetectorService = new DetectorService(this.#database, {
         onPourCompleted: (database, pour) => outboundService.pourCompleted(database, pour),
@@ -855,11 +906,15 @@ class FoundationApplication implements Application {
             liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] });
         },
       });
-      const equipmentService = new EquipmentService({
-        database: this.#database,
-        healthService,
-        telemetryService: rawTelemetryService,
-      });
+      const equipmentChanged = (): void => this.#outboundRuntime?.worker.onEquipmentChanged?.();
+      const equipmentService = observeCommittedCalls(
+        new EquipmentService({
+          database: this.#database,
+          healthService,
+          telemetryService: rawTelemetryService,
+        }),
+        { update: equipmentChanged, remove: equipmentChanged },
+      );
       equipmentRef.current = equipmentService;
       const signalService = new SignalService({
         database: this.#database,
@@ -887,6 +942,8 @@ class FoundationApplication implements Application {
             this.#outboundRuntime?.homeAssistant?.listEntities(id) ?? Promise.resolve(undefined),
           watchedEntitiesChanged: (id) =>
             this.#outboundRuntime?.homeAssistant?.watchedEntitiesChanged(id),
+          isFromTapboard: (id, entityId) =>
+            this.#outboundRuntime?.homeAssistant?.isFromTapboard(id, entityId) ?? false,
         },
         onError: () => this.#logger.error("Reading Home Assistant sensors failed"),
       });
@@ -955,6 +1012,17 @@ class FoundationApplication implements Application {
         tapWarsService: publicTapWarsService,
         outboundService,
       });
+      const liveState = new LiveStateReader({
+        tapIds: () =>
+          rawTapService
+            .listTaps()
+            .filter((tap) => tap.enabled && !tap.isRetired)
+            .map(({ id }) => id),
+        tap: (id, showMystery) =>
+          showMystery ? storyService.getRevealedTapState(id) : storyService.getTapState(id),
+        equipment: (id) => equipmentService.list().find((equipment) => equipment.id === id),
+        equipmentOldAfterMs: () => equipmentService.readingAges().oldAfterMs,
+      });
       this.#outboundRuntime = this.#workspaceHooks.simulation
         ? undefined
         : this.#createOutboundRuntime({
@@ -962,6 +1030,8 @@ class FoundationApplication implements Application {
             secrets: secretsService,
             outboundService,
             publicContextResolver,
+            messageNamesResolver,
+            liveState,
             watchedEntities: (id) => homeAssistantSensors.watchedEntities(id),
             ...(this.#outboundTransportRouter === undefined
               ? {}
@@ -982,6 +1052,7 @@ class FoundationApplication implements Application {
         ...(outboundWorker?.testDestination === undefined
           ? {}
           : { testDestination: (id: string) => outboundWorker.testDestination!(id) }),
+        liveStateSentAt: (id) => outboundWorker?.liveStateSentAt?.(id),
         ...(this.#workspaceHooks.simulation
           ? {}
           : { testPolling: (id: string) => pollingService.test(id) }),
@@ -1054,6 +1125,7 @@ class FoundationApplication implements Application {
         detectorService,
         displayService,
         liveUpdates,
+        liveState,
       });
       // This route intentionally precedes the generic static-asset route. It
       // emits only validated, same-origin CSS so custom accents and selected
@@ -1118,7 +1190,7 @@ class FoundationApplication implements Application {
           { kind: "js", file: "vessel-fill.js", path: "js/vessel-fill.js" },
           { kind: "js", file: "story.js", path: "js/story.js" },
           { kind: "js", file: "admin-display.js", path: "js/admin-display.js" },
-          { kind: "js", file: "admin-mapping.js", path: "js/admin-mapping.js" },
+          { kind: "js", file: "admin-preview.js", path: "js/admin-preview.js" },
           { kind: "js", file: "admin-shell.js", path: "js/admin-shell.js" },
           { kind: "js", file: "admin-autosave.js", path: "js/admin-autosave.js" },
           { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },

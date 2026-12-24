@@ -1447,6 +1447,27 @@
       grid-column: 1 / -1;
     }
   }
+  .choice-group__list {
+    display: grid;
+    gap: var(--space-2);
+    padding-inline-start: var(--space-4);
+  }
+  .choice-group:has(input[value="all"]:checked) .choice-group__list {
+    display: none;
+  }
+  .code-text,
+  .message-preview {
+    font-family: ui-monospace, monospace;
+    font-size: 0.875rem;
+  }
+  .message-preview {
+    margin: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   /* Once open, the next button takes over; hidden this way, the used one keeps keyboard focus. */
   .outbound-header-add[open] > summary {
     position: absolute;

@@ -131,6 +131,7 @@ function projectStatus(controller: SimulationController) {
         sensor.remainingMl < ML_PER_US_FL_OZ,
       error: sensor.error,
     })),
+    messages: current.messages.map(({ key, label, json }) => ({ key, label, json })),
   };
 }
 

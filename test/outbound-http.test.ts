@@ -65,6 +65,9 @@ function destination(): LooseRecord {
           { name: "Authorization", slot: "ha-token", configured: true, available: true },
           { name: "X-Secret", slot: "x-secret", configured: true, available: true },
         ],
+        filter: { tapIds: null, equipmentIds: null, minSeverity: null },
+        showMysteryNames: false,
+        liveState: null,
       },
     },
   };

@@ -58,6 +58,7 @@ import {
 } from "./connection-sentences.ts";
 import { targetName } from "../../signals/mapping.ts";
 import { mappingDetail } from "./connection-mapping.ts";
+import { outputRows } from "./connection-outputs.ts";
 import {
   CONNECTIONS_PATH,
   connectionPath,
@@ -152,7 +153,8 @@ function exchangeLabel(connection: ConnectionSummary): string {
   if (isTelemetrySource(connection)) return gives;
   // Home Assistant can do both, and one is enough.
   const gets = getsLabel(connection);
-  return gives === "" ? gets : connection.events.length === 0 ? gives : `${gives} · ${gets}`;
+  const getsNothing = connection.events.length === 0 && connection.liveState === null;
+  return gives === "" ? gets : getsNothing ? gives : `${gives} · ${gets}`;
 }
 
 function givesLabel({ taps: all, equipment }: ConnectionSummary): string {
@@ -171,13 +173,27 @@ function givesLabel({ taps: all, equipment }: ConnectionSummary): string {
   return given.length === 0 ? "" : `Gives ${given.join(", ")}`;
 }
 
-function getsLabel(connection: ConnectionSummary): string {
-  if (connection.events.length === EVENT_FIELDS.length) return "Gets every event";
-  return connection.events.length === 0
-    ? "Gets nothing"
-    : connection.events.length > 2
-      ? `Gets ${connection.events.length} kinds of event`
-      : `Gets ${connection.events.map(eventLabel).join(", ")}`;
+function getsLabel({ events, liveState, onlyTaps }: ConnectionSummary): string {
+  const what = [
+    ...(events.length === 0
+      ? []
+      : [
+          events.length === EVENT_FIELDS.length
+            ? "every event"
+            : events.length > 2
+              ? `${events.length} kinds of event`
+              : events.map(eventLabel).join(", "),
+        ]),
+    ...(liveState === null ? [] : ["live state"]),
+  ];
+  if (what.length === 0) return "Gets nothing";
+  const taps =
+    onlyTaps === null
+      ? ""
+      : onlyTaps === 0
+        ? ", for no Tap"
+        : `, for ${onlyTaps} ${onlyTaps === 1 ? "Tap" : "Taps"}`;
+  return `Gets ${what.join(" and ")}${taps}`;
 }
 
 const LIST_FILTERS = [
@@ -393,7 +409,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
             connection.connectorId === "brewfather" ? brewfatherDetail(dependencies, time) : null,
           destination:
             connection.connectorId === "home-assistant" || connection.connectorId === "webhook"
-              ? destinationDetail(dependencies, connection.id, time)
+              ? destinationDetail(dependencies, connection, time, now)
               : null,
           sensors:
             connection.connectorId === "home-assistant"
@@ -523,9 +539,11 @@ function brewfatherDetail(
 
 function destinationDetail(
   dependencies: RegisterConnectionPagesDependencies,
-  id: string,
+  connection: ConnectionSummary,
   time: TimeLabel,
+  now: Date,
 ): Record<string, unknown> {
+  const { id } = connection;
   const service = requireOutboundService(dependencies);
   const destination = outboundDestinationOrNotFound(service, id);
   const base = connectionPath(id);
@@ -538,6 +556,7 @@ function destinationDetail(
     updatedAt: destination.updatedAt,
     subscriptions: destination.subscriptions,
     events: destination.subscriptions.map(eventLabel),
+    outputs: outputRows(dependencies, destination, connection, now),
     config: configPresentation(destination),
     waiting: service.countWaiting(id),
     undelivered: service.listDeliveries(id, 100, "terminal").map((item) => ({
@@ -1119,7 +1138,6 @@ const MAX_HEADER_ROWS = 8;
 const SETTINGS_FIELDS = [
   "label",
   ...EVENT_FIELDS.map((field) => field.name),
-  "payloadFormat",
   "allowPrivateNetwork",
 ];
 
@@ -1146,9 +1164,7 @@ function settingsResource(destination: OutboundDestination): Record<string, unkn
         destination.subscriptions.includes(field.eventType),
       ]),
     ),
-    ...(config?.transport === "webhook"
-      ? { payloadFormat: config.payloadFormat, allowPrivateNetwork: config.allowPrivateNetwork }
-      : {}),
+    ...(config?.transport === "webhook" ? { allowPrivateNetwork: config.allowPrivateNetwork } : {}),
   };
 }
 
@@ -1239,9 +1255,7 @@ function configPresentation(destination: OutboundDestination): Record<string, un
         : homeAssistant
           ? "No token"
           : "No address",
-    ...(config?.transport === "webhook"
-      ? { payloadFormat: config.payloadFormat, allowPrivateNetwork: config.allowPrivateNetwork }
-      : {}),
+    ...(config?.transport === "webhook" ? { allowPrivateNetwork: config.allowPrivateNetwork } : {}),
     staticHeaders: config?.staticHeaders ?? [],
     secretHeaders: (config?.secretHeaders ?? []).map((header) => ({
       name: header.name,
@@ -1300,19 +1314,6 @@ function tokenFromForm(form: Readonly<Record<string, string>>): {
     : { token: validateHomeAssistantToken(form.token) };
 }
 
-function payloadFromForm(form: Readonly<Record<string, string>>): {
-  readonly payloadFormat: "standard" | "discord";
-  readonly allowPrivateNetwork: boolean;
-} {
-  const payloadFormat =
-    form.payloadFormat === undefined || form.payloadFormat === "standard"
-      ? "standard"
-      : form.payloadFormat === "discord"
-        ? "discord"
-        : invalidForm("Payload format is invalid.", "payloadFormat");
-  return { payloadFormat, allowPrivateNetwork: form.allowPrivateNetwork === "on" };
-}
-
 /** The add form of a destination. */
 function destinationFromForm(
   form: Readonly<Record<string, string>>,
@@ -1338,7 +1339,8 @@ function destinationFromForm(
   return {
     ...common,
     webhookUrl,
-    payloadFormat: kind === "discord" ? "discord" : "standard",
+    payloadFormat:
+      kind === "discord" ? "discord" : form.payloadFormat === "names" ? "names" : "standard",
     allowPrivateNetwork: form.allowPrivateNetwork === "on",
   };
 }
@@ -1351,7 +1353,7 @@ function settingsFromForm(
   return {
     label: form.label ?? "",
     subscriptions: subscriptionsFromForm(form),
-    ...(transport === "webhook" ? payloadFromForm(form) : {}),
+    ...(transport === "webhook" ? { allowPrivateNetwork: form.allowPrivateNetwork === "on" } : {}),
   };
 }
 

@@ -9,6 +9,7 @@ import type { EventEnvelope, EventType } from "../events/types.ts";
 import type { EventIdentifiers } from "../events/types.ts";
 import { findActiveAssignmentByTapId } from "../taps/repository.ts";
 import { findFillById } from "../fills/repository.ts";
+import type { EventSeverity } from "./filter.ts";
 import type {
   AssignmentClosedEventContext,
   AssignmentOpenedEventContext,
@@ -35,6 +36,7 @@ import {
   WEBHOOK_ENDPOINT_SLOT,
   MAX_HEADER_TOTAL_BYTES,
   configuredHeaderBytes,
+  connectionPart,
   credentialOrigin,
   normalizeCreateInput,
   normalizeDestinationConfig,
@@ -148,13 +150,9 @@ const ENABLE_BLOCKERS: Readonly<
 };
 
 /** A change to what a configuration version records; absent fields keep their values. */
-interface ConfigChange {
-  readonly label?: string;
-  readonly subscriptions?: readonly EventType[];
+interface ConfigChange extends OutboundSettingsInput {
   readonly baseUrl?: string;
   readonly webhookUrl?: string;
-  readonly payloadFormat?: "standard" | "discord";
-  readonly allowPrivateNetwork?: boolean;
   readonly staticHeaders?: readonly OutboundHeader[];
   readonly secretHeaders?: readonly OutboundSecretHeaderInput[];
 }
@@ -438,16 +436,9 @@ export class OutboundService implements OutboundAdmissionPort {
     return result;
   }
 
-  /** Change what a destination sends: its name, subscriptions and webhook payload options. */
+  /** Change what a destination sends: its name, events, filter, message format and live state. */
   updateSettings(destinationId: string, input: OutboundSettingsInput): OutboundDestination {
-    return this.#reconfigure(destinationId, {
-      ...(input.label === undefined ? {} : { label: input.label }),
-      ...(input.subscriptions === undefined ? {} : { subscriptions: input.subscriptions }),
-      ...(input.payloadFormat === undefined ? {} : { payloadFormat: input.payloadFormat }),
-      ...(input.allowPrivateNetwork === undefined
-        ? {}
-        : { allowPrivateNetwork: input.allowPrivateNetwork }),
-    });
+    return this.#reconfigure(destinationId, input);
   }
 
   /**
@@ -719,8 +710,12 @@ export class OutboundService implements OutboundAdmissionPort {
     return projectConnectivity(this.#database, clock(this.#now), missing);
   }
 
-  admit(database: DatabaseExecutor, event: EventEnvelope): OutboundAdmissionResult {
-    const targets = resolveTargets(database, event.event_type);
+  admit(
+    database: DatabaseExecutor,
+    event: EventEnvelope,
+    severities: readonly EventSeverity[] = [],
+  ): OutboundAdmissionResult {
+    const targets = resolveTargets(database, event, severities);
     if (targets.length === 0) return { status: "no_targets" };
     return this.#admitEnvelope(database, event, targets);
   }
@@ -784,6 +779,8 @@ export class OutboundService implements OutboundAdmissionPort {
       !changedSemantic(context.previousState, context.previousSeverity, state, severity)
     )
       return { status: "no_targets" };
+    const before = healthSeverity(context.previousSeverity ?? "");
+    const severities = before === undefined ? [severity] : [severity, before];
     const active = "tapId" in context ? activeFillForTap(database, context.tapId) : undefined;
     const identifiers: EventIdentifiers = {
       ...("tapId" in context ? { tap_id: context.tapId } : { equipment_id: context.equipmentId }),
@@ -798,7 +795,7 @@ export class OutboundService implements OutboundAdmissionPort {
       context.occurredAt,
       this.#ids,
     );
-    const result = this.admit(database, event);
+    const result = this.admit(database, event, severities);
     if (context.checkId === "low_keg" && state !== "healthy") {
       const remaining = numberEvidence(context.current.evidence, [
         "currentPercent",
@@ -817,7 +814,7 @@ export class OutboundService implements OutboundAdmissionPort {
           context.occurredAt,
           this.#ids,
         );
-        this.admit(database, lowEvent);
+        this.admit(database, lowEvent, severities);
       }
     }
     return result;
@@ -850,7 +847,7 @@ export class OutboundService implements OutboundAdmissionPort {
       this.#ids,
       key,
     );
-    const targets = resolveTargets(database, event.event_type);
+    const targets = resolveTargets(database, event);
     if (targets.length === 0) return { status: "no_targets" };
     return this.#admitEnvelope(database, event, targets, key);
   }
@@ -978,6 +975,10 @@ export class OutboundService implements OutboundAdmissionPort {
       change.webhookUrl !== undefined ||
       change.payloadFormat !== undefined ||
       change.allowPrivateNetwork !== undefined ||
+      change.filter !== undefined ||
+      change.showMysteryNames !== undefined ||
+      change.liveState !== undefined ||
+      change.templates !== undefined ||
       change.staticHeaders !== undefined ||
       change.secretHeaders !== undefined;
     // A label-only change never reads the stored endpoint.
@@ -1013,20 +1014,30 @@ export class OutboundService implements OutboundAdmissionPort {
         : currentConfig.transport === "webhook"
           ? { allowPrivateNetwork: currentConfig.allowPrivateNetwork }
           : {}),
+      ...(change.templates !== undefined
+        ? { templates: change.templates }
+        : currentConfig.transport === "webhook"
+          ? { templates: currentConfig.templates }
+          : {}),
+      filter: change.filter === undefined ? currentConfig.filter : change.filter,
+      showMysteryNames: change.showMysteryNames ?? currentConfig.showMysteryNames,
+      liveState: change.liveState === undefined ? currentConfig.liveState : change.liveState,
       staticHeaders: change.staticHeaders ?? currentConfig.staticHeaders,
       secretHeaders:
         change.secretHeaders ??
         currentConfig.secretHeaders.map((header) => ({ name: header.name, slot: header.slot })),
     });
+    const currentJson = readCurrentDestinationVersion(this.#database, id)?.configJson ?? "{}";
     const connectionChanged =
-      config.configJson !== readCurrentDestinationVersion(this.#database, id)?.configJson ||
+      connectionPart(config.configJson) !== connectionPart(currentJson) ||
       (config.transport === "webhook" &&
         change.webhookUrl !== undefined &&
         (currentConfig.transport !== "webhook" ||
           !currentConfig.endpointAvailable ||
           endpoint !== this.#revealSecret(currentVersion.id, WEBHOOK_ENDPOINT_SLOT)));
     // Saving the same values again records nothing.
-    if (!connectionChanged && !subscriptionsChanged) return writeLabel();
+    if (!connectionChanged && !subscriptionsChanged && config.configJson === currentJson)
+      return writeLabel();
     for (const header of config.secretHeaders) {
       const previous = currentConfig.secretHeaders.find(
         (candidate) => candidate.slot === header.slot,

@@ -33,15 +33,20 @@ export interface ConnectorDependencies {
   /** Sends a destination's test. The Simulation has no destinations, so it has none. */
   readonly testDestination?: (destinationId: string) => Promise<ConnectionTestResult>;
   /** Reads a JSON address once. The Simulation never uses the network, so it has none. */
+  /** When a destination last took a state, since Tapboard started. */
+  readonly liveStateSentAt?: (destinationId: string) => Date | undefined;
   readonly testPolling?: (connectionId: string) => Promise<ConnectionTestResult>;
   readonly now?: () => Date;
 }
+
+/** What stands for a connection that only gives. */
+const SENT_NOTHING = { events: [], discord: false, liveState: null, onlyTaps: null } as const;
 
 /** What every source of readings of one kind gives, and how that goes. */
 function listSources(
   dependencies: ConnectorDependencies,
   id: SourceConnectorId,
-): readonly Omit<ConnectionSummary, "events" | "discord">[] {
+): readonly Omit<ConnectionSummary, keyof typeof SENT_NOTHING>[] {
   const { database, telemetryService, signalService, equipmentService, tapService, healthService } =
     dependencies;
   const now = (dependencies.now ?? (() => new Date()))();
@@ -139,7 +144,10 @@ function telemetryConnector(
     id,
     label,
     list: () =>
-      listSources(dependencies, id).map((source) => ({ ...source, events: [], discord: false })),
+      listSources(dependencies, id).map((source) => ({
+        ...source,
+        ...SENT_NOTHING,
+      })),
     ...(test === undefined ? {} : { test }),
   };
 }
@@ -162,9 +170,8 @@ function brewfatherConnector(dependencies: ConnectorDependencies): Connector {
           status: brewfatherStatus(status, listConnectionLog(database, id)),
           taps: [],
           equipment: [],
-          events: [],
           readings: [],
-          discord: false,
+          ...SENT_NOTHING,
         },
       ];
     },
@@ -191,6 +198,7 @@ function destinationConnector(
         .map((destination) => {
           const config = destination.currentVersion?.config;
           const source = sources.find((candidate) => candidate.id === destination.id);
+          const sentAt = dependencies.liveStateSentAt?.(destination.id)?.toISOString() ?? null;
           const { taps = [], equipment = [], readings = [] } = source ?? {};
           return {
             id: destination.id,
@@ -198,7 +206,11 @@ function destinationConnector(
             name: destination.label,
             removed: destination.retiredAt !== null,
             status: bothWaysStatus(
-              destinationStatus(destination),
+              destinationStatus(
+                destination,
+                listConnectionLog(dependencies.database, destination.id),
+                sentAt,
+              ),
               taps.length + equipment.length === 0 ? undefined : source?.status,
             ),
             taps,
@@ -206,6 +218,14 @@ function destinationConnector(
             events: destination.subscriptions,
             readings,
             discord: config?.transport === "webhook" && config.payloadFormat === "discord",
+            liveState: config === undefined || config.liveState === null ? null : { sentAt },
+            onlyTaps:
+              config === undefined || config.filter.tapIds === null
+                ? null
+                : dependencies.tapService
+                    .listTaps()
+                    .filter(({ id, isRetired }) => !isRetired && config.filter.tapIds!.includes(id))
+                    .length,
           };
         });
     },

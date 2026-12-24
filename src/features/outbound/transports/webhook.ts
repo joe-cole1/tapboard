@@ -10,7 +10,10 @@ import {
   type DnsLookupAddress,
   type DnsLookupAll,
 } from "../../../shared/network-address.ts";
-import { formatDiscordEvent, formatStandardEvent, formatTestEvent } from "./formatters.ts";
+import type { MessageNamesResolver, StateMessage } from "../messages.ts";
+import { NO_TEMPLATES, type MessageTemplates } from "../template.ts";
+import { PAYLOAD_FORMATS, type PayloadFormat } from "../types.ts";
+import { formatEvent, formatState, formatTestEvent } from "./formatters.ts";
 import {
   boundedErrorCode,
   failureResult,
@@ -62,11 +65,14 @@ export interface WebhookDestination {
   readonly url?: string;
   readonly endpoint?: string;
   readonly headers?: Readonly<Record<string, string>>;
-  readonly payloadFormat?: "standard" | "discord";
+  readonly payloadFormat?: PayloadFormat;
+  readonly templates?: MessageTemplates;
+  readonly showMysteryNames?: boolean;
   /** Also dial private-network addresses (see `isPrivateNetworkAddress`). */
   readonly allowPrivateNetwork?: boolean;
   readonly publicContextResolver?: PublicEventContextResolver;
   readonly resolver?: PublicEventContextResolver;
+  readonly namesResolver?: MessageNamesResolver;
 }
 
 export interface WebhookTransportOptions {
@@ -189,12 +195,26 @@ export class WebhookTransport {
     destination: WebhookDestination,
     envelope: EventEnvelopeInput,
   ): Promise<TransportAttemptResult> {
-    return this.#post(destination, (payloadFormat) => {
-      const resolver =
-        destination.publicContextResolver ?? destination.resolver ?? this.#publicContextResolver;
-      return payloadFormat === "discord"
-        ? formatDiscordEvent(envelope, resolver)
-        : formatStandardEvent(envelope);
+    return this.#post(destination, (payloadFormat, templates) =>
+      formatEvent(envelope, {
+        payloadFormat,
+        templates,
+        showMystery: destination.showMysteryNames === true,
+        contextResolver:
+          destination.publicContextResolver ?? destination.resolver ?? this.#publicContextResolver,
+        namesResolver: destination.namesResolver,
+      }),
+    );
+  }
+
+  /** A Tap's or Equipment's current state, through the same checks and limits as an event. */
+  async sendState(
+    destination: WebhookDestination,
+    state: StateMessage,
+  ): Promise<TransportAttemptResult> {
+    return this.#post(destination, (payloadFormat, templates) => {
+      if (payloadFormat === "discord") throw new TypeError("Discord has no live state");
+      return formatState(state, payloadFormat === "template" ? templates : undefined);
     });
   }
 
@@ -204,14 +224,14 @@ export class WebhookTransport {
     eventId: string,
     occurredAt: string,
   ): Promise<TransportAttemptResult> {
-    return this.#post(destination, (payloadFormat) =>
-      formatTestEvent(payloadFormat, eventId, occurredAt),
+    return this.#post(destination, (payloadFormat, templates) =>
+      formatTestEvent(payloadFormat, eventId, occurredAt, templates),
     );
   }
 
   async #post(
     destination: WebhookDestination,
-    format: (payloadFormat: "standard" | "discord") => string,
+    format: (payloadFormat: PayloadFormat, templates: MessageTemplates) => string,
   ): Promise<TransportAttemptResult> {
     if (this.#stopped) return failureResult("permanent_failure", "webhook_stopped");
 
@@ -221,12 +241,14 @@ export class WebhookTransport {
     try {
       url = parseNetworkUrl(endpoint(destination));
       const payloadFormat = destination.payloadFormat ?? "standard";
-      if (payloadFormat !== "standard" && payloadFormat !== "discord") {
+      if (!PAYLOAD_FORMATS.includes(payloadFormat)) {
         throw new TypeError("Webhook payload format is invalid");
       }
-      body = format(payloadFormat);
+      body = format(payloadFormat, destination.templates ?? NO_TEMPLATES);
       headers = validateHeaders(destination.headers);
-    } catch {
+    } catch (error) {
+      if (error instanceof RangeError)
+        return failureResult("permanent_failure", "webhook_message_too_large");
       return failureResult("permanent_failure", "webhook_invalid_configuration");
     }
 

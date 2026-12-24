@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { canonicalizeJson } from "../../../shared/canonical-json.ts";
+import type { StateMessage } from "../messages.ts";
 import { formatStandardEvent } from "./formatters.ts";
 import {
   failureResult,
@@ -104,6 +105,8 @@ export interface HomeAssistantEntity {
   readonly name: string;
   readonly state: string;
   readonly unit: string;
+  /** It shows what Tapboard itself sent as live state, so it must never feed a Tap. */
+  readonly fromTapboard: boolean;
 }
 
 /** Sanitized evidence emitted by the HA connection manager. */
@@ -151,6 +154,8 @@ interface Connection {
   nextRequestId: number;
   pending: Map<number, PendingRequest>;
   subscription: EntitySubscription | undefined;
+  /** The entities that show what Tapboard sent. */
+  readonly fromTapboard: Set<string>;
   checkTimer: TimerHandle | undefined;
   connectPromise: Promise<void> | undefined;
   connectResolve: (() => void) | undefined;
@@ -323,13 +328,20 @@ function record(value: unknown): Record<string, unknown> {
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
+/** The attribute that the sensors for live state carry; a template may turn it into text. */
+export const LIVE_STATE_MARKER = "tapboard_state";
+const hasMarker = (attributes: unknown): boolean => {
+  const { [LIVE_STATE_MARKER]: marker } = record(attributes);
+  return marker === true || text(marker).toLowerCase() === "true";
+};
+
 function readEntities(value: unknown): readonly HomeAssistantEntity[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item: unknown) => {
     const { entity_id: id, state, attributes } = record(item);
     if (typeof id !== "string" || typeof state !== "string") return [];
     const { friendly_name: name, unit_of_measurement: unit } = record(attributes);
-    return [{ id, name: text(name), state, unit: text(unit) }];
+    return [{ id, name: text(name), state, unit: text(unit), fromTapboard: hasMarker(attributes) }];
   });
 }
 
@@ -435,13 +447,29 @@ export class HomeAssistantConnectionManager {
     destinationInput: HomeAssistantDestination,
     envelope: EventEnvelopeInput,
   ): Promise<TransportAttemptResult> {
+    return this.#send(destinationInput, "tapboard_event", () => formatStandardEvent(envelope));
+  }
+
+  /** A Tap's or Equipment's current state, as the event `tapboard_state`. */
+  async sendState(
+    destinationInput: HomeAssistantDestination,
+    state: StateMessage,
+  ): Promise<TransportAttemptResult> {
+    return this.#send(destinationInput, "tapboard_state", () => JSON.stringify(state));
+  }
+
+  async #send(
+    destinationInput: HomeAssistantDestination,
+    eventType: "tapboard_event" | "tapboard_state",
+    format: () => string,
+  ): Promise<TransportAttemptResult> {
     if (this.#stopped) return failureResult("permanent_failure", "ha_stopped");
 
     let destination: BoundDestination;
     let eventJson: string;
     try {
       destination = resolveDestination(destinationInput);
-      eventJson = formatStandardEvent(envelope);
+      eventJson = format();
     } catch {
       return failureResult("permanent_failure", "ha_invalid_configuration");
     }
@@ -453,7 +481,7 @@ export class HomeAssistantConnectionManager {
     } catch (error) {
       return resultFromError(error);
     }
-    return this.#fireEvent(connection, eventJson);
+    return this.#fireEvent(connection, eventType, eventJson);
   }
 
   /**
@@ -493,7 +521,16 @@ export class HomeAssistantConnectionManager {
     const connection = this.#connections.get(destinationId);
     if (connection === undefined) return undefined;
     const { result, value } = await this.#request(connection, { type: "get_states" });
-    return result.outcome === "success" ? readEntities(value) : undefined;
+    if (result.outcome !== "success") return undefined;
+    const entities = readEntities(value);
+    connection.fromTapboard.clear();
+    for (const { id, fromTapboard } of entities) if (fromTapboard) connection.fromTapboard.add(id);
+    return entities;
+  }
+
+  /** Whether an entity shows what Tapboard sent, as far as Home Assistant has said. */
+  isFromTapboard(destinationId: string, entityId: string): boolean {
+    return this.#connections.get(destinationId)?.fromTapboard.has(entityId) === true;
   }
 
   /** The watched entities changed: ask for the new ones. Without a connection, signing in does. */
@@ -525,7 +562,7 @@ export class HomeAssistantConnectionManager {
   }
 
   #createConnection(destination: BoundDestination): Connection {
-    const connection = {} as Connection;
+    const connection = { fromTapboard: new Set<string>() } as Connection;
     connection.destination = destination;
     connection.socket = undefined;
     connection.phase = "idle";
@@ -710,13 +747,24 @@ export class HomeAssistantConnectionManager {
     const { subscription } = connection;
     if (subscription?.id !== id) return;
     const states = (subscription.states ??= new Map());
+    const { fromTapboard } = connection;
+    const show = (entityId: string, state: unknown): void => {
+      if (fromTapboard.has(entityId)) states.delete(entityId);
+      else if (typeof state === "string") states.set(entityId, state);
+    };
     for (const [entityId, entity] of Object.entries(record(event.a))) {
-      const { s } = record(entity);
-      if (typeof s === "string") states.set(entityId, s);
+      const { s, a } = record(entity);
+      if (hasMarker(a)) fromTapboard.add(entityId);
+      else fromTapboard.delete(entityId);
+      show(entityId, s);
     }
     for (const [entityId, change] of Object.entries(record(event.c))) {
-      const { s } = record(record(change)["+"]);
-      if (typeof s === "string") states.set(entityId, s);
+      const { s, a } = record(record(change)["+"]);
+      if (LIVE_STATE_MARKER in record(a)) {
+        if (hasMarker(a)) fromTapboard.add(entityId);
+        else fromTapboard.delete(entityId);
+      }
+      show(entityId, s);
     }
     if (Array.isArray(event.r)) for (const entityId of event.r) states.delete(text(entityId));
   }
@@ -830,7 +878,11 @@ export class HomeAssistantConnectionManager {
     return undefined;
   }
 
-  async #fireEvent(connection: Connection, eventJson: string): Promise<TransportAttemptResult> {
+  async #fireEvent(
+    connection: Connection,
+    eventType: string,
+    eventJson: string,
+  ): Promise<TransportAttemptResult> {
     let parsedEvent: unknown;
     try {
       parsedEvent = JSON.parse(eventJson) as unknown;
@@ -839,7 +891,7 @@ export class HomeAssistantConnectionManager {
     }
     const { result } = await this.#request(connection, {
       event_data: parsedEvent,
-      event_type: "tapboard_event",
+      event_type: eventType,
       type: "fire_event",
     });
     return result;

@@ -68,5 +68,7 @@ export interface SimulationRunnerOptions {
   /** Disable the sole timer when advancing an injected clock through tick(). */
   readonly autoSchedule?: boolean;
   readonly onSampleCommitted?: (tapId: string) => void;
+  /** Runs after each round of samples. */
+  readonly onTick?: (now: Date) => void;
   readonly onError?: (error: unknown) => void;
 }

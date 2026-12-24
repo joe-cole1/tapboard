@@ -65,6 +65,7 @@ async function fixture(context: TestContext) {
         error: null,
       },
     ] as SimulationSensorView[],
+    messages: [{ key: "tap:1", label: "Tap 1", json: '{"name":"</code><script>x"}' }],
   };
   const rotate = (token: string) => {
     const session = auth.rotateForWorkspace(token);
@@ -172,6 +173,7 @@ void test("Simulator requires Admin auth and projects only the public control fi
         pourBlocked: false,
       },
     ],
+    messages: f.state.messages,
   });
   assert.doesNotMatch(response.body, new RegExp(secret, "u"));
   const page = await f.request("/admin/simulator");

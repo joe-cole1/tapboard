@@ -3,6 +3,7 @@ import { registerPublicRoutes } from "./public-routes.ts";
 import { registerAuthenticationRoutes } from "./authentication-routes.ts";
 import { registerOverviewPages, registerAdminEventRoutes } from "./admin/overview.ts";
 import { registerConnectionMapping } from "./admin/connection-mapping.ts";
+import { registerConnectionOutputs } from "./admin/connection-outputs.ts";
 import { registerConnectionPages, registerConnectionMutations } from "./admin/connections.ts";
 import { registerEquipmentPages } from "./admin/equipment.ts";
 import { registerBeveragePages } from "./admin/beverages.ts";
@@ -46,6 +47,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerLogsMutations(dependencies);
   registerConnectionMutations(dependencies);
   registerConnectionMapping(dependencies);
+  registerConnectionOutputs(dependencies);
   registerDisplayMutations(dependencies);
   registerBeverageMutations(dependencies);
   registerKegRoomMutations(dependencies);

@@ -8,6 +8,7 @@ import {
   claimDue,
   dismissClaim,
   listDestinations,
+  listLiveStateDestinations,
   markTokenMissing,
   readClaimConfiguration,
   readDestination,
@@ -20,6 +21,7 @@ import {
   type DeliveryClaim,
   type OutboundSecretDescriptorLike,
 } from "./repository.ts";
+import { LiveStateQueue, type LiveStateItem, type LiveStateReader } from "./live-state.ts";
 import type {
   OutboundDestination,
   OutboundDestinationVersion,
@@ -109,7 +111,12 @@ function promiseLike<T>(value: T | PromiseLike<T>): Promise<T> {
 }
 
 type MissingSecret = "token" | "endpoint" | "header";
-const RESULT_CODES = { connect: "connected", delivery: "delivered", test: "tested" } as const;
+const RESULT_CODES = {
+  connect: "connected",
+  delivery: "delivered",
+  state: "state_sent",
+  test: "tested",
+} as const;
 const MISSING_SECRET_CODES: Readonly<Record<MissingSecret, string>> = {
   token: "token_missing",
   endpoint: "endpoint_missing",
@@ -140,6 +147,14 @@ export class OutboundWorker {
   readonly #onStatusChanged: OutboundWorkerOptions["onStatusChanged"];
   readonly #inFlightDestinations = new Map<string, number>();
   readonly #testing = new Set<string>();
+  readonly #liveState: LiveStateReader | undefined;
+  /** By destination, for as long as its settings and credentials stay the same. */
+  readonly #stateQueues = new Map<
+    string,
+    { readonly binding: string; readonly queue: LiveStateQueue; logged?: "ok" | "problem" }
+  >();
+  /** Beside `#inFlightDestinations`, so a state never takes an event's turn, nor waits for one. */
+  readonly #sendingState = new Set<string>();
   #running = false;
   #stopRequested = false;
   #generation = 0;
@@ -156,6 +171,7 @@ export class OutboundWorker {
     this.#clock = options.clock;
     this.#onError = options.onError;
     this.#onStatusChanged = options.onStatusChanged;
+    this.#liveState = options.liveState;
     if (!Number.isSafeInteger(this.#leaseTtlMs) || this.#leaseTtlMs < 1_000)
       throw new TypeError("Invalid outbound lease TTL");
     if (!Number.isSafeInteger(this.#concurrency) || this.#concurrency < 1 || this.#concurrency > 32)
@@ -190,6 +206,8 @@ export class OutboundWorker {
     const timer = this.#timer;
     this.#timer = undefined;
     this.#inFlightDestinations.clear();
+    this.#sendingState.clear();
+    this.#stateQueues.clear();
     let failure: { readonly error: unknown } | undefined;
     try {
       if (timer !== undefined) this.#clearInterval(timer);
@@ -230,7 +248,123 @@ export class OutboundWorker {
     } catch (error) {
       this.#reportError(error, generation);
     }
+    try {
+      for (const send of this.#sendDueStates(generation))
+        void send.then(
+          (arrived) => {
+            if (arrived) this.#poll(generation);
+          },
+          (error: unknown) => this.#reportError(error, generation),
+        );
+    } catch (error) {
+      this.#reportError(error, generation);
+    }
   }
+
+  // --- Live state ---
+
+  /** Send the states that are due now, at most one per destination, and wait for the results. */
+  async sendStatesOnce(): Promise<number> {
+    const sends = this.#sendDueStates(this.#generation);
+    await Promise.all(sends);
+    return sends.length;
+  }
+
+  /** A Tap may look different now. */
+  onTapChanged(tapId: string): void {
+    for (const { queue } of this.#stateQueues.values()) queue.tapChanged(tapId);
+  }
+
+  onEquipmentChanged(): void {
+    for (const { queue } of this.#stateQueues.values()) queue.equipmentChanged();
+  }
+
+  /** When this destination last took a state, since Tapboard started. */
+  liveStateSentAt(destinationId: string): Date | undefined {
+    const at = this.#stateQueues.get(destinationId)?.queue.lastSentAt;
+    return at === undefined ? undefined : new Date(at);
+  }
+
+  #sendDueStates(generation: number): readonly Promise<boolean>[] {
+    const reader = this.#liveState;
+    if (reader === undefined || this.#transports.sendState === undefined) return [];
+    if (!this.#isCurrent(generation)) return [];
+    const nowMs = now(this.#clock).getTime();
+    const destinations = listLiveStateDestinations(this.#database);
+    for (const id of this.#stateQueues.keys())
+      if (!destinations.some((destination) => destination.id === id)) this.#stateQueues.delete(id);
+    const sends: Promise<boolean>[] = [];
+    for (const { id, versionId, options } of destinations) {
+      if (this.#sendingState.has(id)) continue;
+      const binding = `${versionId} ${readDestinationCredentialRevision(this.#database, id)}`;
+      let state = this.#stateQueues.get(id);
+      if (state?.binding !== binding) {
+        state = { binding, queue: new LiveStateQueue(reader, options) };
+        this.#stateQueues.set(id, state);
+      }
+      const item = state.queue.next(nowMs);
+      if (item === undefined) continue;
+      this.#sendingState.add(id);
+      sends.push(
+        this.#sendState(id, binding, item, generation).finally(() => {
+          if (this.#generation === generation) this.#sendingState.delete(id);
+        }),
+      );
+    }
+    return sends;
+  }
+
+  /** Resolves to whether the state arrived. */
+  async #sendState(
+    id: string,
+    binding: string,
+    item: LiveStateItem,
+    generation: number,
+  ): Promise<boolean> {
+    const destination = this.#readDestination(id, item.message.sent_at);
+    const version = destination?.currentVersion;
+    if (destination === undefined || version == null) return false;
+    let result: TransportAttemptResult | OutboundTransportOutcome;
+    try {
+      const input = this.#transportInput(destination, version);
+      result = await promiseLike(this.#transports.sendState!(input, item.message));
+    } catch (error) {
+      result =
+        error instanceof MissingSecretError
+          ? { outcome: "retry", errorCode: MISSING_SECRET_CODES[error.missing] }
+          : { outcome: "retry", errorCode: "transport_exception" };
+    }
+    if (!this.#isCurrent(generation)) return false;
+    const { outcome, code, failureClass } = normalizeResult(result);
+    return this.#database.withTransaction(() => {
+      const answeredAt = now(this.#clock);
+      const state = this.#stateQueues.get(id);
+      const current = this.#readDestination(id, answeredAt.toISOString());
+      // What was sent was right for settings that have changed since: the new ones start over.
+      if (
+        state === undefined ||
+        current === undefined ||
+        !current.enabled ||
+        current.retiredAt !== null ||
+        binding !==
+          `${current.currentVersion?.id} ${readDestinationCredentialRevision(this.#database, id)}`
+      )
+        return false;
+      const { queue } = state;
+      if (outcome === "success") queue.arrived(item, answeredAt.getTime());
+      else if (outcome === "retry" || failureClass === "authentication")
+        queue.failed(answeredAt.getTime());
+      else queue.refused(item, answeredAt.getTime());
+      // The first that arrives, and the first after a problem; not one a minute.
+      if (outcome !== "success" || (queue.isWell && state.logged !== "ok")) {
+        this.#recordResult(id, "state", { outcome, code }, answeredAt.toISOString());
+        state.logged = outcome === "success" ? "ok" : "problem";
+      }
+      return outcome === "success";
+    });
+  }
+
+  // --- Events ---
 
   /** Claim what is due for idle destinations and start sending it; each resolves to whether it arrived. */
   #sendDue(generation: number): readonly Promise<boolean>[] {
@@ -358,6 +492,9 @@ export class OutboundWorker {
   onHomeAssistantConnectionState(event: HomeAssistantConnectionStateEvent): void {
     const generation = this.#generation;
     if (!this.#isCurrent(generation)) return;
+    // Home Assistant may have restarted, so it gets every current state again.
+    if (event.result.outcome === "success")
+      this.#stateQueues.get(event.destinationId)?.queue.sendAll();
     this.#database.withTransaction(() => {
       const timestamp = now(this.#clock).toISOString();
       const destination = this.#readDestination(event.destinationId, timestamp);
@@ -555,7 +692,11 @@ export class OutboundWorker {
     if (config.transport === "home_assistant") {
       // One connection carries every event, so it is always made with the current settings.
       const current = destination.currentVersion ?? version;
-      return { ...this.#connectionInput(destination, current), version };
+      return {
+        ...this.#connectionInput(destination, current),
+        version,
+        showMysteryNames: current.config.showMysteryNames,
+      };
     }
     const connection = this.#connectionInput(destination, version);
     if (!config.endpointConfigured || !config.endpointAvailable || this.#secrets === undefined)
@@ -567,6 +708,8 @@ export class OutboundWorker {
       ...connection,
       endpoint,
       payloadFormat: config.payloadFormat,
+      templates: config.templates,
+      showMysteryNames: config.showMysteryNames && current?.showMysteryNames === true,
       allowPrivateNetwork:
         config.allowPrivateNetwork &&
         current?.transport === "webhook" &&

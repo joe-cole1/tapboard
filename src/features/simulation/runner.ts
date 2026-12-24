@@ -152,6 +152,7 @@ export class SimulationRunner {
   readonly #autoSchedule: boolean;
   readonly #onError: ((error: unknown) => void) | undefined;
   readonly #onSampleCommitted: ((tapId: string) => void) | undefined;
+  readonly #onTick: ((now: Date) => void) | undefined;
   readonly #tokens = new Map<string, string>();
   readonly #plans = new Map<string, PourPlan>();
   readonly #nextSampleAt = new Map<string, number>();
@@ -178,6 +179,7 @@ export class SimulationRunner {
     this.#autoSchedule = options.autoSchedule ?? true;
     this.#onError = options.onError;
     this.#onSampleCommitted = options.onSampleCommitted;
+    this.#onTick = options.onTick;
   }
 
   start(): void {
@@ -465,6 +467,7 @@ export class SimulationRunner {
         this.#sendTank();
       }
       detectorService.processDue(now);
+      this.#onTick?.(now);
     } catch (error) {
       this.#onError?.(error);
     } finally {

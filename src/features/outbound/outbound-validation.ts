@@ -2,11 +2,18 @@ import { createHash } from "node:crypto";
 
 import { ApplicationError } from "../../shared/errors.ts";
 import { EVENT_TYPES, type EventType } from "../events/types.ts";
-import type {
-  CreateOutboundDestinationInput,
-  OutboundHeader,
-  OutboundTransport,
-  OutboundUrlSummary,
+import { BLOCKED_FILTER, NO_FILTER, type DestinationFilter } from "./filter.ts";
+import { NO_TEMPLATES, parseTemplate, TemplateProblem, type MessageTemplates } from "./template.ts";
+import {
+  PAYLOAD_FORMATS,
+  type CreateOutboundDestinationInput,
+  type LiveStateSettings,
+  type OutboundHeader,
+  type OutboundSettingsInput,
+  type OutboundTransport,
+  type OutboundUrlSummary,
+  type PayloadFormat,
+  type SendingSettings,
 } from "./types.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -40,6 +47,22 @@ export const MAX_HEADER_VALUE_BYTES = 1_024;
 export const MAX_HEADER_TOTAL_BYTES = 4_096;
 export const HA_TOKEN_SLOT = "token_current";
 export const WEBHOOK_ENDPOINT_SLOT = "endpoint";
+/** What `config_json` can hold. */
+const MAX_CONFIG_BYTES = 16_384;
+
+export const DEFAULT_LIVE_STATE: LiveStateSettings = {
+  equipmentIds: [],
+  minPercent: 1,
+  minTemperatureC: 0.5,
+  minGapSeconds: 60,
+  repeatSeconds: 15 * 60,
+};
+export const LIVE_STATE_LIMITS = {
+  minPercent: [0.1, 50],
+  minTemperatureC: [0.1, 20],
+  minGapSeconds: [5, 86_400],
+  repeatSeconds: [60, 86_400],
+} as const satisfies Readonly<Record<string, readonly [number, number]>>;
 
 export function validateHomeAssistantToken(value: unknown): string {
   if (
@@ -90,7 +113,7 @@ export interface NormalizedDestinationConfig {
   readonly endpointSummary: OutboundUrlSummary;
   readonly endpointSlot?: string;
   readonly authSlot?: string;
-  readonly payloadFormat: "standard" | "discord";
+  readonly payloadFormat: PayloadFormat;
   readonly allowPrivateNetwork: boolean;
   readonly staticHeaders: readonly OutboundHeader[];
   readonly secretHeaders: readonly NormalizedSecretHeader[];
@@ -233,10 +256,137 @@ function stableHeaderSlot(name: string): string {
   return `${prefix}_${digest}`.slice(0, 32);
 }
 
-export function validatePayloadFormat(value: unknown): "standard" | "discord" {
+export function validatePayloadFormat(value: unknown): PayloadFormat {
   if (value === undefined) return "standard";
-  if (value === "standard" || value === "discord") return value;
-  fail("payloadFormat", "must be standard or discord");
+  const format = PAYLOAD_FORMATS.find((candidate) => candidate === value);
+  return format ?? fail("payloadFormat", `must be ${PAYLOAD_FORMATS.join(", ")}`);
+}
+
+function idList(value: unknown, field: string): readonly string[] {
+  if (!Array.isArray(value)) fail(field, "must be a list");
+  return [...new Set(value.map((item) => validateOutboundId(item, field)))].sort();
+}
+
+function validateFilter(value: DestinationFilter): DestinationFilter {
+  if (typeof value !== "object" || value === null) fail("filter", "must be an object");
+  const { tapIds, equipmentIds, minSeverity } = value;
+  if (minSeverity !== null && minSeverity !== "warning" && minSeverity !== "critical")
+    fail("filter", "has a severity that doesn't exist");
+  return {
+    tapIds: tapIds === null ? null : idList(tapIds, "Taps"),
+    equipmentIds: equipmentIds === null ? null : idList(equipmentIds, "Equipment"),
+    minSeverity,
+  };
+}
+
+function validateTemplates(value: MessageTemplates): MessageTemplates {
+  const read = (kind: "event" | "state", name: string): string | null => {
+    try {
+      return parseTemplate(value[kind] ?? "", kind);
+    } catch (error) {
+      if (error instanceof TemplateProblem) fail(name, error.message);
+      throw error;
+    }
+  };
+  return {
+    event: read("event", "template for events"),
+    state: read("state", "template for live state"),
+    omitEmpty: value.omitEmpty,
+  };
+}
+
+function validateLiveState(value: LiveStateSettings): LiveStateSettings {
+  const number = (field: keyof typeof LIVE_STATE_LIMITS, name: string): number => {
+    const [low, high] = LIVE_STATE_LIMITS[field];
+    const amount = value[field];
+    if (typeof amount !== "number" || !(amount >= low && amount <= high))
+      fail(name, `must be between ${low} and ${high}`);
+    return amount;
+  };
+  const result = {
+    equipmentIds: idList(value.equipmentIds, "Equipment"),
+    minPercent: number("minPercent", "level change"),
+    minTemperatureC: number("minTemperatureC", "temperature change"),
+    minGapSeconds: number("minGapSeconds", "shortest gap"),
+    repeatSeconds: number("repeatSeconds", "repeat time"),
+  };
+  if (result.repeatSeconds < result.minGapSeconds)
+    fail("repeat time", "can't be shorter than the shortest gap");
+  return result;
+}
+
+/** Only what is set, so a configuration saved before these existed is unchanged. */
+function storedSettings(
+  { filter, showMysteryNames, liveState }: SendingSettings,
+  templates: MessageTemplates,
+): Record<string, unknown> {
+  const set = Object.entries(filter).filter(([, value]) => value !== null);
+  const { event, state, omitEmpty } = templates;
+  return {
+    ...(set.length === 0 ? {} : { filter: Object.fromEntries(set) }),
+    ...(showMysteryNames ? { showMysteryNames } : {}),
+    ...(liveState === null ? {} : { liveState }),
+    ...(event === null && state === null && !omitEmpty
+      ? {}
+      : {
+          templates: {
+            ...(event === null ? {} : { event: JSON.parse(event) as unknown }),
+            ...(state === null ? {} : { state: JSON.parse(state) as unknown }),
+            ...(omitEmpty ? { omitEmpty } : {}),
+          },
+        }),
+  };
+}
+
+/** The stored names of the settings that say what is sent, but not where or with what. */
+const SETTINGS_KEYS = ["filter", "showMysteryNames", "liveState", "templates"];
+
+/** What decides whether a destination can be reached. */
+export function connectionPart(configJson: string): string {
+  const config = JSON.parse(configJson) as Record<string, unknown>;
+  return JSON.stringify(
+    Object.fromEntries(Object.entries(config).filter(([key]) => !SETTINGS_KEYS.includes(key))),
+  );
+}
+
+function storedList(value: unknown): readonly string[] | null {
+  if (value === undefined) return null;
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+
+/** The filter of a stored configuration. One that can't be read lets nothing through. */
+export function readFilter(config: Record<string, unknown>): DestinationFilter {
+  const { filter } = config;
+  if (filter === undefined) return NO_FILTER;
+  if (typeof filter !== "object" || filter === null || Array.isArray(filter)) return BLOCKED_FILTER;
+  const { tapIds, equipmentIds, minSeverity } = filter as Record<string, unknown>;
+  return {
+    tapIds: storedList(tapIds),
+    equipmentIds: storedList(equipmentIds),
+    minSeverity:
+      minSeverity === undefined ? null : minSeverity === "warning" ? "warning" : "critical",
+  };
+}
+
+export function readSettings(
+  config: Record<string, unknown>,
+): SendingSettings & { readonly templates: MessageTemplates } {
+  const templates = (config.templates ?? {}) as Record<string, unknown>;
+  const template = (value: unknown): string | null =>
+    value === undefined ? null : JSON.stringify(value);
+  return {
+    filter: readFilter(config),
+    showMysteryNames: config.showMysteryNames === true,
+    liveState:
+      typeof config.liveState === "object" && config.liveState !== null
+        ? { ...DEFAULT_LIVE_STATE, ...(config.liveState as Partial<LiveStateSettings>) }
+        : null,
+    templates: {
+      event: template(templates.event),
+      state: template(templates.state),
+      omitEmpty: templates.omitEmpty === true,
+    },
+  };
 }
 
 export function parseOutboundUrl(
@@ -290,8 +440,9 @@ function safeConfigJson(config: {
   readonly authSlot?: string;
   readonly staticHeaders: readonly OutboundHeader[];
   readonly secretHeaders: readonly NormalizedSecretHeader[];
-  readonly payloadFormat?: "standard" | "discord";
+  readonly payloadFormat?: PayloadFormat;
   readonly allowPrivateNetwork?: boolean;
+  readonly settings: Record<string, unknown>;
 }): string {
   const safe: Record<string, unknown> = {
     transport: config.transport,
@@ -305,7 +456,10 @@ function safeConfigJson(config: {
   if (config.payloadFormat !== undefined) safe.payloadFormat = config.payloadFormat;
   // Written only when on, so configurations saved before the option existed are unchanged.
   if (config.allowPrivateNetwork === true) safe.allowPrivateNetwork = true;
-  return JSON.stringify(safe);
+  const json = JSON.stringify({ ...safe, ...config.settings });
+  if (Buffer.byteLength(json, "utf8") > MAX_CONFIG_BYTES)
+    fail("settings", "take up too much space together. Shorten the templates, lists or headers");
+  return json;
 }
 
 /** Everything a configuration version records, before validation. */
@@ -318,7 +472,8 @@ export type DestinationConfigInput = Pick<
   | "secretHeaders"
   | "payloadFormat"
   | "allowPrivateNetwork"
->;
+> &
+  Pick<OutboundSettingsInput, "filter" | "showMysteryNames" | "liveState" | "templates">;
 
 export function normalizeDestinationConfig(
   input: DestinationConfigInput,
@@ -339,6 +494,19 @@ export function normalizeDestinationConfig(
   const payloadFormat = validatePayloadFormat(input.payloadFormat);
   const allowPrivateNetwork = input.allowPrivateNetwork ?? false;
   if (typeof allowPrivateNetwork !== "boolean") fail("allowPrivateNetwork", "must be boolean");
+  const liveState = input.liveState == null ? null : validateLiveState(input.liveState);
+  if (liveState !== null && payloadFormat === "discord")
+    fail("live state", "isn't available for Discord. Turn it off or choose another format");
+  const settings = storedSettings(
+    {
+      filter: input.filter === undefined ? NO_FILTER : validateFilter(input.filter),
+      showMysteryNames: input.showMysteryNames === true,
+      liveState,
+    },
+    transport === "webhook" && input.templates !== undefined
+      ? validateTemplates(input.templates)
+      : NO_TEMPLATES,
+  );
 
   if (transport === "home_assistant") {
     // Home Assistant already accepts the LAN address it is configured with.
@@ -361,6 +529,7 @@ export function normalizeDestinationConfig(
       staticHeaders,
       secretHeaders,
       payloadFormat,
+      settings,
     });
     return {
       transport,
@@ -386,6 +555,7 @@ export function normalizeDestinationConfig(
     secretHeaders,
     payloadFormat,
     allowPrivateNetwork,
+    settings,
   });
   return {
     transport,

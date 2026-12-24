@@ -6,6 +6,7 @@ import {
   type WebSocketEventLike,
   type WebSocketLike,
 } from "../src/features/outbound/transports/home-assistant.ts";
+import { SAMPLES } from "../src/features/outbound/samples.ts";
 
 type Listener = (event: WebSocketEventLike) => void;
 type Message = Readonly<Record<string, unknown>> & { readonly id: number };
@@ -213,8 +214,15 @@ void test("lists every entity, however long the answer", { timeout: 5_000 }, asy
     name: "Number 1",
     state: "1",
     unit: "kg",
+    fromTapboard: false,
   });
-  assert.deepEqual(entities.at(-1), { id: "sun.sun", name: "", state: "up", unit: "" });
+  assert.deepEqual(entities.at(-1), {
+    id: "sun.sun",
+    name: "",
+    state: "up",
+    unit: "",
+    fromTapboard: false,
+  });
   assert.equal(await manager.listEntities("another"), undefined);
 });
 
@@ -236,4 +244,63 @@ void test("sends events over the same connection", async () => {
   socket.receive({ id: socket.last("fire_event").id, type: "result", success: true });
   assert.deepEqual(await sending, { outcome: "success" });
   assert.equal(sockets.length, 1);
+});
+
+void test("live state goes out as its own event, beside a sensor that is read", async () => {
+  const { manager, sockets } = await connected(["sensor.a"]);
+  const [socket] = sockets as [FakeSocket];
+  const destination = {
+    destinationId: "ha",
+    baseUrl: "http://ha.example:8123",
+    token: "secret-token",
+  };
+  const sending = manager.sendState(destination, SAMPLES.tap.state);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const { id, event_type: type, event_data: data } = socket.last("fire_event");
+  assert.equal(type, "tapboard_state");
+  assert.deepEqual(data, SAMPLES.tap.state);
+  socket.receive({ id, type: "result", success: true });
+  assert.deepEqual(await sending, { outcome: "success" });
+  assert.equal(sockets.length, 1);
+});
+
+void test("a sensor that shows Tapboard's own live state is never read", async () => {
+  const { manager, sockets, states } = await connected(["sensor.a", "sensor.own", "sensor.late"]);
+  const [socket] = sockets as [FakeSocket];
+  const { id } = socket.last("subscribe_entities");
+  const event = (value: unknown) => socket.receive({ id, type: "event", event: value });
+  event({
+    a: {
+      "sensor.a": { s: "1", a: { tapboard_state: false } },
+      "sensor.own": { s: "62", a: { tapboard_state: true } },
+      "sensor.late": { s: "3", a: {} },
+    },
+  });
+  assert.deepEqual(states(), { "sensor.a": "1", "sensor.late": "3" });
+  event({ c: { "sensor.own": { "+": { s: "61" } } } });
+  assert.deepEqual(states(), { "sensor.a": "1", "sensor.late": "3" });
+  // A template in Home Assistant can turn true into text.
+  event({ c: { "sensor.late": { "+": { a: { tapboard_state: "True" } } } } });
+  event({ c: { "sensor.late": { "+": { s: "4" } } } });
+  assert.deepEqual(states(), { "sensor.a": "1" });
+  assert.equal(manager.isFromTapboard("ha", "sensor.own"), true);
+  assert.equal(manager.isFromTapboard("ha", "sensor.a"), false);
+  assert.equal(manager.isFromTapboard("another", "sensor.own"), false);
+
+  const listing = manager.listEntities("ha");
+  socket.receive({
+    id: socket.last("get_states").id,
+    type: "result",
+    success: true,
+    result: [
+      { entity_id: "sensor.new", state: "5", attributes: { tapboard_state: "true" } },
+      { entity_id: "sensor.own", state: "5", attributes: {} },
+    ],
+  });
+  assert.deepEqual(
+    (await listing)?.map((entity) => entity.fromTapboard),
+    [true, false],
+  );
+  assert.equal(manager.isFromTapboard("ha", "sensor.new"), true, "also one that isn't mapped yet");
+  assert.equal(manager.isFromTapboard("ha", "sensor.own"), false);
 });

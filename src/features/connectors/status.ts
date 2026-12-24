@@ -99,7 +99,30 @@ function missingSecret({ currentVersion }: OutboundDestination): string | undefi
   return secretHeaders.some((header) => !header.configured) ? "secret_missing" : undefined;
 }
 
-export function destinationStatus(destination: OutboundDestination): ConnectionStatus {
+/** One status for what a destination is sent: events, live state or both. */
+export function destinationStatus(
+  destination: OutboundDestination,
+  history: readonly ConnectionLogEntry[],
+  /** The last live state that arrived; the history holds only the first after a problem. */
+  liveStateSentAt: string | null = null,
+): ConnectionStatus {
+  const events = eventStatus(destination);
+  const { currentVersion } = destination;
+  if (events.word === "off" || events.word === "attention" || !currentVersion?.config.liveState)
+    return events;
+  const last = history.find(
+    ({ kind, lastAt }) => kind === "state" && lastAt >= currentVersion.createdAt,
+  );
+  if (last === undefined) return events;
+  if (last.outcome === "problem")
+    return { word: "attention", problem: { code: last.code, since: last.firstAt } };
+  const lastWorkedAt = [events.lastWorkedAt ?? "", last.lastAt, liveStateSentAt ?? ""]
+    .sort()
+    .at(-1)!;
+  return { word: "working", lastWorkedAt };
+}
+
+function eventStatus(destination: OutboundDestination): ConnectionStatus {
   if (destination.retiredAt !== null) return { word: "off" };
   if (!destination.enabled && !SOMETHING_MISSING.has(destination.disabledReason ?? ""))
     return { word: "off" };

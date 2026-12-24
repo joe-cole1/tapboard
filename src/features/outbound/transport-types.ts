@@ -26,6 +26,8 @@ export interface PublicEventContext {
 export type PublicEventContextResolver = (
   identifiers: EventIdentifiers,
   data: EventData,
+  /** Only for a destination where the operator allowed the names a Mystery Tap hides. */
+  showMystery?: boolean,
 ) => PublicEventContext | undefined;
 
 export type EventEnvelopeInput = EventEnvelope | string;

@@ -49,6 +49,8 @@ const MEASUREMENTS = {
     },
     metric: scaled("°C", 1, 2),
   },
+  /** °C, for how much warmer or colder it got */
+  temperatureChange: { us: scaled("°F", 5 / 9, 2), metric: scaled("°C", 1, 2) },
   /** % */
   percent: { us: scaled("%", 1, 1), metric: scaled("%", 1, 1) },
   /** ms */

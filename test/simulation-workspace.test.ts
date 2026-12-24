@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import type { SimulationStatus } from "../src/features/simulation/ui-types.ts";
+import type { StateMessage } from "../src/features/outbound/messages.ts";
 import type { PublicDashboardView, PublicTapCardView } from "../src/features/dashboard/types.ts";
 import { createApplication } from "../src/application.ts";
 import { createAuthService } from "../src/features/auth/service.ts";
@@ -302,6 +303,43 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     1,
   );
   real.close();
+});
+
+void test("the sample workspace shows its live state, and sends none", async (context) => {
+  const h = await setup(context);
+  await h.post("/admin/simulation/enable");
+  const read = async () => {
+    const { messages } = (await (
+      await h.request("/api/admin/simulation")
+    ).json()) as SimulationStatus;
+    return messages.map(({ label, json }) => ({ label, ...(JSON.parse(json) as StateMessage) }));
+  };
+  const wait = async (
+    what: string,
+    done: (messages: Awaited<ReturnType<typeof read>>) => boolean,
+  ) => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const messages = await read();
+      if (done(messages)) return messages;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.fail(what);
+  };
+  const messages = await wait("each Tap and the tank", (all) => all.length === 7);
+  assert.deepEqual(messages.map(({ label }) => label).sort(), [
+    "Sample CO₂ tank",
+    ...[1, 2, 3, 4, 5, 7].map((number) => `Tap ${number}`),
+  ]);
+  assert.equal(messages.find(({ label }) => label === "Tap 7")!.status, "old");
+  const page = await (await h.request("/admin/simulator")).text();
+  assert.match(page, /tapboard\.state/u);
+  assert.doesNotMatch(JSON.stringify(messages), /Spiced Lager/u);
+  // Its scale is switched on, and seconds later the reading is a current one.
+  const quiet = messages.find(({ label }) => label === "Tap 7")!;
+  await h.post("/admin/simulation/sensor", { tapId: quiet.id, online: "true" });
+  await wait("Tap 7 is current", (all) => all.find(({ id }) => id === quiet.id)?.status === "ok");
+  await h.post("/admin/simulation/disable");
+  assert.deepEqual(await read(), []);
 });
 
 void test("simulation actions reject absent credentials, hostile origins, malformed controls, and unsafe data paths", async (context) => {

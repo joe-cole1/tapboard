@@ -28,14 +28,19 @@ const NUMBER_ENTITY = /^(?:sensor|number|input_number)\./u;
 export const isEntityId = (field: string): boolean => ENTITY_ID.test(field);
 
 /** Whether an entity is worth suggesting: a number, or a sensor with a unit that has none now. */
-export const canGiveNumbers = ({ id, state, unit }: HomeAssistantEntity): boolean =>
-  NUMBER_ENTITY.test(id) && isEntityId(id) && (unit !== "" || readField(state).number !== null);
+export const canGiveNumbers = ({ id, state, unit, fromTapboard }: HomeAssistantEntity): boolean =>
+  !fromTapboard &&
+  NUMBER_ENTITY.test(id) &&
+  isEntityId(id) &&
+  (unit !== "" || readField(state).number !== null);
 
 /** The open connection to Home Assistant, which the outbound worker keeps and signs in. */
 export interface HomeAssistantLink {
   entityStates(connectionId: string): ReadonlyMap<string, string> | undefined;
   listEntities(connectionId: string): Promise<readonly HomeAssistantEntity[] | undefined>;
   watchedEntitiesChanged(connectionId: string): void;
+  /** Whether an entity shows what Tapboard sent there. */
+  isFromTapboard(connectionId: string, entityId: string): boolean;
 }
 
 export interface HomeAssistantSensorsDependencies {
@@ -111,6 +116,13 @@ export class HomeAssistantSensors {
     options: TelemetryActorOptions = {},
   ): void {
     const { id, name } = connection;
+    const own = mapping.rows.find(({ field }) => this.#link.isFromTapboard(id, field));
+    if (own !== undefined)
+      throw new ApplicationError({
+        category: "conflict",
+        code: "signals.own_state",
+        clientMessage: `${own.field} shows what Tapboard sends to Home Assistant, so it can't be used as a reading. Choose the sensor itself.`,
+      });
     this.#database.withTransaction(() => {
       let { revision } = choices;
       if (revision === "" && readSignalInput(this.#database, id) === undefined) {

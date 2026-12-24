@@ -34,6 +34,10 @@
           <p class="muted">Tapboard never shows the address again, and doesn't follow redirects.</p>
           <% if (kind === "webhook") { %>
             <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: false }) %>
+            <label class="field">Message format <select name="payloadFormat">
+              <option value="standard">Standard Tapboard JSON</option>
+              <option value="names">Standard JSON with names</option>
+            </select><small class="field__help">Names add the Tap, the beverage and the Equipment. You can write your own JSON after adding it.</small></label>
           <% } %>
         <% } %>
         <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields,
