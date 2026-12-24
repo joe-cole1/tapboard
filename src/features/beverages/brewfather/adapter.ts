@@ -429,6 +429,17 @@ export class BrewfatherAdapter {
     }
   }
 
+  /** One small read, to show that the User ID and API key work. */
+  async checkAccess(): Promise<void> {
+    const result = await this.request("GET", "/v2/batches", {
+      leaveRequests: 0,
+      query: { limit: 1 },
+    });
+    this.#assertActive();
+    if (!Array.isArray(result))
+      throw new BrewfatherError("invalid_response", "Brewfather batch list was not an array.");
+  }
+
   async listBatches(
     options: {
       readonly status: string;

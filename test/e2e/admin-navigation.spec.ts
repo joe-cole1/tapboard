@@ -113,9 +113,9 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
     .locator('main a[href^="/admin/keg-room/kegs/"]:not([href$="/new"])')
     .first()
     .getAttribute("href");
-  await page.goto("/admin/integrations/telemetry");
+  await page.goto("/admin/connections");
   const sourceHref = await page
-    .locator('main a[href^="/admin/integrations/telemetry-sources/"]')
+    .locator('main th a[href^="/admin/connections/"]')
     .first()
     .getAttribute("href");
   await page.goto("/admin/taps");
@@ -146,19 +146,13 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
       ],
     ],
     ["/admin/keg-room/fills/new", [["Keg Room", "/admin/keg-room"]]],
-    ["/admin/integrations/brewfather", [["Integrations", "/admin/integrations"]]],
+    ["/admin/connections/default", [["Connections", "/admin/connections"]]],
+    [sourceHref!, [["Connections", "/admin/connections"]]],
     [
-      sourceHref!,
+      "/admin/connections/new/webhook",
       [
-        ["Integrations", "/admin/integrations"],
-        ["Telemetry", "/admin/integrations/telemetry"],
-      ],
-    ],
-    [
-      "/admin/integrations/outbound/new?transport=webhook",
-      [
-        ["Integrations", "/admin/integrations"],
-        ["Outbound delivery", "/admin/integrations/outbound"],
+        ["Connections", "/admin/connections"],
+        ["Add connection", "/admin/connections/new"],
       ],
     ],
     ["/admin/display/shared", [["Display", "/admin/display"]]],
@@ -202,7 +196,6 @@ test("tabs are real links that mark the current page, with and without JavaScrip
       for (const [start, section, tab, url] of [
         ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
         ["/admin/keg-room", "Keg Room", "Kegs", /\/admin\/keg-room\/kegs$/u],
-        ["/admin/integrations", "Integrations", "Telemetry", /\/admin\/integrations\/telemetry$/u],
         ["/admin/display", "Display", "This display", /\/admin\/display\/this-display$/u],
         ["/admin/logs", "Logs", "Retention", /\/admin\/logs\/retention$/u],
       ] as const) {

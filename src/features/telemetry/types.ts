@@ -148,22 +148,12 @@ export interface TelemetrySourceWithKeyDetails {
   };
 }
 
-export type TelemetryAdminSourceState = "active" | "disabled";
-
-export interface TelemetryAdminSourcePageQuery {
-  readonly q: string;
-  readonly state: TelemetryAdminSourceState;
-  readonly page: number;
-}
-
-export interface TelemetryAdminSourcePage {
-  readonly items: readonly TelemetrySourceWithKeyDetails[];
-  readonly total: number;
-  readonly page: number;
-  readonly pageSize: number;
-  readonly pageCount: number;
-  readonly query: string;
-  readonly state: TelemetryAdminSourceState;
+/** The newest value of one metric that a source sent for one Tap, in canonical units. */
+export interface TelemetrySourceLatestReading {
+  readonly tapNumber: number;
+  readonly metric: string;
+  readonly value: number;
+  readonly receivedAt: string;
 }
 
 export interface TapTelemetryRoleAuthority {

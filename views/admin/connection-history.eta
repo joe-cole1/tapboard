@@ -1,0 +1,14 @@
+<%/* One connection's results, newest first. it.rows, it.caption */%>
+<table class="table">
+  <caption class="sr-only"><%= it.caption %></caption>
+  <thead><tr><th scope="col">Result</th><th scope="col">What happened</th><th scope="col">When</th></tr></thead>
+  <tbody>
+    <% for (const row of it.rows) { %>
+      <tr>
+        <td><%~ include("/partials/status-badge", row.badge) %></td>
+        <td class="table__text"><%= row.sentence %><% if (row.repeats) { %><br /><small class="muted"><%= row.repeats %></small><% } %></td>
+        <td><%~ include("/partials/timestamp", row) %></td>
+      </tr>
+    <% } %>
+  </tbody>
+</table>

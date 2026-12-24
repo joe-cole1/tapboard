@@ -41,11 +41,11 @@ export const ADMIN_NAV = [
     activePaths: ["/admin/tap-wars"],
   },
   {
-    key: "integrations",
-    label: "Integrations",
-    href: "/admin/integrations",
+    key: "connections",
+    label: "Connections",
+    href: "/admin/connections",
     group: "Configure",
-    activePaths: ["/admin/integrations"],
+    activePaths: ["/admin/connections"],
   },
   {
     key: "display",
@@ -158,15 +158,6 @@ const ADMIN_TABS = {
       { label: "Filled Kegs", href: "/admin/keg-room" },
       { label: "Kegs", href: "/admin/keg-room/kegs" },
       { label: "History", href: "/admin/keg-room?state=ended" },
-    ],
-  },
-  integrations: {
-    label: "Integrations",
-    items: [
-      { label: "Overview", href: "/admin/integrations" },
-      { label: "Brewfather", href: "/admin/integrations/brewfather" },
-      { label: "Telemetry", href: "/admin/integrations/telemetry" },
-      { label: "Outbound", href: "/admin/integrations/outbound" },
     ],
   },
   display: {

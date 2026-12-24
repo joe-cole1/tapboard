@@ -29,3 +29,5 @@ Workers are lifecycle-owned by the application composition boundary and use inje
 - Public SSR and Admin projections expose safe summaries and status only; secret values and network diagnostics remain privileged and bounded.
 
 **Amendment (2026-10-15, #141, security):** logical secrets are bound to the destination's transport and origin. Changing a destination's scheme, host, or port discards its stored token and secret-header values and dismisses its unfinished deliveries; send-time slot resolution still applies to retries for the same origin.
+
+**Amendment (2026-12):** "Permit only public destinations" is the default. An operator can allow private network addresses for one webhook; the server's own, link-local and multicast addresses stay blocked.

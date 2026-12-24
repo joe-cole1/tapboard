@@ -326,7 +326,7 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   const context = await browser.newContext();
   const admin = await context.newPage();
   await login(admin);
-  await admin.goto("/admin/integrations");
+  await admin.goto("/admin/connections");
   const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
   const sourcesResponse = await admin.request.get("/api/admin/telemetry/sources");
   expect(sourcesResponse.status()).toBe(200);

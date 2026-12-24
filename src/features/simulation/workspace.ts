@@ -213,12 +213,13 @@ export class WorkspaceApplication implements Application, SimulationController {
         const simulation = this.#enabled && !machine && path !== "/healthz";
         if (
           simulation &&
-          (path.startsWith("/admin/integrations") ||
+          ((path.startsWith("/admin/connections") && request.method !== "GET") ||
+            path.startsWith("/admin/connections/new") ||
             path.includes("/brewfather") ||
             path.startsWith("/api/admin/outbound"))
         ) {
           throw unavailable(
-            "External integrations are unavailable in simulation. Return to normal mode to manage them.",
+            "Connections can't be added or changed in Simulation. Return to normal mode to manage them.",
           );
         }
         const router = simulation ? this.#simulationRouter : this.#liveRouter;

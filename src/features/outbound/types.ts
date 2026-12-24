@@ -83,14 +83,10 @@ export interface OutboundDestinationVersion {
 export interface OutboundFailureSummary {
   readonly code: string;
   readonly failureClass: OutboundFailureClass;
+  /** When the current run of failures began. */
+  readonly startedAt: string;
   readonly occurredAt: string;
   readonly ageMs: number;
-}
-
-export interface OutboundDestinationListItem extends OutboundDestination {
-  readonly pendingCount: number;
-  readonly retryCount: number;
-  readonly terminalCount: number;
 }
 
 export interface OutboundDeliveryHistoryItem {
@@ -321,6 +317,13 @@ export interface OutboundTransportRouter {
     | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
   /** Optional HA-only startup/re-enable authentication probe. Never used for webhooks. */
   ensureHealthy?(
+    input: Omit<OutboundTransportSendInput, "envelope">,
+  ):
+    | TransportAttemptResult
+    | OutboundTransportOutcome
+    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
+  /** The Test button: a fresh Home Assistant sign-in, or one `connection.test` message. */
+  test?(
     input: Omit<OutboundTransportSendInput, "envelope">,
   ):
     | TransportAttemptResult

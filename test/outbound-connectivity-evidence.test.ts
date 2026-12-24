@@ -4,10 +4,15 @@ import test from "node:test";
 import { openDatabase, type DatabaseExecutor } from "../src/infrastructure/database/connection.ts";
 import { createOutboundService } from "../src/features/outbound/service.ts";
 import { createOutboundWorker } from "../src/features/outbound/worker.ts";
-import { readDestinationCredentialRevision } from "../src/features/outbound/repository.ts";
+import {
+  readDestinationCredentialRevision,
+  recordFailure,
+  recordSuccess,
+} from "../src/features/outbound/repository.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { requiredDestinationConnectivity } from "../src/features/dashboard/connectivity.ts";
 import type {
+  OutboundFailureClass,
   OutboundTransportOutcome,
   OutboundTransportRouter,
 } from "../src/features/outbound/types.ts";
@@ -73,6 +78,9 @@ function setup(transport: "webhook" | "home_assistant" = "webhook") {
     service,
     admit,
     worker,
+    delivered: (id: string) => recordSuccess(database, id, timestamp),
+    failed: (id: string, code: string, failureClass: OutboundFailureClass) =>
+      recordFailure(database, id, code, failureClass, timestamp),
     assertPending,
     setNow: (value: string) => {
       timestamp = value;
@@ -126,7 +134,7 @@ void test("endpoint edits invalidate confirmed health; historical delivery canno
 
 for (const change of ["endpoint", "static_header", "header_secret", "ha_token"] as const) {
   void test(`${change} replacement rejects in-flight evidence and recovers on a fresh current success`, async () => {
-    const { database, service, admit, worker, assertPending, setNow } = setup(
+    const { database, service, admit, worker, assertPending, setNow, delivered } = setup(
       change === "ha_token" ? "home_assistant" : "webhook",
     );
     let resolveSend!: (result: OutboundTransportOutcome) => void;
@@ -138,7 +146,7 @@ for (const change of ["endpoint", "static_header", "header_secret", "ha_token"] 
       send: () => (++sends === 1 ? firstSend : { outcome: "success" }),
     });
     try {
-      service.recordSuccess(DESTINATION);
+      delivered(DESTINATION);
       admit();
       const polling = outboundWorker.pollOnce();
       assert.equal(sends, 1);
@@ -172,9 +180,9 @@ for (const change of ["endpoint", "static_header", "header_secret", "ha_token"] 
 }
 
 void test("label, Required, subscription, and unchanged config edits preserve confirmed health", () => {
-  const { database, service } = setup();
+  const { database, service, delivered } = setup();
   try {
-    service.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     const original = service.get(DESTINATION)!;
     service.updateSettings(DESTINATION, { label: "Renamed connection" });
     service.setRequired(DESTINATION, false);
@@ -202,10 +210,10 @@ void test("label, Required, subscription, and unchanged config edits preserve co
 });
 
 void test("replacement keeps outstanding failure evidence until current transport succeeds", async () => {
-  const { database, service, admit, worker, setNow } = setup("home_assistant");
+  const { database, service, admit, worker, setNow, delivered, failed } = setup("home_assistant");
   try {
-    service.recordSuccess(DESTINATION);
-    service.recordFailure(DESTINATION, "ha_auth_invalid", "authentication");
+    delivered(DESTINATION);
+    failed(DESTINATION, "ha_auth_invalid", "authentication");
     service.setToken(DESTINATION, "replacement-token");
     assert.equal(service.get(DESTINATION)!.lastSuccessAt, null);
     assert.equal(service.get(DESTINATION)!.failure?.code, "ha_auth_invalid");
@@ -222,9 +230,9 @@ void test("replacement keeps outstanding failure evidence until current transpor
 });
 
 void test("failed atomic edit restores old configuration and successful evidence", () => {
-  const { database, service } = setup();
+  const { database, service, delivered } = setup();
   try {
-    service.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     const original = service.get(DESTINATION)!;
     database.execute(`CREATE TRIGGER reject_connectivity_edit
       BEFORE INSERT ON activity_log WHEN NEW.action = 'configuration_changed'
@@ -294,7 +302,7 @@ void test("persistent HA evidence requires the current credential generation and
 });
 
 void test("HA probes carry credential generations and reject a replaced credential result", async () => {
-  const { database, service, worker, assertPending } = setup("home_assistant");
+  const { database, service, worker, assertPending, delivered } = setup("home_assistant");
   const probes: Array<{
     readonly input: Parameters<NonNullable<OutboundTransportRouter["ensureHealthy"]>>[0];
     readonly resolve: (value: OutboundTransportOutcome) => void;
@@ -307,7 +315,7 @@ void test("HA probes carry credential generations and reject a replaced credenti
       }),
   });
   try {
-    service.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     outboundWorker.onDestinationEnabled(DESTINATION);
     assert.equal(probes.length, 1);
     assert.equal(
@@ -331,12 +339,12 @@ void test("HA probes carry credential generations and reject a replaced credenti
 });
 
 void test("a historical endpoint failure leaves current successful evidence intact", async () => {
-  const { database, service, admit, worker, setNow } = setup();
+  const { database, service, admit, worker, setNow, delivered } = setup();
   try {
     admit();
     service.changeEndpoint(DESTINATION, { url: "https://example.test/replacement" });
     setNow(LATER);
-    service.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     await worker({
       send: () => ({ outcome: "permanent_failure", errorCode: "http_401", status: 401 }),
     }).pollOnce();
@@ -351,7 +359,7 @@ void test("a historical endpoint failure leaves current successful evidence inta
 });
 
 void test("standalone HA header rotation rebinds after commit and never after rollback", async () => {
-  const { database, service, secrets, worker, assertPending } = setup("home_assistant");
+  const { database, service, secrets, worker, assertPending, delivered } = setup("home_assistant");
   let transactionDepth = 0;
   const tracked: DatabaseExecutor = {
     execute: (sql) => database.execute(sql),
@@ -392,7 +400,7 @@ void test("standalone HA header rotation rebinds after commit and never after ro
     },
   });
   try {
-    service.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     configuredService.setHeaderSecret(DESTINATION, "auth_header", "Bearer replacement");
     assertPending();
     assert.equal(notifications, 1);

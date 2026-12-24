@@ -2,11 +2,7 @@ import { registerAdminNotFound } from "./admin/not-found.ts";
 import { registerPublicRoutes } from "./public-routes.ts";
 import { registerAuthenticationRoutes } from "./authentication-routes.ts";
 import { registerOverviewPages, registerAdminEventRoutes } from "./admin/overview.ts";
-import {
-  registerIntegrationPages,
-  registerOutboundMutations,
-  registerIntegrationMutations,
-} from "./admin/integrations.ts";
+import { registerConnectionPages, registerConnectionMutations } from "./admin/connections.ts";
 import { registerBeveragePages } from "./admin/beverages.ts";
 import { registerKegRoomPages } from "./admin/keg-room.ts";
 import { registerTapPages } from "./admin/taps.ts";
@@ -32,7 +28,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerAuthenticationRoutes(dependencies);
   // Preserve the original page and API registration pass.
   registerOverviewPages(dependencies);
-  registerIntegrationPages(dependencies);
+  registerConnectionPages(dependencies);
   registerBeveragePages(dependencies);
   registerKegRoomPages(dependencies);
   registerTapPages(dependencies);
@@ -42,14 +38,13 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerLogsPages(dependencies);
   registerAdminEventRoutes(dependencies);
   registerAdminTapWarsApi(dependencies);
-  // Preserve the original mutation pass, including interleaved integration routes.
+  // Preserve the original mutation pass.
   registerSystemMutations(dependencies);
   registerLogsMutations(dependencies);
-  registerOutboundMutations(dependencies);
+  registerConnectionMutations(dependencies);
   registerDisplayMutations(dependencies);
   registerBeverageMutations(dependencies);
   registerKegRoomMutations(dependencies);
   registerTapMutations(dependencies);
-  registerIntegrationMutations(dependencies);
   registerTapWarsMutations(dependencies);
 }

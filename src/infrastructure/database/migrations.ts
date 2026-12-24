@@ -68,7 +68,9 @@ export const SCALE_POUR_DETECTION_SCHEMA_VERSION = 33;
 export const SCALE_POUR_DETECTION_MIGRATION_NAME = "scale-pour-detection";
 export const FILL_MYSTERY_SCHEMA_VERSION = 34;
 export const FILL_MYSTERY_MIGRATION_NAME = "fill-mystery";
-export const CURRENT_SCHEMA_VERSION = FILL_MYSTERY_SCHEMA_VERSION;
+export const CONNECTIONS_SCHEMA_VERSION = 35;
+export const CONNECTIONS_MIGRATION_NAME = "connections";
+export const CURRENT_SCHEMA_VERSION = CONNECTIONS_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4593,6 +4595,48 @@ const FILL_MYSTERY_SCHEMA_OBJECTS = [
   ["table", "fill_mystery"],
 ] as const;
 
+/** The code checks a destination's kind from v35 on, so a new kind needs no table rebuild. */
+function withoutTransportCheck(sql: string): string {
+  const relaxed = sql.replace(" CHECK (transport_kind IN ('ha', 'webhook'))", "");
+  if (relaxed === sql) throw new Error("The v19 transport check was not found");
+  return relaxed;
+}
+
+const CONNECTION_TABLES_SCHEMA_SQL = `
+  CREATE TABLE connections (
+    id TEXT PRIMARY KEY CHECK (length(CAST(id AS BLOB)) BETWEEN 1 AND 64),
+    adapter_id TEXT NOT NULL CHECK (length(CAST(adapter_id AS BLOB)) BETWEEN 1 AND 64),
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE connection_log (
+    id INTEGER PRIMARY KEY,
+    connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
+    outcome TEXT NOT NULL CHECK (outcome IN ('ok', 'problem')),
+    code TEXT NOT NULL CHECK (length(code) BETWEEN 1 AND 120 AND code NOT GLOB '*[^a-z0-9_.:-]*'),
+    event_type TEXT CHECK (event_type IS NULL OR length(event_type) BETWEEN 1 AND 64),
+    tap_number INTEGER CHECK (tap_number IS NULL OR tap_number >= 1),
+    repeat_count INTEGER NOT NULL DEFAULT 1 CHECK (repeat_count >= 1),
+    first_at TEXT NOT NULL,
+    last_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_connection_log_recent
+    ON connection_log(connection_id, last_at DESC, id DESC);
+`;
+const CONNECTIONS_OUTBOUND_SCHEMA_SQL = `
+  ${withoutTransportCheck(OUTBOUND_DESTINATION_CONFIGS_SCHEMA_SQL)}
+  ${withoutTransportCheck(OUTBOUND_DESTINATION_PROFILES_SCHEMA_SQL)}
+  ${OUTBOUND_DESTINATION_SUBSCRIPTIONS_SCHEMA_SQL}
+`;
+export const CONNECTIONS_SCHEMA_SQL = `${CONNECTION_TABLES_SCHEMA_SQL}\n${CONNECTIONS_OUTBOUND_SCHEMA_SQL}`;
+
+const CONNECTIONS_SCHEMA_OBJECTS = [
+  ...FILL_MYSTERY_SCHEMA_OBJECTS,
+  ["table", "connections"],
+  ["table", "connection_log"],
+  ["index", "idx_connection_log_recent"],
+] as const;
+
 const thresholdColumnRows = (nullable: boolean) =>
   [
     ["enabled", "INTEGER"],
@@ -4615,10 +4659,15 @@ function validateHealthThresholdChecksSchema(
 ): void {
   const timeZone = version >= DISPLAY_TIME_ZONE_SCHEMA_VERSION;
   const fillMystery = version >= FILL_MYSTERY_SCHEMA_VERSION;
+  const connections = version >= CONNECTIONS_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    fillMystery ? FILL_MYSTERY_SCHEMA_OBJECTS : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}`,
+    connections
+      ? CONNECTIONS_SCHEMA_OBJECTS
+      : fillMystery
+        ? FILL_MYSTERY_SCHEMA_OBJECTS
+        : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -4821,6 +4870,65 @@ export const FILL_MYSTERY_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v35 lists every source, account and destination in `connections` under its existing ID, keeps a
+ * short history for each, and drops the fixed transport list from the outbound tables.
+ */
+export const CONNECTIONS_MIGRATION: MigrationDefinition = {
+  version: CONNECTIONS_SCHEMA_VERSION,
+  name: CONNECTIONS_MIGRATION_NAME,
+  apply(database) {
+    database.execute(CONNECTION_TABLES_SCHEMA_SQL);
+    database.execute(`
+      INSERT INTO connections (id, adapter_id, created_at)
+        SELECT id, 'tapboard-telemetry', created_at FROM telemetry_sources
+        UNION ALL SELECT id, 'brewfather', created_at FROM brewfather_accounts
+        UNION ALL
+        SELECT d.id, CASE p.transport_kind WHEN 'ha' THEN 'home-assistant' ELSE 'webhook' END,
+               d.created_at
+        FROM outbound_destinations d
+        JOIN outbound_destination_profiles p ON p.destination_id = d.id;
+      INSERT INTO connection_log (connection_id, kind, outcome, code, event_type, first_at, last_at)
+        SELECT destination_id, 'delivery', CASE state WHEN 'succeeded' THEN 'ok' ELSE 'problem' END,
+               code, event_type, finished_at, finished_at
+        FROM (
+          SELECT d.destination_id, d.state, e.event_type,
+                 coalesce(d.terminal_at, d.updated_at) AS finished_at,
+                 CASE
+                   WHEN d.state = 'succeeded' THEN 'delivered'
+                   WHEN length(d.last_error_code) BETWEEN 1 AND 120
+                     AND d.last_error_code NOT GLOB '*[^a-z0-9_.:-]*' THEN d.last_error_code
+                   ELSE 'delivery_failed'
+                 END AS code,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY d.destination_id
+                   ORDER BY coalesce(d.terminal_at, d.updated_at) DESC, d.id DESC
+                 ) AS position
+          FROM outbound_deliveries d
+          JOIN outbound_events e ON e.id = d.event_id
+          JOIN connections c ON c.id = d.destination_id
+          WHERE d.state IN ('succeeded', 'terminal', 'retry')
+        )
+        WHERE position <= 200
+        ORDER BY finished_at;
+    `);
+    // Foreign keys stay on inside a migration, so the two tables that point at the configs are
+    // dropped before it and filled after it.
+    const tables = [
+      "outbound_destination_configs",
+      "outbound_destination_profiles",
+      "outbound_destination_subscriptions",
+    ];
+    for (const table of tables)
+      database.execute(`CREATE TABLE ${table}_v34 AS SELECT * FROM ${table};`);
+    for (const table of tables.toReversed()) database.execute(`DROP TABLE ${table};`);
+    database.execute(CONNECTIONS_OUTBOUND_SCHEMA_SQL);
+    for (const table of tables)
+      database.execute(`INSERT INTO ${table} SELECT * FROM ${table}_v34; DROP TABLE ${table}_v34;`);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -4857,6 +4965,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   DISPLAY_TIME_ZONE_MIGRATION,
   SCALE_POUR_DETECTION_MIGRATION,
   FILL_MYSTERY_MIGRATION,
+  CONNECTIONS_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -4904,7 +5013,8 @@ function applyMigration(
         migration.version === HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION ||
         migration.version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
         migration.version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
-        migration.version === FILL_MYSTERY_SCHEMA_VERSION)
+        migration.version === FILL_MYSTERY_SCHEMA_VERSION ||
+        migration.version === CONNECTIONS_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5047,7 +5157,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION ||
     version === DISPLAY_TIME_ZONE_SCHEMA_VERSION ||
     version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
-    version === FILL_MYSTERY_SCHEMA_VERSION
+    version === FILL_MYSTERY_SCHEMA_VERSION ||
+    version === CONNECTIONS_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

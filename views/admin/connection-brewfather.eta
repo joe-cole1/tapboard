@@ -1,0 +1,57 @@
+<%/* What Brewfather's page shows between Status and History. */%>
+<% const b = it.brewfather; %>
+<% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
+<section aria-labelledby="connection-latest-heading">
+  <%~ include("/partials/section-heading", { id: "connection-latest-heading", title: "Latest data" }) %>
+  <dl class="key-value-list">
+    <div><dt>Last data update</dt><dd><% if (b.lastDataUpdate) { %><%~ include("/partials/timestamp", b.lastDataUpdate) %><% } else { %>Never<% } %></dd></div>
+    <div><dt>Linked beverages</dt><dd><%= b.linkedBeverages %></dd></div>
+    <% if (b.linkedBeverages > 0) { %>
+      <div><dt>Refreshed</dt><dd><%= b.links.refreshed %></dd></div>
+      <div><dt>Waiting for a refresh</dt><dd><%= b.links.waiting %></dd></div>
+      <div><dt>Failed</dt><dd><%= b.links.failed %></dd></div>
+      <% if (b.oldestRefresh) { %><div><dt>Oldest refresh</dt><dd><%= b.oldestRefresh.label %></dd></div><% } %>
+    <% } %>
+    <div><dt>Batches you can add</dt><dd><%= b.candidates %></dd></div>
+  </dl>
+  <p class="muted">Each hour, Tapboard refreshes beers in kegs and batches that are new, changed or failed. The others take turns, so a large library is spread over several hours.</p>
+  <form action="/admin/connections/brewfather/sync" method="post">
+    <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+    <button class="button button--secondary button--small" type="submit">Refresh Brewfather now</button></form>
+</section>
+<section aria-labelledby="connection-gives-heading">
+  <%~ include("/partials/section-heading", {
+    id: "connection-gives-heading",
+    title: "What it gives",
+    intro: "Batches with these statuses can be added on the Beverages page. Linked beverages keep updating either way.",
+  }) %>
+  <form class="form" <%~ include("/partials/autosave-attributes", b.discoveryForm) %>>
+    <%~ include("/partials/hidden-fields", { fields: [...csrf, { name: "updatedAt", value: b.updatedAt }] }) %>
+    <fieldset class="fieldset">
+      <legend>Batch statuses</legend>
+      <div class="auto-grid auto-grid--sm">
+        <% for (const field of b.discoveryFields) { %>
+          <label class="switch"><input class="switch__control" role="switch" type="checkbox"
+            name="<%= field.name %>" value="on"<% if
+            (b.discoveryStatuses.includes(field.status)) { %> checked<% } %> /> <%= field.label %></label>
+        <% } %>
+      </div>
+    </fieldset>
+    <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+      data-autosave-fallback>Save batch statuses</button><output class="autosave-status" data-autosave-status
+      aria-live="polite"></output></div>
+  </form>
+</section>
+<section aria-labelledby="connection-settings-heading">
+  <%~ include("/partials/section-heading", {
+    id: "connection-settings-heading",
+    title: "Settings",
+    intro: "The User ID and API key belong to one account, so enter them together. Leave the API key blank to keep the saved one. Neither is ever shown.",
+  }) %>
+  <%~ include("/admin/connection-brewfather-account", { page: it.page, credentialStorage: b.credentialStorage, configured: true }) %>
+  <% if (b.apiKeyConfigured) { %>
+    <%~ include("/partials/permanent-action", { id: "brewfather-key", blockers: [],
+      action: "/admin/connections/brewfather/remove-key", hiddenFields: csrf, disclosure: "Remove API key",
+      buttonLabel: "Remove API key and stop updates" }) %>
+  <% } %>
+</section>

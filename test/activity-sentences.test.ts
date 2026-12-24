@@ -153,7 +153,7 @@ const CASES: readonly (readonly [string, string, string | null, Partial<SystemAc
     { name: "Kegerator scale" },
   ],
   [
-    "Telemetry source renamed to Bar scale",
+    "Scale or sensor renamed to Bar scale",
     "entity_changed",
     "telemetry_source",
     { name: "Bar scale" },

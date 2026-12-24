@@ -14,7 +14,6 @@ import {
 import type {
   OutboundConfig,
   OutboundDestination,
-  OutboundDestinationListItem,
   OutboundDestinationVersion,
   OutboundDeliveryHistoryItem,
   OutboundFailureClass,
@@ -377,6 +376,7 @@ function destinationFailure(
         : profile.connectivity_state === "failing"
           ? "connectivity"
           : "unknown",
+    startedAt: profile.failure_started_at ?? profile.last_failure_at,
     occurredAt: profile.last_failure_at,
     ageMs: Math.max(0, now.getTime() - failureAt),
   };
@@ -632,32 +632,6 @@ export function listDestinations(
   return listDestinationProfiles(database).map((profile) =>
     destinationFromRows(database, profile, options),
   );
-}
-
-export function listDestinationPage(
-  database: DatabaseExecutor,
-  options: DestinationReadOptions = {},
-): readonly OutboundDestinationListItem[] {
-  return listDestinations(database, options).map((destination) => {
-    const counts = database
-      .prepare<
-        [string],
-        { readonly pending: number; readonly retry: number; readonly terminal: number }
-      >(
-        `SELECT
-          sum(CASE WHEN state IN ('pending','leased') THEN 1 ELSE 0 END) AS pending,
-          sum(CASE WHEN state = 'retry' THEN 1 ELSE 0 END) AS retry,
-          sum(CASE WHEN state = 'terminal' THEN 1 ELSE 0 END) AS terminal
-         FROM outbound_deliveries WHERE destination_id = ?`,
-      )
-      .get(destination.id) ?? { pending: 0, retry: 0, terminal: 0 };
-    return {
-      ...destination,
-      pendingCount: counts.pending ?? 0,
-      retryCount: counts.retry ?? 0,
-      terminalCount: counts.terminal ?? 0,
-    };
-  });
 }
 
 export function resolveTargets(
@@ -1021,12 +995,13 @@ export function listDeliveryHistory(
   database: DatabaseExecutor,
   destinationId: string,
   limit = MAX_HISTORY,
+  state?: OutboundDeliveryHistoryItem["state"],
 ): readonly OutboundDeliveryHistoryItem[] {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_HISTORY)
     invalid("history limit", "must be between 1 and 100");
   return database
     .prepare<
-      [string, number],
+      [string, string | null, string | null, number],
       {
         readonly id: string;
         readonly event_id: string;
@@ -1051,9 +1026,10 @@ export function listDeliveryHistory(
             length(CAST(e.envelope_json AS BLOB)) AS envelope_bytes,
             e.envelope_json, d.created_at, d.updated_at, d.terminal_at
      FROM outbound_deliveries d JOIN outbound_events e ON e.id = d.event_id
-     WHERE d.destination_id = ? ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
+     WHERE d.destination_id = ? AND (? IS NULL OR d.state = ?)
+     ORDER BY d.created_at DESC, d.id DESC LIMIT ?`,
     )
-    .all(id(destinationId, "destinationId"), limit)
+    .all(id(destinationId, "destinationId"), state ?? null, state ?? null, limit)
     .map((row) => ({
       id: row.id,
       eventId: row.event_id,
@@ -1071,6 +1047,16 @@ export function listDeliveryHistory(
       updatedAt: row.updated_at,
       terminalAt: row.terminal_at,
     }));
+}
+
+/** Events that will still be sent, first tries and retries alike. */
+export function countWaitingDeliveries(database: DatabaseExecutor, destinationId: string): number {
+  return database
+    .prepare<[string], { readonly count: number }>(
+      `SELECT count(*) AS count FROM outbound_deliveries
+       WHERE destination_id = ? AND state IN ('pending', 'leased', 'retry')`,
+    )
+    .get(id(destinationId, "destinationId"))!.count;
 }
 
 export function deliveryBelongsToDestination(

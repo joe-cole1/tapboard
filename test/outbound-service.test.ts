@@ -7,7 +7,8 @@ import {
 } from "../src/infrastructure/database/connection.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { createOutboundService, type OutboundService } from "../src/features/outbound/service.ts";
-import type { OutboundDestination } from "../src/features/outbound/types.ts";
+import { recordFailure, recordSuccess } from "../src/features/outbound/repository.ts";
+import type { OutboundDestination, OutboundFailureClass } from "../src/features/outbound/types.ts";
 import { applyDeliveryResult, claimDue } from "../src/features/outbox/repository.ts";
 import { readActivities } from "../src/features/activity/operations.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
@@ -27,6 +28,8 @@ function harness(): {
   readonly secrets: ReturnType<typeof createSecretsService>;
   readonly setNow: (value: string) => void;
   readonly lifecycleCalls: string[];
+  readonly delivered: (id: string) => void;
+  readonly failed: (id: string, code: string, failureClass: OutboundFailureClass) => void;
 } {
   const database = openDatabase(":memory:");
   const secrets = createSecretsService(database, { rootKey: ROOT_KEY });
@@ -49,6 +52,9 @@ function harness(): {
     service,
     secrets,
     lifecycleCalls,
+    delivered: (id: string) => recordSuccess(database, id, now),
+    failed: (id: string, code: string, failureClass: OutboundFailureClass) =>
+      recordFailure(database, id, code, failureClass, now),
     setNow: (value) => {
       now = value;
     },
@@ -622,7 +628,7 @@ void test("webhook secrets follow same-origin edits but must be re-entered for a
 });
 
 void test("HA token rotation does not fake recovery and removal disables the destination", () => {
-  const { database, service, secrets } = harness();
+  const { database, service, secrets, failed } = harness();
   try {
     service.create({
       id: DESTINATION,
@@ -634,7 +640,7 @@ void test("HA token rotation does not fake recovery and removal disables the des
     });
     service.setToken(DESTINATION, "first-token");
     service.setEnabled(DESTINATION, true);
-    service.recordFailure(DESTINATION, "ha_auth_invalid", "authentication");
+    failed(DESTINATION, "ha_auth_invalid", "authentication");
     service.setToken(DESTINATION, "rotated-token");
     assert.equal(service.get(DESTINATION)?.failure?.code, "ha_auth_invalid");
     assert.equal(
@@ -657,7 +663,7 @@ void test("HA token rotation does not fake recovery and removal disables the des
 });
 
 void test("optional failures remain visible while required degradation waits five minutes", () => {
-  const { database, service, setNow } = harness();
+  const { database, service, setNow, failed } = harness();
   try {
     service.create({
       id: DESTINATION,
@@ -674,8 +680,8 @@ void test("optional failures remain visible while required degradation waits fiv
       baseUrl: "http://ha2.test",
       token: "optional-token",
     });
-    service.recordFailure(DESTINATION, "auth_invalid", "authentication");
-    service.recordFailure(DESTINATION_TWO, "connect_timeout", "connectivity");
+    failed(DESTINATION, "auth_invalid", "authentication");
+    failed(DESTINATION_TWO, "connect_timeout", "connectivity");
     assert.equal(service.get(DESTINATION)?.state, "needs_attention");
     assert.equal(service.get(DESTINATION_TWO)?.state, "failing");
     assert.equal(service.connectivity().state, "healthy");
@@ -688,7 +694,7 @@ void test("optional failures remain visible while required degradation waits fiv
 });
 
 void test("aggregate connectivity stays degraded until every required destination recovers", () => {
-  const { database, service, setNow } = harness();
+  const { database, service, setNow, delivered, failed } = harness();
   try {
     service.create({
       id: DESTINATION,
@@ -704,8 +710,8 @@ void test("aggregate connectivity stays degraded until every required destinatio
       webhookUrl: "https://two.example.test/hook",
       required: true,
     });
-    service.recordFailure(DESTINATION, "connect_timeout", "connectivity");
-    service.recordFailure(DESTINATION_TWO, "webhook_http_500", "connectivity");
+    failed(DESTINATION, "connect_timeout", "connectivity");
+    failed(DESTINATION_TWO, "webhook_http_500", "connectivity");
     setNow("2026-08-17T12:04:59.000Z");
     assert.equal(service.connectivity().state, "healthy");
     setNow("2026-08-17T12:05:00.000Z");
@@ -713,9 +719,9 @@ void test("aggregate connectivity stays degraded until every required destinatio
       new Set(service.connectivity().degradedRequiredDestinationIds),
       new Set([DESTINATION, DESTINATION_TWO]),
     );
-    service.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     assert.deepEqual(service.connectivity().degradedRequiredDestinationIds, [DESTINATION_TWO]);
-    service.recordSuccess(DESTINATION_TWO);
+    delivered(DESTINATION_TWO);
     assert.equal(service.connectivity().state, "healthy");
   } finally {
     database.close();
@@ -779,8 +785,6 @@ void test("retired destinations are permanent read-only service history", () => 
       () => service.removeHeaderSecret(DESTINATION, "x_secret"),
       () => service.retryDelivery(DESTINATION, "99999999-9999-4999-8999-999999999999"),
       () => service.dismissDelivery(DESTINATION, "99999999-9999-4999-8999-999999999999"),
-      () => service.recordFailure(DESTINATION, "late_failure", "connectivity"),
-      () => service.recordSuccess(DESTINATION),
       () => service.retire(DESTINATION),
     ];
     for (const mutate of mutationCalls) {

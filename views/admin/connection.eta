@@ -1,0 +1,75 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<% const c = it.connection; %>
+<% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
+<% const switched = it.destination || it.brewfather; %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", it.header) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <section aria-labelledby="connection-status-heading">
+    <%~ include("/partials/section-heading", {
+      id: "connection-status-heading",
+      title: "Status",
+      badge: { label: c.statusLabel, tone: c.statusClass, labelField: "statusLabel", toneField: "statusClass" },
+    }) %>
+    <p data-autosave-text="statusNote"><%= c.statusNote %></p>
+    <% if (!c.removed && (c.canTest || switched)) { %>
+      <div class="cluster">
+        <% if (c.canTest) { %>
+          <form method="post" action="<%= it.base %>/test">
+            <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+            <button class="button button--secondary button--small" type="submit">Test connection</button></form>
+        <% } %>
+        <% if (switched) { %>
+          <form class="cluster" <%~ include("/partials/autosave-attributes", { action: `${it.base}/enabled`, mode: "submit",
+            resource: it.brewfather ? "brewfather-account" : `outbound:${c.id}`, fields: "enabled" }) %>>
+            <%~ include("/partials/hidden-fields", { fields: [...csrf, { name: "updatedAt", value: switched.updatedAt }] }) %>
+            <input type="hidden" name="enabled" value="<%= switched.enabled ? "false" : "true" %>" /><button type="submit"
+              class="switch" role="switch" aria-checked="<%= switched.enabled %>"><span class="switch__control"
+              aria-hidden="true"></span>Turned on</button><output class="autosave-status" data-autosave-status
+              aria-live="polite"></output></form>
+        <% } %>
+      </div>
+    <% } %>
+  </section>
+
+  <% if (it.scale) { %>
+    <%~ include("/admin/connection-scale", it) %>
+  <% } else if (it.brewfather) { %>
+    <%~ include("/admin/connection-brewfather", it) %>
+  <% } else { %>
+    <%~ include("/admin/connection-destination", it) %>
+  <% } %>
+
+  <section aria-labelledby="connection-history-heading">
+    <%~ include("/partials/section-heading", {
+      id: "connection-history-heading",
+      title: "History",
+      intro: "The last 200 results.",
+    }) %>
+    <% if (it.history.newest.length === 0) { %>
+      <%~ include("/partials/empty-state", { text: "Nothing has happened yet." }) %>
+    <% } else { %>
+      <%~ include("/admin/connection-history", { rows: it.history.newest, caption: "Newest results" }) %>
+      <% if (it.history.older.length > 0) { %>
+        <details class="disclosure">
+          <summary>Show <%= it.history.older.length %> older</summary>
+          <%~ include("/admin/connection-history", { rows: it.history.older, caption: "Older results" }) %>
+        </details>
+      <% } %>
+    <% } %>
+  </section>
+
+  <% if (!c.removed && !it.brewfather) { %>
+    <section class="card card--danger" aria-labelledby="connection-remove-heading">
+      <%~ include("/partials/section-heading", { id: "connection-remove-heading", title: "Remove this connection" }) %>
+      <%~ include("/partials/permanent-action", { id: "connection-remove",
+        blockers: it.scale ? it.scale.removeBlockers : [],
+        impact: it.scale
+          ? "Its key stops working for good, and it can't be turned on again. Its history stays."
+          : "It gets nothing more, waiting events are dropped, and it can't be turned on again. Its history stays.",
+        action: `${it.base}/remove`, hiddenFields: csrf, disclosure: "Remove connection",
+        buttonLabel: "Remove connection" }) %>
+    </section>
+  <% } %>
+</main>

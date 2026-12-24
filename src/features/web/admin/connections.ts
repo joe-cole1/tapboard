@@ -1,0 +1,1329 @@
+import { readFormBody } from "../../../infrastructure/http/form.ts";
+import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
+import { ApplicationError } from "../../../shared/errors.ts";
+import { adminFailureMessage, reportFailure } from "../../../shared/diagnostics.ts";
+import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
+import type { ConnectionReading, ConnectionSummary } from "../../connectors/types.ts";
+import type { EventType } from "../../events/types.ts";
+import type { OutboundService } from "../../outbound/service.ts";
+import {
+  validateHeaderSecretValue,
+  validateHomeAssistantToken,
+} from "../../outbound/outbound-validation.ts";
+import type {
+  CreateOutboundDestinationInput,
+  OutboundDestination,
+  OutboundHeader,
+  OutboundHeadersInput,
+  OutboundSecretHeaderInput,
+  OutboundSettingsInput,
+  OutboundTransport,
+} from "../../outbound/types.ts";
+import type { SyncResult } from "../../beverages/brewfather/sync.ts";
+import { BREWFATHER_BATCH_STATUSES } from "../../beverages/types.ts";
+import {
+  validateSetBrewfatherAccountInput,
+  validateSetBrewfatherDiscoveryStatusesInput,
+  validateSetBrewfatherSyncEnabledInput,
+} from "../../beverages/beverage-validation.ts";
+import { validateCreateTelemetrySourceInput } from "../../telemetry/telemetry-validation.ts";
+import {
+  autosaveFieldStrings,
+  registerAdminAction,
+  registerAdminGet,
+  validationFieldsFor,
+} from "./http.ts";
+import { adminBreadcrumbs, adminNav, renderAdmin } from "./layout.ts";
+import { requestUrl, actor, adminContext, messageLocation, type AdminContext } from "./context.ts";
+import {
+  filterForm,
+  relativeTimeLabel,
+  temperature,
+  timestampLabel,
+  volume,
+  type AutosaveForm,
+  type PageHeader,
+} from "./presentation.ts";
+import { invalidForm } from "./forms.ts";
+import { connectionRemoveBlockers } from "./blockers.ts";
+import {
+  connectionBadge,
+  EVENT_FIELDS,
+  eventLabel,
+  historySentence,
+  problemSentence,
+  statusSentence,
+} from "./connection-sentences.ts";
+import { tapPagePath } from "./tap-detail.ts";
+import { measurementText, unitSystemOf, type UnitSystem } from "./units.ts";
+import type {
+  BrewfatherPathDependencies,
+  ConnectionStateDependencies,
+  RegisterConnectionPagesDependencies,
+  RegisterConnectionMutationsDependencies,
+  RequireOutboundServiceDependencies,
+  MachineKeyPageDataDependencies,
+} from "../contracts.ts";
+
+const CONNECTIONS_PATH = "/admin/connections";
+
+/** What Add connection offers, in its order. Discord is a webhook with a set message format. */
+const CONNECTION_KINDS = [
+  {
+    key: "scale",
+    label: "Scale or sensor",
+    text: "Any device that can send readings over your network. Tapboard gives it its own key.",
+  },
+  {
+    key: "brewfather",
+    label: "Brewfather",
+    text: "Brings in your beers and their recipes.",
+  },
+  {
+    key: "home-assistant",
+    label: "Home Assistant",
+    text: "Gets pours, kicked kegs and warnings as Home Assistant events.",
+  },
+  {
+    key: "webhook",
+    label: "Webhook",
+    text: "Gets the same events at a web address, such as n8n or Node-RED.",
+  },
+  {
+    key: "discord",
+    label: "Discord",
+    text: "Posts the same events as messages in a Discord channel.",
+  },
+] as const;
+
+/** The newest results are open; the rest of the last 200 sit behind one button. */
+const HISTORY_SHOWN = 10;
+
+export function connectionPath(id: string): string {
+  return `${CONNECTIONS_PATH}/${encodeURIComponent(id)}`;
+}
+const pathFromParams = (params: Readonly<Record<string, string>>): string =>
+  connectionPath(params.id ?? "");
+
+/** Brewfather's page, or its add form until an account is saved. */
+function brewfatherPath({ beverageService }: BrewfatherPathDependencies): string {
+  const { account } = beverageService.getBrewfatherStatus();
+  return account === undefined ? `${CONNECTIONS_PATH}/new/brewfather` : connectionPath(account.id);
+}
+
+function kindLabel(connection: ConnectionSummary): string {
+  switch (connection.connectorId) {
+    case "tapboard-telemetry":
+      return "Scale or sensor";
+    case "brewfather":
+      return "Brewfather";
+    case "home-assistant":
+      return "Home Assistant";
+    case "webhook":
+      return connection.discord ? "Discord" : "Webhook";
+  }
+}
+
+const READING_LABELS: Readonly<Record<string, string>> = {
+  total_weight: "Weight with keg",
+  remaining_volume: "Left in the keg",
+  fill_percentage: "Left in the keg",
+  temperature: "Temperature",
+  pressure: "Pressure",
+  dispensed_volume: "Poured since the meter was reset",
+};
+
+function readingValue({ metric, value }: ConnectionReading, unitSystem: UnitSystem): string {
+  switch (metric) {
+    case "total_weight":
+      return measurementText("weight", Math.round(value), unitSystem);
+    case "remaining_volume":
+    case "dispensed_volume":
+      return volume(value, unitSystem);
+    case "temperature":
+      return temperature(value, unitSystem);
+    case "pressure":
+      return measurementText("pressure", value, unitSystem);
+    default:
+      return `${Math.round(value)}%`;
+  }
+}
+
+const ROLE_LABELS = { level: "level", condition: "temperature and pressure", flow: "flow" };
+
+/** What a connection gives Tapboard or gets from it, in a few words for the list. */
+function exchangeLabel(connection: ConnectionSummary): string {
+  if (connection.connectorId === "brewfather") return "Gives beers";
+  if (connection.connectorId === "tapboard-telemetry") {
+    const taps = connection.taps.filter((tap) => !tap.retired);
+    if (taps.length > 2) return `Gives readings for ${taps.length} Taps`;
+    return taps.length === 0
+      ? ""
+      : `Gives ${taps
+          .map(
+            (tap) =>
+              `Tap ${tap.tapNumber} ${tap.roles.map((role) => ROLE_LABELS[role]).join(" and ")}`,
+          )
+          .join(", ")}`;
+  }
+  if (connection.events.length === EVENT_FIELDS.length) return "Gets every event";
+  return connection.events.length === 0
+    ? "Gets nothing"
+    : connection.events.length > 2
+      ? `Gets ${connection.events.length} kinds of event`
+      : `Gets ${connection.events.map(eventLabel).join(", ")}`;
+}
+
+const LIST_FILTERS = [
+  { value: "all", label: "All" },
+  { value: "working", label: "Working" },
+  { value: "waiting", label: "Waiting for first data" },
+  { value: "attention", label: "Needs attention" },
+  { value: "off", label: "Off" },
+  { value: "removed", label: "Removed" },
+] as const;
+
+function listed(connection: ConnectionSummary, show: string): boolean {
+  if (show === "removed") return connection.removed;
+  return !connection.removed && (show === "all" || connection.status.word === show);
+}
+
+export function registerConnectionPages(dependencies: RegisterConnectionPagesDependencies): void {
+  const { connectionService } = dependencies;
+
+  registerAdminGet(dependencies, CONNECTIONS_PATH, (request, response, context) => {
+    const params = requestUrl(request).searchParams;
+    const query = (params.get("q") ?? "").trim().slice(0, 80);
+    const show =
+      LIST_FILTERS.find((option) => option.value === params.get("status"))?.value ?? "all";
+    const { timeZone, ...settings } = dependencies.displayService.getSettings();
+    const unitSystem = unitSystemOf(settings);
+    const now = new Date();
+    const all = connectionService.list();
+    const connections = all.filter(
+      (connection) =>
+        listed(connection, show) &&
+        `${connection.name}\n${kindLabel(connection)}`
+          .toLocaleLowerCase()
+          .includes(query.toLocaleLowerCase()),
+    );
+    renderAdmin(
+      dependencies,
+      response,
+      request,
+      context,
+      "/admin/connections",
+      "Connections",
+      CONNECTIONS_PATH,
+      {
+        filter: filterForm({
+          action: CONNECTIONS_PATH,
+          label: "Find a connection",
+          search: { value: query, placeholder: "Name or kind" },
+          selects: [
+            {
+              name: "status",
+              label: "Show",
+              value: show,
+              defaultValue: "all",
+              options: LIST_FILTERS,
+            },
+          ],
+        }),
+        connections: connections.map((connection) => {
+          const [reading] = connection.readings;
+          return {
+            name: connection.name,
+            href: connectionPath(connection.id),
+            badge: connectionBadge(connection),
+            detail:
+              connection.status.word === "working" && reading !== undefined
+                ? `${readingValue(reading, unitSystem)}, ${relativeTimeLabel(reading.receivedAt, now.toISOString(), timeZone)}`
+                : statusSentence(connection, now, timeZone).replace(/\.$/u, ""),
+            about: [kindLabel(connection), exchangeLabel(connection)]
+              .filter((part) => part !== "")
+              .join(" · "),
+          };
+        }),
+      },
+    );
+  });
+
+  registerAdminGet(dependencies, `${CONNECTIONS_PATH}/new`, (request, response, context) => {
+    const { configured } = dependencies.beverageService.getBrewfatherStatus();
+    renderAdmin(
+      dependencies,
+      response,
+      request,
+      context,
+      "/admin/connections-new",
+      "Add connection",
+      `${CONNECTIONS_PATH}/new`,
+      {
+        kinds: CONNECTION_KINDS.filter(
+          ({ key }) =>
+            (key !== "brewfather" || !configured) &&
+            (key === "scale" || key === "brewfather" || dependencies.outboundService !== undefined),
+        ).map((kind) => ({ ...kind, href: `${CONNECTIONS_PATH}/new/${kind.key}` })),
+      },
+    );
+  });
+
+  registerAdminGet(
+    dependencies,
+    `${CONNECTIONS_PATH}/new/:kind`,
+    (request, response, context, params) => {
+      const kind = CONNECTION_KINDS.find(({ key }) => key === params.kind);
+      if (kind === undefined) throw connectionNotFound();
+      const status = dependencies.beverageService.getBrewfatherStatus();
+      if (kind.key === "brewfather" && status.configured) {
+        redirect(response, brewfatherPath(dependencies));
+        return;
+      }
+      renderAdmin(
+        dependencies,
+        response,
+        request,
+        context,
+        "/admin/connections-new-kind",
+        kind.key === "scale" ? "Add scale or sensor" : `Add ${kind.label}`,
+        `${CONNECTIONS_PATH}/new/${kind.key}`,
+        {
+          breadcrumbParents: [{ label: "Add connection", href: `${CONNECTIONS_PATH}/new` }],
+          kind,
+          credentialStorage: status.credentialStorage,
+          eventFields: EVENT_FIELDS,
+          maxHeaderRows: MAX_HEADER_ROWS,
+        },
+      );
+    },
+  );
+
+  registerAdminGet(
+    dependencies,
+    `${CONNECTIONS_PATH}/:id`,
+    (request, response, context, params) => {
+      const connection = connectionService.get(params.id ?? "");
+      const { timeZone, ...settings } = dependencies.displayService.getSettings();
+      const unitSystem = unitSystemOf(settings);
+      const now = new Date();
+      const label = kindLabel(connection);
+      const time = (value: string) => ({
+        datetime: value,
+        label: timestampLabel(value, timeZone),
+      });
+      const history = connectionService.history(connection.id).map((entry) => ({
+        ...time(entry.lastAt),
+        badge:
+          entry.outcome === "ok"
+            ? { label: "Worked", tone: "healthy" }
+            : { label: "Problem", tone: "degraded" },
+        sentence: historySentence(entry),
+        // Refusals over the rate limit are only sampled, so their count would be wrong.
+        repeats:
+          entry.repeatCount > 1 && entry.code !== "telemetry.rate_limited"
+            ? `${entry.repeatCount} times since ${timestampLabel(entry.firstAt, timeZone)}`
+            : null,
+      }));
+      renderAdmin(
+        dependencies,
+        response,
+        request,
+        context,
+        "/admin/connection",
+        connection.name,
+        connectionPath(connection.id),
+        {
+          documentTitle: `${connection.name} · Connections`,
+          header: {
+            title: connection.name,
+            titleField: "label",
+            intro: label,
+          } satisfies PageHeader,
+          base: connectionPath(connection.id),
+          connection: {
+            id: connection.id,
+            removed: connection.removed,
+            canTest: connectionService.canTest(connection),
+            ...connectionState(dependencies, connection),
+          },
+          readings: connection.readings.map((reading) => ({
+            label: READING_LABELS[reading.metric] ?? reading.metric,
+            value: readingValue(reading, unitSystem),
+            tapNumber: reading.tapNumber,
+            received: {
+              datetime: reading.receivedAt,
+              label: relativeTimeLabel(reading.receivedAt, now.toISOString(), timeZone),
+            },
+          })),
+          history: { newest: history.slice(0, HISTORY_SHOWN), older: history.slice(HISTORY_SHOWN) },
+          scale:
+            connection.connectorId === "tapboard-telemetry"
+              ? scaleDetail(dependencies, connection, time)
+              : null,
+          brewfather:
+            connection.connectorId === "brewfather" ? brewfatherDetail(dependencies, time) : null,
+          destination:
+            connection.connectorId === "home-assistant" || connection.connectorId === "webhook"
+              ? destinationDetail(dependencies, connection.id, time)
+              : null,
+          eventFields: EVENT_FIELDS,
+          maxHeaderRows: MAX_HEADER_ROWS,
+        },
+      );
+    },
+  );
+
+  // Addresses from before Connections: bookmarks and links in other tools still arrive somewhere.
+  const moved = (
+    path: string,
+    target: string | ((params: Readonly<Record<string, string>>, url: URL) => string),
+  ): void =>
+    registerAdminGet(dependencies, path, (request, response, _context, params) =>
+      redirect(response, typeof target === "string" ? target : target(params, requestUrl(request))),
+    );
+  moved("/admin/integrations", CONNECTIONS_PATH);
+  moved("/admin/integrations/telemetry", CONNECTIONS_PATH);
+  moved("/admin/integrations/outbound", CONNECTIONS_PATH);
+  moved("/admin/integrations/brewfather", () => brewfatherPath(dependencies));
+  moved("/admin/integrations/telemetry/new", `${CONNECTIONS_PATH}/new/scale`);
+  moved("/admin/integrations/outbound/new", (_params, url) =>
+    url.searchParams.get("transport") === "webhook"
+      ? `${CONNECTIONS_PATH}/new/webhook`
+      : `${CONNECTIONS_PATH}/new/home-assistant`,
+  );
+  moved("/admin/integrations/telemetry-sources/:id", pathFromParams);
+  moved("/admin/integrations/outbound/:id", pathFromParams);
+}
+
+type TimeLabel = (value: string) => { readonly datetime: string; readonly label: string };
+
+function connectionNotFound(): ApplicationError {
+  return new ApplicationError({
+    category: "not_found",
+    code: "connections.not_found",
+    clientMessage: "Connection not found.",
+  });
+}
+
+/** The status word and sentence, and the switch's value; a live save updates all three. */
+function connectionState(
+  dependencies: ConnectionStateDependencies,
+  connection: ConnectionSummary,
+): {
+  readonly statusLabel: string;
+  readonly statusClass: string;
+  readonly statusNote: string;
+} {
+  const badge = connectionBadge(connection);
+  const { timeZone } = dependencies.displayService.getSettings();
+  return {
+    statusLabel: badge.label,
+    statusClass: badge.tone,
+    statusNote: statusSentence(connection, new Date(), timeZone),
+  };
+}
+
+function scaleDetail(
+  dependencies: RegisterConnectionPagesDependencies,
+  connection: ConnectionSummary,
+  time: TimeLabel,
+): Record<string, unknown> {
+  const source = dependencies.telemetryService
+    .listSources()
+    .find((candidate) => candidate.id === connection.id)!;
+  const tapIds = new Map(dependencies.tapService.listTaps().map((tap) => [tap.tapNumber, tap.id]));
+  const taps = connection.taps.map(({ tapNumber, roles }) => ({
+    tapNumber,
+    roles: roles.map((role) => ROLE_LABELS[role]).join(" and "),
+    sensorsHref: tapPagePath(tapIds.get(tapNumber)!, "sensors"),
+  }));
+  return {
+    taps,
+    keyPublicId: source.currentMachineKey.publicId,
+    keyIssued: time(source.currentMachineKey.createdAt),
+    added: time(source.createdAt),
+    endpointUrl: telemetryEndpointUrl(dependencies.canonicalOrigin).replace(/1$/u, "{tapNumber}"),
+    removeBlockers: connectionRemoveBlockers(taps),
+  };
+}
+
+function brewfatherDetail(
+  dependencies: RegisterConnectionPagesDependencies,
+  time: TimeLabel,
+): Record<string, unknown> {
+  const status = dependencies.beverageService.getBrewfatherStatus();
+  const { oldestRefreshAt } = status.links;
+  return {
+    enabled: status.account?.enabled ?? false,
+    updatedAt: status.account?.updatedAt ?? "",
+    discoveryStatuses: status.account?.discoveryStatuses ?? [],
+    apiKeyConfigured: status.apiKeyConfigured,
+    linkedBeverages: status.totalLinkedBeverages,
+    links: status.links,
+    oldestRefresh: oldestRefreshAt === null ? null : time(oldestRefreshAt),
+    candidates: status.totalCandidates,
+    lastDataUpdate: status.lastDataUpdateAt === null ? null : time(status.lastDataUpdateAt),
+    credentialStorage: status.credentialStorage,
+    discoveryFields: BREWFATHER_DISCOVERY_FIELDS,
+    discoveryForm: {
+      action: `${CONNECTIONS_PATH}/brewfather/discovery-statuses`,
+      mode: "blur",
+      resource: "brewfather-account",
+      fields: BREWFATHER_DISCOVERY_FIELD_NAMES.join(","),
+    } satisfies AutosaveForm,
+  };
+}
+
+function destinationDetail(
+  dependencies: RegisterConnectionPagesDependencies,
+  id: string,
+  time: TimeLabel,
+): Record<string, unknown> {
+  const service = requireOutboundService(dependencies);
+  const destination = outboundDestinationOrNotFound(service, id);
+  const base = connectionPath(id);
+  const resource = `outbound:${id}`;
+  return {
+    transport: destination.transport,
+    label: destination.label,
+    enabled: destination.enabled,
+    required: destination.required,
+    updatedAt: destination.updatedAt,
+    subscriptions: destination.subscriptions,
+    events: destination.subscriptions.map(eventLabel),
+    config: configPresentation(destination),
+    waiting: service.countWaiting(id),
+    undelivered: service.listDeliveries(id, 100, "terminal").map((item) => ({
+      id: item.id,
+      event: eventLabel(item.eventType),
+      created: time(item.createdAt),
+      problem: problemSentence(item.lastErrorCode ?? "delivery_failed"),
+    })),
+    forms: {
+      required: { action: `${base}/required`, mode: "submit", resource, fields: "required" },
+      settings: {
+        action: `${base}/settings`,
+        mode: "blur",
+        resource,
+        fields: SETTINGS_FIELDS.join(","),
+      },
+    } satisfies Readonly<Record<string, AutosaveForm>>,
+  };
+}
+
+export function registerConnectionMutations(
+  dependencies: RegisterConnectionMutationsDependencies,
+): void {
+  const { connectionService } = dependencies;
+  const destinationFor = (params: Readonly<Record<string, string>>): OutboundDestination =>
+    outboundDestinationOrNotFound(requireOutboundService(dependencies), params.id ?? "");
+
+  registerAdminAction(
+    dependencies,
+    `${CONNECTIONS_PATH}/:id/test`,
+    pathFromParams,
+    async (_form, _context, params) => {
+      const result = await connectionService.test(params.id ?? "");
+      if (result.outcome === "changed")
+        return { notice: "The settings changed during the test, so its result was dropped." };
+      if (result.outcome === "problem")
+        throw new ApplicationError({
+          category: "unavailable",
+          code: result.code,
+          clientMessage: `Test failed: ${problemSentence(result.code)}.`,
+        });
+      return { notice: "Test worked." };
+    },
+  );
+
+  for (const kind of ["home-assistant", "webhook", "discord"] as const)
+    registerAdminAction(
+      dependencies,
+      `${CONNECTIONS_PATH}/new/${kind}`,
+      `${CONNECTIONS_PATH}/new/${kind}`,
+      (form) => {
+        const created = requireOutboundService(dependencies).create(
+          destinationFromForm(form, kind),
+        );
+        return connectionPath(created.id);
+      },
+      "Connection added.",
+      { maxBytes: 16_384, maxFields: 100 },
+    );
+
+  const saveSettings = (
+    form: Readonly<Record<string, string>>,
+    params: Readonly<Record<string, string>>,
+  ): OutboundDestination => {
+    const destination = destinationFor(params);
+    return requireOutboundService(dependencies).updateSettings(
+      destination.id,
+      settingsFromForm(form, destination.transport),
+    );
+  };
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/settings",
+    pathFromParams,
+    (form, _context, params) => {
+      saveSettings(form, params);
+    },
+    "Settings saved.",
+    {},
+    {
+      // The service checks no revision, so this answers with the destination's current one.
+      handle: (body, _context, params) => {
+        const saved = saveSettings(autosaveFieldStrings(body, SETTINGS_FIELDS), params);
+        return { resource: settingsResource(saved), revision: saved.updatedAt };
+      },
+      current: (params) => {
+        const destination = destinationFor(params);
+        return { current: settingsResource(destination), revision: destination.updatedAt };
+      },
+      validationFields: validationFieldsFor(SETTINGS_FIELDS),
+    },
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/endpoint",
+    pathFromParams,
+    (form, _context, params) => {
+      const url = (form.url ?? "").trim();
+      if (url === "") invalidForm("Enter the new address.", "url");
+      requireOutboundService(dependencies).changeEndpoint(params.id ?? "", {
+        url,
+        ...tokenFromForm(form),
+      });
+    },
+    "Address changed.",
+    { maxBytes: 16_384, maxFields: 20 },
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/headers",
+    pathFromParams,
+    (form, _context, params) => {
+      const destination = destinationFor(params);
+      requireOutboundService(dependencies).replaceHeaders(destination.id, headersFromForm(form));
+    },
+    "Headers saved.",
+    { maxBytes: 16_384, maxFields: 100 },
+  );
+
+  // One-click switches: each posts the value it changes to.
+  const isBrewfather = (id: string): boolean =>
+    connectionService.get(id).connectorId === "brewfather";
+  const enabledState = (id: string) => {
+    const connection = connectionService.get(id);
+    const { enabled, updatedAt } = isBrewfather(id)
+      ? dependencies.beverageService.getBrewfatherStatus().account!
+      : outboundDestinationOrNotFound(requireOutboundService(dependencies), id);
+    return {
+      resource: { enabled, ...connectionState(dependencies, connection) },
+      revision: updatedAt,
+    };
+  };
+  const saveEnabled = (
+    form: Readonly<Record<string, string>>,
+    context: AdminContext,
+    params: Readonly<Record<string, string>>,
+  ) => {
+    const id = params.id ?? "";
+    const enabled = switchValue(form, "enabled", "this connection");
+    if (isBrewfather(id))
+      dependencies.beverageService.setBrewfatherSyncEnabled(
+        validateSetBrewfatherSyncEnabledInput(enabled),
+        actor(context),
+      );
+    else requireOutboundService(dependencies).setEnabled(id, enabled);
+    return enabledState(id);
+  };
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/enabled",
+    pathFromParams,
+    (form, context, params) => {
+      saveEnabled(form, context, params);
+      return { notice: form.enabled === "true" ? "Turned on." : "Turned off." };
+    },
+    "Saved.",
+    {},
+    {
+      handle: (body, context, params) =>
+        saveEnabled(autosaveFieldStrings(body, ["enabled"]), context, params),
+      current: (params) => {
+        const { resource, revision } = enabledState(params.id ?? "");
+        return { current: resource, revision };
+      },
+      validationFields: validationFieldsFor(["enabled"]),
+    },
+  );
+
+  const saveRequired = (
+    form: Readonly<Record<string, string>>,
+    params: Readonly<Record<string, string>>,
+  ): OutboundDestination =>
+    requireOutboundService(dependencies).setRequired(
+      params.id ?? "",
+      switchValue(form, "required", "Required"),
+    );
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/required",
+    pathFromParams,
+    (form, _context, params) => {
+      saveRequired(form, params);
+    },
+    "Required setting updated.",
+    {},
+    {
+      handle: (body, _context, params) => {
+        const saved = saveRequired(autosaveFieldStrings(body, ["required"]), params);
+        return { resource: { required: saved.required }, revision: saved.updatedAt };
+      },
+      current: (params) => {
+        const destination = destinationFor(params);
+        return { current: { required: destination.required }, revision: destination.updatedAt };
+      },
+      validationFields: validationFieldsFor(["required"]),
+    },
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/token",
+    pathFromParams,
+    (form, _context, params) => {
+      const token = form.token ?? "";
+      if (token === "") invalidForm("A replacement Home Assistant token is required.", "token");
+      requireOutboundService(dependencies).setToken(params.id ?? "", token);
+    },
+    "Token replaced.",
+    { maxBytes: 16_384, maxFields: 20 },
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/token/remove",
+    pathFromParams,
+    (_form, _context, params) => {
+      requireOutboundService(dependencies).removeToken(params.id ?? "");
+    },
+    "Token removed. This connection is stopped until you save a new one.",
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/header-secret",
+    pathFromParams,
+    (form, _context, params) => {
+      const slot = (form.slot ?? "").trim();
+      const secret = form.secret ?? "";
+      if (slot === "" || secret === "") invalidForm("Enter the new value for the secret header.");
+      requireOutboundService(dependencies).setHeaderSecret(params.id ?? "", slot, secret);
+    },
+    "Secret header replaced.",
+    { maxBytes: 16_384, maxFields: 20 },
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/header-secret/remove",
+    pathFromParams,
+    (form, _context, params) => {
+      const slot = (form.slot ?? "").trim();
+      if (slot === "") invalidForm("Choose a secret header.");
+      requireOutboundService(dependencies).removeHeaderSecret(params.id ?? "", slot);
+    },
+    "Secret header value removed. This connection is stopped until you save a new one.",
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/remove",
+    // Refused, it stays on the page that says why.
+    pathFromParams,
+    (_form, context, params) => {
+      const { id, connectorId } = connectionService.get(params.id ?? "");
+      if (connectorId === "brewfather")
+        invalidForm("Remove the API key to stop Brewfather updates.");
+      if (connectorId === "tapboard-telemetry")
+        dependencies.telemetryService.disableSource(id, actor(context));
+      else requireOutboundService(dependencies).retire(id);
+      return CONNECTIONS_PATH;
+    },
+    "Connection removed.",
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/deliveries/:deliveryId/retry",
+    pathFromParams,
+    (_form, _context, params) => {
+      const service = requireOutboundService(dependencies);
+      const destination = outboundDestinationOrNotFound(service, params.id ?? "");
+      if (!service.retryDelivery(destination.id, params.deliveryId ?? "")) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "outbound.delivery_not_retryable",
+          clientMessage: "That delivery is no longer waiting for retry.",
+        });
+      }
+    },
+    "Sending it again soon.",
+  );
+
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/:id/deliveries/:deliveryId/dismiss",
+    pathFromParams,
+    (_form, _context, params) => {
+      const service = requireOutboundService(dependencies);
+      const destination = outboundDestinationOrNotFound(service, params.id ?? "");
+      if (!service.dismissDelivery(destination.id, params.deliveryId ?? "")) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "outbound.delivery_not_dismissible",
+          clientMessage: "That delivery is no longer open for dismissal.",
+        });
+      }
+    },
+    "Dismissed. It won't be sent.",
+  );
+
+  // The User ID and API key identify one account, so they change together; the account keeps
+  // its Enabled setting and discovery statuses.
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/brewfather/account",
+    // The first save lands back on the add form if it fails; later ones on the account's page.
+    () => brewfatherPath(dependencies),
+    (form, context) => {
+      const input = validateSetBrewfatherAccountInput({
+        userId: form.userId,
+        ...(form.apiKey ? { apiKey: form.apiKey } : {}),
+      });
+      dependencies.beverageService.setBrewfatherAccount(input, actor(context));
+    },
+    "Brewfather account saved.",
+  );
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/brewfather/discovery-statuses",
+    () => brewfatherPath(dependencies),
+    (form, context) => {
+      dependencies.beverageService.setBrewfatherDiscoveryStatuses(
+        brewfatherDiscoveryStatusesFromForm(form),
+        actor(context),
+      );
+    },
+    "Batch statuses saved.",
+    {},
+    {
+      handle: (body, context) => {
+        const saved = dependencies.beverageService.setBrewfatherDiscoveryStatuses(
+          brewfatherDiscoveryStatusesFromForm(
+            autosaveFieldStrings(body, BREWFATHER_DISCOVERY_FIELD_NAMES),
+          ),
+          actor(context),
+        );
+        return {
+          resource: brewfatherDiscoveryResource(saved.discoveryStatuses),
+          revision: saved.updatedAt,
+        };
+      },
+      current: () => {
+        const account = dependencies.beverageService.getBrewfatherStatus().account;
+        return {
+          current: brewfatherDiscoveryResource(account?.discoveryStatuses ?? []),
+          ...(account === undefined ? {} : { revision: account.updatedAt }),
+        };
+      },
+      validationFields: validationFieldsFor(BREWFATHER_DISCOVERY_FIELD_NAMES),
+    },
+  );
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/brewfather/sync",
+    () => brewfatherPath(dependencies),
+    async (_form, _context) => {
+      const results = await dependencies.beverageService.syncBrewfather();
+      const failed = results.find(
+        (result) =>
+          result.error !== undefined ||
+          result.authenticationFailed ||
+          result.linkedErrors > 0 ||
+          (result.failures?.length ?? 0) > 0,
+      );
+      if (failed !== undefined) {
+        const failure = failed.failures?.[0];
+        throw new ApplicationError({
+          category: failure?.category ?? "unavailable",
+          code: failure?.code ?? "brewfather.sync_failed",
+          clientMessage: `Brewfather refresh incomplete. ${failure?.message ?? "Brewfather did not answer. Try again later."}`,
+          ...(failure
+            ? {
+                details: {
+                  providerStatus: failure.providerStatus,
+                  retryAfterMs: failure.retryAfterMs,
+                },
+              }
+            : {}),
+        });
+      }
+      const [result] = results;
+      if (
+        result === undefined ||
+        (result.connectionVerified !== true && result.requestLimitReached !== true)
+      ) {
+        return {
+          notice:
+            "Brewfather was not verified. Enable a configured account and try the refresh again.",
+        };
+      }
+      return {
+        notice: brewfatherRefreshNotice(
+          result,
+          dependencies.beverageService.getBrewfatherStatus().totalLinkedBeverages,
+        ),
+      };
+    },
+    "Brewfather refresh completed.",
+  );
+  registerAdminAction(
+    dependencies,
+    "/admin/connections/brewfather/remove-key",
+    () => brewfatherPath(dependencies),
+    (_form, context) => {
+      dependencies.beverageService.removeBrewfatherApiKey(actor(context));
+    },
+    "Brewfather API key removed.",
+  );
+
+  dependencies.router.post(`${CONNECTIONS_PATH}/new/scale`, async (request, response) => {
+    const context = adminContext(request, dependencies.authService);
+    let committed = false;
+    try {
+      if (context === undefined)
+        throw new ApplicationError({
+          category: "forbidden",
+          code: "auth.mutation_forbidden",
+          clientMessage: "The form could not be authorized. Reload and try again.",
+        });
+      const form = await readFormBody(request);
+      const authorized = dependencies.authService.authorizeCookieMutation({
+        cookieHeader: request.headers.cookie,
+        originHeader: request.headers.origin,
+        csrfHeader: form._csrf,
+        canonicalOrigin: dependencies.canonicalOrigin,
+      });
+      if (context === undefined || authorized?.id !== context.session.id)
+        throw new ApplicationError({
+          category: "forbidden",
+          code: "auth.mutation_forbidden",
+          clientMessage: "The form could not be authorized. Reload and try again.",
+        });
+      const issued = dependencies.telemetryService.createSource(
+        validateCreateTelemetrySourceInput({ name: form.name }),
+        actor(context),
+      );
+      committed = true;
+      sendHtml(
+        response,
+        200,
+        dependencies.renderer.render(
+          "/admin/machine-key",
+          machineKeyPageData(
+            dependencies,
+            context,
+            "Scale or sensor added",
+            issued.source,
+            issued.initialToken,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (response.headersSent) throw error;
+      const failure = reportFailure(error, {
+        operation: "admin.telemetry.create",
+        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+      });
+      redirect(
+        response,
+        messageLocation(
+          committed ? CONNECTIONS_PATH : `${CONNECTIONS_PATH}/new/scale`,
+          "error",
+          context === undefined
+            ? "The form could not be authorized. Reload and try again."
+            : committed
+              ? adminFailureMessage(
+                  {
+                    ...failure,
+                    expected: true,
+                    message:
+                      "Scale or sensor added, but its key could not be shown. Replace the key to get a new one.",
+                  },
+                  "",
+                )
+              : adminFailureMessage(failure, "The scale or sensor could not be added."),
+        ),
+      );
+    }
+  });
+  dependencies.router.post(`${CONNECTIONS_PATH}/:id/rotate`, async (request, response, params) => {
+    const context = adminContext(request, dependencies.authService);
+    let committed = false;
+    try {
+      if (context === undefined)
+        throw new ApplicationError({
+          category: "forbidden",
+          code: "auth.mutation_forbidden",
+          clientMessage: "The form could not be authorized. Reload and try again.",
+        });
+      const form = await readFormBody(request);
+      const authorized = dependencies.authService.authorizeCookieMutation({
+        cookieHeader: request.headers.cookie,
+        originHeader: request.headers.origin,
+        csrfHeader: form._csrf,
+        canonicalOrigin: dependencies.canonicalOrigin,
+      });
+      if (context === undefined || authorized?.id !== context.session.id)
+        throw new ApplicationError({
+          category: "forbidden",
+          code: "auth.mutation_forbidden",
+          clientMessage: "The form could not be authorized. Reload and try again.",
+        });
+      const issued = dependencies.telemetryService.rotateSourceKey(params.id!, actor(context));
+      committed = true;
+      sendHtml(
+        response,
+        200,
+        dependencies.renderer.render(
+          "/admin/machine-key",
+          machineKeyPageData(
+            dependencies,
+            context,
+            "Key replaced",
+            issued.source,
+            issued.replacementToken,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (response.headersSent) throw error;
+      const failure = reportFailure(error, {
+        operation: "admin.telemetry.rotate",
+        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+      });
+      redirect(
+        response,
+        messageLocation(
+          connectionPath(params.id ?? ""),
+          "error",
+          context === undefined
+            ? "The form could not be authorized. Reload and try again."
+            : committed
+              ? adminFailureMessage(
+                  {
+                    ...failure,
+                    expected: true,
+                    message:
+                      "Key replaced, but the new key could not be shown. Replace it again to get another.",
+                  },
+                  "",
+                )
+              : adminFailureMessage(failure, "The key could not be replaced."),
+        ),
+      );
+    }
+  });
+}
+
+function telemetryEndpointUrl(canonicalOrigin: string | undefined): string {
+  const origin = (canonicalOrigin ?? "http://localhost:3000").replace(/\/+$/u, "");
+  return `${origin}/api/v1/telemetry/taps/1`;
+}
+
+const MAX_HEADER_ROWS = 8;
+
+/** The live Settings form on a destination's page. */
+const SETTINGS_FIELDS = [
+  "label",
+  ...EVENT_FIELDS.map((field) => field.name),
+  "payloadFormat",
+  "allowPrivateNetwork",
+];
+
+/** A one-click switch posts the value it changes to: "true" or "false". */
+function switchValue(
+  form: Readonly<Record<string, string>>,
+  field: string,
+  label: string,
+): boolean {
+  if (form[field] !== "true" && form[field] !== "false") {
+    invalidForm(`Choose On or Off for ${label}.`, field);
+  }
+  return form[field] === "true";
+}
+
+/** The Settings form's saved values: never an endpoint, header value or token. */
+function settingsResource(destination: OutboundDestination): Record<string, unknown> {
+  const config = destination.currentVersion?.config;
+  return {
+    label: destination.label,
+    ...Object.fromEntries(
+      EVENT_FIELDS.map((field) => [
+        field.name,
+        destination.subscriptions.includes(field.eventType),
+      ]),
+    ),
+    ...(config?.transport === "webhook"
+      ? { payloadFormat: config.payloadFormat, allowPrivateNetwork: config.allowPrivateNetwork }
+      : {}),
+  };
+}
+
+const BREWFATHER_DISCOVERY_FIELDS = BREWFATHER_BATCH_STATUSES.map((status) => ({
+  name: `status_${status.toLowerCase()}`,
+  status,
+  label: status,
+}));
+
+const BREWFATHER_DISCOVERY_FIELD_NAMES = BREWFATHER_DISCOVERY_FIELDS.map((field) => field.name);
+
+function brewfatherDiscoveryStatusesFromForm(
+  form: Readonly<Record<string, string>>,
+): readonly string[] {
+  return validateSetBrewfatherDiscoveryStatusesInput(
+    BREWFATHER_DISCOVERY_FIELDS.filter(
+      (field) => form[field.name] === "on" || form[field.name] === "true",
+    ).map((field) => field.status),
+  );
+}
+
+function brewfatherDiscoveryResource(
+  discoveryStatuses: readonly string[],
+): Record<string, boolean> {
+  return Object.fromEntries(
+    BREWFATHER_DISCOVERY_FIELDS.map((field) => [
+      field.name,
+      discoveryStatuses.includes(field.status),
+    ]),
+  );
+}
+
+/** What one refresh did, and what is left for later ones. */
+export function brewfatherRefreshNotice(result: SyncResult, linkedBeverages: number): string {
+  const parts = [
+    result.requestLimitReached
+      ? "Tapboard reached its hourly request limit for Brewfather."
+      : "Brewfather refresh completed.",
+  ];
+  if (linkedBeverages > 0) {
+    parts.push(`Refreshed ${result.linkedSynced} of ${linkedBeverages} linked beverages.`);
+    if (result.linkedWaiting > 0)
+      parts.push(`${result.linkedWaiting} due for a refresh are waiting for a later sync.`);
+    else if (result.linkedSynced < linkedBeverages) parts.push("The others follow in later syncs.");
+  }
+  return parts.join(" ");
+}
+
+function requireOutboundService(dependencies: RequireOutboundServiceDependencies): OutboundService {
+  const service = dependencies.outboundService;
+  if (service === undefined) {
+    throw new ApplicationError({
+      category: "unavailable",
+      code: "outbound.unavailable",
+      clientMessage: "Outbound delivery is not available.",
+    });
+  }
+  return service;
+}
+
+function outboundDestinationOrNotFound(
+  service: OutboundService,
+  destinationId: string,
+): OutboundDestination {
+  const destination = service.get(destinationId);
+  if (destination === undefined) {
+    throw new ApplicationError({
+      category: "not_found",
+      code: "outbound.destination_not_found",
+      clientMessage: "Outbound destination not found.",
+    });
+  }
+  return destination;
+}
+
+/** The settings a destination's forms start from: never its address, token or a secret value. */
+function configPresentation(destination: OutboundDestination): Record<string, unknown> {
+  const config = destination.currentVersion?.config;
+  const homeAssistant = config?.transport === "home_assistant";
+  const configured = homeAssistant ? config.authConfigured : config?.endpointConfigured === true;
+  const available = homeAssistant ? config.authAvailable : config?.endpointAvailable === true;
+  return {
+    credentialConfigured: configured,
+    credentialLabel: available
+      ? "Saved"
+      : configured
+        ? "Saved, but can't be read"
+        : homeAssistant
+          ? "No token"
+          : "No address",
+    ...(config?.transport === "webhook"
+      ? { payloadFormat: config.payloadFormat, allowPrivateNetwork: config.allowPrivateNetwork }
+      : {}),
+    staticHeaders: config?.staticHeaders ?? [],
+    secretHeaders: (config?.secretHeaders ?? []).map((header) => ({
+      name: header.name,
+      slot: header.slot,
+      stateLabel:
+        header.available === true
+          ? "Saved"
+          : header.configured
+            ? "Saved, but can't be read"
+            : "No value yet",
+    })),
+  };
+}
+
+function subscriptionsFromForm(form: Readonly<Record<string, string>>): readonly EventType[] {
+  return EVENT_FIELDS.filter((field) => form[field.name] === "on").map((field) => field.eventType);
+}
+
+/** The filled-in static header rows; a row left blank is a header not added, or removed. */
+function staticHeadersFromForm(form: Readonly<Record<string, string>>): readonly OutboundHeader[] {
+  const rows: OutboundHeader[] = [];
+  for (let index = 0; index < MAX_HEADER_ROWS; index += 1) {
+    const name = (form[`static_header_${index}_name`] ?? "").trim();
+    const value = form[`static_header_${index}_value`] ?? "";
+    if (name === "" && value.trim() === "") continue;
+    rows.push({ name, value });
+  }
+  return rows;
+}
+
+/** The filled-in secret header rows; a blank value keeps the stored one, a blank name drops it. */
+function secretHeadersFromForm(
+  form: Readonly<Record<string, string>>,
+): readonly OutboundSecretHeaderInput[] {
+  const rows: OutboundSecretHeaderInput[] = [];
+  for (let index = 0; index < MAX_HEADER_ROWS; index += 1) {
+    const name = (form[`secret_header_${index}_name`] ?? "").trim();
+    const slot = (form[`secret_header_${index}_slot`] ?? "").trim();
+    const value = form[`secret_header_${index}_value`] ?? "";
+    if (name === "" && value.trim() === "") continue;
+    rows.push({
+      name,
+      ...(slot === "" ? {} : { slot }),
+      ...(value === "" ? {} : { value: validateHeaderSecretValue(value) }),
+    });
+  }
+  return rows;
+}
+
+/** A submitted Home Assistant token, checked before it goes anywhere; blank keeps the stored one. */
+function tokenFromForm(form: Readonly<Record<string, string>>): {
+  readonly token?: string;
+} {
+  return form.token === undefined || form.token === ""
+    ? {}
+    : { token: validateHomeAssistantToken(form.token) };
+}
+
+function payloadFromForm(form: Readonly<Record<string, string>>): {
+  readonly payloadFormat: "standard" | "discord";
+  readonly allowPrivateNetwork: boolean;
+} {
+  const payloadFormat =
+    form.payloadFormat === undefined || form.payloadFormat === "standard"
+      ? "standard"
+      : form.payloadFormat === "discord"
+        ? "discord"
+        : invalidForm("Payload format is invalid.", "payloadFormat");
+  return { payloadFormat, allowPrivateNetwork: form.allowPrivateNetwork === "on" };
+}
+
+/** The add form of a destination. */
+function destinationFromForm(
+  form: Readonly<Record<string, string>>,
+  kind: "home-assistant" | "webhook" | "discord",
+): CreateOutboundDestinationInput {
+  const transport = kind === "home-assistant" ? "home_assistant" : "webhook";
+  const common = {
+    label: form.label ?? "",
+    transport,
+    required: form.required === "on",
+    enabled: form.enabled === "on",
+    subscriptions: subscriptionsFromForm(form),
+    staticHeaders: staticHeadersFromForm(form),
+    secretHeaders: secretHeadersFromForm(form),
+  } as const;
+  if (transport === "home_assistant") {
+    const baseUrl = (form.baseUrl ?? "").trim();
+    if (baseUrl === "") invalidForm("Enter the Home Assistant address.", "baseUrl");
+    return { ...common, baseUrl, ...tokenFromForm(form) };
+  }
+  const webhookUrl = (form.webhookUrl ?? "").trim();
+  if (webhookUrl === "") invalidForm("Enter the address to send to.", "webhookUrl");
+  return {
+    ...common,
+    webhookUrl,
+    payloadFormat: kind === "discord" ? "discord" : "standard",
+    allowPrivateNetwork: form.allowPrivateNetwork === "on",
+  };
+}
+
+/** A destination page's live Settings form. */
+function settingsFromForm(
+  form: Readonly<Record<string, string>>,
+  transport: OutboundTransport,
+): OutboundSettingsInput {
+  return {
+    label: form.label ?? "",
+    subscriptions: subscriptionsFromForm(form),
+    ...(transport === "webhook" ? payloadFromForm(form) : {}),
+  };
+}
+
+/** A destination page's Headers form, which always posts every row. */
+function headersFromForm(form: Readonly<Record<string, string>>): OutboundHeadersInput {
+  return {
+    staticHeaders: staticHeadersFromForm(form),
+    secretHeaders: secretHeadersFromForm(form),
+  };
+}
+
+function machineKeyPageData(
+  dependencies: MachineKeyPageDataDependencies,
+  context: AdminContext,
+  title: string,
+  source: { readonly id: string; readonly name: string },
+  machineKey: string,
+): Readonly<Record<string, unknown>> {
+  const display = dependencies.displayService.getSettings();
+  const returnPath = connectionPath(source.id);
+  const breadcrumbs = adminBreadcrumbs(returnPath, returnPath, title, [
+    { label: source.name, href: returnPath },
+  ]);
+  return {
+    page: {
+      title,
+      documentTitle: `${source.name} · ${title}`,
+      path: returnPath,
+      breadcrumbs,
+      csrfToken: context.csrfToken,
+      siteName: display.tapboardName,
+      themeColors: ADMIN_THEME_COLORS,
+      displayStylesheetHref: displayStylesheetHref(display.theme, display.accent, display.font),
+      returnPath,
+    },
+    nav: adminNav(returnPath, breadcrumbs),
+    source: { name: source.name },
+    machineKey,
+    endpointUrl: telemetryEndpointUrl(dependencies.canonicalOrigin),
+  };
+}

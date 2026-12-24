@@ -135,6 +135,12 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     ["Hefeweizen", "Mystery beer"],
   );
   assert.doesNotMatch(JSON.stringify(dashboard), /Spiced Lager/u);
+  // Connections has a scale in each state: this one is silent, and no Tap uses the spare one.
+  const statusCell = (word: string) =>
+    new RegExp(`<td>\\s*<span\\s+class="badge[^>]*>${word}</span>`, "u");
+  const sampleScales = await (await h.request("/admin/connections")).text();
+  assert.match(sampleScales, statusCell("Needs attention"));
+  assert.match(sampleScales, statusCell("Waiting for first data"));
   // Its scale reports again once it is switched on, as after a new battery.
   const resumed = await h.post(
     "/admin/simulation/sensor",
@@ -184,9 +190,20 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     { Accept: "application/json" },
   );
   assert.equal(stale.status, 403);
-  for (const path of ["/admin/integrations", "/admin//integrations/"]) {
+  for (const path of ["/admin/connections/new/webhook", "/admin//connections/new/brewfather/"]) {
     assert.equal((await h.request(path)).status, 409);
   }
+  const connections = await (await h.request("/admin/connections")).text();
+  assert.match(connections, statusCell("Working"));
+  const spareSensor = /href="(\/admin\/connections\/[^"]+)">Simulation spare sensor</u.exec(
+    connections,
+  )![1]!;
+  assert.match(
+    await (await h.request(spareSensor)).text(),
+    /Refused a reading for Tap 1, because Tap 1 doesn(?:'|&#39;)t use this scale or sensor/u,
+  );
+  assert.equal((await h.request("/admin/integrations/telemetry")).status, 303);
+  assert.equal((await h.post(`${spareSensor}/remove`)).status, 409, "nothing changes from there");
   assert.equal((await h.request("/api//admin/simulation/")).status, 200);
   const batch = await h.request("/api/v1//telemetry/batch/", {
     method: "POST",

@@ -95,6 +95,12 @@ export async function adminApp(
       assert.equal(response.status, 200, path);
       return response.chunks.join("");
     },
+    /** Where a GET leads: the address of its redirect. */
+    async redirect(path: string): Promise<string> {
+      const response = await send(path);
+      assert.equal(response.status, 303, path);
+      return response.headers.location ?? "";
+    },
     async post(path: string, values: Record<string, string>): Promise<string> {
       const response = await send(path, values);
       assert.equal(response.status, 303, path);

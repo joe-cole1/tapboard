@@ -1,0 +1,14 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", { title: "Add connection", intro: "What do you want to connect?" }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <section class="auto-grid auto-grid--md" aria-label="Kinds of connection">
+    <% for (const kind of it.kinds) { %>
+      <article class="card">
+        <%~ include("/partials/section-heading", { title: kind.label, titleHref: kind.href }) %>
+        <p><%= kind.text %></p>
+      </article>
+    <% } %>
+  </section>
+</main>

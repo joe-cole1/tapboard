@@ -12,12 +12,12 @@
       id: "system-status-heading",
       title: "System status",
       badge: it.system.badge,
-      actions: [{ label: "Integrations", href: "/admin/integrations" }],
+      actions: [{ label: "Connections", href: "/admin/connections" }],
     }) %>
     <dl class="key-value-list">
       <div><dt>Version</dt><dd><%= it.system.version %></dd></div>
       <div><dt>Database version</dt><dd><%= it.system.schemaVersion %></dd></div>
-      <div><dt>Integrations</dt><dd><%= it.system.connectivity %></dd></div>
+      <div><dt>Connections</dt><dd><%= it.system.connectivity %></dd></div>
       <div><dt>Open displays</dt><dd><%= it.system.liveClients.public.clients %></dd></div>
       <div><dt>Open Admin pages</dt><dd><%= it.system.liveClients.admin.clients %></dd></div>
       <div><dt>Database size</dt><dd><%= (it.system.diagnostics.storage.pageCount * it.system.diagnostics.storage.pageSizeBytes / 1000000).toFixed(1) %> MB</dd></div>

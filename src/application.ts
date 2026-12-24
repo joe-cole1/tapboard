@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname } from "node:path";
@@ -70,6 +71,7 @@ import {
   type PublicTapWarsService,
 } from "./features/tap-wars/index.ts";
 import { LiveUpdateService, observeCommittedCalls } from "./features/live/index.ts";
+import { ConnectionService } from "./features/connectors/service.ts";
 import { startConnectivityMonitor } from "./features/dashboard/connectivity-monitor.ts";
 import { registerWebRoutes } from "./features/web/index.ts";
 import { createLogger, type Logger } from "./shared/logging.ts";
@@ -81,6 +83,7 @@ import {
   OutboundService,
   OutboundWorker,
   type OutboundTransportRouter,
+  type OutboundTransportSendInput,
   type OutboundWorkerOptions,
 } from "./features/outbound/index.ts";
 import {
@@ -119,6 +122,7 @@ export interface OutboundRuntime {
         | "onDestinationDisabled"
         | "onDestinationCredentialsChanged"
         | "onHomeAssistantConnectionState"
+        | "testDestination"
       >
     >;
   readonly start?: () => void;
@@ -132,52 +136,61 @@ function createDefaultOutboundRuntime(options: OutboundRuntimeFactoryOptions): O
   const homeAssistant = new HomeAssistantConnectionManager({
     onConnectionStateChanged: (event) => workerRef.current?.onHomeAssistantConnectionState(event),
   });
+  const homeAssistantTests = new Set<HomeAssistantConnectionManager>();
   const webhook = new WebhookTransport({
+    publicContextResolver: options.publicContextResolver,
+  });
+  const homeAssistantDestination = (
+    input: Omit<OutboundTransportSendInput, "envelope">,
+  ): HomeAssistantDestination => {
+    const { config } = input.version;
+    return {
+      destinationId: input.destination.id,
+      destinationVersionId: input.version.id,
+      ...(input.bindingGeneration === undefined
+        ? {}
+        : { bindingGeneration: input.bindingGeneration }),
+      baseUrl: input.endpoint ?? (config.transport === "home_assistant" ? config.baseUrl : ""),
+      token: input.token ?? "",
+      headers: input.headers,
+    };
+  };
+  const webhookDestination = (
+    input: Omit<OutboundTransportSendInput, "envelope">,
+  ): WebhookDestination => ({
+    endpoint: input.endpoint ?? "",
+    headers: input.headers,
+    payloadFormat: input.payloadFormat ?? "standard",
+    allowPrivateNetwork: input.allowPrivateNetwork === true,
     publicContextResolver: options.publicContextResolver,
   });
   const router: OutboundTransportRouter = options.transportRouter ?? {
     send(input) {
-      if (input.destination.transport === "home_assistant") {
-        const config = input.version.config;
-        const destination: HomeAssistantDestination = {
-          destinationId: input.destination.id,
-          destinationVersionId: input.version.id,
-          ...(input.bindingGeneration === undefined
-            ? {}
-            : { bindingGeneration: input.bindingGeneration }),
-          baseUrl: input.endpoint ?? (config.transport === "home_assistant" ? config.baseUrl : ""),
-          token: input.token ?? "",
-          headers: input.headers,
-        };
-        return homeAssistant.sendEvent(destination, input.envelope);
-      }
-      const destination: WebhookDestination = {
-        endpoint: input.endpoint ?? "",
-        headers: input.headers,
-        payloadFormat: input.payloadFormat ?? "standard",
-        allowPrivateNetwork: input.allowPrivateNetwork === true,
-        publicContextResolver: options.publicContextResolver,
-      };
-      return webhook.sendEvent(destination, input.envelope);
+      return input.destination.transport === "home_assistant"
+        ? homeAssistant.sendEvent(homeAssistantDestination(input), input.envelope)
+        : webhook.sendEvent(webhookDestination(input), input.envelope);
     },
     ensureHealthy(input) {
-      const config = input.version.config;
-      const destination: HomeAssistantDestination = {
-        destinationId: input.destination.id,
-        destinationVersionId: input.version.id,
-        ...(input.bindingGeneration === undefined
-          ? {}
-          : { bindingGeneration: input.bindingGeneration }),
-        baseUrl: input.endpoint ?? (config.transport === "home_assistant" ? config.baseUrl : ""),
-        token: input.token ?? "",
-        headers: input.headers,
-      };
-      return homeAssistant.ensureAuthenticated(destination);
+      return homeAssistant.ensureAuthenticated(homeAssistantDestination(input));
+    },
+    async test(input) {
+      if (input.destination.transport !== "home_assistant")
+        return webhook.sendTest(webhookDestination(input), randomUUID(), new Date().toISOString());
+      // Its own connection: the lasting one may be open from before, or have given up.
+      const attempt = new HomeAssistantConnectionManager();
+      homeAssistantTests.add(attempt);
+      try {
+        return await attempt.ensureAuthenticated(homeAssistantDestination(input));
+      } finally {
+        attempt.stop();
+        homeAssistantTests.delete(attempt);
+      }
     },
     closeDestination(destinationId) {
       homeAssistant.closeDestination(destinationId);
     },
     stop() {
+      for (const attempt of homeAssistantTests) attempt.stop();
       homeAssistant.stop();
       webhook.stop();
     },
@@ -760,6 +773,7 @@ class FoundationApplication implements Application {
             healthService.onAuthorityChanged(database, event);
           },
         },
+        readingFreshnessMs: (tapId) => healthService.readingFreshnessMs(tapId),
         acceptedExtensionPort: {
           onAcceptedSample: (database, event) => {
             rawDetectorService.onAcceptedSample(database, event);
@@ -891,6 +905,19 @@ class FoundationApplication implements Application {
             onError: () => this.#logger.error("Outbound worker failed"),
           });
 
+      const outboundWorker = this.#outboundRuntime?.worker;
+      const connectionService = new ConnectionService({
+        database: this.#database,
+        telemetryService,
+        tapService,
+        healthService,
+        beverageService,
+        outboundService,
+        ...(outboundWorker?.testDestination === undefined
+          ? {}
+          : { testDestination: (id: string) => outboundWorker.testDestination!(id) }),
+      });
+
       const router = new Router(this.#logger);
       const readinessHandler = (_request: IncomingMessage, response: ServerResponse): void => {
         if (!this.isReady()) {
@@ -935,6 +962,7 @@ class FoundationApplication implements Application {
         tapWarsService,
         publicTapWarsService,
         outboundService,
+        connectionService,
         systemService,
         isReady: () => this.isReady(),
       });

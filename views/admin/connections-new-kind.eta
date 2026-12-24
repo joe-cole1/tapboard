@@ -1,0 +1,50 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<% const kind = it.kind.key; %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", { title: it.page.title, intro: it.kind.text }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <section aria-label="<%= it.page.title %>">
+  <% if (kind === "brewfather") { %>
+    <%~ include("/admin/connection-brewfather-account", { page: it.page, credentialStorage: it.credentialStorage, configured: false }) %>
+  <% } else { %>
+    <form class="form<% if (kind !== "scale") { %> form--wide<% } %>" action="/admin/connections/new/<%= kind %>" method="post">
+      <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }] }) %>
+      <% if (kind === "scale") { %>
+        <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
+        <p class="muted">Tapboard then shows its key once.</p>
+      <% } else { %>
+        <label class="field">Name <input name="label" maxlength="120" required autocomplete="off" /></label>
+        <% if (kind === "home-assistant") { %>
+          <div class="auto-grid auto-grid--lg">
+            <label class="field">Address <input name="baseUrl" type="url" maxlength="2048" placeholder="http://homeassistant.lan:8123" required autocomplete="off" /></label>
+            <label class="field">Access token <input name="token" type="password" maxlength="4096" autocomplete="new-password" /></label>
+          </div>
+          <p class="muted">Create a long-lived access token on your Home Assistant profile page. Tapboard never shows it again.</p>
+        <% } else { %>
+          <label class="field"><%= kind === "discord" ? "Discord webhook address" : "Address" %> <input name="webhookUrl" type="url" maxlength="2048" required autocomplete="off" /></label>
+          <p class="muted">Tapboard never shows the address again, and doesn't follow redirects.</p>
+          <% if (kind === "webhook") { %>
+            <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: false }) %>
+          <% } %>
+        <% } %>
+        <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields,
+          subscriptions: it.eventFields.map((field) => field.eventType) }) %>
+        <div class="auto-grid auto-grid--md">
+          <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="enabled" value="on" checked
+            /><span>Turned on <small>Turn off to add it without sending anything yet.</small></span></label>
+          <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="required" value="on"
+            /><span>Required <small>Show failed deliveries as a connection problem on Overview.</small></span></label>
+        </div>
+        <% if (kind !== "discord") { %>
+          <%~ include("/partials/outbound-headers", { staticHeaders: [], secretHeaders: [], maxHeaderRows: it.maxHeaderRows }) %>
+        <% } %>
+      <% } %>
+      <div class="form-actions">
+        <button class="button button--primary" type="submit"><%= it.page.title %></button>
+        <a class="button button--secondary" href="/admin/connections">Cancel</a>
+      </div>
+    </form>
+  <% } %>
+  </section>
+</main>

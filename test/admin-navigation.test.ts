@@ -65,7 +65,7 @@ void test("tabs mark exactly the current page", () => {
       ["History", true],
     ],
   );
-  for (const section of ["keg-room", "integrations", "display", "logs"] as const) {
+  for (const section of ["keg-room", "display", "logs"] as const) {
     const first = adminTabs(section, adminTabs(section, "").items[0]!.href);
     assert.equal(first.items.filter((item) => item.current).length, 1, section);
   }
@@ -76,7 +76,7 @@ void test("the menu always lists Logs and Simulation under Configure", () => {
     .groups.find((group) => group.label === "Configure")!
     .items.map((item) => [item.label, item.href]);
   assert.deepEqual(configure, [
-    ["Integrations", "/admin/integrations"],
+    ["Connections", "/admin/connections"],
     ["Display", "/admin/display"],
     ["System", "/admin/system"],
     ["Logs", "/admin/logs"],

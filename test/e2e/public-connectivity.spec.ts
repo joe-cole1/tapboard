@@ -76,7 +76,7 @@ test("integration status refreshes stay out of the public header while Admin and
     }
     await admin.goto("/admin/overview");
     await expect(
-      admin.getByRole("region", { name: "Integrations" }).locator(".status-line"),
+      admin.getByRole("region", { name: "Connections" }).locator(".status-line"),
     ).toHaveText(/Connected|Partial|Disconnected/u);
   } finally {
     try {

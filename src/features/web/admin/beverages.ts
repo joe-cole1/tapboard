@@ -85,7 +85,7 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
             }
           : {
               title: "No beverages yet",
-              text: "Add one here, or connect Brewfather in Integrations.",
+              text: "Add one here, or add Brewfather in Connections.",
             },
         pageNavigation: numberedPageNavigation(
           "Beverage pages",

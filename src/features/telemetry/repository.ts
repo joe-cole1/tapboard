@@ -8,6 +8,7 @@ import type {
   TelemetryRollupRow,
   TelemetryRollupSettingsRow,
   TelemetrySettingsRow,
+  TelemetrySourceLatestReading,
   TelemetrySourceRow,
   TelemetrySourceTapReadingRow,
   TelemetrySourceTapStatusRow,
@@ -15,75 +16,6 @@ import type {
 
 /** Maximum rows removed per table by one bounded telemetry prune call. */
 export const TELEMETRY_PRUNE_BATCH_SIZE = 500;
-
-export const TELEMETRY_ADMIN_SOURCE_PAGE_SIZE = 25;
-
-function boundedTelemetryQuery(query: string): string {
-  const characters = Array.from(query.trim());
-  while (characters.length > 0 && Buffer.byteLength(characters.join(""), "utf8") > 80) {
-    characters.pop();
-  }
-  return characters.join("");
-}
-
-function telemetrySourceSearch(query: string): {
-  readonly pattern: string;
-  readonly enabled: boolean;
-} {
-  const bounded = boundedTelemetryQuery(query);
-  const escaped = bounded.replace(/[\\%_]/gu, (value) => `\\${value}`);
-  return { pattern: `%${escaped}%`, enabled: bounded.length > 0 };
-}
-
-export function countTelemetrySourcesPage(
-  database: DatabaseExecutor,
-  query: string,
-  state: "active" | "disabled",
-): number {
-  const search = telemetrySourceSearch(query);
-  const stateClause = state === "active" ? "disabled_at IS NULL" : "disabled_at IS NOT NULL";
-  const searchClause = search.enabled
-    ? `AND (LOWER(name) LIKE LOWER(?) ESCAPE '\\'
-            OR LOWER(id) LIKE LOWER(?) ESCAPE '\\')`
-    : "";
-  const params = search.enabled ? [search.pattern, search.pattern] : [];
-  return (
-    database
-      .prepare<unknown[], { readonly count: number }>(
-        `SELECT COUNT(*) AS count FROM telemetry_sources WHERE ${stateClause} ${searchClause}`,
-      )
-      .get(...params)?.count ?? 0
-  );
-}
-
-export function listTelemetrySourcePage(
-  database: DatabaseExecutor,
-  query: string,
-  state: "active" | "disabled",
-  page: number,
-  pageSize = TELEMETRY_ADMIN_SOURCE_PAGE_SIZE,
-): readonly TelemetrySourceRow[] {
-  const search = telemetrySourceSearch(query);
-  const boundedPage = Math.max(1, Math.trunc(page));
-  const boundedSize = Math.max(1, Math.min(25, Math.trunc(pageSize)));
-  const stateClause = state === "active" ? "disabled_at IS NULL" : "disabled_at IS NOT NULL";
-  const searchClause = search.enabled
-    ? `AND (LOWER(name) LIKE LOWER(?) ESCAPE '\\'
-            OR LOWER(id) LIKE LOWER(?) ESCAPE '\\')`
-    : "";
-  const params = search.enabled
-    ? [search.pattern, search.pattern, boundedSize, (boundedPage - 1) * boundedSize]
-    : [boundedSize, (boundedPage - 1) * boundedSize];
-  return database
-    .prepare<unknown[], TelemetrySourceRow>(
-      `SELECT id, name, current_machine_key_id, created_at, updated_at, disabled_at
-       FROM telemetry_sources
-       WHERE ${stateClause} ${searchClause}
-       ORDER BY name COLLATE NOCASE ASC, id ASC
-       LIMIT ? OFFSET ?`,
-    )
-    .all(...params);
-}
 
 export function insertTelemetrySource(
   database: DatabaseExecutor,
@@ -812,6 +744,38 @@ export function readSourceTapReading(
        WHERE source_id = ? AND tap_id = ? AND metric = ?`,
     )
     .get(sourceId, tapId, metric);
+}
+
+/** The newest value of every metric a source has sent, for each Tap by number, newest first. */
+export function listLatestSourceReadings(
+  database: DatabaseExecutor,
+  sourceId: string,
+): readonly TelemetrySourceLatestReading[] {
+  return database
+    .prepare<[string], TelemetrySourceLatestReading>(
+      `SELECT t.tap_number AS tapNumber, r.metric, r.value, r.received_at AS receivedAt
+       FROM telemetry_source_tap_readings r
+       JOIN taps t ON t.id = r.tap_id
+       WHERE r.source_id = ?
+       ORDER BY r.received_at DESC, t.tap_number, r.metric`,
+    )
+    .all(sourceId);
+}
+
+/** When a source's newest accepted reading for a Tap arrived, or null before the first. */
+export function readLastReceivedAt(
+  database: DatabaseExecutor,
+  sourceId: string,
+  tapId: string,
+): string | null {
+  return (
+    database
+      .prepare<[string, string], { readonly received_at: string | null }>(
+        `SELECT MAX(received_at) AS received_at
+         FROM telemetry_source_tap_readings WHERE source_id = ? AND tap_id = ?`,
+      )
+      .get(sourceId, tapId)?.received_at ?? null
+  );
 }
 
 /** The newest accepted sample time for a source/Tap, across every metric. */

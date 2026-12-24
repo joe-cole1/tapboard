@@ -67,6 +67,16 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
   let now = ORIGIN;
   const clock = () => new Date(now);
   const database = openDatabase(path, { migrations });
+  // Today's services also note connections. A database from before those tables gets stand-ins
+  // that vanish when it closes, so the upgrade under test starts from the real old schema.
+  if (migrations !== MIGRATIONS)
+    database.execute(`
+      CREATE TEMP TABLE connections (id TEXT PRIMARY KEY, adapter_id TEXT, created_at TEXT);
+      CREATE TEMP TABLE connection_log (
+        id INTEGER PRIMARY KEY, connection_id TEXT, kind TEXT, outcome TEXT, code TEXT,
+        event_type TEXT, tap_number INTEGER, repeat_count INTEGER DEFAULT 1,
+        first_at TEXT, last_at TEXT
+      );`);
   const detector = new DetectorService(database, { now: clock });
   const machineKeyService = createMachineKeyService(database, { now: clock });
   const tapService = createTapService(database, { extensionPort: detector, now: clock });

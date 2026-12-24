@@ -446,14 +446,14 @@ void test("Admin shell exposes all independently reachable navigation seams", ()
     taps: [],
     kegRoom: [],
     connectivity: { label: "Connected", tone: "healthy" },
-    integrations: [],
+    connections: [],
   });
   for (const item of nav.groups.flatMap((group) => group.items)) {
     assert.match(html, new RegExp(`href="${item.href}"`, "u"));
   }
   assert.match(html, /aria-current="page"/u);
   assert.match(html, /Skip to content/u);
-  assert.match(html, />Integrations<\/h2>/u);
+  assert.match(html, />Connections<\/h2>/u);
   assert.match(html, /All Taps are healthy\./u);
 });
 

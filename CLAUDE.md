@@ -42,6 +42,8 @@ requirements.
   `telemetry/detector.ts` (pure pour detector) → pours, forecasts, and `health/` incidents.
 - Events out: `events/` (envelope) → `outbox/` → `outbound/` (Home Assistant and webhook
   transports).
+- `connectors/`: the registry of connection kinds, their status words, Test and history. Each
+  kind's own feature still owns its settings and secrets.
 - Brewfather: `beverages/brewfather/`. Flavor: `story/flavor/` (pure functions). To add or update a
   catalog ingredient from a name and data sheet, follow `.claude/skills/flavor-catalog/SKILL.md`.
 - `src/features/web/` and `views/`: server-rendered Admin and public pages (Eta). `public/js/` is
@@ -75,6 +77,8 @@ requirements.
 - Make the smallest change that fully solves the task. Reuse existing helpers first.
 - No speculative abstractions, configuration options, plugin points, or "future integration"
   seams. Add generality only when a second real use exists.
+- The one extension point is the connector registry in `src/features/connectors/`. It lists the
+  connection kinds compiled into this repository. Tapboard never loads third-party code at runtime.
 - No alias exports, duplicate method names, or "backward-compatible" synonyms for internal code.
   Rename and update the callers.
 - One canonical input shape per internal API (no camelCase and snake_case variants).

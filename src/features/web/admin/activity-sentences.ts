@@ -25,7 +25,7 @@ const SOURCE_ROLES: Readonly<Record<string, string>> = {
 const DESTINATION_CHANGES: Readonly<Record<string, string>> = {
   created: "added",
   required: "Required setting changed",
-  retired: "retired",
+  retired: "removed",
   token_configured: "access token saved",
   token_removed: "access token removed",
   header_secret_configured: "secret header saved",
@@ -180,16 +180,16 @@ function brewfatherSentence({ change, enabled, failed, synced }: SystemActivityF
 }
 
 function sourceSentence(entry: Entry): string | null {
-  const source = entry.facts.name ?? "a deleted telemetry source";
+  const source = entry.facts.name ?? "a deleted scale or sensor";
   switch (entry.action) {
     case "api_key_created":
-      return `${source} added as a telemetry source`;
+      return `${source} added as a scale or sensor`;
     case "api_key_rotated":
       return `${source} key replaced`;
     case "api_key_revoked":
-      return `${source} disabled`;
+      return `${source} removed`;
     case "entity_changed":
-      return `Telemetry source renamed to ${source}`;
+      return `Scale or sensor renamed to ${source}`;
     default:
       return null;
   }
@@ -217,7 +217,7 @@ function healthSentence({ facts }: Entry): string | null {
 }
 
 function outboundSentence({ action, facts }: Entry): string | null {
-  const destination = facts.name ?? "a deleted destination";
+  const destination = facts.name ?? "a deleted connection";
   if (action === "status_degraded") return `Deliveries to ${destination} are failing`;
   if (action === "status_recovered") return `Deliveries to ${destination} are working again`;
   const change = facts.change === null ? undefined : DESTINATION_CHANGES[facts.change];

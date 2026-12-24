@@ -1,0 +1,228 @@
+import type { ConnectionLogEntry, ConnectionSummary } from "../../connectors/types.ts";
+import type { EventType } from "../../events/types.ts";
+import { zonedParts } from "../../../shared/time-zone.ts";
+import { ADMIN_TIMESTAMP_MONTHS, relativeTimeLabel } from "./presentation.ts";
+
+export const EVENT_FIELDS = [
+  {
+    eventType: "fill.assigned",
+    name: "subscription_fill_assigned",
+    label: "Filled Keg put on a Tap",
+  },
+  { eventType: "fill.ended", name: "subscription_fill_ended", label: "Keg kicked" },
+  { eventType: "pour.completed", name: "subscription_pour_completed", label: "Pour finished" },
+  { eventType: "keg.low", name: "subscription_keg_low", label: "Low keg level" },
+  {
+    eventType: "health.transitioned",
+    name: "subscription_health_transitioned",
+    label: "Health warning started or ended",
+  },
+  {
+    eventType: "integration.status_changed",
+    name: "subscription_integration_status_changed",
+    label: "Connection status changed",
+  },
+] as const satisfies readonly {
+  readonly eventType: EventType;
+  readonly name: string;
+  readonly label: string;
+}[];
+
+export function eventLabel(eventType: string): string {
+  return EVENT_FIELDS.find((field) => field.eventType === eventType)?.label ?? eventType;
+}
+
+/** Shown for a code this version does not know, such as one written by a newer version. */
+export const UNKNOWN_PROBLEM = "Something went wrong that this version can't describe";
+
+const HA_LOST = "The connection to Home Assistant was lost";
+const HA_UNREACHABLE = "Can't reach Home Assistant at that address";
+const HA_SLOW = "Home Assistant took too long to answer";
+const HA_SETTINGS = "The Home Assistant address, token or headers can't be used";
+const RECEIVER_LOST = "The receiver closed the connection before it answered";
+const RECEIVER_SLOW = "The receiver took too long to answer";
+const KEY_UNUSABLE =
+  "The saved key or token can't be read. Check TAPBOARD_SECRET_KEY on the server";
+const HEADER_MISSING = "A secret header has no value";
+const CHANGED = "The settings changed while it was sending";
+const RESTARTED = "Tapboard stopped while it was sending";
+
+/** One sentence per result code, without its full stop. */
+const PROBLEMS: Readonly<Record<string, string>> = {
+  // Home Assistant
+  ha_auth_invalid: "Home Assistant refused the access token",
+  ha_auth_send_failed: HA_LOST,
+  ha_auth_timeout: HA_SLOW,
+  ha_connect_failed: HA_UNREACHABLE,
+  ha_connect_timeout: HA_UNREACHABLE,
+  ha_connection_failed: HA_UNREACHABLE,
+  ha_destination_changed: CHANGED,
+  ha_destination_closed: CHANGED,
+  ha_id_exhausted: HA_LOST,
+  ha_invalid_configuration: HA_SETTINGS,
+  ha_invalid_event: "The event could not be prepared for Home Assistant",
+  ha_not_ready: HA_LOST,
+  ha_pending_limit: "Too many events were waiting for Home Assistant to answer",
+  ha_probe_failed: HA_LOST,
+  ha_request_timeout: HA_SLOW,
+  ha_result_failed: "Home Assistant refused the event",
+  ha_send_failed: HA_LOST,
+  ha_socket_closed: HA_LOST,
+  ha_socket_error: HA_UNREACHABLE,
+  ha_stopped: RESTARTED,
+  token_missing: "The access token is missing",
+  // Webhooks
+  webhook_connect_timeout: "Can't reach that address",
+  webhook_dns_failed: "Can't find that address",
+  webhook_dns_unsafe:
+    "That address is on a private network or this server, which isn't allowed for this connection",
+  webhook_invalid_configuration: "The address or headers can't be used",
+  webhook_invalid_status: "The receiver sent an answer Tapboard can't read",
+  webhook_redirect: "The receiver points to another address, and Tapboard doesn't follow that",
+  webhook_request_error: "Can't reach that address",
+  webhook_response_aborted: RECEIVER_LOST,
+  webhook_response_closed: RECEIVER_LOST,
+  webhook_response_error: RECEIVER_LOST,
+  webhook_response_timeout: RECEIVER_SLOW,
+  webhook_response_too_large: "The receiver's answer was too long",
+  webhook_stopped: RESTARTED,
+  webhook_timeout: RECEIVER_SLOW,
+  endpoint_missing: "The address is missing",
+  // Either kind
+  header_secret_missing: HEADER_MISSING,
+  secret_missing: HEADER_MISSING,
+  pending_secret: HEADER_MISSING,
+  event_unreadable: "A stored event could not be read",
+  origin_changed: "The address changed before it was sent",
+  transport_exception: "Sending failed unexpectedly",
+  transport_failed: "Sending failed",
+  delivery_failed: "Sending failed",
+  delivery_permanent: "The receiver refused the event",
+  "secrets.key_unusable": KEY_UNUSABLE,
+  // Brewfather
+  "brewfather.auth": "Brewfather refused the User ID or API key",
+  "brewfather.forbidden": "The API key isn't allowed to read batches",
+  "brewfather.not_found": "Brewfather no longer has one of the batches",
+  "brewfather.rate_limited": "Brewfather asked Tapboard to slow down",
+  "brewfather.timeout": "Brewfather took too long to answer",
+  "brewfather.network": "Can't reach Brewfather",
+  "brewfather.response_too_large": "Brewfather's answer was too large",
+  "brewfather.invalid_response": "Brewfather sent an answer Tapboard can't read",
+  "brewfather.transient": "Brewfather is having problems",
+  "brewfather.configuration": "The User ID or API key can't be used",
+  "brewfather.disposed": RESTARTED,
+  "brewfather.key_missing": "The API key is missing",
+  "brewfather.beers_failed": "Some beers couldn't be refreshed",
+  "brewfather.unexpected": "The refresh failed unexpectedly",
+};
+
+/** Why a reading was refused; the sentence names the Tap. */
+const REFUSALS: Readonly<Record<string, (tap: string) => string>> = {
+  "telemetry.not_authoritative": (tap) => `${tap} doesn't use this scale or sensor for it`,
+  "telemetry.tap_retired": (tap) => `${tap} is retired`,
+  "telemetry.future_timestamp": () => "the device's clock is ahead",
+  "telemetry.stale_timestamp": () => "it was too old",
+  "telemetry.out_of_order": () => "a newer one had already arrived",
+  "telemetry.idempotency_conflict": () => "a different reading already used its ID",
+  "taps.tap_not_found": (tap) => `there is no ${tap}`,
+};
+
+/** A code as a sentence without its full stop. */
+export function problemSentence(code: string, tapNumber: number | null = null): string {
+  const tap = tapNumber === null ? "a Tap" : `Tap ${tapNumber}`;
+  const refusal = REFUSALS[code];
+  if (refusal !== undefined) return `Refused a reading for ${tap}, because ${refusal(tap)}`;
+  if (code === "telemetry.rate_limited") return `Refused readings for ${tap} that came too fast`;
+  if (code === "telemetry.silent") return `No readings for ${tap}`;
+  const status = /^webhook_http_(\d{3})$/u.exec(code)?.[1];
+  if (status === "401" || status === "403") return `The receiver refused the sign-in (${status})`;
+  if (status === "404" || status === "410")
+    return `The receiver has nothing at that address (${status})`;
+  if (status !== undefined) return `The receiver answered with an error (${status})`;
+  return PROBLEMS[code] ?? UNKNOWN_PROBLEM;
+}
+
+/** One line of a connection's history. */
+export function historySentence(entry: ConnectionLogEntry): string {
+  const event = entry.eventType === null ? null : `"${eventLabel(entry.eventType)}"`;
+  if (entry.outcome === "problem") {
+    const problem = problemSentence(entry.code, entry.tapNumber);
+    if (entry.kind === "test") return `Test failed: ${problem}`;
+    return event === null ? problem : `${event} not sent: ${problem}`;
+  }
+  switch (entry.code) {
+    case "delivered":
+      return event === null ? "Event sent" : `Sent ${event}`;
+    case "connected":
+      return "Connected to Home Assistant";
+    case "tested":
+      return "Test worked";
+    case "account_saved":
+      return "Account saved";
+    case "synced":
+      return "Beers refreshed";
+    case "readings_started":
+      return `First reading for Tap ${entry.tapNumber}`;
+    case "readings_resumed":
+      return `Readings for Tap ${entry.tapNumber} came back`;
+    default:
+      return "Worked";
+  }
+}
+
+/** "9:14 AM" today, "Dec 20, 9:14 AM" before that. */
+export function sinceLabel(value: string, now: Date, timeZone: string): string {
+  const at = zonedParts(new Date(value), timeZone);
+  const today = zonedParts(now, timeZone);
+  const time = `${at.hour12}:${String(at.minute).padStart(2, "0")} ${at.dayPeriod}`;
+  const sameDay = at.year === today.year && at.month === today.month && at.day === today.day;
+  return sameDay ? time : `${ADMIN_TIMESTAMP_MONTHS[at.month - 1]} ${at.day}, ${time}`;
+}
+
+const STATUS_BADGES = {
+  working: { label: "Working", tone: "healthy" },
+  waiting: { label: "Waiting for first data", tone: "muted" },
+  attention: { label: "Needs attention", tone: "degraded" },
+  off: { label: "Off", tone: "muted" },
+} as const;
+
+/** The one status word for every kind of connection. */
+export function connectionBadge({
+  status,
+}: Pick<ConnectionSummary, "status">): (typeof STATUS_BADGES)[keyof typeof STATUS_BADGES] {
+  return STATUS_BADGES[status.word];
+}
+
+/** What the status word means for this connection, as one sentence. */
+export function statusSentence(connection: ConnectionSummary, now: Date, timeZone: string): string {
+  const { status } = connection;
+  switch (status.word) {
+    case "off":
+      if (connection.removed) return "Removed.";
+      return status.stopped
+        ? "Tapboard stopped it while something was missing. Turn it on to send again."
+        : "Turned off.";
+    case "attention": {
+      const { code, since, tapNumber } = status.problem ?? { code: "unknown", since: null };
+      const sentence = problemSentence(code, tapNumber ?? null);
+      return since === null
+        ? `${sentence}.`
+        : `${sentence} (since ${sinceLabel(since, now, timeZone)}).`;
+    }
+    case "waiting":
+      if (connection.connectorId === "brewfather") return "Not checked yet.";
+      if (connection.connectorId !== "tapboard-telemetry") return "Nothing sent yet.";
+      return connection.taps.every((tap) => tap.retired)
+        ? "No Tap uses it yet."
+        : "No readings yet.";
+    case "working": {
+      const at = status.lastWorkedAt;
+      if (at === null || at === undefined) return "The last check worked.";
+      const ago = relativeTimeLabel(at, now.toISOString(), timeZone);
+      if (connection.connectorId === "tapboard-telemetry") return `Last reading ${ago}.`;
+      return connection.connectorId === "brewfather"
+        ? `Last checked ${ago}.`
+        : `Last worked ${ago}.`;
+    }
+  }
+}

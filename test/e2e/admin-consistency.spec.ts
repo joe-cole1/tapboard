@@ -15,6 +15,7 @@ const TABLE_PAGES = [
   "/admin/keg-room?state=ended",
   "/admin/keg-room/kegs",
   "/admin/logs",
+  "/admin/connections",
 ];
 
 const HEADING_PAGES = [
@@ -24,10 +25,9 @@ const HEADING_PAGES = [
   "/admin/keg-room/kegs/new",
   "/admin/keg-room/fills/new",
   "/admin/tap-wars",
-  "/admin/integrations",
-  "/admin/integrations/brewfather",
-  "/admin/integrations/telemetry",
-  "/admin/integrations/outbound",
+  "/admin/connections/default",
+  "/admin/connections/new",
+  "/admin/connections/new/webhook",
   "/admin/display",
   "/admin/display/shared",
   "/admin/system",

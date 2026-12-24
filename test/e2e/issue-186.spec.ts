@@ -234,7 +234,7 @@ for (const colorScheme of ["dark", "light"] as const) {
     const context = await browser.newContext({ colorScheme });
     const page = await context.newPage();
     await login(page);
-    for (const path of ["/admin/keg-room", "/admin/taps/new", "/admin/integrations/telemetry"]) {
+    for (const path of ["/admin/keg-room", "/admin/taps/new", "/admin/connections"]) {
       await page.goto(path);
       const fields = page.locator(
         "main :is(input:not([type=hidden], [type=checkbox], [type=radio], [type=color]), select, textarea):visible",

@@ -22,8 +22,7 @@ function inputValue(html: string, name: string): string {
 void test("Outbound destination: settings and switches save live, endpoint and headers stay explicit", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database, { secretKey: SECRET_KEY });
-  await admin.post("/admin/integrations/outbound/create", {
-    transport: "webhook",
+  await admin.post("/admin/connections/new/webhook", {
     label: "Receiver",
     webhookUrl: ENDPOINT,
     enabled: "on",
@@ -32,7 +31,7 @@ void test("Outbound destination: settings and switches save live, endpoint and h
   const { id } = database
     .prepare<[], { readonly id: string }>("SELECT id FROM outbound_destinations")
     .get()!;
-  const base = `/admin/integrations/outbound/${id}`;
+  const base = `/admin/connections/${id}`;
   const page = await admin.get(base);
   assert.equal(page.includes(ENDPOINT), false);
 
@@ -63,7 +62,6 @@ void test("Outbound destination: settings and switches save live, endpoint and h
   assert.equal(resource.subscription_fill_assigned, true);
   assert.equal(resource.subscription_pour_completed, false);
   assert.equal(resource.payloadFormat, "discord");
-  assert.equal(resource.versionNumber, "2");
   assert.equal(JSON.stringify(saved.body).includes("private-path-sentinel"), false);
   assert.match(await admin.get(base), /<h1[^>]*>Renamed receiver</u);
 
@@ -75,13 +73,13 @@ void test("Outbound destination: settings and switches save live, endpoint and h
   assert.equal(off.status, 200);
   assert.deepEqual(off.body.resource, {
     enabled: false,
-    statusLabel: "Disabled",
+    statusLabel: "Off",
     statusClass: "muted",
-    disabledNote: "Disabled: Operator disabled",
+    statusNote: "Turned off.",
   });
   const on = await admin.autosave(`${base}/enabled`, { enabled: "true" });
   assert.equal((on.body.resource as Record<string, unknown>).enabled, true);
-  assert.equal((on.body.resource as Record<string, unknown>).disabledNote, "");
+  assert.equal((on.body.resource as Record<string, unknown>).statusNote, "Nothing sent yet.");
   assert.equal((await admin.autosave(`${base}/enabled`, { enabled: "maybe" })).status, 422);
 
   const required = await admin.autosave(`${base}/required`, { required: "true" });
@@ -116,39 +114,40 @@ void test("Brewfather: the sync switch saves live and the account form keeps it"
   const admin = await adminApp(context, database);
   const status = () => createBeverageService(database).getBrewfatherStatus().account;
 
-  const before = await admin.autosave("/admin/integrations/brewfather/enabled", {
+  const before = await admin.autosave("/admin/connections/default/enabled", {
     enabled: "true",
   });
-  assert.equal(before.status, 422, "there is no account to switch yet");
+  assert.equal(before.status, 404, "there is no account to switch yet");
 
-  await admin.post("/admin/integrations/brewfather", { userId: "brewer-one" });
+  await admin.post("/admin/connections/brewfather/account", { userId: "brewer-one" });
   assert.equal(status()?.enabled, true);
-  const page = await admin.get("/admin/integrations/brewfather");
-  const switchForm = form(page, "/admin/integrations/brewfather/enabled");
+  const page = await admin.get("/admin/connections/default");
+  const switchForm = form(page, "/admin/connections/default/enabled");
   assert.match(switchForm, /data-autosave="submit"/u);
   assert.match(switchForm, /aria-checked="true"/u);
-  const account = form(page, "/admin/integrations/brewfather");
+  const account = form(page, "/admin/connections/brewfather/account");
   assert.doesNotMatch(account, /name="enabled"/u);
   assert.equal(page.includes("brewer-one"), false, "the User ID is never shown");
 
-  const off = await admin.autosave("/admin/integrations/brewfather/enabled", {
+  const off = await admin.autosave("/admin/connections/default/enabled", {
     updatedAt: inputValue(switchForm, "updatedAt"),
     enabled: "false",
   });
   assert.equal(off.status, 200);
   assert.deepEqual(off.body.resource, {
     enabled: false,
-    statusLabel: "Disabled",
+    statusLabel: "Off",
     statusClass: "muted",
+    statusNote: "Turned off.",
   });
   assert.equal(status()?.enabled, false);
   assert.equal(
-    (await admin.autosave("/admin/integrations/brewfather/enabled", { enabled: "maybe" })).status,
+    (await admin.autosave("/admin/connections/default/enabled", { enabled: "maybe" })).status,
     422,
   );
 
   // Saving the account again keeps sync off.
-  await admin.post("/admin/integrations/brewfather", { userId: "brewer-two" });
+  await admin.post("/admin/connections/brewfather/account", { userId: "brewer-two" });
   assert.equal(status()?.userId, "brewer-two");
   assert.equal(status()?.enabled, false);
 });
@@ -158,26 +157,26 @@ void test("Brewfather: the account form and sync switch keep the discovery statu
   const admin = await adminApp(context, database);
   const beverages = () => createBeverageService(database);
 
-  const beforeConfig = await admin.get("/admin/integrations/brewfather");
-  assert.doesNotMatch(beforeConfig, /id="brewfather-discovery-heading"/u);
+  const beforeConfig = await admin.get("/admin/connections/new/brewfather");
+  assert.doesNotMatch(beforeConfig, /Batch statuses/u);
 
   beverages().setBrewfatherAccount({ userId: "brewer-one" });
   beverages().setBrewfatherDiscoveryStatuses(["Fermenting"]);
 
-  await admin.post("/admin/integrations/brewfather", { userId: "brewer-two" });
+  await admin.post("/admin/connections/brewfather/account", { userId: "brewer-two" });
   assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, ["Fermenting"]);
-  await admin.post("/admin/integrations/brewfather/enabled", { enabled: "false" });
+  await admin.post("/admin/connections/default/enabled", { enabled: "false" });
   assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, ["Fermenting"]);
   assert.equal(beverages().getBrewfatherStatus().account?.enabled, false);
 
-  const configuredPage = await admin.get("/admin/integrations/brewfather");
-  assert.match(configuredPage, /id="brewfather-discovery-heading"/u);
-  const discoveryForm = form(configuredPage, "/admin/integrations/brewfather/discovery-statuses");
+  const configuredPage = await admin.get("/admin/connections/default");
+  assert.match(configuredPage, /Batch statuses/u);
+  const discoveryForm = form(configuredPage, "/admin/connections/brewfather/discovery-statuses");
   assert.match(discoveryForm, /data-autosave="blur"/u);
   assert.match(discoveryForm, /name="status_fermenting"[^>]*checked/u);
 
   // Live save updates statuses and accepts an empty selection.
-  const updated = await admin.autosave("/admin/integrations/brewfather/discovery-statuses", {
+  const updated = await admin.autosave("/admin/connections/brewfather/discovery-statuses", {
     status_planning: "false",
     status_brewing: "on",
     status_fermenting: "false",
@@ -191,7 +190,7 @@ void test("Brewfather: the account form and sync switch keep the discovery statu
     "Conditioning",
   ]);
 
-  const cleared = await admin.autosave("/admin/integrations/brewfather/discovery-statuses", {
+  const cleared = await admin.autosave("/admin/connections/brewfather/discovery-statuses", {
     status_planning: "false",
     status_brewing: "false",
     status_fermenting: "false",
@@ -203,7 +202,7 @@ void test("Brewfather: the account form and sync switch keep the discovery statu
   assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, []);
 
   // Plain no-JS form post saves checked statuses and clears when none are checked.
-  await admin.post("/admin/integrations/brewfather/discovery-statuses", {
+  await admin.post("/admin/connections/brewfather/discovery-statuses", {
     status_completed: "on",
     status_archived: "on",
   });
@@ -211,6 +210,6 @@ void test("Brewfather: the account form and sync switch keep the discovery statu
     "Completed",
     "Archived",
   ]);
-  await admin.post("/admin/integrations/brewfather/discovery-statuses", {});
+  await admin.post("/admin/connections/brewfather/discovery-statuses", {});
   assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, []);
 });

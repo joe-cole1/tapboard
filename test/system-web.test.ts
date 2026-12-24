@@ -297,7 +297,7 @@ void test("every Admin link on System and Logs opens a page", async (context) =>
       hrefs.add(match[1]!.replaceAll("&amp;", "&"));
     }
   }
-  assert.ok(hrefs.has("/admin/integrations"), "System status links to Integrations");
+  assert.ok(hrefs.has("/admin/connections"), "System status links to Connections");
   for (const href of hrefs) assert.equal((await get(f, href, browser)).status, 200, href);
 });
 

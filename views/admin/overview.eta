@@ -71,10 +71,10 @@
   <section aria-labelledby="connectivity-heading">
     <%~ include("/partials/section-heading", {
       id: "connectivity-heading",
-      title: "Integrations",
-      actions: [{ label: "Open Integrations", href: "/admin/integrations" }],
+      title: "Connections",
+      actions: [{ label: "Open Connections", href: "/admin/connections" }],
     }) %>
     <p class="status-line"><%~ include("/partials/status-badge", it.connectivity) %></p>
-    <%~ include("/partials/stat-tiles", { tiles: it.integrations }) %>
+    <%~ include("/partials/stat-tiles", { tiles: it.connections }) %>
   </section>
 </main>

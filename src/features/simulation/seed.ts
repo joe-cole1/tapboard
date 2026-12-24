@@ -103,8 +103,10 @@ function upgradeLegacy(dependencies: SimulationDependencies): void {
 /**
  * Tap 7 pours a beer with a very long name, and its scale went quiet five hours ago: the services
  * here run on a clock set back that far. Switching the sensor on in the simulator revives it.
+ * The spare sensor, which no Tap uses, once sent a reading for Tap 1, so its history on
+ * Connections shows a refusal.
  */
-function seedQuietTap(dependencies: SimulationDependencies, startedAt: Date): void {
+function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date): void {
   const { database, beverageService, kegService, fillService } = dependencies;
   const actor = { actorType: "system" } as const;
   let clock = startedAt.getTime() - 5 * 60 * 60_000 - 8 * 500;
@@ -171,6 +173,15 @@ function seedQuietTap(dependencies: SimulationDependencies, startedAt: Date): vo
       }),
     );
   }
+  const spare = telemetryService.createSource({ name: "Simulation spare sensor" }, actor);
+  telemetryService.ingestSingle(
+    spare.source,
+    1,
+    validateExternalTelemetryPayload({
+      measured_at: now().toISOString(),
+      readings: [{ metric: "temperature", value: 5, unit: "c" }],
+    }),
+  );
   insertSensor(database, {
     tapId: tap.id,
     sourceId: source.id,
@@ -328,7 +339,7 @@ export function seedSimulation(
     );
     // The other side of every permanent action: a never-used Tap that can be deleted or retired
     // (switched on, it is the dashboard's empty Tap),
-    // a kicked Filled Keg that can be deleted, and a sensor no Tap uses, which can be disabled.
+    // a kicked Filled Keg that can be deleted, and a sensor no Tap uses, which can be removed.
     tapService.createTap({ tapNumber: 6, name: "Sample Spare Tap", enabled: false }, actor);
     const kickedKeg = kegService.createKeg(
       {
@@ -349,8 +360,7 @@ export function seedSimulation(
     if (fillService.getFill(kicked.id).state !== "ended") {
       throw new Error("The sample kicked keg could not be ended.");
     }
-    telemetryService.createSource({ name: "Simulation spare sensor" }, actor);
-    seedQuietTap(dependencies, now());
+    seedQuietSensors(dependencies, now());
     setSeeded(database);
     return listSensors(database);
   });

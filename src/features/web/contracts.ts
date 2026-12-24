@@ -2,6 +2,7 @@ import type { Router } from "../../infrastructure/http/router.ts";
 import type { Renderer } from "../../infrastructure/rendering/renderer.ts";
 import type { Logger } from "../../shared/logging.ts";
 import type { AuthService } from "../auth/service.ts";
+import type { ConnectionService } from "../connectors/service.ts";
 import type { DashboardService } from "../dashboard/service.ts";
 import type { PublicStoryService } from "../story/service.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
@@ -41,6 +42,7 @@ export interface WebRouteDependencies {
   readonly publicTapWarsService: PublicTapWarsService;
   /** Optional until the application composition wires Issue 79 outbound UI. */
   readonly outboundService?: OutboundService;
+  readonly connectionService: ConnectionService;
   readonly systemService?: SystemService;
   readonly isReady?: () => boolean;
 }
@@ -66,7 +68,7 @@ export type RegisterAuthenticationRoutesDependencies = Pick<
 export type RegisterOverviewPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
-  | "beverageService"
+  | "connectionService"
   | "dashboardService"
   | "displayService"
   | "fillService"
@@ -78,10 +80,12 @@ export type RegisterOverviewPagesDependencies = Pick<
   | "tapService"
   | "telemetryService"
 >;
-export type RegisterIntegrationPagesDependencies = Pick<
+export type RegisterConnectionPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
   | "beverageService"
+  | "canonicalOrigin"
+  | "connectionService"
   | "displayService"
   | "logger"
   | "outboundService"
@@ -175,10 +179,6 @@ export type RegisterSystemMutationsDependencies = Pick<
   WebRouteDependencies,
   "authService" | "canonicalOrigin" | "logger" | "router" | "systemService"
 >;
-export type RegisterOutboundMutationsDependencies = Pick<
-  WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "logger" | "outboundService" | "router"
->;
 export type RegisterDisplayMutationsDependencies = Pick<
   WebRouteDependencies,
   "authService" | "canonicalOrigin" | "displayService" | "logger" | "router"
@@ -209,13 +209,15 @@ export type RegisterTapMutationsDependencies = Pick<
   | "tapService"
   | "telemetryService"
 >;
-export type RegisterIntegrationMutationsDependencies = Pick<
+export type RegisterConnectionMutationsDependencies = Pick<
   WebRouteDependencies,
   | "authService"
   | "beverageService"
   | "canonicalOrigin"
+  | "connectionService"
   | "displayService"
   | "logger"
+  | "outboundService"
   | "renderer"
   | "router"
   | "telemetryService"
@@ -239,6 +241,8 @@ export type RenderTapDetailDependencies = Pick<
   | "telemetryService"
 >;
 export type RequireSystemServiceDependencies = Pick<WebRouteDependencies, "systemService">;
+export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageService">;
+export type ConnectionStateDependencies = Pick<WebRouteDependencies, "displayService">;
 export type RequireOutboundServiceDependencies = Pick<WebRouteDependencies, "outboundService">;
 export type RenderAdminDependencies = Pick<WebRouteDependencies, "displayService" | "renderer">;
 export type RegisterAdminGetDependencies = Pick<
