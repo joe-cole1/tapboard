@@ -17,6 +17,7 @@ import {
 } from "../../telemetry/detector-config.ts";
 import {
   HEALTH_CHECK_IDS,
+  type EquipmentCheckId,
   type HealthCheckId,
   type HealthConfigOverride,
 } from "../../health/types.ts";
@@ -284,10 +285,20 @@ export function scaleDetectionPresentation(
   return { summary, warnings };
 }
 
+const EQUIPMENT_CHECK_TITLES: Readonly<Record<string, string>> = {
+  equipment_weight: "Weight",
+  equipment_percentage: "Percentage left",
+  equipment_temperature: "Temperature",
+  equipment_pressure: "Pressure",
+  equipment_availability: "Missing readings",
+} satisfies Record<EquipmentCheckId, string>;
+
 export function healthCheckPresentation(checkId: string): {
   readonly title: string;
   readonly description: string;
 } {
+  const equipmentTitle = EQUIPMENT_CHECK_TITLES[checkId];
+  if (equipmentTitle !== undefined) return { title: equipmentTitle, description: "" };
   const presentation = HEALTH_SECTION_PRESENTATION[checkId as HealthCheckId];
   return presentation === undefined
     ? { title: "Health check", description: "" }

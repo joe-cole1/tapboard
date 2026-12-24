@@ -105,10 +105,10 @@ function harness(roles: { readonly scale: boolean; readonly meter: boolean }) {
   const fill = fillService.createFill({ beverageId: beverage.beverage.id, kegId: keg.id });
   const scale = telemetryService.createSource({ name: "scale" }).source;
   const meter = telemetryService.createSource({ name: "meter" }).source;
-  telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: roles.scale ? scale.id : null,
-    conditionSourceId: null,
-    flowSourceId: roles.meter ? meter.id : null,
+  telemetryService.setTapInputs(tap.id, {
+    level: roles.scale ? [scale.id] : [],
+    condition: [],
+    flow: roles.meter ? [meter.id] : [],
   });
   detector.setTapOverride(tap.id, config);
   tapService.assignFill(tap.id, { fillId: fill.id });
@@ -297,10 +297,10 @@ void test("changing the flow source needs a fresh baseline; other transitions ca
     // A new flow source starts from a fresh baseline.
     const meter2 = h.telemetryService.createSource({ name: "meter 2" }).source;
     h.set(9_000);
-    const changed = h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: null,
-      conditionSourceId: null,
-      flowSourceId: meter2.id,
+    const changed = h.telemetryService.setTapInputs(h.tap.id, {
+      level: [],
+      condition: [],
+      flow: [meter2.id],
     });
     assert.equal(changed.requiresFreshBaseline, true);
     assert.equal(changed.authority.flow?.sourceId, meter2.id);
@@ -363,10 +363,10 @@ void test("changing only the level source keeps the flow baseline", () => {
     h.flow(1_000, 1_000);
     h.level(1_000, 15_000);
     h.set(2_000);
-    h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: null,
-      conditionSourceId: null,
-      flowSourceId: h.meter.id,
+    h.telemetryService.setTapInputs(h.tap.id, {
+      level: [],
+      condition: [],
+      flow: [h.meter.id],
     });
     // Now flow-only: the baseline carries over and remaining volume is known at once.
     assert.equal(h.flowState()?.counterMl, 1_000);
@@ -395,10 +395,10 @@ void test("one save that changes the level and flow sources opens one epoch (#22
     const scale2 = h.telemetryService.createSource({ name: "scale 2" }).source;
     const meter2 = h.telemetryService.createSource({ name: "meter 2" }).source;
     h.set(2_000);
-    const changed = h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: scale2.id,
-      conditionSourceId: null,
-      flowSourceId: meter2.id,
+    const changed = h.telemetryService.setTapInputs(h.tap.id, {
+      level: [scale2.id],
+      condition: [],
+      flow: [meter2.id],
     });
     assert.equal(changed.requiresFreshBaseline, true);
     assert.deepEqual(epochs(), [
@@ -432,10 +432,10 @@ void test("removing a scale that never reported keeps the meter's measurement (#
   try {
     const baseline = h.flow(1_000, 1_000);
     h.set(2_000);
-    h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: null,
-      conditionSourceId: null,
-      flowSourceId: h.meter.id,
+    h.telemetryService.setTapInputs(h.tap.id, {
+      level: [],
+      condition: [],
+      flow: [h.meter.id],
     });
     const diagnostics = h.detector.diagnostics(h.tap.id);
     assert.equal(diagnostics.detector?.waitingForMeasurement, false);

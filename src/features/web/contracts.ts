@@ -7,6 +7,7 @@ import type { DashboardService } from "../dashboard/service.ts";
 import type { PublicStoryService } from "../story/service.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
 import type { BeverageService } from "../beverages/service.ts";
+import type { EquipmentService } from "../equipment/service.ts";
 import type { KegService } from "../kegs/service.ts";
 import type { FillService } from "../fills/service.ts";
 import type { ForecastService } from "../forecasting/service.ts";
@@ -38,6 +39,7 @@ export interface WebRouteDependencies {
   readonly forecastService: ForecastService;
   readonly tapService: TapService;
   readonly telemetryService: TelemetryService;
+  readonly equipmentService: EquipmentService;
   readonly signalService: SignalService;
   readonly pollingService: PollingService;
   readonly homeAssistantSensors: HomeAssistantSensors;
@@ -77,6 +79,7 @@ export type RegisterOverviewPagesDependencies = Pick<
   | "connectionService"
   | "dashboardService"
   | "displayService"
+  | "equipmentService"
   | "fillService"
   | "healthService"
   | "kegService"
@@ -102,6 +105,17 @@ export type RegisterConnectionPagesDependencies = Pick<
   | "signalService"
   | "tapService"
   | "telemetryService"
+>;
+export type RegisterEquipmentPagesDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "canonicalOrigin"
+  | "displayService"
+  | "equipmentService"
+  | "healthService"
+  | "logger"
+  | "renderer"
+  | "router"
 >;
 export type RegisterBeveragePagesDependencies = Pick<
   WebRouteDependencies,
@@ -264,6 +278,7 @@ export type RegisterConnectionMappingDependencies = Pick<
   | "canonicalOrigin"
   | "connectionService"
   | "displayService"
+  | "equipmentService"
   | "homeAssistantSensors"
   | "logger"
   | "renderer"

@@ -37,6 +37,7 @@ import {
   activateCandidate,
   advanceDetector,
   arbitrateCandidates,
+  endSilentPour,
   nextDetectorDueAt,
   reduceDetector,
   suppressCandidate,
@@ -357,6 +358,31 @@ export class DetectorService
         assignment.id,
         at,
         open?.assignmentId === assignment.id ? carried : undefined,
+      );
+  }
+
+  pourInProgress(database: DatabaseExecutor, tapId: string, scaleIsSilent: boolean): boolean {
+    const epoch = readOpenTelemetryEpochForTap(database, tapId);
+    if (epoch === undefined) return false;
+    if (readTelemetryEpochFlowState(database, epoch.id)?.pour != null) return true;
+    const phase = readTelemetryEpochState(database, epoch.id)?.phase;
+    return !scaleIsSilent && (phase === "candidate" || phase === "pouring");
+  }
+
+  endSilentPour(database: DatabaseExecutor, tapId: string): void {
+    const epoch = readOpenTelemetryEpochForTap(database, tapId);
+    const state = epoch && readTelemetryEpochState(database, epoch.id);
+    if (epoch === undefined || state === undefined) return;
+    const ended = endSilentPour(
+      state,
+      this.#tuned(database, epoch, this.#history(database, epoch.id)),
+    );
+    if (ended.effects.length > 0)
+      this.#persist(
+        database,
+        epoch,
+        { ...ended.state, epochId: epoch.id } as TelemetryEpochState,
+        ended.effects,
       );
   }
 

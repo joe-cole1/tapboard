@@ -272,6 +272,7 @@ export function activityEntityHref(
     keg: "/admin/kegs",
     fill: "/admin/fills",
     tap: "/admin/taps",
+    equipment: "/admin/equipment",
   };
   const path = paths[entityType];
   return path === undefined ? null : `${path}/${encodeURIComponent(entityId)}`;

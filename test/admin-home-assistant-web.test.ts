@@ -60,7 +60,7 @@ async function taproom(context: TestContext, name = "Home Assistant") {
         [`row_${index}_is`, is],
         [`row_${index}_scale`, ""],
         [`row_${index}_offset`, ""],
-        [`row_${index}_tap`, tap],
+        [`row_${index}_belongs`, `tap:${tap}`],
       ]),
     );
   const revision = async () =>

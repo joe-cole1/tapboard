@@ -27,6 +27,13 @@ export const ADMIN_NAV = [
     activePaths: ["/admin/taps"],
   },
   {
+    key: "equipment",
+    label: "Equipment",
+    href: "/admin/equipment",
+    group: "Manage",
+    activePaths: ["/admin/equipment"],
+  },
+  {
     key: "beverages",
     label: "Beverages",
     href: "/admin/beverages",

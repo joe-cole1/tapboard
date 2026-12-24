@@ -2,7 +2,14 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { addAddress, addHomeAssistant, addWebhook, signIn } from "./helpers.ts";
+import {
+  addAddress,
+  addEquipment,
+  addHomeAssistant,
+  addWebhook,
+  belongsTo,
+  signIn,
+} from "./helpers.ts";
 
 // Admin pages share one look: section headings have one size, table words stay whole, and what
 // belongs together sits together.
@@ -10,6 +17,7 @@ import { addAddress, addHomeAssistant, addWebhook, signIn } from "./helpers.ts";
 const TABLE_PAGES = [
   "/admin/overview",
   "/admin/taps",
+  "/admin/equipment",
   "/admin/beverages",
   "/admin/keg-room",
   "/admin/keg-room?state=ended",
@@ -21,6 +29,7 @@ const TABLE_PAGES = [
 const HEADING_PAGES = [
   ...TABLE_PAGES,
   "/admin/taps/new",
+  "/admin/equipment/new",
   "/admin/beverages/new",
   "/admin/keg-room/kegs/new",
   "/admin/keg-room/fills/new",
@@ -42,11 +51,15 @@ const HEADING_PAGES = [
 async function mappedPages(page: Page): Promise<readonly string[]> {
   const { path, send } = await addWebhook(page, `Webhook ${Date.now()}`);
   await send({ sensors: { keg1: { temperature: 4.1 } }, door: "closed" });
+  const equipment = await addEquipment(page, `Keezer ${Date.now()}`);
+  await belongsTo(page, path, equipment.name, "Temperature, °C");
+  await send({ sensors: { keg1: { temperature: 4.1 } }, door: "closed" });
   await addAddress(page, `Address ${Date.now()}`, "http://device.example/status");
   await expect(page.getByRole("heading", { level: 1, name: "Edit mapping" })).toBeVisible();
   const mapping = new URL(page.url()).pathname;
   const homeAssistant = await addHomeAssistant(page, `Home Assistant ${Date.now()}`);
   return [
+    equipment.path,
     path,
     `${path}/mapping`,
     mapping.replace(/\/mapping$/u, ""),

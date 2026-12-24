@@ -6,6 +6,7 @@ import {
 } from "../../connectors/types.ts";
 import type { EventType } from "../../events/types.ts";
 import { zonedParts } from "../../../shared/time-zone.ts";
+import { SIGNAL_NOUNS } from "./connection-presentation.ts";
 import { ADMIN_TIMESTAMP_MONTHS, relativeTimeLabel } from "./presentation.ts";
 
 export const EVENT_FIELDS = [
@@ -137,19 +138,16 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "signal.rate_limited": "Refused messages that came too fast",
 };
 
-/** What a mapped field gives a Tap, as in "Tap 1 weight". */
-const SIGNAL_NOUNS: Readonly<Record<string, string>> = {
-  total_weight: "weight",
-  remaining_volume: "volume left",
-  fill_percentage: "percentage left",
-  temperature: "temperature",
-  pressure: "pressure",
-  dispensed_volume: "volume poured",
-  pulses: "pulse count",
-  flow_rate: "flow rate",
-};
+/** What a problem is about: a Tap, Equipment, or neither, such as Equipment that was removed. */
+export interface SentenceTarget {
+  readonly tapNumber?: number | null;
+  readonly equipment?: string | null;
+}
 
-/** Why a reading was refused; the sentence names the Tap. */
+const targetLabel = ({ tapNumber, equipment }: SentenceTarget, unknown = "a Tap"): string =>
+  typeof tapNumber === "number" ? `Tap ${tapNumber}` : (equipment ?? unknown);
+
+/** Why a reading was refused; the sentence names what it was for. */
 const REFUSALS: Readonly<Record<string, (tap: string) => string>> = {
   "telemetry.not_authoritative": (tap) => `${tap} doesn't use this scale or sensor for it`,
   "telemetry.tap_retired": (tap) => `${tap} is retired`,
@@ -163,13 +161,13 @@ const REFUSALS: Readonly<Record<string, (tap: string) => string>> = {
 /** A code as a sentence without its full stop. */
 export function problemSentence(
   code: string,
-  tapNumber: number | null = null,
+  target: SentenceTarget = {},
   connectorId?: ConnectorId,
 ): string {
   const homeAssistant = connectorId === "home-assistant";
   if (homeAssistant && code === "signal.no_match")
     return "Home Assistant has none of the chosen sensors";
-  const tap = tapNumber === null ? "a Tap" : `Tap ${tapNumber}`;
+  const tap = targetLabel(target);
   const refusal = REFUSALS[code];
   if (refusal !== undefined) return `Refused a reading for ${tap}, because ${refusal(tap)}`;
   if (code === "telemetry.rate_limited") return `Refused readings for ${tap} that came too fast`;
@@ -200,10 +198,11 @@ export function problemSentence(
 export function historySentence(entry: ConnectionLogEntry, connectorId?: ConnectorId): string {
   const event = entry.eventType === null ? null : `"${eventLabel(entry.eventType)}"`;
   if (entry.outcome === "problem") {
-    const problem = problemSentence(entry.code, entry.tapNumber, connectorId);
+    const problem = problemSentence(entry.code, entry, connectorId);
     if (entry.kind === "test") return `Test failed: ${problem}`;
     return event === null ? problem : `${event} not sent: ${problem}`;
   }
+  const target = targetLabel(entry, "removed Equipment");
   switch (entry.code) {
     case "delivered":
       return event === null ? "Event sent" : `Sent ${event}`;
@@ -218,9 +217,11 @@ export function historySentence(entry: ConnectionLogEntry, connectorId?: Connect
     case "signal.message_arrived":
       return "A message arrived, and its fields aren't mapped yet";
     case "readings_started":
-      return `First reading for Tap ${entry.tapNumber}`;
+      return `First reading for ${target}`;
+    case "readings_took_over":
+      return `Tap ${entry.tapNumber} started using this`;
     case "readings_resumed":
-      return `Readings for Tap ${entry.tapNumber} came back`;
+      return `Readings for ${target} came back`;
     default:
       return "Worked";
   }
@@ -269,8 +270,8 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
         ? "Tapboard stopped it while something was missing. Turn it on to send again."
         : "Turned off.";
     case "attention": {
-      const { code, since, tapNumber } = status.problem ?? { code: "unknown", since: null };
-      const sentence = problemSentence(code, tapNumber ?? null, connection.connectorId);
+      const { code, since, ...target } = status.problem ?? { code: "unknown", since: null };
+      const sentence = problemSentence(code, target, connection.connectorId);
       return since === null
         ? `${sentence}.`
         : `${sentence} (since ${sinceLabel(since, now, timeZone)}).`;
@@ -285,9 +286,12 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
         return status.unmapped
           ? "The device answered. Choose what its fields mean."
           : "No answer yet.";
-      if (connection.connectorId !== "tapboard-telemetry" && connection.taps.length === 0)
+      if (
+        connection.connectorId !== "tapboard-telemetry" &&
+        connection.taps.length + connection.equipment.length === 0
+      )
         return "Nothing sent yet.";
-      return connection.taps.every((tap) => tap.retired)
+      return connection.taps.every((tap) => tap.retired) && connection.equipment.length === 0
         ? "No Tap uses it yet."
         : "No readings yet.";
     case "working": {

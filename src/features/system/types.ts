@@ -19,6 +19,7 @@ export const SYSTEM_ACTIVITY_ENTITY_TYPES = [
   "detector_arbitration_group",
   "detector_global_config",
   "display_settings",
+  "equipment",
   "fill",
   "fill_settings",
   "forecast_settings",
@@ -45,6 +46,7 @@ export const SYSTEM_ACTIVITY_ENTITY_TYPES = [
 export const SYSTEM_ACTIVITY_IDENTIFIED_ENTITY_TYPES = [
   "admin_session",
   "beverage",
+  "equipment",
   "fill",
   "health_incident",
   "keg",
@@ -82,8 +84,10 @@ export interface SystemActivityFacts {
   readonly targetTapNumber: number | null;
   readonly kegNumber: number | null;
   readonly beverageName: string | null;
-  /** A telemetry source, destination or Tap group. */
+  /** A telemetry source, destination, Tap group or piece of Equipment. */
   readonly name: string | null;
+  /** The sensor a Tap used before this one. */
+  readonly previousName: string | null;
   /** The record the entry is about still exists. */
   readonly exists: boolean;
 }

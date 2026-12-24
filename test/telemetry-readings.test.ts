@@ -344,10 +344,10 @@ function harness() {
   );
   const tap = tapService.createTap({ tapNumber: 1, name: "One" });
   const source = telemetryService.createSource({ name: "scale" }).source;
-  telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  telemetryService.setTapInputs(tap.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
   const assign = (kegNumber = 1) => {
     const keg = kegService.createKeg({ kegNumber, capacityMl: 19_000, currentTareG: 4_000 });
@@ -569,10 +569,10 @@ void test("a probe that stops reporting stops showing its temperature while weig
 function splitWithProbe(h: ReturnType<typeof harness>, ms: number) {
   h.set(ms);
   const probe = h.telemetryService.createSource({ name: "probe" }).source;
-  const result = h.telemetryService.setTapAuthority(h.tap.id, {
-    levelSourceId: h.source.id,
-    conditionSourceId: probe.id,
-    flowSourceId: null,
+  const result = h.telemetryService.setTapInputs(h.tap.id, {
+    level: [h.source.id],
+    condition: [probe.id],
+    flow: [],
   });
   return { probe, result };
 }
@@ -762,10 +762,10 @@ void test("changing the condition source keeps the epoch; changing the level sou
     assert.equal(readOpenTelemetryEpochForTap(h.database, h.tap.id)?.id, before.id);
 
     h.set(3_000);
-    const moved = h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: probe.id,
-      conditionSourceId: probe.id,
-      flowSourceId: null,
+    const moved = h.telemetryService.setTapInputs(h.tap.id, {
+      level: [probe.id],
+      condition: [probe.id],
+      flow: [],
     });
     assert.equal(moved.requiresFreshBaseline, true);
     const after = readOpenTelemetryEpochForTap(h.database, h.tap.id);
@@ -802,10 +802,10 @@ void test("scale health follows the level source and serving temperature the con
 
     // With only a condition source, temperature is still checked; scale checks have no authority.
     h.set(3_000);
-    h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: null,
-      conditionSourceId: probe.id,
-      flowSourceId: null,
+    h.telemetryService.setTapInputs(h.tap.id, {
+      level: [],
+      condition: [probe.id],
+      flow: [],
     });
     h.send(4_000, { readings: [{ metric: "temperature", value: 4, unit: "c" }] }, probe);
     assert.equal(check("scale_availability")?.reason, "no_authority");
@@ -855,10 +855,10 @@ void test("a new level epoch keeps the probe's readings and open condition incid
     // Replacing the scale opens a new epoch on the same keg; the probe has not changed.
     h.set(5_000);
     const scale = h.telemetryService.createSource({ name: "new scale" }).source;
-    h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: scale.id,
-      conditionSourceId: probe.id,
-      flowSourceId: null,
+    h.telemetryService.setTapInputs(h.tap.id, {
+      level: [scale.id],
+      condition: [probe.id],
+      flow: [],
     });
     h.health.evaluateTap(h.tap.id);
     assert.deepEqual(condition(), active);
@@ -955,10 +955,10 @@ void test("POST /api/v1/telemetry accepts a temperature-only readings sample and
   });
   const tap = tapService.createTap({ tapNumber: 3, name: "Three" });
   const { source, initialToken } = telemetryService.createSource({ name: "probe" });
-  telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  telemetryService.setTapInputs(tap.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
   const address = await server.start("127.0.0.1", 0);
   const post = (body: unknown) =>
@@ -1000,10 +1000,10 @@ void test("a flow-only Tap's availability follows its flow meter (#216)", () => 
       ({ checkId }) => checkId === "scale_availability",
     );
   try {
-    h.telemetryService.setTapAuthority(h.tap.id, {
-      levelSourceId: null,
-      conditionSourceId: null,
-      flowSourceId: h.source.id,
+    h.telemetryService.setTapInputs(h.tap.id, {
+      level: [],
+      condition: [],
+      flow: [h.source.id],
     });
     h.assign();
     h.send(1_000, { readings: [{ metric: "dispensed_volume", value: 5_000, unit: "ml" }] });

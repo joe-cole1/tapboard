@@ -43,7 +43,7 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       await expect(row.getByLabel("Field", { exact: true })).toHaveValue("flow.liters");
       await page.screenshot({ path: info.outputPath("mapping.png"), fullPage: true });
       await row.getByLabel("What it is").selectOption("dispensed_volume:l");
-      await row.locator("select[name$=_tap]").selectOption(String(tapNumber));
+      await row.locator("select[name$=_belongs]").selectOption(`tap:${tapNumber}`);
       await page.getByRole("button", { name: "Save mapping" }).click();
       await expect(page.getByText("Mapping saved.")).toBeVisible();
 

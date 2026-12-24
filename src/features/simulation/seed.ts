@@ -12,17 +12,24 @@ import { HISTORY_BEERS } from "./history-beers.ts";
 import { LEGACY_BEERS, LEGACY_ON_DECK } from "./legacy-samples.ts";
 import { insertSensor, listSensors, readSettings, setFillVolume, setSeeded } from "./repository.ts";
 import {
+  BACKUP_SENSOR_NAME,
   FLOW_ONLY_TAP,
   SAMPLE_POLLING_MAPPING,
+  SAMPLE_TANK_MAPPING,
+  SAMPLE_TANK_NAME,
   SAMPLE_WEBHOOK_MAPPING,
   SIMULATION_OUNCE_ML,
   SLOW_SAMPLE_MS,
   SLOW_SCALE_TAP,
+  sampleTankMessage,
+  TANK_SCALE_NAME,
 } from "./runner.ts";
 import type { SimulationDependencies, SimulationSensor } from "./types.ts";
 
 /** Tap 3 has a scale and a flow meter (flow pours, scale truth); Tap 4 has only a flow meter. */
 const SCALE_AND_FLOW_TAP = 3;
+/** Tap 2 has a second scale that takes over while its first is switched off. */
+const FALLBACK_TAP = 2;
 /** Shown on Tap 4's connection. The sample workspace never reads it: the runner answers for it. */
 const SAMPLE_POLLING_SETTINGS = {
   url: "http://192.168.1.50/status",
@@ -177,9 +184,9 @@ function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date)
   const remainingMl = keg.capacityMl * 0.63;
   const tap = tapService.createTap({ tapNumber: 7, name: "Sample Quiet Tap" }, actor);
   const { source } = telemetryService.createSource({ name: "Simulation sensor 7" }, actor);
-  telemetryService.setTapAuthority(
+  telemetryService.setTapInputs(
     tap.id,
-    { levelSourceId: source.id, conditionSourceId: source.id, flowSourceId: null },
+    { level: [source.id], condition: [source.id], flow: [] },
     actor,
   );
   tapService.assignFill(tap.id, { fillId: fill.id }, actor);
@@ -227,6 +234,30 @@ function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date)
     noiseEnabled: false,
     sequence: 0,
   });
+}
+
+/** A CO₂ tank on a scale that belongs to no Tap, with a warning before it runs out. */
+function seedTank({ equipmentService, signalService }: SimulationDependencies): void {
+  const actor = { actorType: "system" } as const;
+  const tank = equipmentService.create({ name: SAMPLE_TANK_NAME, kind: "co2_tank" }, actor);
+  equipmentService.setLimits(
+    tank.id,
+    "total_weight",
+    { low: 500, high: null, durationMs: 10 * 60_000 },
+    tank.updatedAt,
+    actor,
+  );
+  const { source } = signalService.createWebhook(
+    { name: TANK_SCALE_NAME, keyInAddress: false },
+    actor,
+  );
+  signalService.saveMapping(
+    source.id,
+    SAMPLE_TANK_MAPPING,
+    { revision: signalService.getInput(source.id).revision, taken: {} },
+    actor,
+  );
+  signalService.receive(source, sampleTankMessage());
 }
 
 /** Seed only a new, dedicated simulation database, through ordinary domain services. */
@@ -329,19 +360,25 @@ export function seedSimulation(
         signalService.saveMapping(
           source.id,
           mapping,
-          { revision: signalService.getInput(source.id).revision, replace: [] },
+          { revision: signalService.getInput(source.id).revision, taken: {} },
           actor,
         );
-      else
-        telemetryService.setTapAuthority(
+      else {
+        const choices = [source.id];
+        if (number === FALLBACK_TAP)
+          choices.push(
+            telemetryService.createSource({ name: BACKUP_SENSOR_NAME }, actor).source.id,
+          );
+        telemetryService.setTapInputs(
           tap.id,
           {
-            levelSourceId: source.id,
-            conditionSourceId: source.id,
-            flowSourceId: number === SCALE_AND_FLOW_TAP ? source.id : null,
+            level: choices,
+            condition: choices,
+            flow: number === SCALE_AND_FLOW_TAP ? [source.id] : [],
           },
           actor,
         );
+      }
       tapService.assignFill(tap.id, { fillId: fill.id }, actor);
       if (number === 1) {
         // Take the first keg off once and put it back (a line clean), so the Tap page's History
@@ -416,6 +453,7 @@ export function seedSimulation(
       throw new Error("The sample kicked keg could not be ended.");
     }
     seedQuietSensors(dependencies, now());
+    seedTank(dependencies);
     setSeeded(database);
     return listSensors(database);
   });

@@ -47,11 +47,11 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       const weight = page.getByRole("group", { name: "Sensor 1", exact: true });
       await weight.getByLabel("Sensor", { exact: true }).fill("sensor.keg_1_weight");
       await weight.getByLabel("What it is").selectOption("total_weight:lb");
-      await weight.locator("select[name$=_tap]").selectOption(String(tapNumber));
+      await weight.locator("select[name$=_belongs]").selectOption(`tap:${tapNumber}`);
       const temperature = page.getByRole("group", { name: "Sensor 2", exact: true });
       await temperature.getByLabel("Sensor", { exact: true }).fill("sensor.keg_1_temperature");
       await temperature.getByLabel("What it is").selectOption("temperature:f");
-      await temperature.locator("select[name$=_tap]").selectOption(String(tapNumber));
+      await temperature.locator("select[name$=_belongs]").selectOption(`tap:${tapNumber}`);
       if (!javaScriptEnabled)
         await page.getByRole("button", { name: "Preview", exact: true }).click();
       await expect(page.getByText("Home Assistant gives this in kg.")).toBeVisible();

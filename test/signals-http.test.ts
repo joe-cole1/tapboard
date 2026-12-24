@@ -8,6 +8,7 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { equipmentFor } from "./fixtures/equipment.ts";
 
 const contract = JSON.parse(
   readFileSync(new URL("../openapi/json-webhook-v1.json", import.meta.url), "utf8"),
@@ -25,6 +26,7 @@ async function app(context: TestContext) {
     database,
     telemetryService: telemetry,
     detectorService: { onInputRemapped: () => undefined },
+    equipmentService: equipmentFor(database, telemetry),
   });
   const header = signals.createWebhook({ name: "Header", keyInAddress: false });
   const address = signals.createWebhook({ name: "Address", keyInAddress: true });
@@ -38,7 +40,7 @@ async function app(context: TestContext) {
         { field: "temp", metric: "temperature", unit: "c", scale: 1, offset: 0, tapNumber: 1 },
       ],
     },
-    { revision: signals.getInput(header.source.id).revision, replace: [] },
+    { revision: signals.getInput(header.source.id).revision, taken: {} },
   );
   const admin = await adminApp(context, database);
   const post = async (id: string, options: { key?: string; bearer?: string; body?: string }) => {

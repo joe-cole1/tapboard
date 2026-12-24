@@ -207,16 +207,12 @@ function harness() {
     now: clock,
     onHealthTransition: (db, context) =>
       outbound.healthTransitioned(db, {
-        tapId: context.tapId,
-        checkId: context.checkId,
-        previousState: context.previousState,
-        previousSeverity: context.previousSeverity,
+        ...context,
         current: {
           state: context.current.state,
           severity: context.current.severity,
           evidence: context.current.evidence,
         },
-        occurredAt: context.occurredAt,
       }),
   });
   const machineKeyService = createMachineKeyService(database, { idFactory: ids, now: clock });
@@ -244,10 +240,10 @@ function harness() {
   });
   const tap = tapService.createTap({ tapNumber: 1, name: "One" });
   const gauge = telemetry.createSource({ name: "gauge" }).source;
-  telemetry.setTapAuthority(tap.id, {
-    levelSourceId: null,
-    conditionSourceId: gauge.id,
-    flowSourceId: null,
+  telemetry.setTapInputs(tap.id, {
+    level: [],
+    condition: [gauge.id],
+    flow: [],
   });
   const sendPsi = (minutes: number, psi: number) => {
     now = NOW + minutes * MINUTE;

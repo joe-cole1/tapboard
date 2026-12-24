@@ -26,6 +26,7 @@ import { TelemetryService } from "../src/features/telemetry/service.ts";
 import type { TelemetrySource } from "../src/features/telemetry/types.ts";
 import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { equipmentFor } from "./fixtures/equipment.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -86,10 +87,12 @@ function taproom(context: TestContext) {
       },
     },
   });
+  const equipment = equipmentFor(database, telemetry, now);
   const signals = new SignalService({
     database,
     telemetryService: telemetry,
     detectorService: { onInputRemapped: () => undefined },
+    equipmentService: equipment,
     clock: now,
   });
   const connect = (beverageService = beverages) =>
@@ -97,6 +100,7 @@ function taproom(context: TestContext) {
       database,
       telemetryService: telemetry,
       signalService: signals,
+      equipmentService: equipment,
       tapService: taps,
       healthService: health,
       beverageService,
@@ -160,10 +164,10 @@ const useFor = (room: ReturnType<typeof taproom>, tapNumber: number, sourceId: s
   const tap =
     room.taps.listTaps().find((candidate) => candidate.tapNumber === tapNumber) ??
     room.taps.createTap({ tapNumber });
-  room.telemetry.setTapAuthority(tap.id, {
-    levelSourceId: sourceId,
-    conditionSourceId: null,
-    flowSourceId: null,
+  room.telemetry.setTapInputs(tap.id, {
+    level: [sourceId],
+    condition: [],
+    flow: [],
   });
   return tap;
 };
@@ -181,9 +185,24 @@ void test("a scale waits, works, needs attention when silent or refused, and is 
   room.read(source, 1);
   assert.equal(room.word(id), "working");
   assert.deepEqual(room.connections.get(id).taps, [
-    { tapNumber: 1, roles: ["level"], retired: false },
+    { tapNumber: 1, roles: [{ role: "level", choice: 1, inUse: true }], retired: false },
   ]);
   assert.equal(room.connections.get(id).readings[0]?.value, 12_400);
+
+  // A second choice that is heard works, though the Tap doesn't use its readings.
+  const { source: spare } = room.telemetry.createSource({ name: "Spare scale" });
+  room.telemetry.setTapInputs(room.taps.listTaps()[0]!.id, {
+    level: [id, spare.id],
+    condition: [],
+    flow: [],
+  });
+  assert.equal(room.word(spare.id), "waiting");
+  room.read(spare, 1);
+  assert.equal(room.word(spare.id), "working");
+  assert.deepEqual(room.connections.get(spare.id).taps[0]!.roles, [
+    { role: "level", choice: 2, inUse: false },
+  ]);
+  assert.deepEqual(room.connections.get(spare.id).readings, []);
 
   // Silent for as long as Tap 1 allows, and fine again with the next reading.
   room.pass(5 * MINUTE - 1);
@@ -212,10 +231,10 @@ void test("a scale waits, works, needs attention when silent or refused, and is 
   room.read(source, 1);
   assert.equal(room.word(id), "working");
 
-  room.telemetry.setTapAuthority(room.taps.listTaps()[0]!.id, {
-    levelSourceId: null,
-    conditionSourceId: null,
-    flowSourceId: null,
+  room.telemetry.setTapInputs(room.taps.listTaps()[0]!.id, {
+    level: [],
+    condition: [],
+    flow: [],
   });
   room.pass(10 * HOUR);
   assert.equal(room.word(id), "waiting", "a spare on the shelf raises no alarm");
@@ -233,7 +252,7 @@ void test("a retired Tap raises no alarm about its silent scale, but still block
   room.pass(10 * HOUR);
   assert.equal(room.word(source.id), "waiting");
   assert.deepEqual(room.connections.get(source.id).taps, [
-    { tapNumber: 1, roles: ["level"], retired: true },
+    { tapNumber: 1, roles: [{ role: "level", choice: 1, inUse: true }], retired: true },
   ]);
   useFor(room, 2, source.id);
   room.read(source, 2);

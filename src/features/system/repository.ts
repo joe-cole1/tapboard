@@ -40,6 +40,7 @@ interface SafeActivityRow {
   readonly keg_number: unknown;
   readonly beverage_name: unknown;
   readonly name: unknown;
+  readonly previous_name: unknown;
   readonly record_exists: number;
 }
 
@@ -90,6 +91,7 @@ function projectFacts(row: SafeActivityRow): SystemActivityFacts {
     kegNumber: amount(row.keg_number),
     beverageName: recordName(row.beverage_name),
     name: recordName(row.name),
+    previousName: recordName(row.previous_name),
     exists: row.record_exists === 1,
   };
 }
@@ -224,16 +226,25 @@ export function readSystemActivityPageRows(
            json_extract(d, '$.name'))
          WHEN 'outbound_destination' THEN
            (SELECT label FROM outbound_destinations WHERE outbound_destinations.id = refs.entity_id)
+         WHEN 'equipment' THEN COALESCE(
+           (SELECT name FROM equipment WHERE equipment.id = refs.entity_id),
+           json_extract(d, '$.name'))
+         WHEN 'health_incident' THEN
+           (SELECT name FROM equipment WHERE equipment.id =
+             (SELECT equipment_id FROM health_incidents WHERE health_incidents.id = refs.entity_id))
          WHEN 'detector_arbitration_group' THEN
            (SELECT name FROM detector_arbitration_groups WHERE detector_arbitration_groups.id = refs.entity_id)
          WHEN 'tap' THEN
            (SELECT name FROM telemetry_sources WHERE telemetry_sources.id = json_extract(d, '$.newSourceId'))
        END AS name,
+       (SELECT name FROM telemetry_sources
+         WHERE telemetry_sources.id = json_extract(d, '$.previousSourceId')) AS previous_name,
        COALESCE(CASE refs.entity_type
          WHEN 'tap' THEN tap.id
          WHEN 'fill' THEN fill.id
          WHEN 'keg' THEN keg.id
          WHEN 'beverage' THEN beverage.id
+         WHEN 'equipment' THEN (SELECT id FROM equipment WHERE equipment.id = refs.entity_id)
        END = refs.entity_id, 0) AS record_exists
      FROM refs
      LEFT JOIN fills AS fill ON fill.id = refs.fill_ref

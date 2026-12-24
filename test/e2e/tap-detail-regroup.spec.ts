@@ -114,7 +114,8 @@ test("the Tap page is five tabs that work without JavaScript, each with open eve
   await expect(page.getByRole("heading", { name: "Activity" })).toBeVisible();
 
   await page.getByRole("link", { name: "Sensors", exact: true }).click();
-  await expect(page.getByLabel(/^Scale/u)).toBeVisible();
+  const scale = page.getByRole("group", { name: /^Scale/u });
+  await expect(scale.getByLabel("First choice")).toBeVisible();
   const detector = page.getByRole("heading", { name: "Pour detection" });
   await expect(detector).toBeHidden();
   await page

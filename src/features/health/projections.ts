@@ -1,6 +1,7 @@
 import { HEALTH_EVIDENCE_KEYS } from "./evidence-contract.ts";
 import {
   HEALTH_CHECK_IDS,
+  type EquipmentCheckId,
   type HealthCheckId,
   type HealthConfig,
   type HealthConfigInheritance,
@@ -95,7 +96,7 @@ export interface AdminHealthOverviewProjection extends HealthTapIdentity {
 
 export interface HealthIncidentSummary {
   readonly id: string;
-  readonly checkId: HealthCheckId;
+  readonly checkId: HealthCheckId | EquipmentCheckId;
   readonly state: "open" | "resolved";
   readonly currentSeverity: "warning" | "critical";
   readonly maxSeverity: "warning" | "critical";

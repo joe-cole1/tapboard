@@ -23,7 +23,7 @@ if (form instanceof HTMLFormElement) {
       const page = new DOMParser().parseFromString(await response.text(), "text/html");
       for (const current of form.querySelectorAll("[data-mapping-live]")) {
         const next = page.getElementById(current.id);
-        // Never replaces what the operator is using, such as the "Use this one instead" box.
+        // Never replaces what the operator is using, such as the answer about a job another connection has.
         if (next === null || current.contains(document.activeElement)) continue;
         current.replaceChildren(...next.childNodes);
       }

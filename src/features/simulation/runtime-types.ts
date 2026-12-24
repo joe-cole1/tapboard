@@ -8,6 +8,7 @@ import type { PollingService } from "../signals/polling.ts";
 import type { SignalService } from "../signals/service.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
+import type { EquipmentService } from "../equipment/service.ts";
 import type { LiveUpdateService } from "../live/service.ts";
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 
@@ -20,6 +21,7 @@ export interface SimulationRuntimeServices {
   readonly fillService: FillService;
   readonly tapService: TapService;
   readonly telemetryService: TelemetryService;
+  readonly equipmentService: EquipmentService;
   readonly signalService: SignalService;
   readonly pollingService: PollingService;
   readonly detectorService: DetectorService;

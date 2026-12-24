@@ -1,4 +1,4 @@
-import type { ConnectionReading } from "../../connectors/types.ts";
+import type { ConnectionReading, ConnectionSummary } from "../../connectors/types.ts";
 import { pourVolume, temperature, volume } from "./presentation.ts";
 import { measurementText, type UnitSystem } from "./units.ts";
 
@@ -22,6 +22,37 @@ export const ROLE_LABELS = {
   condition: "temperature and pressure",
   flow: "flow",
 };
+
+/** What a mapped field gives, as in "Tap 1 weight" or "CO₂ tank weight". */
+export const SIGNAL_NOUNS: Readonly<Record<string, string>> = {
+  total_weight: "weight",
+  remaining_volume: "volume left",
+  fill_percentage: "percentage left",
+  temperature: "temperature",
+  pressure: "pressure",
+  dispensed_volume: "volume poured",
+  pulses: "pulse count",
+  flow_rate: "flow rate",
+};
+
+/** How a Tap's choices for a job are counted. */
+export const ORDINALS = ["first", "second", "third"] as const;
+
+/** "level", or "level (second choice)", with whether a Tap that has other choices uses it now. */
+export const jobLabel = ({
+  role,
+  choice,
+  inUse,
+}: ConnectionSummary["taps"][number]["roles"][number]): string => {
+  const notes = [
+    ...(choice > 1 ? [`${ORDINALS[choice - 1]!} choice`] : []),
+    ...(choice > 1 && inUse ? ["in use"] : inUse ? [] : ["waiting"]),
+  ];
+  return `${ROLE_LABELS[role]}${notes.length === 0 ? "" : ` (${notes.join(", ")})`}`;
+};
+
+/** "Scale 1", or "Scale 1, then Scale 2" for a job with more than one choice. */
+export const choiceList = (names: readonly string[]): string => names.join(", then ");
 
 /** A stored value in the operator's units. `pulses` and `flow_rate` exist only in a mapping. */
 export function readingValue(

@@ -418,8 +418,9 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
     "/api/admin/taps/:tapId/authority",
     (request: IncomingMessage, response: ServerResponse, params: Record<string, string>) => {
       requireSession(request, authService);
-      const authority = telemetryService.getTapAuthority(params.tapId ?? "");
-      sendJson(response, 200, { authority });
+      const tapId = params.tapId ?? "";
+      const authority = telemetryService.getTapAuthority(tapId);
+      sendJson(response, 200, { authority, inputs: telemetryService.getTapInputs(tapId) });
     },
   );
 
@@ -430,7 +431,7 @@ export function registerTelemetryRoutes(dependencies: TelemetryRouteDependencies
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
       const tapId = validateTapId(params.tapId ?? "");
-      const result = telemetryService.setTapAuthority(tapId, validateAssignAuthorityInput(body), {
+      const result = telemetryService.setTapInputs(tapId, validateAssignAuthorityInput(body), {
         actorType: "admin",
         actorId: session.id,
         sessionId: session.id,

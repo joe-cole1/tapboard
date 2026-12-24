@@ -240,6 +240,27 @@ void test("scale uses authority age and measurement time, not receipt time", () 
   );
 });
 
+void test("a healthy check waits for a newly chosen input's first reading", () => {
+  const chosen = (agoMs: number, state: "healthy" | "active") =>
+    input({
+      latestScaleMeasurement: null,
+      latestTemperatureMeasurement: null,
+      authorityChangedAtMs: NOW - agoMs,
+      temperatureAuthorityChangedAtMs: NOW - agoMs,
+      previous: { state },
+    });
+  for (const evaluate of [
+    evaluateScaleAvailability,
+    (given: HealthEvaluationInput) =>
+      evaluateServingTemperature(given, config("serving_temperature")),
+  ]) {
+    assert.equal(evaluate(chosen(0, "healthy")).state, "healthy");
+    assert.equal(evaluate(chosen(FIVE_MINUTES - 1, "healthy")).state, "healthy");
+    assert.equal(evaluate(chosen(FIVE_MINUTES, "healthy")).state, "degraded");
+    assert.equal(evaluate(chosen(0, "active")).state, "degraded");
+  }
+});
+
 void test("temperature is canonical Celsius and continuity resets on invalid, stale, or gap", () => {
   const enabled = config("serving_temperature");
   assert.equal(

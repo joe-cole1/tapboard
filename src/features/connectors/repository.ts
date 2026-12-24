@@ -36,6 +36,7 @@ export interface ConnectionResultInput {
   readonly code: string;
   readonly eventType?: string;
   readonly tapNumber?: number;
+  readonly equipmentId?: string;
   readonly at: string;
 }
 
@@ -51,14 +52,17 @@ export function recordConnectionResult(
   const code = CODE.test(input.code) ? input.code : "unknown";
   const eventType = input.eventType ?? null;
   const tapNumber = input.tapNumber ?? null;
+  const equipmentId = input.equipmentId ?? null;
   const repeatedSince = new Date(Date.parse(input.at) - REPEAT_WINDOW_MS).toISOString();
   const repeated = database
-    .prepare<[string, string, string, string, string, string | null, number | null, string]>(
+    .prepare<
+      [string, string, string, string, string, string | null, number | null, string | null, string]
+    >(
       `UPDATE connection_log SET repeat_count = repeat_count + 1, last_at = max(last_at, ?)
        WHERE id = (
          SELECT id FROM connection_log
          WHERE connection_id = ? AND kind = ? AND outcome = ? AND code = ?
-           AND event_type IS ? AND tap_number IS ? AND last_at >= ?
+           AND event_type IS ? AND tap_number IS ? AND equipment_id IS ? AND last_at >= ?
          ORDER BY last_at DESC, id DESC LIMIT 1
        )`,
     )
@@ -70,14 +74,17 @@ export function recordConnectionResult(
       code,
       eventType,
       tapNumber,
+      equipmentId,
       repeatedSince,
     );
   if (repeated.changes > 0) return;
   const inserted = database
-    .prepare<[string, string, string, string | null, number | null, string, string, string]>(
+    .prepare<
+      [string, string, string, string | null, number | null, string | null, string, string, string]
+    >(
       `INSERT INTO connection_log
-         (connection_id, kind, outcome, code, event_type, tap_number, first_at, last_at)
-       SELECT id, ?, ?, ?, ?, ?, ?, ? FROM connections WHERE id = ?`,
+         (connection_id, kind, outcome, code, event_type, tap_number, equipment_id, first_at, last_at)
+       SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM connections WHERE id = ?`,
     )
     .run(
       input.kind,
@@ -85,6 +92,7 @@ export function recordConnectionResult(
       code,
       eventType,
       tapNumber,
+      equipmentId,
       input.at,
       input.at,
       input.connectionId,
@@ -114,14 +122,18 @@ export function listConnectionLog(
         readonly code: string;
         readonly event_type: string | null;
         readonly tap_number: number | null;
+        readonly equipment_id: string | null;
+        readonly equipment: string | null;
         readonly repeat_count: number;
         readonly first_at: string;
         readonly last_at: string;
       }
     >(
-      `SELECT kind, outcome, code, event_type, tap_number, repeat_count, first_at, last_at
-       FROM connection_log WHERE connection_id = ?
-       ORDER BY last_at DESC, id DESC LIMIT ?`,
+      `SELECT l.kind, outcome, code, event_type, tap_number, equipment_id, e.name AS equipment,
+              repeat_count, first_at, last_at
+       FROM connection_log l LEFT JOIN equipment e ON e.id = l.equipment_id
+       WHERE connection_id = ?
+       ORDER BY last_at DESC, l.id DESC LIMIT ?`,
     )
     .all(connectionId, CONNECTION_LOG_LIMIT)
     .map((row) => ({
@@ -130,6 +142,8 @@ export function listConnectionLog(
       code: row.code,
       eventType: row.event_type,
       tapNumber: row.tap_number,
+      equipmentId: row.equipment_id,
+      equipment: row.equipment,
       repeatCount: row.repeat_count,
       firstAt: row.first_at,
       lastAt: row.last_at,

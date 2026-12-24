@@ -182,11 +182,21 @@ function writtenCodes(): readonly string[] {
 void test("every code that can reach a connection's history has a sentence", () => {
   const codes = writtenCodes();
   assert.ok(codes.length > 45, `found only ${codes.length} codes`);
-  const missing = codes.filter((code) => problemSentence(code, 3) === UNKNOWN_PROBLEM);
+  const missing = codes.filter(
+    (code) => problemSentence(code, { tapNumber: 3 }) === UNKNOWN_PROBLEM,
+  );
   assert.deepEqual(missing, []);
   assert.equal(problemSentence("a_code_from_a_newer_version"), UNKNOWN_PROBLEM);
   assert.equal(problemSentence("webhook_http_401"), "The receiver refused the sign-in (401)");
-  const entry = { repeatCount: 1, firstAt: "", lastAt: "", eventType: null, tapNumber: 3 };
+  const entry = {
+    repeatCount: 1,
+    firstAt: "",
+    lastAt: "",
+    eventType: null,
+    tapNumber: 3,
+    equipmentId: null,
+    equipment: null,
+  };
   for (const code of [
     "delivered",
     "connected",

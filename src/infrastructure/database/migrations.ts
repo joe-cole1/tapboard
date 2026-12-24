@@ -74,7 +74,9 @@ export const SIGNAL_MAPPINGS_SCHEMA_VERSION = 36;
 export const SIGNAL_MAPPINGS_MIGRATION_NAME = "signal-mappings";
 export const SIGNAL_POLLING_SCHEMA_VERSION = 37;
 export const SIGNAL_POLLING_MIGRATION_NAME = "signal-polling";
-export const CURRENT_SCHEMA_VERSION = SIGNAL_POLLING_SCHEMA_VERSION;
+export const EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION = 38;
+export const EQUIPMENT_AND_FALLBACK_MIGRATION_NAME = "equipment-and-fallback";
+export const CURRENT_SCHEMA_VERSION = EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4692,6 +4694,120 @@ const SIGNAL_POLLING_SCHEMA_OBJECTS = [
   ["table", "signal_polls"],
 ] as const;
 
+/** Replaces text that must be there, so a changed definition fails instead of shipping unnoticed. */
+function replaceOnce(sql: string, from: string, to: string): string {
+  if (sql.split(from).length !== 2) throw new Error("A schema definition was not found");
+  return sql.replace(from, to);
+}
+
+const EQUIPMENT_METRIC_CHECK =
+  "metric IN ('total_weight', 'fill_percentage', 'temperature', 'pressure')";
+const EQUIPMENT_TABLES_SCHEMA_SQL = `
+  CREATE TABLE tap_telemetry_inputs (
+    tap_id TEXT NOT NULL REFERENCES taps(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('level', 'condition', 'flow')),
+    position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
+    source_id TEXT NOT NULL REFERENCES telemetry_sources(id) ON DELETE RESTRICT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (tap_id, role, position),
+    UNIQUE (tap_id, role, source_id)
+  );
+  CREATE INDEX idx_tap_telemetry_inputs_source ON tap_telemetry_inputs (source_id);
+  CREATE TRIGGER trg_tap_telemetry_inputs_no_disabled_insert
+    BEFORE INSERT ON tap_telemetry_inputs
+    FOR EACH ROW
+    WHEN EXISTS (
+      SELECT 1 FROM telemetry_sources
+      WHERE id = NEW.source_id AND disabled_at IS NOT NULL
+    )
+    BEGIN
+      SELECT RAISE(ABORT, 'disabled telemetry sources cannot be Tap inputs');
+    END;
+  CREATE TRIGGER trg_telemetry_sources_no_disable_with_input
+    BEFORE UPDATE OF disabled_at ON telemetry_sources
+    FOR EACH ROW
+    WHEN OLD.disabled_at IS NULL
+      AND NEW.disabled_at IS NOT NULL
+      AND EXISTS (SELECT 1 FROM tap_telemetry_inputs WHERE source_id = OLD.id)
+    BEGIN
+      SELECT RAISE(ABORT, 'telemetry sources that are a Tap input cannot be disabled');
+    END;
+  CREATE TABLE equipment (
+    id TEXT PRIMARY KEY CHECK (length(CAST(id AS BLOB)) = 36),
+    name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 240),
+    kind TEXT NOT NULL CHECK (kind IN ('co2_tank', 'fridge', 'other')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE equipment_alerts (
+    equipment_id TEXT NOT NULL REFERENCES equipment(id) ON DELETE CASCADE,
+    metric TEXT NOT NULL CHECK (${EQUIPMENT_METRIC_CHECK}),
+    low REAL CHECK (low IS NULL OR (${HEALTH_FINITE_REAL_CHECK("low")})),
+    high REAL CHECK (high IS NULL OR (${HEALTH_FINITE_REAL_CHECK("high")})),
+    duration_ms INTEGER NOT NULL CHECK (typeof(duration_ms) = 'integer' AND duration_ms BETWEEN 0 AND 86400000),
+    PRIMARY KEY (equipment_id, metric),
+    CHECK (low IS NOT NULL OR high IS NOT NULL),
+    CHECK (low IS NULL OR high IS NULL OR low < high)
+  );
+  CREATE TABLE equipment_readings (
+    equipment_id TEXT NOT NULL REFERENCES equipment(id) ON DELETE CASCADE,
+    metric TEXT NOT NULL CHECK (${EQUIPMENT_METRIC_CHECK}),
+    value REAL NOT NULL CHECK (${HEALTH_FINITE_REAL_CHECK("value")}),
+    source_id TEXT NOT NULL REFERENCES telemetry_sources(id) ON DELETE CASCADE,
+    measured_at_epoch_ms INTEGER NOT NULL CHECK (typeof(measured_at_epoch_ms) = 'integer'),
+    received_at TEXT NOT NULL,
+    outside_since_epoch_ms INTEGER CHECK (outside_since_epoch_ms IS NULL OR typeof(outside_since_epoch_ms) = 'integer'),
+    PRIMARY KEY (equipment_id, metric)
+  );
+`;
+const EXACTLY_ONE_TARGET_CHECK = "CHECK ((tap_id IS NULL) <> (equipment_id IS NULL))";
+/** The tables that only knew Taps until v38. Each later definition replaces the earlier one. */
+const EQUIPMENT_TARGETS_SCHEMA_SQL = `
+  ${replaceOnce(
+    replaceOnce(
+      schemaStatements(SIGNAL_MAPPINGS_SCHEMA_SQL, ["signal_mappings", "idx_signal_mappings_tap"]),
+      "tap_id TEXT NOT NULL REFERENCES taps(id) ON DELETE CASCADE,",
+      "tap_id TEXT REFERENCES taps(id) ON DELETE CASCADE,\n    equipment_id TEXT REFERENCES equipment(id) ON DELETE RESTRICT,",
+    ),
+    "PRIMARY KEY (connection_id, position)",
+    `PRIMARY KEY (connection_id, position),\n    ${EXACTLY_ONE_TARGET_CHECK}`,
+  )}
+  CREATE INDEX idx_signal_mappings_equipment ON signal_mappings(equipment_id);
+  ${replaceOnce(
+    replaceOnce(
+      schemaStatements(HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL, [
+        "health_incidents",
+        "health_incident_transitions",
+        ...HEALTH_CHECK_ID_TABLE_OBJECTS,
+      ]),
+      "tap_id TEXT NOT NULL REFERENCES taps(id) ON DELETE RESTRICT,",
+      "tap_id TEXT REFERENCES taps(id) ON DELETE RESTRICT,\n    equipment_id TEXT REFERENCES equipment(id) ON DELETE CASCADE,",
+    ),
+    "CHECK (current_severity = 'warning' OR max_severity = 'critical'),",
+    `${EXACTLY_ONE_TARGET_CHECK},\n    CHECK (current_severity = 'warning' OR max_severity = 'critical'),`,
+  )}
+  CREATE UNIQUE INDEX idx_health_incidents_open_equipment_check ON health_incidents (equipment_id, check_id) WHERE resolved_at IS NULL;
+  ${replaceOnce(
+    schemaStatements(CONNECTION_TABLES_SCHEMA_SQL, ["connection_log", "idx_connection_log_recent"]),
+    "tap_number INTEGER CHECK (tap_number IS NULL OR tap_number >= 1),",
+    "tap_number INTEGER CHECK (tap_number IS NULL OR tap_number >= 1),\n    equipment_id TEXT REFERENCES equipment(id) ON DELETE SET NULL,",
+  )}
+`;
+export const EQUIPMENT_AND_FALLBACK_SCHEMA_SQL = `${EQUIPMENT_TABLES_SCHEMA_SQL}\n${EQUIPMENT_TARGETS_SCHEMA_SQL}`;
+
+const EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS = [
+  ...SIGNAL_POLLING_SCHEMA_OBJECTS,
+  ["table", "tap_telemetry_inputs"],
+  ["index", "idx_tap_telemetry_inputs_source"],
+  ["trigger", "trg_tap_telemetry_inputs_no_disabled_insert"],
+  ["trigger", "trg_telemetry_sources_no_disable_with_input"],
+  ["table", "equipment"],
+  ["table", "equipment_alerts"],
+  ["table", "equipment_readings"],
+  ["index", "idx_signal_mappings_equipment"],
+  ["index", "idx_health_incidents_open_equipment_check"],
+] as const;
+
 const thresholdColumnRows = (nullable: boolean) =>
   [
     ["enabled", "INTEGER"],
@@ -4717,18 +4833,21 @@ function validateHealthThresholdChecksSchema(
   const connections = version >= CONNECTIONS_SCHEMA_VERSION;
   const signalMappings = version >= SIGNAL_MAPPINGS_SCHEMA_VERSION;
   const signalPolling = version >= SIGNAL_POLLING_SCHEMA_VERSION;
+  const equipment = version >= EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    signalPolling
-      ? SIGNAL_POLLING_SCHEMA_OBJECTS
-      : signalMappings
-        ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
-        : connections
-          ? CONNECTIONS_SCHEMA_OBJECTS
-          : fillMystery
-            ? FILL_MYSTERY_SCHEMA_OBJECTS
-            : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}`,
+    equipment
+      ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
+      : signalPolling
+        ? SIGNAL_POLLING_SCHEMA_OBJECTS
+        : signalMappings
+          ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
+          : connections
+            ? CONNECTIONS_SCHEMA_OBJECTS
+            : fillMystery
+              ? FILL_MYSTERY_SCHEMA_OBJECTS
+              : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -5022,6 +5141,52 @@ export const SIGNAL_POLLING_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v38 adds an ordered list of inputs per Tap and role, where today's input becomes the first
+ * choice, and Equipment: things that belong to no Tap but can be mapped, checked and alerted on.
+ * `tap_telemetry_authority` stays, and now says which of the choices is in use. Mappings, incidents
+ * and connection history can point at Equipment; every row is copied unchanged.
+ */
+export const EQUIPMENT_AND_FALLBACK_MIGRATION: MigrationDefinition = {
+  version: EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION,
+  name: EQUIPMENT_AND_FALLBACK_MIGRATION_NAME,
+  apply(database) {
+    database.execute(EQUIPMENT_TABLES_SCHEMA_SQL);
+    database.execute(`
+      INSERT INTO tap_telemetry_inputs (tap_id, role, position, source_id, created_at)
+        SELECT tap_id, role, 1, source_id, changed_at FROM tap_telemetry_authority;
+    `);
+    // Foreign keys stay on inside a migration, so a child is dropped before its parent and filled
+    // after it.
+    const tables = [
+      "signal_mappings",
+      "connection_log",
+      "health_incidents",
+      "health_incident_transitions",
+    ];
+    const columns = new Map(
+      tables.map((table) => [
+        table,
+        database
+          .pragma<readonly { readonly name: string }[]>(`table_info(${table})`)
+          .map(({ name }) => name)
+          .join(", "),
+      ]),
+    );
+    for (const table of tables)
+      database.execute(`CREATE TABLE ${table}_v37 AS SELECT * FROM ${table};`);
+    for (const table of tables.toReversed()) database.execute(`DROP TABLE ${table};`);
+    database.execute(EQUIPMENT_TARGETS_SCHEMA_SQL);
+    for (const table of tables)
+      database.execute(`
+        INSERT INTO ${table} (${columns.get(table)!})
+          SELECT ${columns.get(table)!} FROM ${table}_v37;
+        DROP TABLE ${table}_v37;
+      `);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -5061,6 +5226,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   CONNECTIONS_MIGRATION,
   SIGNAL_MAPPINGS_MIGRATION,
   SIGNAL_POLLING_MIGRATION,
+  EQUIPMENT_AND_FALLBACK_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5111,7 +5277,8 @@ function applyMigration(
         migration.version === FILL_MYSTERY_SCHEMA_VERSION ||
         migration.version === CONNECTIONS_SCHEMA_VERSION ||
         migration.version === SIGNAL_MAPPINGS_SCHEMA_VERSION ||
-        migration.version === SIGNAL_POLLING_SCHEMA_VERSION)
+        migration.version === SIGNAL_POLLING_SCHEMA_VERSION ||
+        migration.version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5257,7 +5424,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === FILL_MYSTERY_SCHEMA_VERSION ||
     version === CONNECTIONS_SCHEMA_VERSION ||
     version === SIGNAL_MAPPINGS_SCHEMA_VERSION ||
-    version === SIGNAL_POLLING_SCHEMA_VERSION
+    version === SIGNAL_POLLING_SCHEMA_VERSION ||
+    version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

@@ -784,9 +784,9 @@ export class OutboundService implements OutboundAdmissionPort {
       !changedSemantic(context.previousState, context.previousSeverity, state, severity)
     )
       return { status: "no_targets" };
-    const active = activeFillForTap(database, context.tapId);
+    const active = "tapId" in context ? activeFillForTap(database, context.tapId) : undefined;
     const identifiers: EventIdentifiers = {
-      tap_id: context.tapId,
+      ...("tapId" in context ? { tap_id: context.tapId } : { equipment_id: context.equipmentId }),
       ...(active === undefined
         ? {}
         : { fill_id: active.fillId, keg_id: active.kegId, beverage_id: active.beverageId }),

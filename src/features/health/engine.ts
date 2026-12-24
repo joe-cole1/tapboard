@@ -432,6 +432,23 @@ export function evaluateLowKeg(
   );
 }
 
+/**
+ * Whether a check that was healthy still waits for the first reading of an input chosen just now.
+ * When one working sensor takes over from another, nothing is wrong yet.
+ */
+function awaitsFirstReading(
+  input: HealthEvaluationInput,
+  config: HealthConfig,
+  measurement: unknown,
+  chosenAtMs: number,
+): boolean {
+  return (
+    measurement === null &&
+    previousState(input)?.state === "healthy" &&
+    input.nowMs - chosenAtMs < readingFreshnessMs(config)
+  );
+}
+
 /** Evaluate scale freshness using authoritative measurement time, never receipt time. */
 export function evaluateScaleAvailability(
   input: HealthEvaluationInput,
@@ -466,6 +483,19 @@ export function evaluateScaleAvailability(
   const ageMs = measurementAgeMs(input.nowMs, measurement);
   if (!usable || ageMs === null || ageMs < 0) {
     const authorityAgeMs = Math.max(0, input.nowMs - authorityAtMs);
+    if (awaitsFirstReading(input, config, measurement, authorityAtMs)) {
+      return result(
+        id,
+        "healthy",
+        "none",
+        "scale_fresh",
+        input.nowMs,
+        { authorityAgeMs, reason: "scale_fresh" },
+        { ...timers, scaleUnavailableSinceMs: null },
+        samplesFor(input),
+        false,
+      );
+    }
     const nextTimer = timers.scaleUnavailableSinceMs ?? authorityAtMs;
     if (authorityAgeMs >= config.scale_availability.activeAfterMs) {
       return result(
@@ -614,6 +644,20 @@ function genericThresholdNaming(metric: string): ThresholdNaming {
   };
 }
 
+/** Whether so much time passed between two readings that nobody knows what happened in between. */
+export function isReadingGap(
+  previousAtMs: number | null,
+  measuredAtMs: number,
+  freshnessMs: number,
+): boolean {
+  return previousAtMs !== null && measuredAtMs - previousAtMs > freshnessMs;
+}
+
+/** Since when a value has been outside its range, for one that is outside it now. */
+export function outsideSince(existingMs: number | null, nowMs: number): number {
+  return existingMs !== null && existingMs <= nowMs ? existingMs : nowMs;
+}
+
 /**
  * Evaluate one condition reading against a normal and a critical range. The reading must stay
  * outside the normal range for `durationMs` of continuous readings before the check is active;
@@ -648,6 +692,19 @@ function evaluateRange(
   }
   // A condition reading has its own input: it may arrive in samples without a keg-level reading.
   const measurement = reading.measurement as HealthAuthoritativeMeasurement | null;
+  if (awaitsFirstReading(input, config, measurement, input.temperatureAuthorityChangedAtMs!)) {
+    return result(
+      id,
+      "healthy",
+      "none",
+      naming.reasons.normal,
+      input.nowMs,
+      { reason: naming.reasons.normal },
+      withTimers(null, null),
+      samplesFor(input),
+      false,
+    );
+  }
   if (!measurementIsUsable(measurement) || reading.value === null) {
     return result(
       id,
@@ -692,11 +749,8 @@ function evaluateRange(
     );
   }
   const previousMeasuredAt = timers[naming.lastTimer];
-  const gap =
-    previousMeasuredAt !== null && measuredAtMs - previousMeasuredAt > readingFreshnessMs(config);
-  const existingSince = timers[naming.sinceTimer];
-  const since =
-    !gap && existingSince !== null && existingSince <= input.nowMs ? existingSince : input.nowMs;
+  const gap = isReadingGap(previousMeasuredAt, measuredAtMs, readingFreshnessMs(config));
+  const since = outsideSince(gap ? null : timers[naming.sinceTimer], input.nowMs);
   const outOfRangeDurationMs = input.nowMs - since;
   const critical = value < range.criticalMin || value > range.criticalMax;
   const evidence = {

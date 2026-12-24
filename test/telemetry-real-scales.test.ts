@@ -67,7 +67,7 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
   let now = ORIGIN;
   const clock = () => new Date(now);
   const database = openDatabase(path, { migrations });
-  // Today's services also note connections. A database from before those tables gets stand-ins
+  // Today's services also note connections and choices. A database from before those tables gets stand-ins
   // (and v37's column) that vanish when it closes, so the upgrade under test starts from the real old schema.
   const older = migrations !== MIGRATIONS;
   if (older)
@@ -76,8 +76,11 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
       CREATE TEMP TABLE connections (id TEXT PRIMARY KEY, adapter_id TEXT, created_at TEXT);
       CREATE TEMP TABLE connection_log (
         id INTEGER PRIMARY KEY, connection_id TEXT, kind TEXT, outcome TEXT, code TEXT,
-        event_type TEXT, tap_number INTEGER, repeat_count INTEGER DEFAULT 1,
+        event_type TEXT, tap_number INTEGER, equipment_id TEXT, repeat_count INTEGER DEFAULT 1,
         first_at TEXT, last_at TEXT
+      );
+      CREATE TEMP TABLE tap_telemetry_inputs (
+        tap_id TEXT, role TEXT, position INTEGER, source_id TEXT, created_at TEXT
       );`);
   const detector = new DetectorService(database, { now: clock });
   const machineKeyService = createMachineKeyService(database, { now: clock });
@@ -110,10 +113,10 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
         currentTareG: 4_000,
       });
       const fill = fillService.createFill({ beverageId: beverage.id, kegId: keg.id });
-      telemetryService.setTapAuthority(tap.id, {
-        levelSourceId: source.id,
-        conditionSourceId: null,
-        flowSourceId: null,
+      telemetryService.setTapInputs(tap.id, {
+        level: [source.id],
+        condition: [],
+        flow: [],
       });
       tapService.assignFill(tap.id, { fillId: fill.id });
     }
@@ -489,10 +492,10 @@ void test("upgrade: an open flow-meter pour on customized settings is recorded",
   const old = harness(1, path, BEFORE_V33);
   try {
     old.detector.updateGlobalConfig({ ...DEFAULT_DETECTOR_CONFIG, minimumPourMl: 50 });
-    old.telemetryService.setTapAuthority(old.taps[0]!.id, {
-      levelSourceId: null,
-      conditionSourceId: null,
-      flowSourceId: old.source.id,
+    old.telemetryService.setTapInputs(old.taps[0]!.id, {
+      level: [],
+      condition: [],
+      flow: [old.source.id],
     });
     for (const [atMs, ml] of [
       [1_000, 0],

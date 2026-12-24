@@ -50,7 +50,7 @@ function taproom(context: TestContext) {
       room.signals.saveMapping(
         id,
         { timeField: null, rows },
-        { revision: room.signals.getInput(id).revision, replace: [] },
+        { revision: room.signals.getInput(id).revision, taken: {} },
       ),
     answers: (next: typeof answer) => {
       answer = next;
@@ -321,4 +321,53 @@ void test("a pour is found from a pulse counter read every 10 seconds", async (c
   }
   await room.pass(120);
   assert.deepEqual(room.pours(), [450]);
+});
+
+void test("a tank read from its address gives Equipment its weight", async (context) => {
+  const { equipment, ...room } = taproom(context);
+  const tank = equipment.create({ name: "CO₂ tank", kind: "co2_tank" });
+  room.map(room.add(), {
+    field: "weight",
+    metric: "total_weight",
+    unit: "kg",
+    scale: 1,
+    offset: -4.6,
+    equipment: "CO₂ tank",
+  });
+  room.answers(() => ({ text: '{"weight":12.6}' }));
+  await room.pass(30);
+  const [reading] = equipment.get(tank.id).readings;
+  assert.equal(reading?.value, 8_000);
+  assert.ok(room.now().getTime() - Date.parse(reading.receivedAt) <= 10_000);
+});
+
+void test("an address that stops answering gives way to the second choice, and returns", async (context) => {
+  const room = taproom(context);
+  const [first, second] = [
+    room.add({ url: "http://192.168.1.50/first" }, "First"),
+    room.add({ url: "http://192.168.1.51/second" }, "Second"),
+  ];
+  room.map(first, row({}));
+  room.map(second);
+  const mapping = { timeField: null, rows: [row({})] };
+  const taken = room.signals.takenRoles(second, mapping);
+  room.signals.saveMapping(second, mapping, {
+    revision: room.signals.getInput(second).revision,
+    taken: Object.fromEntries(taken.map(({ key }) => [key, "add" as const])),
+  });
+  const inUse = () => room.telemetry.getTapAuthority(room.tapId).level?.sourceId;
+  await room.pass(660);
+  assert.equal(inUse(), first);
+  room.answers(() =>
+    room.reads.at(-1)!.url.toString().endsWith("first") ? NOT_FOUND : { text: '{"weight":22.4}' },
+  );
+  await room.pass(90);
+  assert.equal(inUse(), second);
+  room.answers(() => ({ text: '{"weight":23}' }));
+  await room.pass(240);
+  assert.equal(inUse(), second, "not before five steady minutes");
+  // A failing address is read once a minute until it works, so its first answer may be late.
+  await room.pass(150);
+  assert.equal(inUse(), first);
+  assert.deepEqual(room.pours(), []);
 });

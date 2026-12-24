@@ -10,6 +10,7 @@ import {
   setFillVolume,
   updateSensor,
 } from "./repository.ts";
+import type { TelemetrySource } from "../telemetry/types.ts";
 import type {
   SimulationDependencies,
   SimulationRunnerOptions,
@@ -65,6 +66,38 @@ export const SAMPLE_POLLING_MAPPING: SignalMapping = {
   ].map((row) => ({ ...row, scale: 1, offset: 0, tapNumber: FLOW_ONLY_TAP })),
 };
 
+/** Sample Tap 2's second choice: it takes over while Tap 2's own scale is switched off. */
+export const BACKUP_SENSOR_NAME = "Simulation backup sensor";
+/** Two scales never agree exactly. */
+const BACKUP_SCALE_ERROR_ML = 90;
+
+/** The sample CO₂ tank stands on a scale that posts its own JSON, the tank's weight included. */
+export const SAMPLE_TANK_NAME = "Sample CO₂ tank";
+export const TANK_SCALE_NAME = "Simulation CO₂ tank scale";
+const TANK_EMPTY_KG = 3.4;
+export const SAMPLE_TANK_MAPPING: SignalMapping = {
+  timeField: null,
+  rows: [
+    {
+      field: "gross_kg",
+      metric: "total_weight",
+      unit: "kg",
+      scale: 1,
+      offset: -TANK_EMPTY_KG,
+      equipment: SAMPLE_TANK_NAME,
+    },
+  ],
+};
+/** It starts low enough to warn within the hour, and a full 5 lb tank replaces an empty one. */
+const TANK_START_G = 900;
+const TANK_FULL_G = 2_270;
+const TANK_EMPTY_G = 100;
+const TANK_USE_G = 2;
+
+export function sampleTankMessage(gasG: number = TANK_START_G): string {
+  return JSON.stringify({ device: "tank-scale", gross_kg: TANK_EMPTY_KG + gasG / 1_000 });
+}
+
 function samplePollingAnswer(dispensedMl: number, temperatureC: number, psi: number): string {
   return JSON.stringify({
     device: "flowmeter-4",
@@ -111,6 +144,7 @@ function conflict(code: string, clientMessage: string): ApplicationError {
 /**
  * A source emulator, not a detector: all samples cross the external payload validator,
  * current-key authentication and ordinary ingestion service before physical state advances.
+ * Tap 2's backup scale and the CO₂ tank only observe, so they are ingested without their keys.
  */
 export class SimulationRunner {
   readonly #dependencies: SimulationDependencies;
@@ -129,6 +163,11 @@ export class SimulationRunner {
    * after a reboot, which Tapboard reads as a reset.
    */
   readonly #dispensedMl = new Map<string, number>();
+  /** The backup scale and the tank's scale, by name. The simulator page has no switch for them. */
+  readonly #extraSources = new Map<string, string>();
+  #nextExtraAt = 0;
+  /** What is left in the sample tank. Its stored reading depends on a mapping anyone can change. */
+  #tankGasG = TANK_START_G;
   #timer: NodeJS.Timeout | undefined;
   #running = false;
   #ticking = false;
@@ -143,7 +182,7 @@ export class SimulationRunner {
 
   start(): void {
     if (this.#running) return;
-    const { database, telemetryService } = this.#dependencies;
+    const { database, telemetryService, equipmentService } = this.#dependencies;
     this.#currentTime();
     this.#errors.clear();
     const sources = new Map(telemetryService.listSources().map((source) => [source.id, source]));
@@ -175,6 +214,16 @@ export class SimulationRunner {
         this.#failSensor(sensor.tapId, error);
       }
     }
+    for (const source of sources.values())
+      if (
+        (source.name === BACKUP_SENSOR_NAME || source.name === TANK_SCALE_NAME) &&
+        source.disabledAt === null &&
+        source.currentMachineKey.revokedAt === null
+      )
+        this.#extraSources.set(source.name, source.id);
+    const tank = this.#extraSource(TANK_SCALE_NAME);
+    const stored = tank && equipmentService.listForConnection(tank.id)[0]?.value;
+    if (stored && stored <= TANK_FULL_G) this.#tankGasG = stored;
     this.#running = true;
     if (this.#autoSchedule) {
       // One timer, no per-tap timers and no unbounded historical catch-up after a stall.
@@ -193,6 +242,8 @@ export class SimulationRunner {
     this.#errors.clear();
     this.#dispensedMl.clear();
     this.#unsent.clear();
+    this.#extraSources.clear();
+    this.#nextExtraAt = 0;
   }
 
   listSensors(): readonly SimulationSensorView[] {
@@ -408,6 +459,11 @@ export class SimulationRunner {
           this.#failSensor(tap.id, error);
         }
       }
+      if (at >= this.#nextExtraAt) {
+        this.#nextExtraAt = at + SLOW_SAMPLE_MS;
+        this.#sendBackup(now);
+        this.#sendTank();
+      }
       detectorService.processDue(now);
     } catch (error) {
       this.#onError?.(error);
@@ -555,6 +611,52 @@ export class SimulationRunner {
       if (result.outcome !== "accepted" || result.duplicate) throw rejected(result.code);
       return commit();
     });
+  }
+
+  /** The backup scale weighs the keg of every Tap that lists it, whether it is used or waits. */
+  #sendBackup(now: Date): void {
+    const { database, tapService, telemetryService, detectorService } = this.#dependencies;
+    const source = this.#extraSource(BACKUP_SENSOR_NAME);
+    if (source === undefined) return;
+    for (const sensor of listSensors(database)) {
+      if (!telemetryService.getTapInputs(sensor.tapId).level.some((i) => i.sourceId === source.id))
+        continue;
+      const tap = tapService.getTap(sensor.tapId);
+      const epoch = detectorService.diagnostics(tap.id).epoch;
+      if (tap.isRetired || tap.activeAssignment === null || epoch === null) continue;
+      const { capacityMl, tareG, densityGPerMl } = epoch.snapshots;
+      const volumeMl = Math.max(0, this.#physicalVolume(tap, sensor) - BACKUP_SCALE_ERROR_ML);
+      telemetryService.ingestSingle(
+        source,
+        tap.tapNumber,
+        validateExternalTelemetryPayload({
+          measured_at: now.toISOString(),
+          readings: [
+            {
+              metric: "total_weight",
+              value: tareG + Math.min(capacityMl, volumeMl) * densityGPerMl,
+              unit: "g",
+            },
+            { metric: "temperature", value: sensor.temperatureC, unit: "c" },
+          ],
+        }),
+      );
+    }
+  }
+
+  /** The tank loses a little gas between readings, and a full one replaces it when it is empty. */
+  #sendTank(): void {
+    const source = this.#extraSource(TANK_SCALE_NAME);
+    if (source === undefined) return;
+    this.#tankGasG = this.#tankGasG <= TANK_EMPTY_G ? TANK_FULL_G : this.#tankGasG - TANK_USE_G;
+    this.#dependencies.signalService.receive(source, sampleTankMessage(this.#tankGasG));
+  }
+
+  #extraSource(name: string): TelemetrySource | undefined {
+    const id = this.#extraSources.get(name);
+    const source =
+      id === undefined ? undefined : this.#dependencies.telemetryService.getSourceById(id);
+    return source?.disabledAt === null ? source : undefined;
   }
 
   /** Sample workspaces from before JSON webhooks keep an ordinary scale on Tap 5. */

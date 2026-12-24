@@ -9,7 +9,7 @@ V1 treats Home Assistant as telemetry truth. V2 must accept measurements from in
 
 ## Decision
 
-Tapboard owns a versioned telemetry API. Named telemetry sources authenticate with strong randomly generated keys that are shown once and stored only as hashes. Each Tap explicitly selects one authoritative source; no automatic failover occurs. Boundaries normalize mass to grams, volume to milliliters, temperature to Celsius, and preserve required measurement time separately from receipt time.
+Tapboard owns a versioned telemetry API. Named telemetry sources authenticate with strong randomly generated keys that are shown once and stored only as hashes. Each Tap role has an ordered list of inputs. The first fresh input is used. A stale input is replaced by the next fresh one and returns only after five steady minutes. Selection never changes during an active pour, and a change of level or flow input closes the epoch and starts a new baseline. A pour whose scale went silent ends at its last measured level. Pours come from one kind of input at a time. Boundaries normalize mass to grams, volume to milliliters, temperature to Celsius, and preserve required measurement time separately from receipt time.
 
 Every interpretation period is an immutable telemetry epoch that snapshots its Tap, source, Fill, assignment, Keg capacity/tare, effective density, normalization version, detector configuration version, reason, and baseline state. Assignment, Fill move, source/capacity/tare/density/configuration changes, and manual re-baseline close the prior epoch and create a new one awaiting a fresh baseline.
 

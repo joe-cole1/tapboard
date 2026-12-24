@@ -49,10 +49,10 @@ function harness() {
   const probe = telemetryService.createSource({ name: "probe" }).source;
   const spare = telemetryService.createSource({ name: "spare probe" }).source;
   const assign = (conditionSourceId: string) =>
-    telemetryService.setTapAuthority(tap.id, {
-      levelSourceId: scale.id,
-      conditionSourceId,
-      flowSourceId: null,
+    telemetryService.setTapInputs(tap.id, {
+      level: [scale.id],
+      condition: [conditionSourceId],
+      flow: [],
     });
   assign(probe.id);
   const send = (
@@ -379,10 +379,10 @@ void test("GET /api/admin/taps/:tapId/telemetry/rollups requires an Admin sessio
   });
   const tap = tapService.createTap({ tapNumber: 1, name: "One" });
   const source = telemetryService.createSource({ name: "probe" }).source;
-  telemetryService.setTapAuthority(tap.id, {
-    levelSourceId: source.id,
-    conditionSourceId: source.id,
-    flowSourceId: null,
+  telemetryService.setTapInputs(tap.id, {
+    level: [source.id],
+    condition: [source.id],
+    flow: [],
   });
   const measuredAt = new Date(Date.now() - 2 * HOUR).toISOString();
   telemetryService.ingestSingle(

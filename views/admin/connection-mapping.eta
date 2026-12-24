@@ -4,12 +4,13 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", { title: it.page.title,
     intro: it.homeAssistant
-      ? "Type part of a sensor's name and pick it, then choose what it is and which Tap it belongs to."
-      : "Choose what each field of the device's message is, and which Tap it belongs to." }) %>
+      ? "Type part of a sensor's name and pick it, then choose what it is and which Tap or Equipment it belongs to."
+      : "Choose what each field of the device's message is, and which Tap or Equipment it belongs to." }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <% if (it.error) { %><p class="error" role="alert"><%= it.error %></p><% } %>
-  <% if (it.taps.length === 0) { %>
-    <p class="notice">There is no Tap to map to yet. <a href="/admin/taps/new">Add a Tap</a> first.</p>
+  <% const targets = it.belongs.flatMap(({ options }) => options.map(({ value }) => value)); %>
+  <% if (targets.length === 0) { %>
+    <p class="notice">There is nothing to map to yet. Add <a href="/admin/taps/new">a Tap</a> or <a href="/admin/equipment/new">Equipment</a> first.</p>
   <% } %>
   <section aria-labelledby="mapping-heading">
     <%~ include("/partials/section-heading", { id: "mapping-heading", title: it.homeAssistant ? "Sensors" : "Fields",
@@ -36,9 +37,13 @@
           </select></label>
           <label class="field">Scale <input name="row_<%= row.index %>_scale" value="<%= row.scale %>" maxlength="64" inputmode="decimal" placeholder="1" autocomplete="off" /></label>
           <label class="field">Offset <input name="row_<%= row.index %>_offset" value="<%= row.offset %>" maxlength="64" inputmode="text" placeholder="0" autocomplete="off" /></label>
-          <label class="field">Tap <select name="row_<%= row.index %>_tap">
-            <% if (!it.taps.map(String).includes(row.tap)) { %><option value="">Choose</option><% } %>
-            <% for (const tap of it.taps) { %><option value="<%= tap %>"<% if (String(tap) === row.tap) { %> selected<% } %>><%= tap %></option><% } %>
+          <label class="field">Belongs to <select name="row_<%= row.index %>_belongs">
+            <% if (!targets.includes(row.belongs)) { %><option value="<%= row.belongs %>">Choose</option><% } %>
+            <% for (const group of it.belongs) { %>
+              <optgroup label="<%= group.label %>">
+                <% for (const option of group.options) { %><option value="<%= option.value %>"<% if (option.value === row.belongs) { %> selected<% } %>><%= option.label %></option><% } %>
+              </optgroup>
+            <% } %>
           </select></label>
           <div id="mapping-row-<%= row.index %>" class="mapping-row__preview" data-mapping-live><% for (const problem of row.problems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (row.preview) { %><p class="muted"><%= row.preview %></p><% } %></div>
         </div>
@@ -47,11 +52,13 @@
       <% if (!it.homeAssistant) { %><label class="field">Time field (optional) <input name="timeField" value="<%= it.timeField %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-time-help mapping-time" />
         <small id="mapping-time-help" class="field__help">When the device measured. Only needed when it sends stored readings later. It can be ISO time with an offset, or Unix seconds or milliseconds.</small></label>
       <div id="mapping-time" data-mapping-live><% for (const problem of it.timeProblems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (it.timePreview) { %><p class="muted"><%= it.timePreview %></p><% } %></div><% } %>
-      <div id="mapping-taken" data-mapping-live><% if (it.taken.length > 0) { %>
-        <div class="notice">
-          <% for (const line of it.taken) { %><p><%= line %></p><% } %>
-          <label class="choice"><input type="checkbox" name="replace" value="<%= it.replaceKeys %>"<% if (it.replace) { %> checked<% } %> /> <span>Use this one instead</span></label>
-        </div>
+      <div id="mapping-taken" data-mapping-live><% for (const job of it.taken) { %>
+        <div class="notice"><fieldset class="fieldset">
+          <legend><%= job.text %></legend>
+          <% for (const { value, label } of job.answers) { %>
+            <label class="choice"><input type="radio" name="<%= job.name %>" value="<%= value %>"<% if (job.answer === value) { %> checked<% } %> /> <span><%= label %></span></label>
+          <% } %>
+        </fieldset></div>
       <% } %></div>
       <div class="form-actions">
         <button class="button button--primary" type="submit">Save mapping</button>

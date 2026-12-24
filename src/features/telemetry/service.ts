@@ -27,10 +27,16 @@ import {
   registeredMetric,
 } from "./normalization.ts";
 import { readCurrentTapReading, type CurrentTapReading } from "./current-reading.ts";
+import { InputFreshness } from "./input-freshness.ts";
 import { InMemoryTelemetryRateLimiter } from "./rate-limiter.ts";
-import { TELEMETRY_AUTHORITY_ROLES, TELEMETRY_NORMALIZATION_VERSION } from "./types.ts";
 import {
-  countTapTelemetryAuthoritiesForSource,
+  MAX_TAP_INPUTS,
+  TELEMETRY_AUTHORITY_ROLES,
+  TELEMETRY_NORMALIZATION_VERSION,
+} from "./types.ts";
+import {
+  countTapInputsForSource,
+  feedsEquipment,
   deleteTapTelemetryAuthority,
   disableTelemetrySource,
   insertTelemetryMeasurement,
@@ -40,6 +46,7 @@ import {
   listAllSourceTapStatuses,
   listSourceTapStatusesForTap,
   listTapTelemetryAuthorities,
+  listTapInputRows,
   listTapTelemetryAuthoritiesForTap,
   listActiveTelemetrySources,
   listTelemetrySources,
@@ -57,6 +64,7 @@ import {
   readTelemetrySourceByCurrentMachineKeyId,
   readTelemetrySourceById,
   readTelemetrySourceByName,
+  replaceTapInputs,
   updateTelemetryRollupSettings,
   updateTelemetrySettings,
   updateTelemetrySourceCurrentMachineKey,
@@ -74,7 +82,6 @@ import {
 } from "./telemetry-validation.ts";
 import type {
   AcceptedTelemetryExtensionPort,
-  AssignAuthorityInput,
   AuthorityChangedEvent,
   BatchIngestResult,
   BatchItemIngestResult,
@@ -82,6 +89,9 @@ import type {
   NormalizedTelemetrySample,
   RenameTelemetrySourceInput,
   SingleIngestResult,
+  TapInputs,
+  TapPourPort,
+  TapInputStatus,
   TapTelemetryAuthority,
   TapTelemetryAuthorityRow,
   TelemetryAuthorityExtensionPort,
@@ -119,6 +129,23 @@ function mapTapAuthority(
 function readTapAuthority(database: DatabaseExecutor, tapId: string): TapTelemetryAuthority {
   return mapTapAuthority(tapId, listTapTelemetryAuthoritiesForTap(database, tapId));
 }
+
+const byRole = <T>(value: (role: TelemetryAuthorityRole) => T) => ({
+  level: value("level"),
+  condition: value("condition"),
+  flow: value("flow"),
+});
+
+function readTapInputs(database: DatabaseExecutor, tapId: string): TapInputs {
+  const rows = listTapInputRows(database, tapId);
+  return byRole((role) => rows.filter((row) => row.role === role).map((row) => row.source_id));
+}
+
+const inputKey = (tapId: string, role: TelemetryAuthorityRole, sourceId: string) =>
+  `${tapId}:${role}:${sourceId}`;
+
+/** Accepted, but another input has the job now: Tapboard only remembers that it was heard. */
+export const STANDBY_CODE = "telemetry.standby";
 
 function mapTelemetrySource(row: {
   readonly id: string;
@@ -186,6 +213,7 @@ export interface TelemetryServiceDependencies {
   readonly machineKeyService: MachineKeyService;
   readonly rateLimiter?: TelemetryRateLimiter | undefined;
   readonly authorityExtensionPort?: TelemetryAuthorityExtensionPort | undefined;
+  readonly pourPort?: TapPourPort | undefined;
   readonly acceptedExtensionPort?: AcceptedTelemetryExtensionPort | undefined;
   /** How long a Tap may go without a reading before its history says readings came back. */
   readonly readingFreshnessMs?: ((tapId: string) => number) | undefined;
@@ -198,9 +226,11 @@ export class TelemetryService {
   private readonly machineKeyService: MachineKeyService;
   private readonly rateLimiter: TelemetryRateLimiter;
   private readonly authorityExtensionPort: TelemetryAuthorityExtensionPort;
+  private readonly pourPort: TapPourPort;
   private readonly acceptedExtensionPort: AcceptedTelemetryExtensionPort;
   private readonly readingFreshnessMs: (tapId: string) => number;
   private readonly rateLimitLoggedAt = new Map<string, number>();
+  private readonly freshness: InputFreshness;
   private readonly idGenerator: () => string;
   private readonly clock: () => Date;
   private samplesUntilMaintenance = TELEMETRY_MAINTENANCE_SAMPLE_INTERVAL;
@@ -212,12 +242,17 @@ export class TelemetryService {
     this.authorityExtensionPort = dependencies.authorityExtensionPort ?? {
       onAuthorityChanged: (_database, _event) => {},
     };
+    this.pourPort = dependencies.pourPort ?? {
+      pourInProgress: () => false,
+      endSilentPour: () => {},
+    };
     this.acceptedExtensionPort = dependencies.acceptedExtensionPort ?? {
       onAcceptedSample: (_database, _event) => {},
     };
     this.readingFreshnessMs = dependencies.readingFreshnessMs ?? (() => 5 * 60_000);
     this.idGenerator = dependencies.idGenerator ?? randomUUID;
     this.clock = dependencies.clock ?? (() => new Date());
+    this.freshness = new InputFreshness(this.clock().getTime());
   }
 
   // --- Source Management ---
@@ -458,13 +493,23 @@ export class TelemetryService {
         });
       }
 
-      // Check authority before revoking the key or changing source state. The
+      // Check the Taps' choices before revoking the key or changing source state. The
       // database trigger repeats this invariant for direct SQL writers.
-      if (countTapTelemetryAuthoritiesForSource(this.database, sourceId) > 0) {
+      if (countTapInputsForSource(this.database, sourceId) > 0) {
         throw new ApplicationError({
           category: "conflict",
           code: "telemetry.source_has_authority",
           clientMessage: "Telemetry source cannot be disabled while assigned to a Tap.",
+          details: { sourceId },
+        });
+      }
+
+      if (feedsEquipment(this.database, sourceId)) {
+        throw new ApplicationError({
+          category: "conflict",
+          code: "telemetry.source_feeds_equipment",
+          clientMessage:
+            "This connection still gives Equipment readings. Change its mapping first.",
           details: { sourceId },
         });
       }
@@ -581,13 +626,64 @@ export class TelemetryService {
     return [...new Set(rows.map((row) => row.tap_id))].map((tapId) => mapTapAuthority(tapId, rows));
   }
 
+  /** Every choice of every Tap that has one, first choices first. */
+  listTapInputs(): ReadonlyMap<string, TapInputs> {
+    const rows = listTapInputRows(this.database);
+    return new Map(
+      [...new Set(rows.map((row) => row.tap_id))].map((tapId) => [
+        tapId,
+        byRole((role) =>
+          rows
+            .filter((row) => row.tap_id === tapId && row.role === role)
+            .map((row) => row.source_id),
+        ),
+      ]),
+    );
+  }
+
+  /** A Tap's choices for each role, which is in use, and how each is doing. */
+  getTapInputs(tapIdRaw: string): TapInputStatus {
+    const tapId = validateTapId(tapIdRaw);
+    const inputs = readTapInputs(this.database, tapId);
+    const authority = readTapAuthority(this.database, tapId);
+    const now = this.clock().getTime();
+    const limitMs = this.readingFreshnessMs(tapId);
+    return byRole((role) =>
+      inputs[role].map((sourceId) => {
+        const inUse = authority[role]?.sourceId === sourceId;
+        const key = inputKey(tapId, role, sourceId);
+        const heardAt = this.freshness.lastAt(key);
+        return {
+          sourceId,
+          inUse,
+          heardAt: heardAt === null ? null : new Date(heardAt).toISOString(),
+          silent: this.freshness.isSilent(
+            key,
+            now,
+            limitMs,
+            inUse ? Date.parse(authority[role]!.changedAt) : undefined,
+          ),
+        };
+      }),
+    );
+  }
+
+  /** Whether a pour keeps a Tap from switching to another choice now. */
+  isPourInProgress(tapIdRaw: string): boolean {
+    const tapId = validateTapId(tapIdRaw);
+    const scale = this.getTapInputs(tapId).level.find((input) => input.inUse);
+    return this.pourPort.pourInProgress(this.database, tapId, scale?.silent ?? true);
+  }
+
   /**
-   * Sets every role source of a Tap in one transaction. Each changed role is written, logged and
-   * announced to the extensions; a `level` or `flow` change needs a fresh baseline.
+   * Sets the choices for every role of a Tap in one transaction. A new first choice is used at
+   * once; otherwise the input in use stays, as long as it is still a choice. Each changed role is
+   * written, logged and announced to the extensions; using another `level` or `flow` input needs a
+   * fresh baseline.
    */
-  setTapAuthority(
+  setTapInputs(
     tapIdRaw: string,
-    input: AssignAuthorityInput,
+    inputs: TapInputs,
     options: TelemetryActorOptions = {},
   ): {
     readonly authority: TapTelemetryAuthority;
@@ -605,64 +701,127 @@ export class TelemetryService {
         });
       }
 
-      const requested: Readonly<Record<TelemetryAuthorityRole, string | null>> = {
-        level: input.levelSourceId,
-        condition: input.conditionSourceId,
-        flow: input.flowSourceId,
-      };
-      for (const sourceId of new Set(Object.values(requested))) {
-        if (sourceId !== null) this.assertAssignableSource(sourceId);
+      for (const role of TELEMETRY_AUTHORITY_ROLES) {
+        if (inputs[role].length > MAX_TAP_INPUTS)
+          throw validationError(role, `must not have more than ${MAX_TAP_INPUTS} choices`);
+        if (new Set(inputs[role]).size !== inputs[role].length)
+          throw validationError(role, "must not name the same source twice");
       }
+      for (const sourceId of new Set(Object.values(inputs).flat()))
+        this.assertAssignableSource(sourceId);
 
       const nowIso = this.clock().toISOString();
-      const events: AuthorityChangedEvent[] = [];
+      const before = readTapInputs(this.database, tapId);
+      const authority = readTapAuthority(this.database, tapId);
+      const used: Partial<Record<TelemetryAuthorityRole, string | null>> = {};
+      const reordered: TelemetryAuthorityRole[] = [];
       for (const role of TELEMETRY_AUTHORITY_ROLES) {
-        const previousSourceId = readTapTelemetryAuthority(this.database, tapId, role)?.source_id;
-        const newSourceId = requested[role];
-        if ((previousSourceId ?? null) === newSourceId) continue;
-        if (newSourceId === null) deleteTapTelemetryAuthority(this.database, tapId, role);
-        else upsertTapTelemetryAuthority(this.database, tapId, role, newSourceId, nowIso);
-        events.push({
-          tapId,
-          role,
-          previousSourceId: previousSourceId ?? null,
-          newSourceId,
-          changedAt: nowIso,
-          requiresFreshBaseline: role !== "condition",
-        });
+        const now = authority[role]?.sourceId ?? null;
+        const [first = null] = inputs[role];
+        const next =
+          first === (before[role][0] ?? null) && inputs[role].includes(now ?? "") ? now : first;
+        if (next !== now) used[role] = next;
+        if (inputs[role].join() === before[role].join()) continue;
+        replaceTapInputs(this.database, tapId, role, inputs[role], nowIso);
+        if (next === now) reordered.push(role);
       }
-
-      // Every role is written before any extension runs, so each sees the final authority.
-      for (const event of events) {
-        assertSynchronousCompletion(
-          this.authorityExtensionPort.onAuthorityChanged(this.database, event),
-          "Telemetry authority extensions",
-        );
-        appendActivity(
-          this.database,
-          {
-            category: "domain",
-            action: "entity_changed",
-            actorType: options.actorType ?? "operator",
-            ...(options.actorId !== undefined ? { actorId: options.actorId } : {}),
-            ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
-            entityType: "tap",
-            entityId: tapId,
-            details: {
-              role: event.role,
-              previousSourceId: event.previousSourceId,
-              newSourceId: event.newSourceId,
-            },
-          },
-          { now: this.clock },
-        );
-      }
-
-      return {
-        authority: readTapAuthority(this.database, tapId),
-        requiresFreshBaseline: events.some((event) => event.requiresFreshBaseline),
-      };
+      const requiresFreshBaseline = this.useInputs(tapId, used, nowIso, options);
+      for (const role of reordered)
+        this.logTapInputs(tapId, { role, change: "choices_changed" }, options);
+      return { authority: readTapAuthority(this.database, tapId), requiresFreshBaseline };
     });
+  }
+
+  /** Every role is written before any extension runs, so each sees the final inputs. */
+  private useInputs(
+    tapId: string,
+    used: Readonly<Partial<Record<TelemetryAuthorityRole, string | null>>>,
+    changedAt: string,
+    options: TelemetryActorOptions,
+    change?: "went_silent" | "came_back",
+  ): boolean {
+    const events: AuthorityChangedEvent[] = [];
+    for (const role of TELEMETRY_AUTHORITY_ROLES) {
+      const newSourceId = used[role];
+      if (newSourceId === undefined) continue;
+      const previous = readTapTelemetryAuthority(this.database, tapId, role)?.source_id ?? null;
+      if (newSourceId === null) deleteTapTelemetryAuthority(this.database, tapId, role);
+      else upsertTapTelemetryAuthority(this.database, tapId, role, newSourceId, changedAt);
+      events.push({
+        tapId,
+        role,
+        previousSourceId: previous,
+        newSourceId,
+        changedAt,
+        requiresFreshBaseline: role !== "condition",
+      });
+    }
+    for (const event of events) {
+      assertSynchronousCompletion(
+        this.authorityExtensionPort.onAuthorityChanged(this.database, event),
+        "Telemetry authority extensions",
+      );
+      const { role, previousSourceId, newSourceId } = event;
+      this.logTapInputs(
+        tapId,
+        { role, previousSourceId, newSourceId, ...(change === undefined ? {} : { change }) },
+        options,
+      );
+    }
+    return events.some((event) => event.requiresFreshBaseline);
+  }
+
+  private logTapInputs(
+    tapId: string,
+    details: Readonly<Record<string, string | null>>,
+    options: TelemetryActorOptions,
+  ): void {
+    appendActivity(
+      this.database,
+      {
+        category: "domain",
+        action: "entity_changed",
+        actorType: options.actorType ?? "operator",
+        ...(options.actorId !== undefined ? { actorId: options.actorId } : {}),
+        ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+        entityType: "tap",
+        entityId: tapId,
+        details,
+      },
+      { now: this.clock },
+    );
+  }
+
+  /**
+   * A reading of a choice that isn't in use arrived. It takes over when the one in use went silent
+   * and no better choice reports, or when it is the better choice and reported steadily for a
+   * while. Never during a pour, except one whose scale went silent: that pour ends here.
+   */
+  private takeOver(
+    tapId: string,
+    role: TelemetryAuthorityRole,
+    sourceId: string,
+    receivedAt: Date,
+  ): boolean {
+    const now = receivedAt.getTime();
+    const limitMs = this.readingFreshnessMs(tapId);
+    const choices = this.getTapInputs(tapId)[role];
+    const position = choices.findIndex((choice) => choice.sourceId === sourceId);
+    const inUse = choices.findIndex((choice) => choice.inUse);
+    const isSilent = choices[inUse]?.silent ?? true;
+    const mayUse = isSilent
+      ? !choices.slice(0, position).some((choice) => choice.heardAt !== null && !choice.silent)
+      : position < inUse && this.freshness.isSteady(inputKey(tapId, role, sourceId), now, limitMs);
+    if (!mayUse || this.isPourInProgress(tapId)) return false;
+    if (role !== "condition") this.pourPort.endSilentPour(this.database, tapId);
+    this.useInputs(
+      tapId,
+      { [role]: sourceId },
+      receivedAt.toISOString(),
+      { actorType: "system" },
+      position < inUse ? "came_back" : "went_silent",
+    );
+    return true;
   }
 
   private assertAssignableSource(sourceId: string): void {
@@ -1074,12 +1233,21 @@ export class TelemetryService {
         recordConnectionResult(this.database, { ...entry, outcome: "problem", code: result.code });
         continue;
       }
-      if (accepted.has(tapId)) continue;
+      if (result.code === STANDBY_CODE || accepted.has(tapId)) continue;
       accepted.add(tapId);
       const previous = previousReadings.get(tapId) ?? null;
       const gapMs = previous === null ? null : receivedAt.getTime() - Date.parse(previous);
       if (gapMs !== null && gapMs < this.readingFreshnessMs(tapId)) continue;
-      const code = gapMs === null ? "readings_started" : "readings_resumed";
+      // A choice that takes over didn't stop reporting; its readings only went unused.
+      const authority = readTapAuthority(this.database, tapId);
+      const tookOver = TELEMETRY_AUTHORITY_ROLES.some(
+        (role) => authority[role]?.sourceId === sourceId && authority[role].changedAt === at,
+      );
+      const code = tookOver
+        ? "readings_took_over"
+        : gapMs === null
+          ? "readings_started"
+          : "readings_resumed";
       recordConnectionResult(this.database, { ...entry, outcome: "ok", code });
     }
   }
@@ -1159,20 +1327,20 @@ export class TelemetryService {
         details: { tapId, tapNumber },
       });
     }
-    // 4. Check Authority. Keep the readings whose role this source holds on the Tap and drop
+    // 4. Check the Tap's inputs. Keep the readings whose role this source has on the Tap and drop
     // the rest, so a multi-sensor device keeps working after its roles are split. A sample
     // left with nothing is a durable rejection. The digest above covers the whole sample, so
     // a retry stays an exact duplicate.
-    const heldRoles = new Set(
-      listTapTelemetryAuthoritiesForTap(db, tapId)
-        .filter((row) => row.source_id === source.id)
-        .map((row) => row.role),
+    const inputs = readTapInputs(db, tapId);
+    const listedRoles = new Set(
+      TELEMETRY_AUTHORITY_ROLES.filter((role) => inputs[role].includes(source.id)),
     );
-    const readings = sample.readings.filter((reading) => {
-      const role = registeredMetric(reading.metric).role;
-      return role === "recorded" ? heldRoles.size > 0 : heldRoles.has(role);
-    });
-    if (readings.length === 0) {
+    const ofRoles = (roles: ReadonlySet<TelemetryAuthorityRole>) =>
+      sample.readings.filter((reading) => {
+        const role = registeredMetric(reading.metric).role;
+        return role === "recorded" ? roles.size > 0 : roles.has(role);
+      });
+    if (ofRoles(listedRoles).length === 0) {
       return this.rejectWithReceipt(
         db,
         source.id,
@@ -1226,10 +1394,38 @@ export class TelemetryService {
       );
     }
 
-    // 7. Check Watermark & Out of Order. The watermark covers every metric, so a level sample
-    // cannot be older than a temperature-only sample the same source already sent.
+    // 7. Hear every role the sample has a reading for. A role this source is only a choice for
+    // keeps its input, unless this one takes over now; without any role in use, the sample has
+    // done its work by being heard, and nothing of it is stored. An old reading, sent late or out
+    // of order, says nothing about how the input is doing.
+    const limitMs = this.readingFreshnessMs(tapId);
     const watermark = readSourceTapWatermark(db, source.id, tapId);
-    if (watermark !== null && sample.measuredAtEpochMs <= watermark) {
+    const inOrder = watermark === null || sample.measuredAtEpochMs > watermark;
+    const heard = inOrder && receivedAtMs - sample.measuredAtEpochMs <= limitMs;
+    const usedRoles = new Set(
+      [...listedRoles].filter((role) => {
+        if (!sample.readings.some((reading) => registeredMetric(reading.metric).role === role))
+          return false;
+        if (heard) this.freshness.note(inputKey(tapId, role, source.id), receivedAtMs, limitMs);
+        return (
+          readTapTelemetryAuthority(db, tapId, role)?.source_id === source.id ||
+          (heard && this.takeOver(tapId, role, source.id, receivedAt))
+        );
+      }),
+    );
+    const readings = ofRoles(usedRoles);
+    if (readings.length === 0) {
+      return {
+        outcome: "accepted",
+        code: STANDBY_CODE,
+        duplicate: false,
+        processedAt: receivedAtIso,
+      };
+    }
+
+    // 8. Refuse what is out of order. The watermark covers every metric, so a level sample
+    // cannot be older than a temperature-only sample the same source already sent.
+    if (!inOrder) {
       return this.rejectWithReceipt(
         db,
         source.id,
@@ -1241,7 +1437,7 @@ export class TelemetryService {
       );
     }
 
-    // 8. Accept the authorized readings
+    // 9. Accept the authorized readings
     const accepted = readings.length === sample.readings.length ? sample : { ...sample, readings };
     return this.acceptSample(db, source.id, tap.id, accepted, payloadDigest, receivedAtIso);
   }

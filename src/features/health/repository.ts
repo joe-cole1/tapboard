@@ -7,6 +7,8 @@ import {
   type HealthConfig,
   type HealthConfigOverride,
   type HealthEvidence,
+  type EquipmentCheckId,
+  type HealthIncidentTarget,
   type HealthIncidentTransition,
   type HealthMaintenanceRecord,
   type HealthMaintenanceType,
@@ -685,8 +687,10 @@ export function upsertHealthCheckState(
 
 export interface HealthIncidentRecord {
   readonly id: string;
-  readonly tapId: string;
-  readonly checkId: HealthCheckId;
+  /** Null for an incident of Equipment. */
+  readonly tapId: string | null;
+  readonly equipmentId: string | null;
+  readonly checkId: HealthCheckId | EquipmentCheckId;
   readonly openedAtMs: number;
   readonly currentSeverity: "warning" | "critical";
   readonly maxSeverity: "warning" | "critical";
@@ -703,8 +707,9 @@ export interface HealthIncidentRecord {
 
 interface IncidentRow extends Record<string, unknown> {
   id: string;
-  tap_id: string;
-  check_id: HealthCheckId;
+  tap_id: string | null;
+  equipment_id: string | null;
+  check_id: HealthCheckId | EquipmentCheckId;
   opened_at: string;
   current_severity: "warning" | "critical";
   max_severity: "warning" | "critical";
@@ -726,6 +731,7 @@ function mapIncident(row: IncidentRow): HealthIncidentRecord {
   return {
     id: row.id,
     tapId: row.tap_id,
+    equipmentId: row.equipment_id,
     checkId: row.check_id,
     openedAtMs,
     currentSeverity: row.current_severity,
@@ -743,7 +749,7 @@ function mapIncident(row: IncidentRow): HealthIncidentRecord {
 }
 
 const INCIDENT_COLUMNS =
-  "id,tap_id,check_id,opened_at,current_severity,max_severity,resolved_at,acknowledged_at,by_actor_id,by_session_id,open_reason_code,open_evidence_json,resolution_reason_code,revision,updated_at";
+  "id,tap_id,equipment_id,check_id,opened_at,current_severity,max_severity,resolved_at,acknowledged_at,by_actor_id,by_session_id,open_reason_code,open_evidence_json,resolution_reason_code,revision,updated_at";
 
 export function readHealthIncident(
   database: DatabaseExecutor,
@@ -755,18 +761,21 @@ export function readHealthIncident(
   return row === undefined ? undefined : mapIncident(row);
 }
 
+const targetColumns = (target: HealthIncidentTarget): [string | null, string | null] =>
+  "tapId" in target ? [target.tapId, null] : [null, target.equipmentId];
+
 export function readOpenHealthIncident(
   database: DatabaseExecutor,
-  tapId: string,
-  checkId: HealthCheckId,
+  target: HealthIncidentTarget,
+  checkId: HealthCheckId | EquipmentCheckId,
 ): HealthIncidentRecord | undefined {
   const row = database
-    .prepare<[string, HealthCheckId], IncidentRow>(
+    .prepare<[string | null, string | null, string], IncidentRow>(
       `SELECT ${INCIDENT_COLUMNS}
        FROM health_incidents
-       WHERE tap_id=? AND check_id=? AND resolved_at IS NULL`,
+       WHERE tap_id IS ? AND equipment_id IS ? AND check_id=? AND resolved_at IS NULL`,
     )
-    .get(tapId, checkId);
+    .get(...targetColumns(target), checkId);
   return row === undefined ? undefined : mapIncident(row);
 }
 
@@ -786,6 +795,39 @@ export function listHealthIncidents(
     )
     .all(tapId, safeLimit)
     .map(mapIncident);
+}
+
+/** The newest incidents of one piece of Equipment. */
+export function listEquipmentIncidents(
+  database: DatabaseExecutor,
+  equipmentId: string,
+  limit: number,
+): readonly HealthIncidentRecord[] {
+  return database
+    .prepare<[string, number], IncidentRow>(
+      `SELECT ${INCIDENT_COLUMNS}
+       FROM health_incidents
+       WHERE equipment_id=?
+       ORDER BY opened_at DESC,id DESC
+       LIMIT ?`,
+    )
+    .all(equipmentId, limit)
+    .map(mapIncident);
+}
+
+/** What is wrong with Equipment now, by its ID. */
+export function listOpenEquipmentChecks(
+  database: DatabaseExecutor,
+): ReadonlyMap<string, readonly EquipmentCheckId[]> {
+  const open = new Map<string, EquipmentCheckId[]>();
+  for (const { equipment_id: id, check_id: checkId } of database
+    .prepare<[], { readonly equipment_id: string; readonly check_id: EquipmentCheckId }>(
+      `SELECT equipment_id,check_id FROM health_incidents
+       WHERE equipment_id IS NOT NULL AND resolved_at IS NULL ORDER BY check_id`,
+    )
+    .all())
+    open.set(id, [...(open.get(id) ?? []), checkId]);
+  return open;
 }
 
 export interface HealthIncidentCursor {
@@ -827,10 +869,9 @@ export function listHealthIncidentPage(
 
 export function insertHealthIncident(
   database: DatabaseExecutor,
-  input: {
+  input: HealthIncidentTarget & {
     readonly id: string;
-    readonly tapId: string;
-    readonly checkId: HealthCheckId;
+    readonly checkId: HealthCheckId | EquipmentCheckId;
     readonly openedAtMs: number;
     readonly severity: "warning" | "critical";
     readonly reason: HealthReason;
@@ -841,13 +882,13 @@ export function insertHealthIncident(
   database
     .prepare<unknown[]>(
       `INSERT INTO health_incidents
-       (id,tap_id,check_id,opened_at,current_severity,max_severity,
+       (id,tap_id,equipment_id,check_id,opened_at,current_severity,max_severity,
         open_reason_code,open_evidence_json,revision,updated_at)
-       VALUES (?,?,?,?,?,?,?, ?,1,?)`,
+       VALUES (?,?,?,?,?,?,?,?, ?,1,?)`,
     )
     .run(
       input.id,
-      input.tapId,
+      ...targetColumns(input),
       input.checkId,
       new Date(input.openedAtMs).toISOString(),
       input.severity,

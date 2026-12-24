@@ -42,6 +42,12 @@ const UNCHANGED = [
 
 const rows = (database: DatabaseExecutor, sql: string) =>
   JSON.parse(JSON.stringify(database.prepare(sql).all())) as Record<string, unknown>[];
+/** Rows of a table that version 38 gave an `equipment_id`: nothing older belongs to Equipment. */
+const targetRows = (database: DatabaseExecutor, sql: string) =>
+  rows(database, sql).map(({ equipment_id: equipmentId = null, ...row }) => {
+    assert.equal(equipmentId, null);
+    return row;
+  });
 const snapshot = (database: DatabaseExecutor) =>
   Object.fromEntries(
     UNCHANGED.map((table) => [table, rows(database, `SELECT * FROM ${table} ORDER BY 1, 2, 3`)]),
@@ -162,7 +168,7 @@ void test("history starts with the deliveries version 34 recorded, codes only", 
 void test("a version 35 database keeps its connections and history, and starts without mappings", (context) => {
   const logged = (database: DatabaseExecutor) => [
     rows(database, "SELECT * FROM connections ORDER BY id"),
-    rows(database, "SELECT * FROM connection_log ORDER BY id"),
+    targetRows(database, "SELECT * FROM connection_log ORDER BY id"),
   ];
   let earlier: unknown;
   const { path, before } = taproomAt(context, 35, (database) => (earlier = logged(database)));
@@ -183,9 +189,9 @@ void test("a version 35 database keeps its connections and history, and starts w
 void test("a version 36 database keeps its mappings and an open flow pour, and gets the longer limit", (context) => {
   const kept = (database: DatabaseExecutor) => [
     rows(database, "SELECT * FROM connections ORDER BY id"),
-    rows(database, "SELECT * FROM connection_log ORDER BY id"),
+    targetRows(database, "SELECT * FROM connection_log ORDER BY id"),
     rows(database, "SELECT * FROM signal_inputs"),
-    rows(database, "SELECT * FROM signal_mappings ORDER BY position"),
+    targetRows(database, "SELECT * FROM signal_mappings ORDER BY position"),
   ];
   const flowState = (database: DatabaseExecutor) =>
     rows(database, "SELECT * FROM telemetry_epoch_flow_state")[0]!;
@@ -257,7 +263,71 @@ void test("a pour limit the operator chose survives the upgrade", (context) => {
   }
 });
 
-for (const version of [34, 35, 36])
+void test("a version 37 database keeps every sensor, incident and secret, and each sensor becomes a first choice", (context) => {
+  const kept = (database: DatabaseExecutor) =>
+    [
+      "connections",
+      "signal_inputs",
+      "signal_polls",
+      "signal_mappings",
+      "health_incidents",
+      "health_incident_transitions",
+      "connection_log",
+      "telemetry_measurements",
+      "telemetry_ingest_receipts",
+      "telemetry_rollups_hourly",
+    ].map((table) => targetRows(database, `SELECT * FROM ${table} ORDER BY 1, 2, 3`));
+  let earlier: unknown;
+  const { path, before } = taproomAt(context, 37, (database) => (earlier = kept(database)));
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.deepEqual(snapshot(database), before, start);
+      assert.deepEqual(kept(database), earlier, start);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+      assert.deepEqual(
+        rows(
+          database,
+          "SELECT tap_id, role, position, source_id, created_at FROM tap_telemetry_inputs ORDER BY 1, 2",
+        ),
+        before
+          .tap_telemetry_authority!.map(({ changed_at: at, ...row }) => ({
+            tap_id: row.tap_id,
+            role: row.role,
+            position: 1,
+            source_id: row.source_id,
+            created_at: at,
+          }))
+          .sort((left, right) =>
+            `${left.tap_id as string} ${left.role as string}` <
+            `${right.tap_id as string} ${right.role as string}`
+              ? -1
+              : 1,
+          ),
+        start,
+      );
+      for (const table of ["equipment", "equipment_alerts", "equipment_readings"])
+        assert.deepEqual(rows(database, `SELECT * FROM ${table}`), []);
+      const secrets = createSecretsService(database, { rootKey: ROOT_KEY });
+      const polled = rows(database, "SELECT connection_id AS id FROM signal_polls")[0]!.id;
+      assert.equal(
+        secrets.revealPrivileged("signal", polled as string, "header"),
+        "FAKE_POLL_HEADER",
+      );
+      // An incident still belongs to exactly one thing, and stays append-only.
+      assert.throws(() =>
+        database.execute("UPDATE health_incidents SET tap_id = NULL WHERE resolved_at IS NULL"),
+      );
+      assert.throws(() =>
+        database.execute("UPDATE health_incident_transitions SET reason_code = 'x'"),
+      );
+    } finally {
+      database.close();
+    }
+  }
+});
+
+for (const version of [34, 35, 36, 37])
   void test(`after upgrading version ${version} old keys work, secrets decrypt and queued events are delivered`, async (context) => {
     const { path } = taproomAt(context, version);
     const database = openDatabase(path);
@@ -319,7 +389,7 @@ for (const version of [34, 35, 36])
     }
   });
 
-for (const version of [34, 35, 36])
+for (const version of [34, 35, 36, 37])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);

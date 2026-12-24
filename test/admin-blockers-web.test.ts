@@ -104,7 +104,9 @@ void test("blocker lines put the permanent reason first and always name the way 
     "/history",
   );
   assert.deepEqual(
-    connectionRemoveBlockers([{ tapNumber: 2, sensorsHref: "/admin/taps/t/sensors" }]),
+    connectionRemoveBlockers([
+      { tapNumber: 2, sensorsHref: "/admin/taps/t/sensors", firstChoice: 1 },
+    ]),
     [
       {
         text: "Tap 2 uses this, so it can't be removed.",
@@ -273,10 +275,10 @@ void test("a scale is added on its own page and can't be removed while a Tap use
   const tap = taps.createTap({ tapNumber: 3 });
   const assigned = telemetry.createSource({ name: "Assigned scale" }).source;
   const spare = telemetry.createSource({ name: "Spare scale" }).source;
-  telemetry.setTapAuthority(tap.id, {
-    levelSourceId: assigned.id,
-    conditionSourceId: assigned.id,
-    flowSourceId: null,
+  telemetry.setTapInputs(tap.id, {
+    level: [assigned.id],
+    condition: [assigned.id],
+    flow: [],
   });
   const admin = await adminApp(context, database);
 

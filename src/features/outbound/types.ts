@@ -1,6 +1,6 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import type { EventEnvelope, EventType } from "../events/types.ts";
-import type { HealthCheckId } from "../health/types.ts";
+import type { EquipmentCheckId, HealthCheckId, HealthIncidentTarget } from "../health/types.ts";
 import type { TransportAttemptResult } from "./transport-types.ts";
 
 /** The two provider-neutral outbound transports supported by v2. */
@@ -215,14 +215,13 @@ export interface HealthEvaluationLike {
   readonly reason?: string;
 }
 
-export interface HealthTransitionEventContext {
-  readonly tapId: string;
-  readonly checkId: HealthCheckId;
+export type HealthTransitionEventContext = HealthIncidentTarget & {
+  readonly checkId: HealthCheckId | EquipmentCheckId;
   readonly previousState?: string | null;
   readonly previousSeverity?: string | null;
   readonly current: HealthEvaluationLike;
   readonly occurredAt: string;
-}
+};
 
 export interface IntegrationStatusEventContext {
   readonly destinationId?: string | null;

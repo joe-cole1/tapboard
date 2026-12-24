@@ -22,8 +22,10 @@ code. There are three ways in:
    `curl` and an ESPHome example.
 2. Point the device at the address and let it send one message.
 3. On the connection's page choose **Edit mapping**. The number fields of the last message are listed;
-   choose what each one is, and its Tap. The preview shows what the last message becomes. Saving also
-   makes this connection the Tap's sensor for those readings.
+   choose what each one is, and the Tap or [Equipment](#equipment) it belongs to. The preview shows what
+   the last message becomes. Saving also makes this connection the Tap's sensor for those readings. When
+   another connection has that job, you choose between adding this one as second choice and using it
+   instead.
 
 ```sh
 curl --fail-with-body -X POST "$TAPBOARD_URL/api/v1/webhooks/<connection ID>" \
@@ -79,12 +81,20 @@ loaded into the form, where you check and save it:
       "offset": 0,
       "tap": 1
     },
-    { "field": "sensors[0].temp", "metric": "temperature", "unit": "c", "tap": 1 }
+    { "field": "sensors[0].temp", "metric": "temperature", "unit": "c", "tap": 1 },
+    {
+      "field": "tank.kg",
+      "metric": "total_weight",
+      "unit": "kg",
+      "offset": -4.6,
+      "equipment": "CO₂ tank"
+    }
   ]
 }
 ```
 
-`time_field`, `scale` and `offset` are optional. The two extra metrics are `pulses`, with the units of
+Every row has either `tap`, a number, or `equipment`, a name that exists in Admin. `time_field`, `scale`
+and `offset` are optional. The two extra metrics are `pulses`, with the units of
 `dispensed_volume`, and `flow_rate`, with `l_min`, `ml_min`, `ml_s`, `us_gal_min` or `us_fl_oz_s`. Any
 other setting is refused, and a mapping never holds a key, a formula or a condition.
 
@@ -115,7 +125,7 @@ events to Home Assistant also reads from it.
    long-lived access token. A user who isn't an administrator is enough for reading; sending events needs
    an administrator's token. A connection can have every event switched off and only read.
 2. Under **Latest data**, choose **Choose sensors**. Type part of a sensor's name and pick it, choose what
-   it is and its unit, and the Tap. The preview shows its value now, and says so when Home Assistant's unit
+   it is and its unit, and the Tap or Equipment. The preview shows its value now, and says so when Home Assistant's unit
    is another one.
 
 - Tapboard asks Home Assistant for the chosen entities only and changes nothing there. It reads an
@@ -125,9 +135,23 @@ events to Home Assistant also reads from it.
   counts every second while beer flows.
 - `unavailable` and `unknown` are skipped, and nothing is repeated while Home Assistant can't be reached. A
   device that dies while Home Assistant keeps showing its last value looks current to Tapboard; ESPHome and
-  most integrations say `unavailable` instead.
+  most integrations say `unavailable` instead. A second choice can't take over for such a device.
 - Detecting pours is only as good as the sensor's updates. In ESPHome, update a scale every 1 or 2 seconds
   and a flow meter every 10 seconds or faster, and don't let a filter hold small changes back.
+
+## Equipment
+
+A sensor that belongs to no Tap, such as a CO₂ tank's scale or a keezer thermometer, belongs to
+**Equipment**. Add it in Admin under **Equipment**, then choose it as **Belongs to** in the mapping of a
+JSON webhook, a JSON address or Home Assistant's sensors.
+
+- Equipment takes a weight, a percentage, a temperature and a pressure, each from one connection.
+  `/api/v1/telemetry` sends for Taps only.
+- To see only the gas in a tank, enter the empty tank's weight as a negative **offset**. A little below
+  zero counts as empty.
+- Each reading can have a low limit, a high limit or both, and how long it must last, ten minutes unless
+  you change it. A warning shows in Admin and goes to every destination that gets health events. Readings
+  that stop for half an hour are a warning too.
 
 ## 1. Create a source and select it for a Tap
 
@@ -140,6 +164,11 @@ events to Home Assistant also reads from it.
    optional. One device can hold several roles; a separate probe can hold the condition role for
    a Tap whose scale is another device. Changing the level or flow source needs a fresh baseline;
    changing the condition source does not.
+   - Each job can have a **second and a third choice**. When the one in use goes quiet, the next
+     one that reports takes over, and a higher choice returns after five steady minutes. A pour is
+     never interrupted by a switch. "Quiet" is three of the device's usual intervals, at least a
+     minute and at most the time after which a reading is old (five minutes by default), so a
+     backup should send its value at least every minute, also when nothing changes.
    - Tapboard keeps only the readings whose role the sending source holds on that Tap and
      ignores the rest, so a scale that also reports temperature keeps working after you give the
      condition role to a probe.
@@ -294,8 +323,9 @@ each result carries its own `outcome` and `code`.
 
 | Code                             | Cause                                                                                                              |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `telemetry.standby`              | Heard but not stored: this source is a second or third choice, and another one is used now                         |
 | `telemetry.accepted`             | Stored                                                                                                             |
-| `telemetry.not_authoritative`    | This source holds no role on the Tap for any reading in the sample                                                 |
+| `telemetry.not_authoritative`    | This source is no choice on the Tap for any reading in the sample                                                  |
 | `telemetry.tap_retired`          | The Tap is retired                                                                                                 |
 | `telemetry.future_timestamp`     | `measured_at` is more than 300 s ahead of Tapboard's clock (default)                                               |
 | `telemetry.stale_timestamp`      | `measured_at` is older than the 6 h reconnect horizon (default)                                                    |

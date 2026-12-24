@@ -389,6 +389,42 @@ function detectorDueDecision(
   return null;
 }
 
+function completePour(
+  s: DetectorRuntimeState,
+  c: DetectorConfig,
+  atMs: number,
+  endVolumeMl: number,
+): DetectorTransition {
+  const raw = Math.max(0, s.candidateBaselineVolumeMl! - endVolumeMl),
+    volumeMl = (Math.round((raw / 29.5735295625) * 10) / 10) * 29.5735295625,
+    settled = {
+      ...s,
+      baselineVolumeMl: endVolumeMl,
+      baselineAtMs: atMs,
+      lastStabilizedVolumeMl: endVolumeMl,
+    };
+  if (volumeMl < c.minimumPourMl) return suppressCandidate(settled, c, atMs, "rebound");
+  return {
+    state: cooldown(settled, c, atMs, null),
+    effects: [
+      {
+        type: "pour_completed",
+        sessionId: s.candidateSessionId!,
+        volumeMl,
+        startedAtMs: s.candidateStartedAtMs ?? atMs,
+        completedAtMs: atMs,
+      },
+    ],
+  };
+}
+
+/** Ends a pour at the last level its scale measured, because the scale went silent. */
+export function endSilentPour(s: DetectorRuntimeState, c: DetectorConfig): DetectorTransition {
+  return s.phase !== "pouring" || s.lastMeasuredAtMs === null || s.lastStabilizedVolumeMl === null
+    ? { state: s, effects: [] }
+    : completePour(s, c, s.lastMeasuredAtMs, s.lastStabilizedVolumeMl);
+}
+
 export function advanceDetector(
   s: DetectorRuntimeState,
   h: readonly DetectorSample[],
@@ -397,30 +433,7 @@ export function advanceDetector(
 ): DetectorTransition {
   const decision = detectorDueDecision(s, h, c, now);
   if (decision?.type === "activate") return activateCandidate(s, decision.atMs, c);
-  if (decision?.type === "complete") {
-    const raw = Math.max(0, s.candidateBaselineVolumeMl! - decision.endVolumeMl),
-      volumeMl = (Math.round((raw / 29.5735295625) * 10) / 10) * 29.5735295625,
-      settled = {
-        ...s,
-        baselineVolumeMl: decision.endVolumeMl,
-        baselineAtMs: decision.atMs,
-        lastStabilizedVolumeMl: decision.endVolumeMl,
-      };
-    if (volumeMl < c.minimumPourMl) return suppressCandidate(settled, c, decision.atMs, "rebound");
-    const startedAtMs = s.candidateStartedAtMs ?? decision.atMs;
-    return {
-      state: cooldown(settled, c, decision.atMs, null),
-      effects: [
-        {
-          type: "pour_completed",
-          sessionId: s.candidateSessionId!,
-          volumeMl,
-          startedAtMs,
-          completedAtMs: decision.atMs,
-        },
-      ],
-    };
-  }
+  if (decision?.type === "complete") return completePour(s, c, decision.atMs, decision.endVolumeMl);
   return { state: s, effects: [] };
 }
 

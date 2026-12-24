@@ -3,7 +3,6 @@ import { getVesselDescriptor } from "../../story/vessels.ts";
 import { type TapService } from "../../taps/service.ts";
 import { mergeDetectorConfig } from "../../telemetry/detector-config.ts";
 import { validateCompleteDetectorConfig } from "../../telemetry/detector-validation.ts";
-import { validateAssignAuthorityInput } from "../../telemetry/telemetry-validation.ts";
 import { adminTapPageQueryFromRequest, adminTapPageHref } from "./list-query.ts";
 import { safeTapOverrideResource } from "../presenters/display.ts";
 import {
@@ -25,6 +24,7 @@ import {
 import { renderAdmin } from "./layout.ts";
 import { filterForm, numberedPageNavigation } from "./presentation.ts";
 import { renderTapDetail, TAP_TABS, tapFormUnits, tapPagePath } from "./tap-detail.ts";
+import { inputNotes, SENSOR_FIELDS, tapInputsFromForm } from "./tap-sensors.ts";
 import { nullable, invalidForm } from "./forms.ts";
 import { formUnitSystem, measurementFromForm, unitSystemOf, type Measurement } from "./units.ts";
 import { actor, type AdminContext } from "./context.ts";
@@ -215,12 +215,16 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     fields: (body: Readonly<Record<string, unknown>>) => TapForm,
     save: (form: TapForm, context: AdminContext, params: TapParams) => string | void,
     validationFields: AutosaveValidationFields = validationFieldsFor([]),
-    resource: Readonly<Record<string, unknown>> = {},
+    resource: (tapId: string) => Readonly<Record<string, unknown>> = () => ({}),
   ): AdminAutosaveSpec => ({
     handle: (body, context, params) => {
       const message = save(fields(body), context, params);
       const tap = dependencies.tapService.getTap(params.id!);
-      return { resource, revision: tap.updatedAt, ...(message ? { message } : {}) };
+      return {
+        resource: resource(tap.id),
+        revision: tap.updatedAt,
+        ...(message ? { message } : {}),
+      };
     },
     current: (params) => {
       const tap = dependencies.tapService.getTap(params.id!);
@@ -249,7 +253,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     (body) => autosaveFieldStrings(body, TAP_DETAIL_FIELDS),
     updateTapDetails,
     validationFieldsFor([...TAP_DETAIL_FIELDS]),
-    { acknowledgeTelemetryEndpointImpact: false },
+    () => ({ acknowledgeTelemetryEndpointImpact: false }),
   );
   const saveMystery = (form: TapForm, context: AdminContext, params: TapParams) => {
     dependencies.tapService.updateAssignmentMystery(
@@ -272,13 +276,9 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     );
   };
   const saveAuthority = (form: TapForm, context: AdminContext, params: TapParams) => {
-    const { requiresFreshBaseline } = dependencies.telemetryService.setTapAuthority(
+    const { requiresFreshBaseline } = dependencies.telemetryService.setTapInputs(
       params.id!,
-      validateAssignAuthorityInput({
-        levelSourceId: form.levelSourceId,
-        conditionSourceId: form.conditionSourceId,
-        flowSourceId: form.flowSourceId,
-      }),
+      tapInputsFromForm(form),
       actor(context),
     );
     return requiresFreshBaseline
@@ -511,9 +511,10 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     "Sources saved.",
     {},
     tapAutosave(
-      (body) => autosaveFieldStrings(body, ["levelSourceId", "conditionSourceId", "flowSourceId"]),
+      (body) => autosaveFieldStrings(body, SENSOR_FIELDS),
       saveAuthority,
-      validationFieldsFor(["levelSourceId", "conditionSourceId", "flowSourceId"]),
+      validationFieldsFor(SENSOR_FIELDS),
+      (tapId) => inputNotes(dependencies, tapId),
     ),
   );
   registerAdminAction(

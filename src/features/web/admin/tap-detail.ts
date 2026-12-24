@@ -3,7 +3,6 @@ import { reportFailure } from "../../../shared/diagnostics.ts";
 import { tapDeletionConfirmationLabel, type TapService } from "../../taps/service.ts";
 import type { AdminTapView } from "../../taps/types.ts";
 import { DETECTOR_CONFIG_FIELDS } from "../../telemetry/detector-config.ts";
-import type { TelemetryAuthorityRole } from "../../telemetry/types.ts";
 import { HEALTH_CHECK_IDS } from "../../health/types.ts";
 import { type AdminContext, requestUrl } from "./context.ts";
 import {
@@ -28,6 +27,7 @@ import {
 } from "./health-presentation.ts";
 import { tapDeletionBlockers, tapRetireBlockers } from "./blockers.ts";
 import { renderAdmin } from "./layout.ts";
+import { SENSOR_FIELDS, sensorJobs } from "./tap-sensors.ts";
 import { presentActivityItems } from "./logs.ts";
 import { timestampLabel, type PageHeader } from "./presentation.ts";
 import { measurementInput, unitLabel, unitSystemOf, type UnitSystem } from "./units.ts";
@@ -333,26 +333,15 @@ function identityTab(dependencies: RenderTapDetailDependencies, tap: AdminTapVie
 function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView, report: Report) {
   const id = tap.id;
   const allTelemetrySources = dependencies.telemetryService.listSources();
-  // A disabled source cannot be assigned, so only enabled ones are offered; every name stays
-  // available for the summary of what is assigned.
-  const telemetrySources = allTelemetrySources
-    .filter((source) => source.disabledAt === null)
-    .slice(0, 200)
-    .map((source) => ({ id: source.id, name: source.name }));
   const sourceNames = new Map(allTelemetrySources.map((source) => [source.id, source.name]));
-
-  // A JSON webhook is offered only for the jobs its mapping gives this Tap, or already does.
-  const mappedRoles = dependencies.signalService.mappedRoles(id);
-  const sourcesFor = (role: TelemetryAuthorityRole, current: string) =>
-    telemetrySources.filter(
-      (source) => source.id === current || (mappedRoles.get(source.id)?.has(role) ?? true),
-    );
 
   let levelSourceId = "";
   let conditionSourceId = "";
   let flowSourceId = "";
   let authoritySummary = "No sensors chosen";
+  let jobs: ReturnType<typeof sensorJobs> = [];
   try {
+    jobs = sensorJobs(dependencies, id);
     const authority = dependencies.telemetryService.getTapAuthority(id);
     levelSourceId = authority.level?.sourceId ?? "";
     conditionSourceId = authority.condition?.sourceId ?? "";
@@ -492,15 +481,9 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
     unitSystem,
     telemetry: {
       authoritySummary,
-      levelSourceId,
-      conditionSourceId,
-      flowSourceId,
       pressureLabel,
-      sources: {
-        level: sourcesFor("level", levelSourceId),
-        condition: sourcesFor("condition", conditionSourceId),
-        flow: sourcesFor("flow", flowSourceId),
-      },
+      jobs,
+      autosaveFields: SENSOR_FIELDS.join(","),
     },
     detector: {
       scale,

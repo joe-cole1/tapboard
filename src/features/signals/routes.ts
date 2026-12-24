@@ -38,12 +38,13 @@ function sendResult(response: ServerResponse, result: ReceivedMessage): void {
     });
     return;
   }
-  const { taps, skipped } = result;
-  const status = taps.some((tap) => tap.outcome === "accepted")
+  const { taps, equipment, skipped } = result;
+  const targets = [...taps, ...equipment];
+  const status = targets.some((target) => target.outcome === "accepted")
     ? 200
-    : taps.some((tap) => tap.code === "telemetry.rate_limited")
+    : targets.some((target) => target.code === "telemetry.rate_limited")
       ? 429
-      : taps.length > 0
+      : targets.length > 0
         ? 409
         : skipped.some((field) => field.reason === "out_of_bounds")
           ? 422
@@ -56,9 +57,11 @@ function sendResult(response: ServerResponse, result: ReceivedMessage): void {
       code: tap.code,
       metrics: tap.metrics,
     })),
+    // Only when the mapping has any, so a device made for the older answer sees no change.
+    ...(equipment.length === 0 ? {} : { equipment }),
     skipped: skipped.map((field) => ({
       field: field.field,
-      tap_number: field.tapNumber,
+      ...("equipment" in field ? { equipment: field.equipment } : { tap_number: field.tapNumber }),
       reason: field.reason,
     })),
   });

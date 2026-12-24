@@ -6,6 +6,7 @@ import { insertConnection } from "../src/features/connectors/repository.ts";
 import type { HomeAssistantEntity } from "../src/features/outbound/transports/home-assistant.ts";
 import { canGiveNumbers, HomeAssistantSensors } from "../src/features/signals/home-assistant.ts";
 import type { MappingRow } from "../src/features/signals/mapping.ts";
+import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
 import { row, signalTaproom } from "./fixtures/signal-taproom.ts";
 
 const WEIGHT = "sensor.keg_1_weight";
@@ -54,7 +55,7 @@ function taproom(context: TestContext, name = "Home Assistant") {
       sensors.saveMapping(
         { id, name },
         { timeField: null, rows },
-        { revision: sensors.getInput(id).revision, replace: [] },
+        { revision: sensors.getInput(id).revision, taken: {} },
       ),
     /** `change` says what Home Assistant shows in each second. */
     pass: (seconds: number, change: (second: number) => void = () => undefined) => {
@@ -89,7 +90,7 @@ void test("the first mapping makes the connection a source, with a key that work
       room.sensors.saveMapping(
         { id: room.id, name: "Home Assistant" },
         { timeField: null, rows: [scale({ unit: "lb" })] },
-        { revision: "", replace: [] },
+        { revision: "", taken: {} },
       ),
     /changed since you opened/u,
   );
@@ -309,4 +310,79 @@ void test("only what can be a number is suggested, and the list is kept for a mi
   await room.pass(60);
   room.calls.connected = false;
   assert.deepEqual(await ids(), ["not connected"]);
+});
+
+void test("a sensor can belong to Equipment, and warns through the same limits", async (context) => {
+  const room = taproom(context);
+  const { equipment } = room;
+  const keezer = equipment.create({ name: "Keezer", kind: "fridge" });
+  room.map({
+    field: "sensor.keezer",
+    metric: "temperature",
+    unit: "f",
+    scale: 1,
+    offset: 0,
+    equipment: "Keezer",
+  });
+  room.states.set("sensor.keezer", "39.2");
+  await room.pass(1);
+  assert.equal(equipment.get(keezer.id).readings[0]?.value, 4);
+  equipment.setLimits(
+    keezer.id,
+    "temperature",
+    { low: null, high: 7, durationMs: 60_000 },
+    equipment.get(keezer.id).updatedAt,
+  );
+  await room.pass(300);
+  assert.deepEqual(room.events, []);
+  // Home Assistant says a change once; the value is repeated, so the wait still runs out.
+  room.states.set("sensor.keezer", "50");
+  await room.pass(90);
+  assert.deepEqual(room.events, [["equipment_temperature", "active", "warning"]]);
+  assert.equal(room.messages(), 0, "no Tap has a reading from it");
+  assert.throws(() => room.sensors.removed(room.id), /Equipment/u);
+});
+
+void test("Home Assistant turned off gives way to the second choice, and returns when it is on", async (context) => {
+  const room = taproom(context);
+  room.map(scale());
+  const { source: spare } = room.telemetry.createSource({ name: "Spare" });
+  const inputs = [room.id, spare.id];
+  room.telemetry.setTapInputs(room.tapId, { level: inputs, condition: [], flow: [] });
+  const inUse = () => room.telemetry.getTapAuthority(room.tapId).level?.sourceId;
+  room.states.set(WEIGHT, "23");
+  const run = (seconds: number) =>
+    room.pass(seconds, (second) => {
+      if (second % 10 !== 0) return;
+      room.telemetry.ingestSingle(
+        spare,
+        1,
+        validateExternalTelemetryPayload({
+          measured_at: room.now().toISOString(),
+          // Two scales never agree.
+          readings: [{ metric: "total_weight", value: 22_400, unit: "g" }],
+        }),
+      );
+    });
+  await run(660);
+  assert.equal(inUse(), room.id);
+  room.calls.connected = false;
+  await run(90);
+  assert.equal(inUse(), spare.id);
+  // Neither can be removed while the Tap still lists it.
+  assert.throws(() => room.sensors.removed(room.id), /assigned to a Tap/u);
+  assert.throws(() => room.telemetry.disableSource(spare.id), /assigned to a Tap/u);
+  room.calls.connected = true;
+  await run(240);
+  assert.equal(inUse(), spare.id, "not before five steady minutes");
+  await run(90);
+  assert.equal(inUse(), room.id);
+  assert.deepEqual(room.pours(), []);
+  // A value or a key never reaches the history.
+  const history = room.database
+    .prepare<[], object>("SELECT * FROM connection_log")
+    .all()
+    .map((entry) => JSON.stringify(entry))
+    .join();
+  assert.doesNotMatch(history, /22400|22_400|"23"|tbk_/u);
 });

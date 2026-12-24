@@ -1,0 +1,19 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", {
+    title: "Add Equipment",
+    intro: "Name it now. You can map a connection to it and set its limits afterward.",
+  }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <section aria-label="Details">
+    <form class="form" action="/admin/equipment/create" method="post">
+      <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }] }) %>
+      <div class="auto-grid auto-grid--sm">
+        <label class="field">Name <input name="name" maxlength="60" autocomplete="off" required /></label>
+        <label class="field">Kind <select name="kind"><% for (const { value, label } of it.kinds) { %><option value="<%= value %>"><%= label %></option><% } %></select></label>
+      </div>
+      <div class="form-actions"><button class="button button--primary" type="submit">Add Equipment</button><a class="button button--secondary" href="/admin/equipment">Cancel</a></div>
+    </form>
+  </section>
+</main>

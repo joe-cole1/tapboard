@@ -131,6 +131,17 @@ function discordTitle(eventType: EventType): string {
   }
 }
 
+/** Equipment has a name guests know nothing of, so its warnings can be plain sentences. */
+const EQUIPMENT_READINGS: Readonly<
+  Record<string, { readonly name: string; readonly problem: string }>
+> = {
+  equipment_weight: { name: "weight", problem: "weight outside its limits" },
+  equipment_percentage: { name: "percentage left", problem: "percentage left outside its limits" },
+  equipment_temperature: { name: "temperature", problem: "temperature outside its limits" },
+  equipment_pressure: { name: "pressure", problem: "pressure outside its limits" },
+  equipment_availability: { name: "missing readings", problem: "no readings" },
+};
+
 function discordDetails(eventType: EventType, data: EventData): string {
   switch (eventType) {
     case "fill.assigned":
@@ -150,6 +161,9 @@ function discordDetails(eventType: EventType, data: EventData): string {
       const check = boundedText(health.check_id, 48) ?? "health";
       const state = boundedText(health.state, 24) ?? "unknown";
       const severity = boundedText(health.severity, 24) ?? "none";
+      const equipment = EQUIPMENT_READINGS[health.check_id];
+      if (equipment !== undefined)
+        return state === "active" ? equipment.problem : `${equipment.name} warning ended`;
       return `${check} · ${state} · ${severity}`;
     }
     case "integration.status_changed": {
@@ -202,8 +216,10 @@ export function formatDiscordEvent(
   const title = discordTitle(envelope.event_type);
   const contextLine = contextLabel(context);
   const details = discordDetails(envelope.event_type, envelope.data);
+  // Without the name, a phone's notification would not say what is wrong.
+  const subject = envelope.identifiers.equipment_id == null ? title : contextLine;
   const content =
-    boundedText(`${title}: ${details}`, MAX_DISCORD_CONTENT_BYTES) ?? "Tapboard event";
+    boundedText(`${subject}: ${details}`, MAX_DISCORD_CONTENT_BYTES) ?? "Tapboard event";
   const description =
     boundedText(`${contextLine}\n${details}`, MAX_DISCORD_CONTENT_BYTES, true) ?? contextLine;
   return canonicalizeJson(

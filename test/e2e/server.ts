@@ -124,10 +124,10 @@ const measuredFill = fills.createFill({
   fillDate: "2026-08-15",
 });
 const measuredTap = taps.listTaps().find((tap) => tap.tapNumber === 1)!;
-telemetry.setTapAuthority(measuredTap.id, {
-  levelSourceId: source.id,
-  conditionSourceId: source.id,
-  flowSourceId: null,
+telemetry.setTapInputs(measuredTap.id, {
+  level: [source.id],
+  condition: [source.id],
+  flow: [],
 });
 taps.assignFill(measuredTap.id, { fillId: measuredFill.id });
 const mysteryBeverage = beverages.createCustomBeverage({

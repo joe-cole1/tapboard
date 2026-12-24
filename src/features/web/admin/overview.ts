@@ -4,6 +4,7 @@ import type { StatTile, StatusBadge } from "./presentation.ts";
 import { tapHealth, tapStatusBadge } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
 import { adminContext } from "./context.ts";
+import { equipmentAttention } from "./equipment.ts";
 import type {
   RegisterOverviewPagesDependencies,
   RegisterAdminEventRoutesDependencies,
@@ -20,6 +21,7 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
         health: tapHealth(dependencies.healthService, tap.id, dependencies.logger),
       }));
     const attention = health.filter((item) => item.health.needsAttention);
+    const equipment = equipmentAttention(dependencies.equipmentService.list());
     const kegs = dependencies.kegService.listKegs();
     const header = dependencies.dashboardService.getHeader();
     const connections = dependencies.connectionService.list();
@@ -40,23 +42,26 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
             href: `/admin/taps/${encodeURIComponent(tap.id)}`,
           };
         }),
-        attention: attention.map(({ tap, health: { badge, checks } }) => ({
-          title: `Tap ${tap.tapNumber}${tap.name ? ` — ${tap.name}` : ""}`,
-          href: `/admin/taps/${encodeURIComponent(tap.id)}/sensors`,
-          badge,
-          // A check that can't tell says why ("the last reading is old"), not that its warning is on.
-          checksLabel: [
-            ...new Set(
-              checks
-                .filter((check) => check.needsAttention)
-                .map(({ warning, reasonLabel, label }) =>
-                  warning || reasonLabel === null
-                    ? label
-                    : reasonLabel[0]!.toUpperCase() + reasonLabel.slice(1),
-                ),
-            ),
-          ].join(", "),
-        })),
+        attention: [
+          ...attention.map(({ tap, health: { badge, checks } }) => ({
+            title: `Tap ${tap.tapNumber}${tap.name ? ` — ${tap.name}` : ""}`,
+            href: `/admin/taps/${encodeURIComponent(tap.id)}/sensors`,
+            badge,
+            // A check that can't tell says why ("the last reading is old"), not that its warning is on.
+            checksLabel: [
+              ...new Set(
+                checks
+                  .filter((check) => check.needsAttention)
+                  .map(({ warning, reasonLabel, label }) =>
+                    warning || reasonLabel === null
+                      ? label
+                      : reasonLabel[0]!.toUpperCase() + reasonLabel.slice(1),
+                  ),
+              ),
+            ].join(", "),
+          })),
+          ...equipment,
+        ],
         healthSummary:
           attention.length > 0 || health.length === 0
             ? null

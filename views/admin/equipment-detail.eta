@@ -1,0 +1,96 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
+<% const edit = [...csrf, { name: "updatedAt", value: it.updatedAt }]; %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", it.header) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.problems.length > 0) { %>
+    <p class="notice"><%= it.problems.join(". ") %>.</p>
+  <% } %>
+
+  <section aria-labelledby="equipment-readings-heading">
+    <%~ include("/partials/section-heading", { id: "equipment-readings-heading", title: "Latest readings" }) %>
+    <% if (it.readings.length === 0) { %>
+      <p class="muted">No connection gives it readings yet. Open a JSON webhook, a JSON address or Home Assistant on <a href="/admin/connections">Connections</a>, and choose this Equipment in its mapping.</p>
+    <% } else { %>
+      <table class="table">
+        <caption class="sr-only">Latest readings</caption>
+        <thead><tr><th scope="col">Reading</th><th scope="col">Now</th><th scope="col">Measured</th><th scope="col">Comes from</th></tr></thead>
+        <tbody>
+          <% for (const reading of it.readings) { %>
+            <tr>
+              <th scope="row"><%= reading.label %></th>
+              <td data-label="Now"><%= reading.value || "Nothing yet" %></td>
+              <td data-label="Measured"><% if (reading.measured) { %><%~ include("/partials/timestamp", reading.measured) %><% if (reading.old) { %> <span class="muted">(old)</span><% } %><% } else { %>Never<% } %></td>
+              <td data-label="Comes from"><a href="<%= reading.connection.href %>"><%= reading.connection.label %></a></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    <% } %>
+  </section>
+
+  <% if (it.limits.length > 0) { %>
+    <section aria-labelledby="equipment-limits-heading">
+      <%~ include("/partials/section-heading", { id: "equipment-limits-heading", title: "Limits",
+        intro: "Tapboard warns you below the low limit or above the high one, once it lasted the whole wait. Leave both empty for no warning. It also warns when readings stop." }) %>
+      <% for (const limit of it.limits) { %>
+        <form class="form" action="<%= it.base %>/limits/<%= limit.metric %>" method="post" aria-label="<%= limit.title %> limits">
+          <%~ include("/partials/hidden-fields", { fields: [...edit, { name: "units", value: it.units }] }) %>
+          <h3><%= limit.title %></h3>
+          <div class="auto-grid auto-grid--sm">
+            <label class="field">Low limit (<%= limit.unit %>) <input name="low" type="number" step="any" value="<%= limit.low %>" placeholder="None" /></label>
+            <label class="field">High limit (<%= limit.unit %>) <input name="high" type="number" step="any" value="<%= limit.high %>" placeholder="None" /></label>
+            <label class="field">Wait (minutes) <input name="wait" type="number" min="0" max="1440" step="any" value="<%= limit.wait %>" required /></label>
+          </div>
+          <div class="form-actions"><button class="button button--secondary button--small" type="submit">Save <%= limit.title.toLowerCase() %> limits</button></div>
+        </form>
+      <% } %>
+    </section>
+  <% } %>
+
+  <section aria-labelledby="equipment-history-heading">
+    <%~ include("/partials/section-heading", { id: "equipment-history-heading", title: "Warnings" }) %>
+    <% if (it.warnings.length === 0) { %>
+      <%~ include("/partials/empty-state", { text: "No warnings yet." }) %>
+    <% } else { %>
+      <table class="table">
+        <caption class="sr-only">Warnings, newest first</caption>
+        <thead><tr><th scope="col">Warning</th><th scope="col">Started</th><th scope="col">Ended</th></tr></thead>
+        <tbody>
+          <% for (const warning of it.warnings) { %>
+            <tr>
+              <th scope="row"><%= warning.label %><% if (warning.value) { %> (<%= warning.value %>)<% } %></th>
+              <td data-label="Started"><%~ include("/partials/timestamp", warning.started) %></td>
+              <td data-label="Ended"><% if (warning.ended) { %><%~ include("/partials/timestamp", warning.ended) %><% } else if (warning.seen) { %>Not yet, marked as seen<% } else { %>
+                <form action="<%= it.base %>/warnings/<%= warning.id %>/acknowledge" method="post">
+                  <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+                  <button class="button button--secondary button--small" type="submit">Mark as seen</button></form><% } %></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    <% } %>
+  </section>
+
+  <section aria-labelledby="equipment-details-heading">
+    <%~ include("/partials/section-heading", { id: "equipment-details-heading", title: "Details" }) %>
+    <form class="form" action="<%= it.base %>/update" method="post">
+      <%~ include("/partials/hidden-fields", { fields: edit }) %>
+      <div class="auto-grid auto-grid--sm">
+        <label class="field">Name <input name="name" value="<%= it.equipment.name %>" maxlength="60" autocomplete="off" required /></label>
+        <label class="field">Kind <select name="kind"><% for (const { value, label } of it.kinds) { %><option value="<%= value %>"<% if (value === it.equipment.kind) { %> selected<% } %>><%= label %></option><% } %></select></label>
+      </div>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit">Save details</button></div>
+    </form>
+  </section>
+
+  <section class="card card--danger" aria-labelledby="equipment-remove-heading">
+    <%~ include("/partials/section-heading", { id: "equipment-remove-heading", title: "Remove this Equipment" }) %>
+    <%~ include("/partials/permanent-action", { id: "equipment-remove", blockers: it.removeBlockers,
+      impact: "Its limits and past warnings are deleted with it.",
+      action: `${it.base}/remove`, hiddenFields: csrf, disclosure: "Remove Equipment",
+      buttonLabel: "Remove Equipment" }) %>
+  </section>
+</main>

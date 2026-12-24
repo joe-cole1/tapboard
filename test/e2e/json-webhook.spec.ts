@@ -46,7 +46,7 @@ for (const [width, tapNumber] of [
     const weight = row(page, 0);
     await expect(weight.getByLabel("Field", { exact: true })).toHaveValue("scale.weight");
     await weight.getByLabel("What it is").selectOption({ label: "Weight with keg, kg" });
-    await weight.locator("select[name$=_tap]").selectOption(String(tapNumber));
+    await weight.locator("select[name$=_belongs]").selectOption(`tap:${tapNumber}`);
     await expect(weight.getByText(`12.4 → 27.34 lb → Tap ${tapNumber} level`)).toBeVisible();
     // The preview follows typing, and never moves the cursor.
     await weight.getByRole("textbox", { name: "Scale" }).fill("2");
@@ -102,7 +102,7 @@ test.describe("without JavaScript", () => {
     await webhook.send({ temp: 39.2 });
     await page.getByRole("link", { name: "Edit mapping" }).click();
     await row(page, 0).getByLabel("What it is").selectOption({ label: "Temperature, °F" });
-    await row(page, 0).locator("select[name$=_tap]").selectOption("63");
+    await row(page, 0).locator("select[name$=_belongs]").selectOption("tap:63");
     await row(page, 0).getByRole("textbox", { name: "Scale" }).fill("0");
     await page.getByRole("button", { name: "Save mapping" }).click();
     await expect(page.getByRole("alert")).toContainText("Not saved.");

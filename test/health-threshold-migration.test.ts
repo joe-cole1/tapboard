@@ -130,6 +130,22 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
         updated_at: detectorBefore!.updated_at,
       },
     ];
+    // v38 adds the choices and Equipment, and lets an incident belong to Equipment.
+    for (const table of [
+      "tap_telemetry_inputs",
+      "equipment",
+      "equipment_alerts",
+      "equipment_readings",
+    ]) {
+      assert.deepEqual(after[table], []);
+      delete after[table];
+    }
+    for (const table of ["health_incidents", "health_incident_transitions"])
+      after[table] = after[table]!.map((row) => {
+        const { equipment_id: equipmentId = null, ...rest } = row as Record<string, unknown>;
+        assert.equal(equipmentId, null);
+        return rest;
+      });
     after.tap_assignment_mystery = [];
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);

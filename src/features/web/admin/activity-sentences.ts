@@ -1,3 +1,4 @@
+import { EQUIPMENT_CHECK_IDS } from "../../health/types.ts";
 import type { SystemActivityFacts, SystemActivityItem } from "../../system/types.ts";
 import { healthCheckPresentation } from "./detector-presentation.ts";
 import { pourVolume } from "./presentation.ts";
@@ -67,6 +68,12 @@ function tapSentence(entry: Entry): string | null {
   if (facts.role !== null) {
     const role = SOURCE_ROLES[facts.role];
     if (role === undefined) return null;
+    const job = role.replace(/ source$/u, "");
+    const used = facts.name ?? "a deleted source";
+    if (facts.change === "went_silent")
+      return `${tap} ${job} switched to ${used}, because ${facts.previousName ?? "a deleted source"} went quiet`;
+    if (facts.change === "came_back") return `${tap} went back to ${used} for its ${job}`;
+    if (facts.change === "choices_changed") return `${tap} ${job} choices changed`;
     if (facts.active !== true) return `${tap} ${role} removed`;
     return `${tap} ${role} set to ${facts.name ?? "a deleted source"}`;
   }
@@ -199,7 +206,9 @@ function sourceSentence(entry: Entry): string | null {
 
 function healthSentence({ facts }: Entry): string | null {
   if (facts.checkId === null) return null;
-  const check = `${tapName(facts)}: ${healthCheckPresentation(facts.checkId).title.toLowerCase()}`;
+  const equipment = (EQUIPMENT_CHECK_IDS as readonly string[]).includes(facts.checkId);
+  const about = equipment ? (facts.name ?? "Removed Equipment") : tapName(facts);
+  const check = `${about}: ${healthCheckPresentation(facts.checkId).title.toLowerCase()}`;
   switch (facts.transition) {
     case "opened":
       return `${check} ${facts.severity === "critical" ? "critical alert" : "warning"} started`;
@@ -216,6 +225,18 @@ function healthSentence({ facts }: Entry): string | null {
     default:
       return null;
   }
+}
+
+const EQUIPMENT_CHANGES: Readonly<Record<string, string>> = {
+  created: "added",
+  updated: "name or kind changed",
+  limits_changed: "limits changed",
+  deleted: "removed",
+};
+
+function equipmentSentence({ facts }: Entry): string | null {
+  const change = facts.change === null ? undefined : EQUIPMENT_CHANGES[facts.change];
+  return change === undefined ? null : `${facts.name ?? "Removed Equipment"} ${change}`;
 }
 
 function outboundSentence({ action, facts }: Entry): string | null {
@@ -243,6 +264,8 @@ function recordSentence(entry: Entry, unitSystem: string): string | null {
       return sourceSentence(entry);
     case "outbound_destination":
       return outboundSentence(entry);
+    case "equipment":
+      return equipmentSentence(entry);
     case "health_incident":
       return healthSentence(entry);
     case "pour":
