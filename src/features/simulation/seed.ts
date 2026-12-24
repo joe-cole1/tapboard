@@ -2,6 +2,7 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { validateUpdateCustomBeverageInput } from "../beverages/beverage-validation.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type { EffectiveBeveragePresentation } from "../beverages/types.ts";
+import { createHealthService } from "../health/service.ts";
 import { createMachineKeyService } from "../machine-keys/service.ts";
 import { createTapService } from "../taps/service.ts";
 import { DetectorService } from "../telemetry/detector-service.ts";
@@ -10,6 +11,7 @@ import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validat
 import { HISTORY_BEERS } from "./history-beers.ts";
 import { LEGACY_BEERS, LEGACY_ON_DECK } from "./legacy-samples.ts";
 import { insertSensor, listSensors, readSettings, setFillVolume, setSeeded } from "./repository.ts";
+import { SAMPLE_WEBHOOK_MAPPING, SIMULATION_OUNCE_ML, SLOW_SCALE_TAP } from "./runner.ts";
 import type { SimulationDependencies, SimulationSensor } from "./types.ts";
 
 /** Tap 3 has a scale and a flow meter (flow pours, scale truth); Tap 4 has only a flow meter. */
@@ -100,16 +102,26 @@ function upgradeLegacy(dependencies: SimulationDependencies): void {
   }
 }
 
+/** Tap 7's scale reports every 10 seconds. */
+const QUIET_SAMPLE_MS = 10_000;
+const GROWLER_SAMPLES = 20;
+const DROPOUT_SAMPLES = 60;
+const GROWLER_ML = 64 * SIMULATION_OUNCE_ML;
+
 /**
  * Tap 7 pours a beer with a very long name, and its scale went quiet five hours ago: the services
  * here run on a clock set back that far. Switching the sensor on in the simulator revives it.
+ * Before that it saw one growler filled, then lost its network for ten minutes and sent the
+ * readings it had stored late.
  * The spare sensor, which no Tap uses, once sent a reading for Tap 1, so its history on
  * Connections shows a refusal.
  */
 function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date): void {
   const { database, beverageService, kegService, fillService } = dependencies;
   const actor = { actorType: "system" } as const;
-  let clock = startedAt.getTime() - 5 * 60 * 60_000 - 8 * 500;
+  const quietSince = startedAt.getTime() - 5 * 60 * 60_000;
+  const sampleCount = GROWLER_SAMPLES + DROPOUT_SAMPLES;
+  let clock = quietSince - (sampleCount - 1) * QUIET_SAMPLE_MS;
   const now = () => new Date(clock);
   const detector = new DetectorService(database, { now });
   const tapService = createTapService(database, { extensionPort: detector, now });
@@ -118,6 +130,7 @@ function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date)
     machineKeyService: createMachineKeyService(database),
     authorityExtensionPort: detector,
     acceptedExtensionPort: detector,
+    readingFreshnessMs: (tapId) => createHealthService(database).readingFreshnessMs(tapId),
     clock: now,
   });
   const stout = beverageService.createCustomBeverage(
@@ -148,7 +161,6 @@ function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date)
   );
   const fill = fillService.createFill({ beverageId: stout.beverage.id, kegId: keg.id }, actor);
   const remainingMl = keg.capacityMl * 0.63;
-  setFillVolume(database, fill.id, remainingMl);
   const tap = tapService.createTap({ tapNumber: 7, name: "Sample Quiet Tap" }, actor);
   const { source } = telemetryService.createSource({ name: "Simulation sensor 7" }, actor);
   telemetryService.setTapAuthority(
@@ -158,21 +170,31 @@ function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date)
   );
   tapService.assignFill(tap.id, { fillId: fill.id }, actor);
   const { tareG, densityGPerMl } = detector.diagnostics(tap.id).epoch!.snapshots;
-  for (let sample = 0; sample < 8; sample += 1) {
-    clock += 500;
+  const firstAt = clock;
+  for (let sample = 0; sample < sampleCount; sample += 1) {
+    const measuredAt = firstAt + sample * QUIET_SAMPLE_MS;
+    // Everything measured during the dropout arrives together at its end.
+    clock = sample < GROWLER_SAMPLES ? measuredAt : quietSince;
+    // The growler fills over four readings, from the seventh to the tenth.
+    const leftToPour = GROWLER_ML * (1 - Math.min(1, Math.max(0, (sample - 6) / 3.2)));
     telemetryService.ingestSingle(
       source,
       7,
       validateExternalTelemetryPayload({
-        measured_at: now().toISOString(),
+        measured_at: new Date(measuredAt).toISOString(),
         readings: [
-          { metric: "total_weight", value: tareG + remainingMl * densityGPerMl, unit: "g" },
+          {
+            metric: "total_weight",
+            value: tareG + (remainingMl + leftToPour) * densityGPerMl,
+            unit: "g",
+          },
           { metric: "temperature", value: 5, unit: "c" },
           { metric: "pressure", value: 12, unit: "psi" },
         ],
       }),
     );
   }
+  setFillVolume(database, fill.id, remainingMl);
   const spare = telemetryService.createSource({ name: "Simulation spare sensor" }, actor);
   telemetryService.ingestSingle(
     spare.source,
@@ -208,6 +230,7 @@ export function seedSimulation(
     beverageService,
     fillService,
     telemetryService,
+    signalService,
     displayService,
   } = dependencies;
   return database.withTransaction(() => {
@@ -273,20 +296,30 @@ export function seedSimulation(
         continue;
       }
       const tap = tapService.createTap({ tapNumber: number, name: `Sample Tap ${number}` }, actor);
-      const { source } = telemetryService.createSource(
-        { name: `Simulation sensor ${number}` },
-        actor,
-      );
-      telemetryService.setTapAuthority(
-        tap.id,
-        {
-          levelSourceId: number === FLOW_ONLY_TAP ? null : source.id,
-          conditionSourceId: source.id,
-          flowSourceId:
-            number === SCALE_AND_FLOW_TAP || number === FLOW_ONLY_TAP ? source.id : null,
-        },
-        actor,
-      );
+      const name = `Simulation sensor ${number}`;
+      const webhook = number === SLOW_SCALE_TAP;
+      const { source } = webhook
+        ? signalService.createWebhook({ name, keyInAddress: false }, actor)
+        : telemetryService.createSource({ name }, actor);
+      if (webhook)
+        // Saving the mapping also makes it the Tap's sensor.
+        signalService.saveMapping(
+          source.id,
+          SAMPLE_WEBHOOK_MAPPING,
+          { revision: signalService.getInput(source.id).revision, replace: [] },
+          actor,
+        );
+      else
+        telemetryService.setTapAuthority(
+          tap.id,
+          {
+            levelSourceId: number === FLOW_ONLY_TAP ? null : source.id,
+            conditionSourceId: source.id,
+            flowSourceId:
+              number === SCALE_AND_FLOW_TAP || number === FLOW_ONLY_TAP ? source.id : null,
+          },
+          actor,
+        );
       tapService.assignFill(tap.id, { fillId: fill.id }, actor);
       if (number === 1) {
         // Take the first keg off once and put it back (a line clean), so the Tap page's History

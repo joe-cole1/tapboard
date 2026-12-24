@@ -2,6 +2,7 @@ import { registerAdminNotFound } from "./admin/not-found.ts";
 import { registerPublicRoutes } from "./public-routes.ts";
 import { registerAuthenticationRoutes } from "./authentication-routes.ts";
 import { registerOverviewPages, registerAdminEventRoutes } from "./admin/overview.ts";
+import { registerConnectionMapping } from "./admin/connection-mapping.ts";
 import { registerConnectionPages, registerConnectionMutations } from "./admin/connections.ts";
 import { registerBeveragePages } from "./admin/beverages.ts";
 import { registerKegRoomPages } from "./admin/keg-room.ts";
@@ -42,6 +43,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerSystemMutations(dependencies);
   registerLogsMutations(dependencies);
   registerConnectionMutations(dependencies);
+  registerConnectionMapping(dependencies);
   registerDisplayMutations(dependencies);
   registerBeverageMutations(dependencies);
   registerKegRoomMutations(dependencies);

@@ -4,6 +4,7 @@ import type { KegService } from "../kegs/service.ts";
 import type { FillService } from "../fills/service.ts";
 import type { TapService } from "../taps/service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
+import type { SignalService } from "../signals/service.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
 import type { LiveUpdateService } from "../live/service.ts";
@@ -18,6 +19,7 @@ export interface SimulationRuntimeServices {
   readonly fillService: FillService;
   readonly tapService: TapService;
   readonly telemetryService: TelemetryService;
+  readonly signalService: SignalService;
   readonly detectorService: DetectorService;
   readonly displayService: DisplaySettingsService;
   readonly liveUpdates: LiveUpdateService;

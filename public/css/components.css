@@ -445,6 +445,16 @@
   .fieldset > p {
     margin-block: 0;
   }
+  /* One plain checkbox or radio with its text beside it. */
+  .choice {
+    display: flex;
+    gap: var(--space-2-5);
+    align-items: start;
+  }
+  .choice small {
+    display: block;
+    color: var(--muted);
+  }
   /*
    * The one on/off switch: a 2.75 × 1.5rem track whose thumb sits at the end when on.
    * Two hosts share the look, and both work without JavaScript:

@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":35}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":36}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -71,10 +71,11 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 ## Features
 
 - **Telemetry devices.** Scales, temperature and pressure probes, flow meters, and bridges post readings to `/api/v1/telemetry` with a per-source key. Each Tap has optional level (scale), condition (temperature, pressure), and flow (flow meter) sources; with a flow source, pours come from the meter and a scale gives remaining volume. [Telemetry clients](docs/telemetry-clients.md) has `curl`, ESP32, and Home Assistant examples; the contract is [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json).
+- **JSON webhooks.** A device that posts its own JSON needs no script: point it at its connection's address and choose in Admin what each field means, with a live preview. Weight, volume, percentage, temperature, pressure, pulses and flow rate are understood, and mappings can be exported and imported.
 - **Recipe flavor guidance.** Brew Story shows eight axes (malt, hops, bitterness, sweetness, body, roast, tartness, alcohol). Each comes from a manual override, the recipe, a reviewed style baseline, or shows as unknown. It is a deterministic heuristic over a local catalog of producers' ingredient data, not a trained model, and needs no extra service. A linked Brewfather batch's description is its recipe `teaser`; batch and recipe notes are never shown. See [the flavor model](docs/flavor-model.md) and [catalog sources](docs/flavor-catalog-sources.md).
 - **Recipe file import.** A Custom beverage can take one recipe file: a Brewfather batch or recipe JSON export, BeerJSON, or BeerXML (BeerSmith, Brewer's Friend, Grainfather and others export it). It feeds the recipe sheet and flavor guidance with no Brewfather account; see [operations](docs/operations.md#import-a-recipe-file).
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
-- **Connections.** One list shows every scale, Brewfather, Home Assistant and webhook connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
+- **Connections.** One list shows every scale, JSON webhook, Brewfather, Home Assistant and webhook connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
 - **Outbound events.** Pours, keg changes, low kegs, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
 - **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).
@@ -86,7 +87,7 @@ Admin error messages carry a reference that matches one sanitized event in the s
 - [Operations](docs/operations.md): production Compose, reverse proxy, PIN and key, backup and restore, Simulation, System and Logs, diagnostics.
 - [Development](docs/development.md): running from source, tests, the development container, and pull requests.
 - [Architecture](docs/architecture.md): the current design.
-- [Telemetry clients](docs/telemetry-clients.md) and [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json): sending readings.
+- [Telemetry clients](docs/telemetry-clients.md) and the contracts [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json) and [`openapi/json-webhook-v1.json`](openapi/json-webhook-v1.json): sending readings.
 - [Flavor model](docs/flavor-model.md) and [flavor catalog sources](docs/flavor-catalog-sources.md).
 - [`docs/adr/`](docs/adr/) and [`docs/history/rebuild/`](docs/history/rebuild/): the decisions and records behind the v2 rebuild. They are background, not requirements.
 

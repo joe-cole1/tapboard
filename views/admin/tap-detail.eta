@@ -257,17 +257,17 @@
         scale or the flow meter, the next steady reading sets the new level.</p>
       <label class="field">Scale (keg level, and pours without a flow meter) <select name="levelSourceId">
       <option value="">None</option>
-      <% for (const source of it.tap.telemetry.sources) { %>
+      <% for (const source of it.tap.telemetry.sources.level) { %>
         <option value="<%= source.id %>"<% if (it.tap.telemetry.levelSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
       <% } %>
       </select></label><label class="field">Temperature and pressure <select name="conditionSourceId">
       <option value="">None</option>
-      <% for (const source of it.tap.telemetry.sources) { %>
+      <% for (const source of it.tap.telemetry.sources.condition) { %>
         <option value="<%= source.id %>"<% if (it.tap.telemetry.conditionSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
       <% } %>
       </select></label><label class="field">Flow meter (pours) <select name="flowSourceId">
       <option value="">None</option>
-      <% for (const source of it.tap.telemetry.sources) { %>
+      <% for (const source of it.tap.telemetry.sources.flow) { %>
         <option value="<%= source.id %>"<% if (it.tap.telemetry.flowSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
       <% } %>
       </select></label>

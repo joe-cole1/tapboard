@@ -11,6 +11,7 @@ import { createAuthService } from "../src/features/auth/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
+import { SignalService } from "../src/features/signals/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createLogger } from "../src/shared/logging.ts";
@@ -35,6 +36,11 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     conditionSourceId: source.source.id,
     flowSourceId: null,
   });
+  const webhook = new SignalService({
+    database: db,
+    telemetryService: telemetry,
+    detectorService: { onInputRemapped: () => undefined },
+  }).createWebhook({ name: "Real webhook", keyInAddress: false });
   db.close();
   const config = {
     host: "127.0.0.1",
@@ -92,6 +98,7 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
   return {
     path,
     source,
+    webhook,
     tap,
     beverage,
     request,
@@ -204,7 +211,38 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   );
   assert.equal((await h.request("/admin/integrations/telemetry")).status, 303);
   assert.equal((await h.post(`${spareSensor}/remove`)).status, 409, "nothing changes from there");
+  // Tap 5's JSON webhook can be explored: a preview changes nothing, and saving is refused.
+  const webhookPage = /href="(\/admin\/connections\/[^"]+)">Simulation sensor 5</u.exec(
+    connections,
+  )![1]!;
+  const mapping = await (await h.request(`${webhookPage}/mapping`)).text();
+  assert.match(mapping, /name="row_0_field" value="scale\.kg"/u);
+  const typed = {
+    timeField: "",
+    row_0_field: "scale.kg",
+    row_0_is: "total_weight:lb",
+    row_0_scale: "1",
+    row_0_offset: "0",
+    row_0_tap: "5",
+  };
+  const preview = await h.post(`${webhookPage}/mapping/preview`, typed);
+  assert.equal(preview.status, 200);
+  assert.match(await preview.text(), /→ Tap 5 level/u);
+  assert.equal((await h.post(`${webhookPage}/mapping`, typed)).status, 409);
   assert.equal((await h.request("/api//admin/simulation/")).status, 200);
+  // A real device's JSON webhook reaches the real installation too.
+  const { id: webhookId } = h.webhook.source;
+  for (const [token, expected] of [
+    [h.webhook.token, 202],
+    ["tbk_wrong", 401],
+  ] as const) {
+    const message = await h.request(`/api/v1/webhooks/${webhookId}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: '{"weight":12.4}',
+    });
+    assert.equal(message.status, expected);
+  }
   const batch = await h.request("/api/v1//telemetry/batch/", {
     method: "POST",
     headers: {

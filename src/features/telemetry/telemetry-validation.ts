@@ -275,7 +275,10 @@ function unitReason(definition: TelemetryMetricDefinition): string {
     : `must be one of ${quotedList(units)}`;
 }
 
-function outOfBoundsReason(definition: TelemetryMetricDefinition, value: number): string | null {
+export function outOfBoundsReason(
+  definition: TelemetryMetricDefinition,
+  value: number,
+): string | null {
   const { min, max } = definition;
   if ((min === undefined || value >= min) && (max === undefined || value <= max)) return null;
   if (min !== undefined && max !== undefined) return `must be between ${min} and ${max}`;

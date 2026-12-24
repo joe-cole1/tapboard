@@ -51,6 +51,8 @@ import { registerTapRoutes } from "./features/taps/routes.ts";
 import { createMachineKeyService } from "./features/machine-keys/service.ts";
 import { TelemetryService, registerTelemetryRoutes } from "./features/telemetry/index.ts";
 import { DetectorService } from "./features/telemetry/detector-service.ts";
+import { registerSignalRoutes } from "./features/signals/routes.ts";
+import { SignalService } from "./features/signals/service.ts";
 import {
   createHealthService,
   registerHealthRoutes,
@@ -829,6 +831,12 @@ class FoundationApplication implements Application {
             liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] });
         },
       });
+      const signalService = new SignalService({
+        database: this.#database,
+        // The simulator announces its own samples once they are committed.
+        telemetryService: this.#workspaceHooks.simulation ? rawTelemetryService : telemetryService,
+        detectorService,
+      });
       const forecastService = createForecastService(this.#database);
       const rawSystemService = new SystemService({
         database: this.#database,
@@ -909,6 +917,7 @@ class FoundationApplication implements Application {
       const connectionService = new ConnectionService({
         database: this.#database,
         telemetryService,
+        signalService,
         tapService,
         healthService,
         beverageService,
@@ -938,6 +947,7 @@ class FoundationApplication implements Application {
       registerTapRoutes({ router, tapService, authService, storyService });
       registerHealthRoutes({ router, healthService, authService });
       registerTelemetryRoutes({ router, telemetryService, detectorService, authService });
+      registerSignalRoutes({ router, signalService });
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
         router,
@@ -956,6 +966,7 @@ class FoundationApplication implements Application {
         forecastService,
         tapService,
         telemetryService,
+        signalService,
         detectorService,
         healthService,
         liveUpdates,
@@ -974,6 +985,7 @@ class FoundationApplication implements Application {
         fillService,
         tapService,
         telemetryService: this.#workspaceHooks.simulation ? rawTelemetryService : telemetryService,
+        signalService,
         detectorService,
         displayService,
         liveUpdates,
@@ -1041,6 +1053,7 @@ class FoundationApplication implements Application {
           { kind: "js", file: "vessel-fill.js", path: "js/vessel-fill.js" },
           { kind: "js", file: "story.js", path: "js/story.js" },
           { kind: "js", file: "admin-display.js", path: "js/admin-display.js" },
+          { kind: "js", file: "admin-mapping.js", path: "js/admin-mapping.js" },
           { kind: "js", file: "admin-shell.js", path: "js/admin-shell.js" },
           { kind: "js", file: "admin-autosave.js", path: "js/admin-autosave.js" },
           { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },

@@ -21,6 +21,7 @@ import type {
 import { OutboundWorker } from "../src/features/outbound/worker.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
+import { SignalService } from "../src/features/signals/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import type { TelemetrySource } from "../src/features/telemetry/types.ts";
 import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
@@ -85,10 +86,17 @@ function taproom(context: TestContext) {
       },
     },
   });
+  const signals = new SignalService({
+    database,
+    telemetryService: telemetry,
+    detectorService: { onInputRemapped: () => undefined },
+    clock: now,
+  });
   const connect = (beverageService = beverages) =>
     new ConnectionService({
       database,
       telemetryService: telemetry,
+      signalService: signals,
       tapService: taps,
       healthService: health,
       beverageService,

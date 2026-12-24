@@ -1,5 +1,6 @@
 import type { BrewfatherStatus } from "../beverages/service.ts";
 import type { OutboundDestination } from "../outbound/types.ts";
+import type { SignalStatus } from "../signals/service.ts";
 import type { ConnectionLogEntry, ConnectionStatus } from "./types.ts";
 
 /** A refused reading matters until a newer one is accepted, or for this long. */
@@ -13,10 +14,15 @@ export interface TelemetryStatusInput {
   /** When the source's newest reading for each Tap arrived, whether or not the Tap uses it. */
   readonly lastReceivedAt: ReadonlyMap<number, string>;
   readonly history: readonly ConnectionLogEntry[];
+  /** JSON webhook only: what its messages themselves say. */
+  readonly signal?: SignalStatus;
 }
 
 export function telemetryStatus(input: TelemetryStatusInput): ConnectionStatus {
   if (input.removed) return { word: "off" };
+  if (input.signal?.problem !== undefined)
+    return { word: "attention", problem: input.signal.problem };
+  if (input.signal?.unmapped) return { word: "waiting", unmapped: true };
   const now = input.now.getTime();
   const refused = input.history.find(
     (entry) =>

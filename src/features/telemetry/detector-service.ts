@@ -357,6 +357,15 @@ export class DetectorService
       );
   }
 
+  /** The same device's numbers mean something else now, so neither baseline carries over. */
+  onInputRemapped(database: DatabaseExecutor, tapId: string, changedAt: string): void {
+    const open = readOpenTelemetryEpochForTap(database, tapId);
+    if (open === undefined) return;
+    const at = asEpochMs(changedAt);
+    this.#close(database, tapId, "source_changed", at);
+    this.#open(database, tapId, open.fillId, open.assignmentId, at);
+  }
+
   onKegCorrection(database: DatabaseExecutor, event: KegCorrectionEvent): void {
     const capacityChanged = event.previousCapacityMl !== event.newCapacityMl;
     const tareChanged = event.previousTareG !== event.newTareG;

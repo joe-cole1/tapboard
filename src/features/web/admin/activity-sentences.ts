@@ -189,7 +189,9 @@ function sourceSentence(entry: Entry): string | null {
     case "api_key_revoked":
       return `${source} removed`;
     case "entity_changed":
-      return `Scale or sensor renamed to ${source}`;
+      return entry.facts.change === "mapping_changed"
+        ? `${source} mapping changed`
+        : `Scale or sensor renamed to ${source}`;
     default:
       return null;
   }

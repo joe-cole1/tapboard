@@ -2,8 +2,87 @@
 
 Any device that can make an HTTPS (or LAN HTTP) request can report to Tapboard: a keg scale, a
 temperature probe, an ESP32 sketch, Home Assistant, or a small script. Tapboard loads no device
-code. It accepts readings of registered metrics on one endpoint, and everything else stays on the
-device or bridge side. The machine contract is [`openapi/telemetry-v1.json`](../openapi/telemetry-v1.json).
+code. There are two ways in:
+
+- **The device posts its own JSON.** Add a **JSON webhook** and choose in Admin what each field
+  means; see [JSON webhooks](#json-webhooks). The contract is
+  [`openapi/json-webhook-v1.json`](../openapi/json-webhook-v1.json).
+- **You choose what the device sends.** Post registered metrics to the telemetry API, which the rest
+  of this guide describes. The contract is
+  [`openapi/telemetry-v1.json`](../openapi/telemetry-v1.json).
+
+## JSON webhooks
+
+1. In Admin, open **Connections**, choose **Add connection**, then **JSON webhook**. Give it a name and
+   choose where the device puts its key. The next page shows the address and the key **once**, with a
+   `curl` and an ESPHome example.
+2. Point the device at the address and let it send one message.
+3. On the connection's page choose **Edit mapping**. The number fields of the last message are listed;
+   choose what each one is, and its Tap. The preview shows what the last message becomes. Saving also
+   makes this connection the Tap's sensor for those readings.
+
+```sh
+curl --fail-with-body -X POST "$TAPBOARD_URL/api/v1/webhooks/<connection ID>" \
+  -H "Authorization: Bearer $TAPBOARD_KEY" -H "Content-Type: application/json" \
+  -d '{"weight": 12.4, "temp": 4.1}'
+```
+
+**The key** works only at its own connection's address, and in one place only: the
+`Authorization` header or, when you choose that, the end of the address
+(`/api/v1/webhooks/<connection ID>/<key>`). Use the address only for a device that can't send headers,
+because the key can then show up in a proxy's logs. **Replace key** can change the place.
+
+**A field** is written as `weight`, `sensors.keg1.temp`, `readings[0].value`, or `["my.field"]` for a
+name with unusual characters. Its value becomes field × **scale** + **offset**, in the unit you choose.
+Besides the [registered metrics](#4-registered-metrics), a mapping knows two that only flow meters send:
+
+- **Pulses counted so far**: a count that keeps rising. The scale is the volume of one pulse.
+- **Flow rate**: Tapboard adds up the previous rate over the time since. A gap of more than three
+  usual intervals adds nothing.
+
+A Tap takes one level, one temperature, one pressure and one flow input from a mapping. Two rows may
+use the same field.
+
+**The time** a message arrives is used unless you name a **time field**: ISO time with an offset, or Unix
+seconds or milliseconds. Name one when the device stores readings while it is offline and sends
+them later, one message for each moment and in order.
+
+| A message with                                        | Does this                                                                                                      |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| a mapped field missing                                | Skips that field and keeps the others                                                                          |
+| a value that isn't a number (`unknown`, `true`, `""`) | Skips it; the connection needs attention after three in a row. A number written as text, `"12.4"`, is a number |
+| a value outside the metric's bounds                   | Skips it, and the connection needs attention until a good one arrives                                          |
+| a time that can't be read                             | Refuses the whole message with 422                                                                             |
+| none of the mapped fields                             | Refuses it with 422; the connection's page lists the message's field names and types                           |
+| no mapping yet                                        | Answers 202 and offers its fields for mapping                                                                  |
+
+Messages are limited to 16 KiB, 8 levels and 200 fields. Tapboard never stores a message: the last
+one's field names, types and numbers stay in memory until it restarts, and text values are never kept.
+
+**The mapping as JSON** is under **Advanced** on the same page, to copy, edit, import or export. It is
+loaded into the form, where you check and save it:
+
+```json
+{
+  "tapboard_mapping": 1,
+  "time_field": "ts",
+  "rows": [
+    {
+      "field": "scale.weight",
+      "metric": "total_weight",
+      "unit": "kg",
+      "scale": 1,
+      "offset": 0,
+      "tap": 1
+    },
+    { "field": "sensors[0].temp", "metric": "temperature", "unit": "c", "tap": 1 }
+  ]
+}
+```
+
+`time_field`, `scale` and `offset` are optional. The two extra metrics are `pulses`, with the units of
+`dispensed_volume`, and `flow_rate`, with `l_min`, `ml_min`, `ml_s`, `us_gal_min` or `us_fl_oz_s`. Any
+other setting is refused, and a mapping never holds a key, a formula or a condition.
 
 ## 1. Create a source and select it for a Tap
 
@@ -307,8 +386,8 @@ own schedule, add a second `rest_command` whose `readings` contains only `temper
 
 ## 7. Bridging an off-the-shelf device
 
-Tapboard has no device plugins. A commercial scale, a Bluetooth hydrometer, or a smart plug's
-temperature sensor is connected by something outside Tapboard that reads the device and posts
+Most devices that can post JSON need no code: add a [JSON webhook](#json-webhooks) in Admin and map
+its fields. A device that can't is connected by something outside Tapboard that reads it and posts
 readings:
 
 - **Home Assistant**: if Home Assistant already has an integration for the device, forward its

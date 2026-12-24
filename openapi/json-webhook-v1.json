@@ -1,0 +1,389 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Tapboard JSON webhook",
+    "version": "1.0.0",
+    "description": "A device posts its own JSON, and a mapping made in Admin says which field is which reading of which Tap. Tapboard stores the readings, never the message. Limits: 16 KiB, 8 levels, 200 fields, and per connection the installation's telemetry rate (1200 messages a minute with a burst of 600 by default). The key and the rate are checked before the body is read."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Current Tapboard server"
+    }
+  ],
+  "paths": {
+    "/api/v1/webhooks/{connectionId}": {
+      "post": {
+        "summary": "Post a message with the key in a header",
+        "operationId": "postWebhookMessage",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "path",
+            "required": true,
+            "description": "The connection's ID, part of the address Admin shows.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The device's own JSON, an object or a list. Any content type is accepted.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": ["object", "array"]
+              },
+              "example": {
+                "ts": "2026-12-24T10:00:00Z",
+                "scale": {
+                  "weight": 12.4
+                },
+                "temp": 4.1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "At least one Tap accepted its readings, or every mapped field in the message was skipped for a reason that isn't an error, such as a value that isn't a number.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Read"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The message was received, but no field is mapped yet. Choose what they mean in Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unmapped"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`signal.message_unreadable`: the body isn't a JSON object or list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong, replaced or removed, belongs to another connection, or is in the wrong place. Never retry it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Every Tap refused its readings, for example because the time is not newer than the last one. Don't retry it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Read"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`signal.message_too_large`: over 16 KiB, 8 levels or 200 fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`signal.no_match`: none of the mapped fields is in the message. `signal.time_unreadable`: the time field can't be read. Without an `error`, every value was outside what Tapboard accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Read"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`signal.rate_limited`, or every Tap is over its rate limit. Retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Read"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/{connectionId}/{key}": {
+      "post": {
+        "summary": "Post a message with the key in the address",
+        "description": "Only for a connection set up that way, for devices that can't send headers. The key can show up in the logs of a proxy in front of Tapboard.",
+        "operationId": "postWebhookMessageWithKeyInAddress",
+        "security": [],
+        "parameters": [
+          {
+            "name": "connectionId",
+            "in": "path",
+            "required": true,
+            "description": "The connection's ID, part of the address Admin shows.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "description": "The connection's key.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "The device's own JSON, an object or a list. Any content type is accepted.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": ["object", "array"]
+              },
+              "example": {
+                "ts": "2026-12-24T10:00:00Z",
+                "scale": {
+                  "weight": 12.4
+                },
+                "temp": 4.1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "At least one Tap accepted its readings, or every mapped field in the message was skipped for a reason that isn't an error, such as a value that isn't a number.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Read"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The message was received, but no field is mapped yet. Choose what they mean in Admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unmapped"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`signal.message_unreadable`: the body isn't a JSON object or list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The key is missing, wrong, replaced or removed, belongs to another connection, or is in the wrong place. Never retry it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Every Tap refused its readings, for example because the time is not newer than the last one. Don't retry it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Read"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`signal.message_too_large`: over 16 KiB, 8 levels or 200 fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`signal.no_match`: none of the mapped fields is in the message. `signal.time_unreadable`: the time field can't be read. Without an `error`, every value was outside what Tapboard accepts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Read"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`signal.rate_limited`, or every Tap is over its rate limit. Retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Read"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The connection's key, `tbk_…`. It works only at this connection's address, and in one place only: the header or the address."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Unmapped": {
+        "type": "object",
+        "required": ["status", "message"],
+        "properties": {
+          "status": {
+            "const": "unmapped"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Read": {
+        "type": "object",
+        "required": ["status", "taps", "skipped"],
+        "properties": {
+          "status": {
+            "const": "read"
+          },
+          "taps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["tap_number", "outcome", "code", "metrics"],
+              "properties": {
+                "tap_number": {
+                  "type": "integer"
+                },
+                "outcome": {
+                  "enum": ["accepted", "rejected"]
+                },
+                "code": {
+                  "type": "string",
+                  "description": "A telemetry code, as in telemetry-v1.json."
+                },
+                "metrics": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["field", "tap_number", "reason"],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "tap_number": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "enum": ["missing", "not_a_number", "out_of_bounds"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

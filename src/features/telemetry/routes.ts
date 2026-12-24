@@ -59,7 +59,7 @@ export interface TelemetryRouteDependencies {
   readonly authService: AuthService;
 }
 
-function requireBearerToken(request: IncomingMessage): string {
+export function requireBearerToken(request: IncomingMessage): string {
   const authHeader = request.headers.authorization;
   const match =
     typeof authHeader === "string" ? authHeader.trim().match(/^Bearer[ \t]+(\S+)$/i) : undefined;

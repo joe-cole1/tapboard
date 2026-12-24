@@ -5,6 +5,7 @@ import type { FillService } from "../fills/service.ts";
 import type { KegService } from "../kegs/service.ts";
 import type { TapService } from "../taps/service.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
+import type { SignalService } from "../signals/service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
 
 export interface SimulationSettings {
@@ -49,6 +50,7 @@ export interface SimulationSensorView extends SimulationSensor {
 export interface SimulationDependencies {
   readonly database: DatabaseConnection;
   readonly telemetryService: TelemetryService;
+  readonly signalService: SignalService;
   readonly detectorService: DetectorService;
   readonly tapService: TapService;
   readonly kegService: KegService;

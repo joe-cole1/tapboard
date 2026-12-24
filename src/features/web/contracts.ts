@@ -11,6 +11,7 @@ import type { KegService } from "../kegs/service.ts";
 import type { FillService } from "../fills/service.ts";
 import type { ForecastService } from "../forecasting/service.ts";
 import type { TapService } from "../taps/service.ts";
+import type { SignalService } from "../signals/service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
 import type { HealthService } from "../health/service.ts";
@@ -35,6 +36,7 @@ export interface WebRouteDependencies {
   readonly forecastService: ForecastService;
   readonly tapService: TapService;
   readonly telemetryService: TelemetryService;
+  readonly signalService: SignalService;
   readonly detectorService: DetectorService;
   readonly healthService: HealthService;
   readonly liveUpdates: LiveUpdateService;
@@ -91,6 +93,7 @@ export type RegisterConnectionPagesDependencies = Pick<
   | "outboundService"
   | "renderer"
   | "router"
+  | "signalService"
   | "tapService"
   | "telemetryService"
 >;
@@ -131,6 +134,7 @@ export type RegisterTapPagesDependencies = Pick<
   | "logger"
   | "renderer"
   | "router"
+  | "signalService"
   | "systemService"
   | "tapService"
   | "telemetryService"
@@ -220,6 +224,7 @@ export type RegisterConnectionMutationsDependencies = Pick<
   | "outboundService"
   | "renderer"
   | "router"
+  | "signalService"
   | "telemetryService"
 >;
 export type RegisterTapWarsMutationsDependencies = Pick<
@@ -236,6 +241,7 @@ export type RenderTapDetailDependencies = Pick<
   | "healthService"
   | "logger"
   | "renderer"
+  | "signalService"
   | "systemService"
   | "tapService"
   | "telemetryService"
@@ -245,6 +251,22 @@ export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageSer
 export type ConnectionStateDependencies = Pick<WebRouteDependencies, "displayService">;
 export type RequireOutboundServiceDependencies = Pick<WebRouteDependencies, "outboundService">;
 export type RenderAdminDependencies = Pick<WebRouteDependencies, "displayService" | "renderer">;
+export type RegisterConnectionMappingDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "canonicalOrigin"
+  | "connectionService"
+  | "displayService"
+  | "logger"
+  | "renderer"
+  | "router"
+  | "signalService"
+  | "tapService"
+>;
+export type RegisterAdminFormPageDependencies = Pick<
+  WebRouteDependencies,
+  "authService" | "canonicalOrigin" | "logger" | "router"
+>;
 export type RegisterAdminGetDependencies = Pick<
   WebRouteDependencies,
   "authService" | "displayService" | "logger" | "renderer" | "router"

@@ -79,10 +79,16 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     subscription_keg_low: "on",
   });
   await admin.post("/admin/connections/brewfather/account", { userId: "brewer" });
+  const added = await admin.submit("/admin/connections/new/json-webhook", {
+    name: "Fridge",
+    keyPlace: "address",
+  });
+  const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
+  await admin.request("POST", address, { body: '{"temp":4.1,"door":"closed"}' });
   const destination = database
     .prepare<[], { id: string }>("SELECT id FROM outbound_destinations")
     .get()!;
-  return { admin, taps, fills, tap, spare, porter, lager, bitter, source, destination };
+  return { admin, taps, fills, tap, spare, porter, lager, bitter, source, destination, webhookId };
 }
 
 type Taproom = Awaited<ReturnType<typeof taproom>>;
@@ -128,6 +134,9 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     ["/admin/connections/new/scale", "Add scale or sensor · Connections", "Add scale or sensor"],
     [`/admin/connections/${room.source.id}`, "Kegerator scale · Connections", "Kegerator scale"],
     ["/admin/connections/new/webhook", "Add Webhook · Connections", "Add Webhook"],
+    ["/admin/connections/new/json-webhook", "Add JSON webhook · Connections", "Add JSON webhook"],
+    [`/admin/connections/${room.webhookId}`, "Fridge · Connections", "Fridge"],
+    [`/admin/connections/${room.webhookId}/mapping`, "Fridge · Edit mapping", "Edit mapping"],
     [
       "/admin/connections/new/home-assistant",
       "Add Home Assistant · Connections",

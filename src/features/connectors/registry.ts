@@ -3,10 +3,11 @@ import type { BeverageService } from "../beverages/service.ts";
 import type { HealthService } from "../health/service.ts";
 import type { OutboundService } from "../outbound/service.ts";
 import type { OutboundTransport } from "../outbound/types.ts";
+import type { SignalService } from "../signals/service.ts";
 import type { TapService } from "../taps/service.ts";
 import { TELEMETRY_AUTHORITY_ROLES } from "../telemetry/types.ts";
-import type { TelemetryService } from "../telemetry/service.ts";
-import { listConnectionLog } from "./repository.ts";
+import type { SourceConnectorId, TelemetryService } from "../telemetry/service.ts";
+import { listConnectionIds, listConnectionLog } from "./repository.ts";
 import { brewfatherStatus, destinationStatus, telemetryStatus } from "./status.ts";
 import type { ConnectionSummary, ConnectionTestResult, Connector, ConnectorId } from "./types.ts";
 
@@ -16,6 +17,7 @@ export interface ConnectorDependencies {
     TelemetryService,
     "listSources" | "listAuthorities" | "listLatestReadings"
   >;
+  readonly signalService: Pick<SignalService, "status">;
   readonly tapService: Pick<TapService, "listTaps">;
   readonly healthService: Pick<HealthService, "readingFreshnessMs">;
   readonly beverageService: Pick<BeverageService, "getBrewfatherStatus" | "testBrewfather">;
@@ -25,16 +27,25 @@ export interface ConnectorDependencies {
   readonly now?: () => Date;
 }
 
-function telemetryConnector(dependencies: ConnectorDependencies): Connector {
-  const { database, telemetryService, tapService, healthService } = dependencies;
+/** A device that sends readings: in Tapboard's own format, or as its own JSON with a mapping. */
+function telemetryConnector(
+  dependencies: ConnectorDependencies,
+  id: SourceConnectorId,
+  label: string,
+): Connector {
+  const { database, telemetryService, signalService, tapService, healthService } = dependencies;
   return {
-    id: "tapboard-telemetry",
-    label: "Scale or sensor",
+    id,
+    label,
     list() {
       const now = (dependencies.now ?? (() => new Date()))();
       const tapsById = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
       const authorities = telemetryService.listAuthorities();
-      return telemetryService.listSources().map((source): ConnectionSummary => {
+      const webhooks = listConnectionIds(database, "json-webhook");
+      const sources = telemetryService
+        .listSources()
+        .filter((source) => webhooks.has(source.id) === (id === "json-webhook"));
+      return sources.map((source): ConnectionSummary => {
         const taps = authorities.flatMap((authority) => {
           const roles = TELEMETRY_AUTHORITY_ROLES.filter(
             (role) => authority[role]?.sourceId === source.id,
@@ -53,7 +64,7 @@ function telemetryConnector(dependencies: ConnectorDependencies): Connector {
         const removed = source.disabledAt !== null;
         return {
           id: source.id,
-          connectorId: "tapboard-telemetry",
+          connectorId: id,
           name: source.name,
           removed,
           status: telemetryStatus({
@@ -67,6 +78,7 @@ function telemetryConnector(dependencies: ConnectorDependencies): Connector {
               })),
             lastReceivedAt,
             history: listConnectionLog(database, source.id),
+            ...(id === "json-webhook" ? { signal: signalService.status(source.id) } : {}),
           }),
           taps: taps
             .map(({ tapNumber, roles, retired }) => ({ tapNumber, roles, retired }))
@@ -145,7 +157,8 @@ function destinationConnector(
  */
 export function createConnectorRegistry(dependencies: ConnectorDependencies): readonly Connector[] {
   return [
-    telemetryConnector(dependencies),
+    telemetryConnector(dependencies, "tapboard-telemetry", "Scale or sensor"),
+    telemetryConnector(dependencies, "json-webhook", "JSON webhook"),
     brewfatherConnector(dependencies),
     destinationConnector(dependencies, "home-assistant", "Home Assistant", "home_assistant"),
     destinationConnector(dependencies, "webhook", "Webhook", "webhook"),

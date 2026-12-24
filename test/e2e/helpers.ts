@@ -87,3 +87,30 @@ export async function startWar(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Start Tap War" }).click();
   await expect(page.getByRole("heading", { name: "Current Tap War" })).toBeVisible();
 }
+
+/** Adds a JSON webhook and opens its page; `send` posts to it as its device would. */
+export async function addWebhook(page: Page, name: string) {
+  await page.goto("/admin/connections/new");
+  await page.getByRole("link", { name: "JSON webhook" }).click();
+  await page.getByLabel("Name").fill(name);
+  await expect(page.getByLabel("In a header (recommended)")).toBeChecked();
+  await page.getByRole("button", { name: "Add JSON webhook" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "JSON webhook added" })).toBeVisible();
+  const key = await page.locator("#machine-key").innerText();
+  await page.getByRole("link", { name: `Open ${name}` }).click();
+  const { pathname } = new URL(page.url());
+  return {
+    path: pathname,
+    send: async (message: unknown) => {
+      const response = await fetch(
+        new URL(`/api/v1/webhooks/${pathname.split("/").at(-1)}`, page.url()),
+        {
+          method: "POST",
+          headers: { authorization: `Bearer ${key}` },
+          body: JSON.stringify(message),
+        },
+      );
+      return response.status;
+    },
+  };
+}

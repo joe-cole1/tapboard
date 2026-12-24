@@ -160,6 +160,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "index", name: "idx_pours_fill_completed_at" },
         { type: "index", name: "idx_pours_fill_id" },
         { type: "index", name: "idx_pours_tap_completed_at" },
+        { type: "index", name: "idx_signal_mappings_tap" },
         { type: "index", name: "idx_tap_assignment_lifecycles_active_fill" },
         { type: "index", name: "idx_tap_assignment_lifecycles_active_tap" },
         { type: "index", name: "idx_tap_assignment_lifecycles_fill_id" },
@@ -244,6 +245,8 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "table", name: "pours" },
         { type: "table", name: "schema_migrations" },
         { type: "table", name: "secret_rotation_state" },
+        { type: "table", name: "signal_inputs" },
+        { type: "table", name: "signal_mappings" },
         { type: "table", name: "simulation_fill_volumes" },
         { type: "table", name: "simulation_sensors" },
         { type: "table", name: "simulation_settings" },
@@ -377,7 +380,7 @@ void test("an in-memory database bootstraps the same canonical schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      180,
+      183,
     );
     assert.equal(
       database
@@ -1031,6 +1034,7 @@ void test("an exact v1 database upgrades to v22 with all ledger entries", (conte
         { version: 33, name: "scale-pour-detection" },
         { version: 34, name: "fill-mystery" },
         { version: 35, name: "connections" },
+        { version: 36, name: "signal-mappings" },
       ],
     );
   } finally {
@@ -1561,7 +1565,7 @@ void test("a clean version 0 database upgrades through the canonical v22 schema"
 
   withFixture(path, (database) => {
     assert.equal(readUserVersion(database), CURRENT_SCHEMA_VERSION);
-    assert.equal(readSchemaObjects(database).length, 180);
+    assert.equal(readSchemaObjects(database).length, 183);
   });
 });
 

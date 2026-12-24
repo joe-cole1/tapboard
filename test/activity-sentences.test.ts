@@ -159,6 +159,12 @@ const CASES: readonly (readonly [string, string, string | null, Partial<SystemAc
     { name: "Bar scale" },
   ],
   [
+    "Kitchen scale mapping changed",
+    "entity_changed",
+    "telemetry_source",
+    { change: "mapping_changed", name: "Kitchen scale" },
+  ],
+  [
     "Discord turned off",
     "configuration_changed",
     "outbound_destination",

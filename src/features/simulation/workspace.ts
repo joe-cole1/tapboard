@@ -207,13 +207,18 @@ export class WorkspaceApplication implements Application, SimulationController {
         }
         // External devices always remain attached to the real installation.
         const machine =
-          path === "/api/v1/telemetry/batch" || path.startsWith("/api/v1/telemetry/taps/");
+          path === "/api/v1/telemetry/batch" ||
+          path.startsWith("/api/v1/telemetry/taps/") ||
+          path.startsWith("/api/v1/webhooks/");
         if (this.#changing && !machine && path !== "/healthz")
           throw unavailable("The workspace is changing. Please try again.");
         const simulation = this.#enabled && !machine && path !== "/healthz";
         if (
           simulation &&
-          ((path.startsWith("/admin/connections") && request.method !== "GET") ||
+          ((path.startsWith("/admin/connections") &&
+            request.method !== "GET" &&
+            // Both only draw the form again; saving it is refused.
+            !/^\/admin\/connections\/[^/]+\/mapping\/(?:preview|load)$/u.test(path)) ||
             path.startsWith("/admin/connections/new") ||
             path.includes("/brewfather") ||
             path.startsWith("/api/admin/outbound"))
