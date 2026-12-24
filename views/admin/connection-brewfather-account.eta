@@ -1,0 +1,13 @@
+<%/* The Brewfather account form, on its add page and on the connection's own page. */%>
+<% if (it.credentialStorage && !it.credentialStorage.available) { %>
+  <p role="alert">Tapboard can't store or read keys. Set a valid TAPBOARD_SECRET_KEY on the server before you save an API
+    key. This server key is not your Brewfather API key. If a key was saved here before, restore the server key it was
+    saved with, or follow the documented key rotation.</p>
+<% } %>
+<form class="form" action="/admin/connections/brewfather/account" method="post">
+  <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }] }) %>
+  <label class="field">User ID <input name="userId" autocomplete="off" maxlength="120" required /></label>
+  <label class="field"><%= it.configured ? "New API key" : "API key" %> <input name="apiKey" type="password" autocomplete="new-password" maxlength="256" /></label>
+  <div class="form-actions"><button class="button <%= it.configured ? "button--secondary button--small" : "button--primary" %>" type="submit"><%= it.configured ? "Save account" : "Add Brewfather" %></button><% if (!it.configured) { %>
+    <a class="button button--secondary" href="/admin/connections">Cancel</a><% } %></div>
+</form>

@@ -73,12 +73,12 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     database,
     machineKeyService: createMachineKeyService(database),
   }).createSource({ name: "Kegerator scale" }).source;
-  await admin.post("/admin/integrations/outbound/create", {
-    transport: "webhook",
+  await admin.post("/admin/connections/new/webhook", {
     label: "Kitchen light",
     webhookUrl: "https://example.invalid/events",
     subscription_keg_low: "on",
   });
+  await admin.post("/admin/connections/brewfather/account", { userId: "brewer" });
   const destination = database
     .prepare<[], { id: string }>("SELECT id FROM outbound_destinations")
     .get()!;
@@ -121,35 +121,19 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     [`${porter}/recipe`, "Porter · Recipe", "Porter"],
     [`${porter}/sensory`, "Porter · Sensory", "Porter"],
     ["/admin/tap-wars", "Tap Wars", "Tap Wars"],
-    ["/admin/integrations", "Integrations", "Integrations"],
-    ["/admin/integrations/brewfather", "Brewfather · Integrations", "Brewfather"],
-    ["/admin/integrations/telemetry", "Telemetry · Integrations", "Telemetry"],
+    ["/admin/connections", "Connections", "Connections"],
+    ["/admin/connections/default", "Brewfather · Connections", "Brewfather"],
+    ["/admin/connections/new", "Add connection · Connections", "Add connection"],
+    ["/admin/connections/new/discord", "Add Discord · Connections", "Add Discord"],
+    ["/admin/connections/new/scale", "Add scale or sensor · Connections", "Add scale or sensor"],
+    [`/admin/connections/${room.source.id}`, "Kegerator scale · Connections", "Kegerator scale"],
+    ["/admin/connections/new/webhook", "Add Webhook · Connections", "Add Webhook"],
     [
-      "/admin/integrations/telemetry/new",
-      "Add telemetry source · Integrations",
-      "Add telemetry source",
-    ],
-    [
-      `/admin/integrations/telemetry-sources/${room.source.id}`,
-      "Kegerator scale · Telemetry source",
-      "Kegerator scale",
-    ],
-    ["/admin/integrations/outbound", "Outbound delivery · Integrations", "Outbound delivery"],
-    [
-      "/admin/integrations/outbound/new?transport=webhook",
-      "Add webhook · Integrations",
-      "Add webhook",
-    ],
-    [
-      "/admin/integrations/outbound/new?transport=home_assistant",
-      "Add Home Assistant · Integrations",
+      "/admin/connections/new/home-assistant",
+      "Add Home Assistant · Connections",
       "Add Home Assistant",
     ],
-    [
-      `/admin/integrations/outbound/${room.destination.id}`,
-      "Kitchen light · Outbound destination",
-      "Kitchen light",
-    ],
+    [`/admin/connections/${room.destination.id}`, "Kitchen light · Connections", "Kitchen light"],
     ["/admin/display", "Display", "Display"],
     ["/admin/display/shared", "Default theme · Display", "Default theme"],
     ["/admin/display/this-display", "This display · Display", "This display"],
@@ -218,13 +202,12 @@ void test("each page has at most one main button, and Log out is never it", asyn
 
 void test("removing a key, token or session asks before it happens", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
-  const source = await room.admin.get(`/admin/integrations/telemetry-sources/${room.source.id}`);
-  const destination = await room.admin.get(`/admin/integrations/outbound/${room.destination.id}`);
+  const source = await room.admin.get(`/admin/connections/${room.source.id}`);
+  const destination = await room.admin.get(`/admin/connections/${room.destination.id}`);
   const sessions = await room.admin.get("/admin/logs/sessions");
   for (const [html, action] of [
     [source, "rotate"],
-    [source, "disable"],
-    [destination, "retire"],
+    [destination, "remove"],
     [sessions, "revoke"],
   ] as const) {
     const at = html.search(new RegExp(`<form[^>]*action="[^"]*/${action}"`, "u"));
@@ -251,7 +234,9 @@ void test("Overview lists exactly the Taps that need attention, in the words of 
   const database = openDatabase(":memory:");
   const room = await taproom(context, database);
   database.execute("DELETE FROM health_check_state");
-  const none = await room.admin.get("/admin/overview");
+  // The Connections part of the page always has a "Needs attention" count.
+  const tapsPart = (html: string) => html.slice(0, html.indexOf(">Connections</h2>"));
+  const none = tapsPart(await room.admin.get("/admin/overview"));
   assert.doesNotMatch(none, />Needs attention</u);
   assert.match(none, /No Tap reports its health yet\./u);
 
@@ -269,7 +254,7 @@ void test("Overview lists exactly the Taps that need attention, in the words of 
 
   setHealth(database, room.tap.id, "healthy", "none");
   setHealth(database, room.spare.id, "healthy", "none");
-  const healthy = await room.admin.get("/admin/overview");
+  const healthy = tapsPart(await room.admin.get("/admin/overview"));
   assert.doesNotMatch(healthy, />Needs attention</u);
   assert.match(healthy, /All Taps are healthy\./u);
   assert.deepEqual([await tapsList(), await tapPage()], ["Healthy", "Healthy"]);
@@ -418,14 +403,14 @@ void test("the help beside a setting says what the setting really does", async (
   const room = await taproom(context, openDatabase(":memory:"));
   const text = async (path: string) => visibleText(await room.admin.get(path));
 
-  // A required destination counts toward Overview's connection status, not the Integrations page.
+  // A required destination counts toward Overview's connection status, not the Connections page.
   for (const path of [
-    `/admin/integrations/outbound/${room.destination.id}`,
-    "/admin/integrations/outbound/new?transport=webhook",
+    `/admin/connections/${room.destination.id}`,
+    "/admin/connections/new/webhook",
   ]) {
     const page = await text(path);
     assert.match(page, /a connection problem on Overview/u, path);
-    assert.doesNotMatch(page, /problem on the Integrations page/u, path);
+    assert.doesNotMatch(page, /problem on the Connections page/u, path);
   }
 
   // Only the longer "in any case" time waits; a longer idle time reaches signed-in browsers.
@@ -434,8 +419,8 @@ void test("the help beside a setting says what the setting really does", async (
   assert.match(system, /a longer “in any case” time from the next sign-in/u);
 
   // Logs name the source, never the key's ID.
-  const source = await text(`/admin/integrations/telemetry-sources/${room.source.id}`);
-  assert.match(source, /It is not the key/u);
+  const source = await text(`/admin/connections/${room.source.id}`);
+  assert.match(source, /The key ID is not the key/u);
   assert.doesNotMatch(source, /in Logs/u);
 });
 

@@ -401,6 +401,11 @@ export class HealthService
     return temperatureIsFresh(reading.measuredAtMs, nowMs, config) ? reading.value : null;
   }
 
+  /** How long a Tap may go without a reading before the last one is too old. */
+  readingFreshnessMs(tapId: string): number {
+    return readingFreshnessMs(this.getEffectiveConfig(tapId).effective);
+  }
+
   /** The age of a Tap's level reading once it is too old to pass as current, otherwise null. */
   staleReadingAgeMs(tapId: string, measuredAt: string, at?: Date | string | number): number | null {
     const ageMs = asMs(at ?? this.#now(), "at") - asMs(measuredAt, "measuredAt");

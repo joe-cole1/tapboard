@@ -113,7 +113,7 @@ test("Admin login, navigation, and a normal HTTP mutation work without JavaScrip
   await login(page, { manualSubmit: true });
   for (const [route, activeHref] of [
     ["overview", "/admin/overview"],
-    ["integrations", "/admin/integrations"],
+    ["integrations", "/admin/connections"],
     ["beverages", "/admin/beverages"],
     ["kegs", "/admin/keg-room"],
     ["fills", "/admin/keg-room"],
@@ -131,7 +131,7 @@ test("Admin login, navigation, and a normal HTTP mutation work without JavaScrip
     );
     await expect(page.locator("main h1")).toBeVisible();
   }
-  await page.goto("/admin/integrations");
+  await page.goto("/admin/connections");
   await expect(page.getByText("PRIVATE_BREWFATHER_API_KEY")).toHaveCount(0);
   await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("tbk_");
@@ -355,12 +355,12 @@ test("targeted updates preserve the graphic node and On Deck updates do not rebu
   const headerRefresh = publicPage.waitForRequest((request) =>
     request.url().endsWith("/api/public/dashboard/header"),
   );
-  await admin.goto("/admin/integrations/brewfather");
+  await admin.goto("/admin/connections/default");
   // The sync switch saves live; the public header still refreshes in place. The fixture
   // account starts with sync off, so turn it on and back off, leaving it as it was.
-  const sync = admin.getByRole("switch", { name: "Sync from Brewfather" });
+  const sync = admin.getByRole("switch", { name: "Turned on" });
   const syncStatus = admin
-    .locator('form[action="/admin/integrations/brewfather/enabled"]')
+    .locator('form[action="/admin/connections/default/enabled"]')
     .locator("[data-autosave-status]");
   await expect(sync).toHaveAttribute("aria-checked", "false");
   await sync.click();

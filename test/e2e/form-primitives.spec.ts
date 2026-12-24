@@ -14,10 +14,10 @@ const PAGES = [
   "/admin/beverages/new",
   "/admin/keg-room/fills/new",
   "/admin/keg-room/kegs/new",
-  "/admin/integrations/brewfather",
-  "/admin/integrations/telemetry",
-  "/admin/integrations/outbound/new?transport=webhook",
-  "/admin/integrations/outbound/new?transport=home_assistant",
+  "/admin/connections/default",
+  "/admin/connections",
+  "/admin/connections/new/webhook",
+  "/admin/connections/new/home-assistant",
   "/admin/display/shared",
   "/admin/display/this-display",
   "/admin/tap-wars",
@@ -33,7 +33,7 @@ const DETAILS: readonly [string, RegExp][] = [
   ["/admin/beverages", /^\/admin\/beverages\/(?!new)[^/?#]+$/u],
   ["/admin/keg-room/kegs", /^\/admin\/keg-room\/kegs\/(?!new)[^/?#]+$/u],
   ["/admin/keg-room", /^\/admin\/keg-room\/fills\/(?!new)[^/?#]+$/u],
-  ["/admin/integrations/telemetry", /^\/admin\/integrations\/telemetry-sources\/[^/?#]+$/u],
+  ["/admin/connections?q=Private+fixture+source", /^\/admin\/connections\/[0-9a-f-]{36}$/u],
 ];
 
 async function detailPages(page: Page): Promise<string[]> {
@@ -122,7 +122,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       for (const path of [
         "/admin/display/shared",
         "/admin/system",
-        "/admin/integrations/outbound/new?transport=webhook",
+        "/admin/connections/new/webhook",
       ]) {
         await page.goto(path);
         const switches = await page.locator("main .switch__control").evaluateAll((controls) => {

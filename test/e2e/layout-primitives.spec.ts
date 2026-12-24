@@ -16,10 +16,10 @@ const LIST_PAGES = [
   "/admin/keg-room",
   "/admin/keg-room/kegs",
   "/admin/keg-room/kegs/new",
-  "/admin/integrations",
-  "/admin/integrations/brewfather",
-  "/admin/integrations/telemetry",
-  "/admin/integrations/outbound",
+  "/admin/connections",
+  "/admin/connections/default",
+  "/admin/connections/new",
+  "/admin/connections/new/webhook",
   "/admin/display",
   "/admin/display/shared",
   "/admin/tap-wars",
@@ -147,20 +147,19 @@ for (const colorScheme of ["dark", "light"] as const) {
   });
 }
 
-test("Overview's integration tiles open the pages they describe", async ({ page }) => {
+test("Overview's connection tiles open the list they count", async ({ page }) => {
   await signIn(page);
   await page.goto("/admin/overview");
-  const section = page.getByRole("region", { name: "Integrations" });
-  await expect(section.getByRole("link", { name: /Telemetry sources/u })).toHaveAttribute(
-    "href",
-    "/admin/integrations/telemetry",
-  );
-  await expect(section.getByRole("link", { name: /^Brewfather/u })).toHaveAttribute(
-    "href",
-    "/admin/integrations/brewfather",
-  );
-  await expect(section.getByRole("link", { name: /Linked beverages/u })).toHaveAttribute(
-    "href",
-    "/admin/integrations/brewfather",
-  );
+  const section = page.getByRole("region", { name: "Connections" });
+  for (const [name, status] of [
+    [/^Working/u, "working"],
+    [/^Needs attention/u, "attention"],
+  ] as const) {
+    const tile = section.getByRole("link", { name });
+    const count = Number(await tile.locator(".card__value").textContent());
+    await expect(tile).toHaveAttribute("href", `/admin/connections?status=${status}`);
+    await tile.click();
+    await expect(page.locator("main tbody tr")).toHaveCount(count);
+    await page.goto("/admin/overview");
+  }
 });

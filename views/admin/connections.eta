@@ -1,0 +1,32 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", {
+    title: "Connections",
+    intro: "Everything that gives Tapboard data or gets it from Tapboard.",
+  }) %>
+  <div class="cluster page-actions"><a class="button button--primary button--small" href="/admin/connections/new">Add connection</a></div>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <%~ include("/partials/filter-form", it.filter) %>
+  <section aria-label="Connections">
+    <% if (it.connections.length === 0) { %>
+      <%~ include("/partials/empty-state", { text: it.filter.clearHref ? "No matching connections." : "No connections yet." }) %>
+    <% } else { %>
+      <table class="table table--library">
+        <caption class="sr-only">Connections</caption>
+        <thead><tr><th scope="col">Name</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          <% for (const connection of it.connections) { %>
+            <tr data-row-href="<%= connection.href %>">
+              <th scope="row"><a href="<%= connection.href %>"><%= connection.name %></a>
+                <small class="connection-line"><%= connection.about %></small></th>
+              <td><%~ include("/partials/status-badge", connection.badge) %>
+                <small class="connection-line"><%= connection.detail %></small></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    <% } %>
+    <p class="muted">Recipe files need no connection. Import them on <a href="/admin/beverages">Beverages</a>.</p>
+  </section>
+</main>

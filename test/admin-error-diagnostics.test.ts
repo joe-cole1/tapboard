@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { ConnectorDependencies } from "../src/features/connectors/registry.ts";
+import { ConnectionService } from "../src/features/connectors/service.ts";
+import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
@@ -26,6 +29,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   let pageFails = false;
   let results: unknown[] = [];
   let connectionState = "unknown";
+  let secretsReadable = false;
   const renderer = createRenderer();
   const settings = {
     revision: 1,
@@ -74,14 +78,14 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
         if (pageFails) throw error;
         return {
           configured: true,
-          account: { enabled: true },
+          account: { id: "default", enabled: true },
           apiKeyConfigured: true,
           connectionState,
           totalCandidates: 0,
           totalLinkedBeverages: 0,
           links: { refreshed: 0, waiting: 0, failed: 0, oldestRefreshAt: null },
           lastDataUpdateAt: null,
-          credentialStorage: { configured: false, available: false, count: 0 },
+          credentialStorage: { configured: secretsReadable, available: secretsReadable, count: 0 },
         };
       },
     },
@@ -96,6 +100,15 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
       },
     },
   } as unknown as WebRouteDependencies;
+  Object.assign(dependencies, {
+    connectionService: new ConnectionService({
+      ...dependencies,
+      telemetryService: { listSources: () => [], listAuthorities: () => [] },
+      tapService: { listTaps: () => [] },
+      outboundService: { list: () => [] },
+      database: openDatabase(":memory:"),
+    } as unknown as ConnectorDependencies),
+  });
   registerWebRoutes(dependencies);
   const server = new HttpServer({ router: dependencies.router, logger, shutdownGraceMs: 250 });
   t.after(() => server.stop());
@@ -115,15 +128,15 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   const location = (response: Response) =>
     decodeURIComponent(response.headers.get("location") ?? "");
 
-  let response = await post("/admin/integrations/brewfather", `_csrf=${csrf}&userId=brewer`);
+  let response = await post("/admin/connections/brewfather/account", `_csrf=${csrf}&userId=brewer`);
   assert.match(location(response), /Configure TAPBOARD_SECRET_KEY/);
   assert.match(location(response), /Reference:/);
   assert.equal(logs.length, 1);
-  response = await post("/admin/integrations/brewfather", "%ZZ", false);
+  response = await post("/admin/connections/brewfather/account", "%ZZ", false);
   assert.match(location(response), /could not be authorized/);
   assert.doesNotMatch(location(response), /TAPBOARD_SECRET_KEY/);
   assert.equal(calls, 1);
-  response = await post("/admin/integrations/brewfather", "_csrf=wrong");
+  response = await post("/admin/connections/brewfather/account", "_csrf=wrong");
   assert.equal(calls, 1);
   assert.match(location(response), /could not be authorized/);
 
@@ -226,13 +239,13 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     assert.equal(logs[autosaveLogsBefore]!.includes(marker), false, marker);
   }
   const prior = logs.length;
-  response = await post("/admin/integrations/brewfather", `_csrf=${csrf}&userId=brewer`);
+  response = await post("/admin/connections/brewfather/account", `_csrf=${csrf}&userId=brewer`);
   assert.match(location(response), /The change could not be completed.*Reference:/);
   assert.doesNotMatch(location(response), new RegExp(sentinel));
   assert.equal(logs.length, prior + 1);
   assert.doesNotMatch(logs.join("\n"), new RegExp(sentinel));
   pageFails = true;
-  response = await fetch(base + "/admin/integrations/brewfather", { headers: { cookie } });
+  response = await fetch(base + "/admin/connections/default", { headers: { cookie } });
   assert.equal(response.status, 500);
   assert.match(await response.text(), /Admin page could not be loaded.*Reference:/);
   error = new ApplicationError({
@@ -240,24 +253,21 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     code: "fixture.page_unavailable",
     clientMessage: "The integration is unavailable.",
   });
-  response = await fetch(base + "/admin/integrations/brewfather", { headers: { cookie } });
+  response = await fetch(base + "/admin/connections/default", { headers: { cookie } });
   assert.equal(response.status, 503);
   assert.match(await response.text(), /The integration is unavailable/);
-  response = await fetch(base + "/admin/integrations/brewfather", { redirect: "manual" });
+  response = await fetch(base + "/admin/connections/default", { redirect: "manual" });
   assert.equal(response.status, 303);
   assert.equal(response.headers.get("location"), "/admin/login");
   pageFails = false;
 
   disclosureFails = true;
-  for (const path of [
-    "/admin/integrations/telemetry-sources/create",
-    "/admin/integrations/telemetry-sources/source/rotate",
-  ]) {
+  for (const path of ["/admin/connections/new/scale", "/admin/connections/source/rotate"]) {
     const logsBeforeDisclosure: number = logs.length;
     // The create form is validated before the service runs, so it needs a source name.
     response = await post(path, `_csrf=${csrf}&name=Disclosure+probe`);
     assert.match(location(response), /key could not be shown/);
-    assert.match(location(response), /Rotate (?:it again|the key) to get/);
+    assert.match(location(response), /Replace (?:it|the key)[^.]* to get/);
     assert.doesNotMatch(location(response), new RegExp(sentinel));
     assert.equal(logs.length, logsBeforeDisclosure + 1);
     const event = JSON.parse(logs[logsBeforeDisclosure]!) as { context: { reference: string } };
@@ -268,7 +278,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     assert.ok(location(response).endsWith(`Reference: ${event.context.reference}.`));
   }
 
-  response = await post("/admin/integrations/brewfather/sync");
+  response = await post("/admin/connections/brewfather/sync");
   assert.match(location(response), /was not verified/);
   assert.doesNotMatch(location(response), /refresh completed/);
   results = [
@@ -286,24 +296,30 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
       ],
     },
   ];
-  response = await post("/admin/integrations/brewfather/sync");
+  response = await post("/admin/connections/brewfather/sync");
   assert.match(location(response), /refresh incomplete/);
   assert.doesNotMatch(location(response), new RegExp(sentinel));
   results = [{ connectionVerified: true, linkedErrors: 0 }];
-  response = await post("/admin/integrations/brewfather/sync");
+  response = await post("/admin/connections/brewfather/sync");
   assert.match(location(response), /refresh completed/);
 
+  // Without its secret key Tapboard can't sign in, whatever the last refresh said.
+  response = await fetch(base + "/admin/connections/default", { headers: { cookie } });
+  const unreadable = await response.text();
+  assert.match(unreadable, />Needs attention<\/span>/);
+  assert.match(unreadable, /Set a valid TAPBOARD_SECRET_KEY on the server/);
+  secretsReadable = true;
   for (const [state, label] of [
-    ["unknown", "Not checked yet"],
-    ["healthy", "Connected"],
-    ["partial", "Refresh incomplete"],
-    ["disconnected", "Disconnected"],
+    ["unknown", "Waiting for first data"],
+    ["healthy", "Working"],
+    ["partial", "Needs attention"],
+    ["disconnected", "Needs attention"],
   ]) {
     connectionState = state!;
-    response = await fetch(base + "/admin/integrations/brewfather", { headers: { cookie } });
+    response = await fetch(base + "/admin/connections/default", { headers: { cookie } });
     assert.equal(response.status, 200);
     const html = await response.text();
     assert.match(html, new RegExp(`>${label}</span>`));
-    assert.match(html, /Configure a valid TAPBOARD_SECRET_KEY on the server/);
+    assert.doesNotMatch(html, /Set a valid TAPBOARD_SECRET_KEY on the server/);
   }
 });

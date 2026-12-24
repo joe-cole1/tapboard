@@ -1,0 +1,11 @@
+<%/* One header row. it.kind: "static" or "secret", it.index, it.header: the saved header, if any */%>
+<% const prefix = `${it.kind}_header_${it.index}`; %>
+<div class="outbound-header-row">
+  <label class="field">Header name <input name="<%= prefix %>_name" maxlength="64" value="<%= it.header ? it.header.name : "" %>" autocomplete="off" /></label>
+  <% if (it.kind === "secret") { %>
+    <% if (it.header) { %><input type="hidden" name="<%= prefix %>_slot" value="<%= it.header.slot %>" /><% } %>
+    <label class="field"><%= it.header ? "New value" : "Secret value" %> <input name="<%= prefix %>_value" type="password" maxlength="1024" autocomplete="new-password" /></label>
+  <% } else { %>
+    <label class="field">Header value <input name="<%= prefix %>_value" maxlength="1024" value="<%= it.header ? it.header.value : "" %>" autocomplete="off" /></label>
+  <% } %>
+</div>

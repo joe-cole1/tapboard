@@ -1,5 +1,8 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import type { EventEnvelope } from "../events/types.ts";
+import { ApplicationError } from "../../shared/errors.ts";
+import { recordConnectionResult } from "../connectors/repository.ts";
+import type { ConnectionTestResult } from "../connectors/types.ts";
+import type { EventType } from "../events/types.ts";
 import {
   applyDeliveryResult,
   claimDue,
@@ -106,6 +109,12 @@ function promiseLike<T>(value: T | PromiseLike<T>): Promise<T> {
 }
 
 type MissingSecret = "token" | "endpoint" | "header";
+const RESULT_CODES = { connect: "connected", delivery: "delivered", test: "tested" } as const;
+const MISSING_SECRET_CODES: Readonly<Record<MissingSecret, string>> = {
+  token: "token_missing",
+  endpoint: "endpoint_missing",
+  header: "header_secret_missing",
+};
 
 /** A destination's stored secrets can't supply what its configuration needs. */
 class MissingSecretError extends Error {
@@ -130,6 +139,7 @@ export class OutboundWorker {
   readonly #onError: ((error: unknown) => void) | undefined;
   readonly #onStatusChanged: OutboundWorkerOptions["onStatusChanged"];
   readonly #inFlightDestinations = new Map<string, number>();
+  readonly #testing = new Set<string>();
   #running = false;
   #stopRequested = false;
   #generation = 0;
@@ -249,6 +259,76 @@ export class OutboundWorker {
     return sends;
   }
 
+  /**
+   * The Test button: reach the destination now with its current settings, on or off. The result
+   * counts only if the address and credentials are still the ones that were tested.
+   */
+  async testDestination(destinationId: string): Promise<ConnectionTestResult> {
+    const generation = this.#generation;
+    const startedAt = now(this.#clock).toISOString();
+    const destination = this.#readDestination(destinationId, startedAt);
+    const version = destination?.currentVersion ?? null;
+    if (destination === undefined || version === null || destination.retiredAt !== null)
+      throw new ApplicationError({
+        category: "conflict",
+        code: "connections.removed",
+        clientMessage: "This connection was removed, so it can't be tested.",
+      });
+    if (this.#testing.has(destinationId))
+      throw new ApplicationError({
+        category: "conflict",
+        code: "connections.test_running",
+        clientMessage: "A test is already running. Wait for its result.",
+      });
+    if (this.#transports.test === undefined) throw new Error("This transport has no test");
+    this.#testing.add(destinationId);
+    try {
+      let input: Omit<OutboundTransportSendInput, "envelope">;
+      try {
+        input = this.#transportInput(destination, version);
+      } catch (error) {
+        if (!(error instanceof MissingSecretError)) throw error;
+        const code = MISSING_SECRET_CODES[error.missing];
+        this.#recordResult(destinationId, "test", { outcome: "failure", code }, startedAt);
+        return { outcome: "problem", code };
+      }
+      let result: TransportAttemptResult | OutboundTransportOutcome;
+      try {
+        result = await promiseLike(this.#transports.test(input));
+      } catch {
+        result = { outcome: "retryable_failure", errorCode: "transport_exception" };
+      }
+      const normalized = normalizeResult(result);
+      const wasWorking = destination.state === "healthy";
+      const stored = this.#database.withTransaction(() => {
+        const finishedAt = now(this.#clock).toISOString();
+        const current = this.#readDestination(destinationId, finishedAt);
+        if (
+          !this.#isCurrent(generation) ||
+          current === undefined ||
+          current.retiredAt !== null ||
+          current.currentVersion?.id !== version.id ||
+          input.bindingGeneration !==
+            readDestinationCredentialRevision(this.#database, destinationId)
+        )
+          return undefined;
+        this.#recordResult(destinationId, "test", normalized, finishedAt);
+        // A connection that is off keeps its state; turning it on checks it again.
+        if (current.enabled)
+          this.#recordTransportStatus(destinationId, normalized, finishedAt, generation);
+        return { enabled: current.enabled };
+      });
+      if (stored === undefined) return { outcome: "changed" };
+      if (normalized.outcome !== "success") return { outcome: "problem", code: normalized.code };
+      // Home Assistant's lasting connection may have given up on a refused sign-in.
+      if (stored.enabled && !wasWorking && destination.transport === "home_assistant")
+        this.onDestinationCredentialsChanged(destinationId);
+      return { outcome: "ok" };
+    } finally {
+      this.#testing.delete(destinationId);
+    }
+  }
+
   /** Lifecycle callback used by the application when a destination is enabled. */
   onDestinationEnabled(destinationId: string): void {
     const generation = this.#generation;
@@ -299,7 +379,7 @@ export class OutboundWorker {
       )?.profile_revision;
       if (profileRevision === undefined) return;
       const normalized = normalizeResult(event.result);
-      this.#recordTransportStatus(
+      const stored = this.#recordTransportStatus(
         event.destinationId,
         normalized,
         timestamp,
@@ -308,6 +388,7 @@ export class OutboundWorker {
         event.destinationVersionId,
         event.bindingGeneration,
       );
+      if (stored) this.#recordResult(event.destinationId, "connect", normalized, timestamp);
     });
   }
 
@@ -333,7 +414,10 @@ export class OutboundWorker {
     }
     let input: OutboundTransportSendInput;
     try {
-      input = this.#transportInput(config.destination, config.version, claim.envelope);
+      input = {
+        ...this.#transportInput(config.destination, config.version),
+        envelope: claim.envelope,
+      };
     } catch (error) {
       if (error instanceof MissingSecretError) {
         // Disabling pauses every unfinished delivery, this claim included.
@@ -369,6 +453,13 @@ export class OutboundWorker {
         now: completionTimestamp,
       });
       if (!applied) return;
+      this.#recordResult(
+        claim.destinationId,
+        "delivery",
+        normalized,
+        completionTimestamp,
+        claim.envelope.event_type,
+      );
       this.#recordTransportStatus(
         claim.destinationId,
         normalized,
@@ -394,12 +485,18 @@ export class OutboundWorker {
     const reason = missing === "token" ? "token_missing" : "secret_missing";
     this.#database.withTransaction(() => {
       const before = this.#integrationStatus(destinationId, timestamp);
+      this.#recordResult(
+        destinationId,
+        "connect",
+        { outcome: "failure", code: MISSING_SECRET_CODES[missing] },
+        timestamp,
+      );
       if (missing === "token") markTokenMissing(this.#database, destinationId, timestamp);
       else {
         recordFailure(
           this.#database,
           destinationId,
-          missing === "endpoint" ? "endpoint_missing" : "header_secret_missing",
+          MISSING_SECRET_CODES[missing],
           "authentication",
           timestamp,
         );
@@ -453,13 +550,12 @@ export class OutboundWorker {
   #transportInput(
     destination: OutboundDestination,
     version: OutboundDestinationVersion,
-    envelope: EventEnvelope,
-  ): OutboundTransportSendInput {
+  ): Omit<OutboundTransportSendInput, "envelope"> {
     const config = version.config;
     if (config.transport === "home_assistant") {
       // One connection carries every event, so it is always made with the current settings.
       const current = destination.currentVersion ?? version;
-      return { ...this.#connectionInput(destination, current), version, envelope };
+      return { ...this.#connectionInput(destination, current), version };
     }
     const connection = this.#connectionInput(destination, version);
     if (!config.endpointConfigured || !config.endpointAvailable || this.#secrets === undefined)
@@ -469,7 +565,6 @@ export class OutboundWorker {
     const current = destination.currentVersion?.config;
     return {
       ...connection,
-      envelope,
       endpoint,
       payloadFormat: config.payloadFormat,
       allowPrivateNetwork:
@@ -564,7 +659,7 @@ export class OutboundWorker {
     const normalized = normalizeResult(result);
     const completedAt = now(this.#clock).toISOString();
     this.#database.withTransaction(() => {
-      this.#recordTransportStatus(
+      const stored = this.#recordTransportStatus(
         destinationId,
         normalized,
         completedAt,
@@ -573,9 +668,30 @@ export class OutboundWorker {
         version.id,
         input.bindingGeneration,
       );
+      if (stored) this.#recordResult(destinationId, "connect", normalized, completedAt);
     });
   }
 
+  /** Add a result to the connection's history. */
+  #recordResult(
+    destinationId: string,
+    kind: keyof typeof RESULT_CODES,
+    result: Pick<ReturnType<typeof normalizeResult>, "outcome" | "code">,
+    at: string,
+    eventType?: EventType,
+  ): void {
+    const ok = result.outcome === "success";
+    recordConnectionResult(this.#database, {
+      connectionId: destinationId,
+      kind,
+      outcome: ok ? "ok" : "problem",
+      code: ok ? RESULT_CODES[kind] : result.code,
+      ...(eventType === undefined ? {} : { eventType }),
+      at,
+    });
+  }
+
+  /** Whether the result still described the destination and was stored. */
   #recordTransportStatus(
     destinationId: string,
     result: ReturnType<typeof normalizeResult>,
@@ -584,14 +700,14 @@ export class OutboundWorker {
     expectedRevision?: number,
     expectedVersionId?: string,
     expectedCredentialRevision?: string,
-  ): void {
-    if (!this.#isCurrent(generation)) return;
+  ): boolean {
+    if (!this.#isCurrent(generation)) return false;
     if (
       expectedCredentialRevision !== undefined &&
       expectedCredentialRevision !==
         readDestinationCredentialRevision(this.#database, destinationId)
     ) {
-      return;
+      return false;
     }
     const before = this.#integrationStatus(destinationId, timestamp);
     const applied =
@@ -612,9 +728,9 @@ export class OutboundWorker {
             expectedRevision,
             expectedVersionId,
           );
-    if (!applied) return;
+    if (!applied) return false;
     const after = this.#integrationStatus(destinationId, timestamp);
-    if (before === undefined || after === undefined || before.state === after.state) return;
+    if (before === undefined || after === undefined || before.state === after.state) return true;
     this.#onStatusChanged?.(this.#database, {
       destinationId,
       integrationType: after.transport,
@@ -623,6 +739,7 @@ export class OutboundWorker {
       ...(after.state === "degraded" ? { reasonCode: result.code } : {}),
       occurredAt: timestamp,
     });
+    return true;
   }
 
   /** Only this destination, so a fault in another one's configuration can't affect it. */

@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+
+import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
+import type { OutboundTransportSendInput } from "../src/features/outbound/types.ts";
+import { OutboundWorker } from "../src/features/outbound/worker.ts";
+import { createSecretsService } from "../src/features/secrets/service.ts";
+import { TelemetryService } from "../src/features/telemetry/service.ts";
+import {
+  openDatabase,
+  type DatabaseConnection,
+  type DatabaseExecutor,
+} from "../src/infrastructure/database/connection.ts";
+import { CURRENT_SCHEMA_VERSION, MIGRATIONS } from "../src/infrastructure/database/migrations.ts";
+
+const VERSION_34 = MIGRATIONS.slice(0, 34);
+const FIXTURE = readFileSync(new URL("./fixtures/schema-34.sql", import.meta.url), "utf8");
+const ROOT_KEY = Buffer.alloc(32, 7).toString("base64url");
+const machineKey = (name: string) => new RegExp(`${name} = (tbk_\\S+)`, "u").exec(FIXTURE)![1]!;
+/** Everything the three outbound tables were rebuilt from, and everything the upgrade must not touch. */
+const UNCHANGED = [
+  "brewfather_accounts",
+  "encrypted_secrets",
+  "machine_api_keys",
+  "outbound_deliveries",
+  "outbound_destination_configs",
+  "outbound_destination_profiles",
+  "outbound_destination_subscriptions",
+  "outbound_destination_versions",
+  "outbound_destinations",
+  "outbound_events",
+  "tap_telemetry_authority",
+  "taps",
+  "telemetry_source_tap_readings",
+  "telemetry_sources",
+];
+
+const rows = (database: DatabaseExecutor, sql: string) =>
+  JSON.parse(JSON.stringify(database.prepare(sql).all())) as Record<string, unknown>[];
+const snapshot = (database: DatabaseExecutor) =>
+  Object.fromEntries(
+    UNCHANGED.map((table) => [table, rows(database, `SELECT * FROM ${table} ORDER BY 1, 2, 3`)]),
+  );
+const idOf = (database: DatabaseExecutor, label: string) =>
+  rows(database, `SELECT id FROM outbound_destinations WHERE label = '${label}'`)[0]!.id as string;
+
+/** A version 34 taproom: three scales, Brewfather, four destinations and queued events. */
+function version34(context: TestContext, extra: (database: DatabaseConnection) => void = () => {}) {
+  const root = mkdtempSync(join(tmpdir(), "tapboard-connections-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, "tapboard.sqlite3");
+  const database = openDatabase(path, { migrations: VERSION_34 });
+  database.withTransaction(() => {
+    database.pragma("defer_foreign_keys = ON");
+    database.execute(FIXTURE);
+  });
+  extra(database);
+  const before = snapshot(database);
+  database.close();
+  return { path, before };
+}
+
+/** `count` finished deliveries to one destination, a minute apart. */
+function addDeliveries(database: DatabaseConnection, label: string, count: number): void {
+  const destination = idOf(database, label);
+  for (let index = 0; index < count; index += 1) {
+    const id = `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+    const at = new Date(Date.parse("2026-12-10T00:00:00.000Z") + index * 60_000).toISOString();
+    database.execute(`
+      INSERT INTO outbound_events
+        SELECT '${id}', event_type, schema_version, occurred_at, envelope_json, envelope_bytes,
+               coalescing_key, created_at
+        FROM outbound_events LIMIT 1;
+      INSERT INTO outbound_deliveries
+        (id, event_id, destination_id, destination_version_id, state, attempt_count,
+         cycle_attempt_count, next_attempt_at, revision, last_error_code, envelope_bytes,
+         last_attempt_at, created_at, updated_at, terminal_at)
+        SELECT '${id}', '${id}', destination_id, current_version_id, 'terminal', 1, 1, '${at}', 1,
+               '${index === count - 1 ? "Bad code: https://secret.test" : "webhook_timeout"}', 10,
+               '${at}', '${at}', '${at}', '${at}'
+        FROM outbound_destination_profiles WHERE destination_id = '${destination}';
+    `);
+  }
+}
+
+void test("a version 34 database upgrades with every connection as it was", (context) => {
+  const { path, before } = version34(context);
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.equal(
+        database.pragma<number>("user_version", { simple: true }),
+        CURRENT_SCHEMA_VERSION,
+      );
+      assert.deepEqual(snapshot(database), before, start);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+
+      // One row per source, account and destination, removed ones included, under its old ID.
+      const expected = [
+        ...before.telemetry_sources!.map((row) => [row.id, "tapboard-telemetry"]),
+        ...before.brewfather_accounts!.map((row) => [row.id, "brewfather"]),
+        ...before.outbound_destination_profiles!.map((row) => [
+          row.destination_id,
+          row.transport_kind === "ha" ? "home-assistant" : "webhook",
+        ]),
+      ].sort();
+      assert.equal(expected.length, 8);
+      assert.deepEqual(
+        rows(database, "SELECT id, adapter_id FROM connections")
+          .map((row) => [row.id, row.adapter_id])
+          .sort(),
+        expected,
+      );
+    } finally {
+      database.close();
+    }
+  }
+});
+
+void test("history starts with the deliveries version 34 recorded, codes only", (context) => {
+  const { path } = version34(context, (database) => addDeliveries(database, "Fake webhook", 205));
+  const database = openDatabase(path);
+  try {
+    const history = (label: string) =>
+      rows(
+        database,
+        `SELECT kind, outcome, code, event_type, last_at FROM connection_log
+         WHERE connection_id = '${idOf(database, label)}' ORDER BY last_at DESC, id DESC`,
+      );
+    const webhook = history("Fake webhook");
+    assert.equal(webhook.length, 200);
+    assert.deepEqual(
+      webhook
+        .slice(0, 3)
+        .map(({ kind, outcome, code, event_type }) => [kind, outcome, code, event_type]),
+      [
+        ["delivery", "problem", "webhook_timeout", "pour.completed"],
+        ["delivery", "ok", "delivered", "pour.completed"],
+        // A code that isn't a plain code could hold anything, so it is not copied.
+        ["delivery", "problem", "delivery_failed", "pour.completed"],
+      ],
+    );
+    assert.equal(history("Fake Home Assistant").length, 2);
+    assert.deepEqual(history("Fake Discord"), []);
+    assert.doesNotMatch(JSON.stringify(rows(database, "SELECT * FROM connection_log")), /secret/iu);
+  } finally {
+    database.close();
+  }
+});
+
+void test("after the upgrade old keys work, secrets decrypt and queued events are delivered", async (context) => {
+  const { path } = version34(context);
+  const database = openDatabase(path);
+  try {
+    const telemetry = new TelemetryService({
+      database,
+      machineKeyService: createMachineKeyService(database),
+    });
+    assert.equal(
+      telemetry.authenticateSourceToken(machineKey("Fake scale 1"))?.name,
+      "Fake scale 1",
+    );
+    assert.equal(telemetry.authenticateSourceToken(machineKey("Fake removed scale")), undefined);
+    const secrets = createSecretsService(database, { rootKey: ROOT_KEY });
+    assert.equal(
+      secrets.revealPrivileged("brewfather", "default", "api_key"),
+      "FAKE_BREWFATHER_KEY",
+    );
+
+    const sent: OutboundTransportSendInput[] = [];
+    const worker = new OutboundWorker({
+      database,
+      secrets,
+      transports: {
+        send: (input) => {
+          sent.push(input);
+          return { outcome: "success" };
+        },
+        ensureHealthy: () => ({ outcome: "success" }),
+      },
+    });
+    worker.start();
+    for (let poll = 0; poll < 5; poll += 1) await worker.pollOnce();
+    worker.stop();
+
+    const received = (label: string) =>
+      sent.filter((input) => input.destination.label === label).map((input) => input.envelope.data);
+    const queued = [{ volume_ml: 300 }, { volume_ml: 400 }];
+    assert.deepEqual(received("Fake Home Assistant"), queued);
+    assert.deepEqual(received("Fake webhook"), queued);
+    assert.equal(sent.length, 4);
+    const home = sent.find((input) => input.destination.label === "Fake Home Assistant")!;
+    assert.equal(home.token, "FAKE_HA_TOKEN");
+    assert.deepEqual({ ...home.headers }, { "X-Plain": "plain", "X-Access": "FAKE_HA_HEADER" });
+    const hook = sent.find((input) => input.destination.label === "Fake webhook")!;
+    assert.equal(hook.endpoint, "https://hooks.example.test/FAKE_PATH");
+    assert.deepEqual({ ...hook.headers }, { "X-Key": "FAKE_HOOK_HEADER" });
+    assert.deepEqual(
+      rows(database, "SELECT state, count(*) AS count FROM outbound_deliveries GROUP BY state"),
+      [
+        { state: "succeeded", count: 9 },
+        { state: "terminal", count: 1 },
+      ],
+    );
+  } finally {
+    database.close();
+  }
+});
+
+void test("a failed upgrade leaves the version 34 database as it was", (context) => {
+  const { path, before } = version34(context);
+  const migration = MIGRATIONS[34]!;
+  assert.throws(
+    () =>
+      openDatabase(path, {
+        migrations: [
+          ...VERSION_34,
+          {
+            ...migration,
+            apply: (database) => {
+              migration.apply(database);
+              throw new Error("disk full");
+            },
+          },
+        ],
+      }),
+    /disk full/u,
+  );
+  const reopened = openDatabase(path, { migrations: VERSION_34 });
+  try {
+    assert.deepEqual(snapshot(reopened), before);
+  } finally {
+    reopened.close();
+  }
+});

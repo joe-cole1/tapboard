@@ -1,0 +1,8 @@
+<%/* A button that opens an empty row and the next button. it.kind, it.index: the row it opens, it.max */%>
+<% if (it.index < it.max) { %>
+  <details class="outbound-header-add">
+    <summary class="button button--secondary button--small"><%= it.kind === "secret" ? "Add secret header" : "Add header" %></summary>
+    <%~ include("/partials/outbound-header-row", { kind: it.kind, index: it.index }) %>
+    <%~ include("/partials/outbound-header-add", { ...it, index: it.index + 1 }) %>
+  </details>
+<% } %>

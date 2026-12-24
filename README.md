@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":32}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":35}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -74,6 +74,7 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **Recipe flavor guidance.** Brew Story shows eight axes (malt, hops, bitterness, sweetness, body, roast, tartness, alcohol). Each comes from a manual override, the recipe, a reviewed style baseline, or shows as unknown. It is a deterministic heuristic over a local catalog of producers' ingredient data, not a trained model, and needs no extra service. A linked Brewfather batch's description is its recipe `teaser`; batch and recipe notes are never shown. See [the flavor model](docs/flavor-model.md) and [catalog sources](docs/flavor-catalog-sources.md).
 - **Recipe file import.** A Custom beverage can take one recipe file: a Brewfather batch or recipe JSON export, BeerJSON, or BeerXML (BeerSmith, Brewer's Friend, Grainfather and others export it). It feeds the recipe sheet and flavor guidance with no Brewfather account; see [operations](docs/operations.md#import-a-recipe-file).
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
+- **Connections.** One list shows every scale, Brewfather, Home Assistant and webhook connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
 - **Outbound events.** Pours, keg changes, low kegs, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
 - **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).

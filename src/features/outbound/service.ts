@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
+import { insertConnection } from "../connectors/repository.ts";
 import { createEventEnvelope } from "../events/envelope.ts";
 import type { EventEnvelope, EventType } from "../events/types.ts";
 import type { EventIdentifiers } from "../events/types.ts";
@@ -18,8 +19,8 @@ import type {
   OutboundAdmissionPort,
   OutboundAdmissionResult,
   OutboundConfig,
+  OutboundDeliveryHistoryItem,
   OutboundDestination,
-  OutboundDestinationListItem,
   OutboundEndpointInput,
   OutboundHeader,
   OutboundHeadersInput,
@@ -51,8 +52,8 @@ import {
   dismissFailedDestinationDeliveries,
   insertDestinationBase,
   insertVersionConfig,
+  countWaitingDeliveries,
   listDeliveryHistory,
-  listDestinationPage,
   listDestinationProfiles,
   listDestinationConfigJson,
   listDestinationVersionIds,
@@ -63,8 +64,6 @@ import {
   projectConnectivity,
   readCurrentDestinationVersion,
   readDestination,
-  recordFailure as recordFailureRow,
-  recordSuccess as recordSuccessRow,
   resetConnectivityState,
   resolveTargets,
   setEnabledState,
@@ -408,6 +407,12 @@ export class OutboundService implements OutboundAdmissionPort {
         subscriptions: normalized.subscriptions,
         required: normalized.required,
       });
+      insertConnection(
+        this.#database,
+        destinationId,
+        normalized.transport === "home_assistant" ? "home-assistant" : "webhook",
+        now,
+      );
       this.#storeInitialSecret(destinationId, normalized.config, normalized.secret, now);
       for (const [slot, value] of headerValues) {
         requireSecretStore(this.#options.secrets).upsert("outbound", destinationId, slot, value, {
@@ -664,13 +669,6 @@ export class OutboundService implements OutboundAdmissionPort {
     });
   }
 
-  listPage(): readonly OutboundDestinationListItem[] {
-    return listDestinationPage(this.#database, {
-      secrets: safeSecretDescriptors(this.#options.secrets),
-      now: clock(this.#now),
-    });
-  }
-
   get(destinationId: string): OutboundDestination | undefined {
     return readDestination(this.#database, validateOutboundId(destinationId, "destinationId"), {
       secrets: safeSecretDescriptors(this.#options.secrets),
@@ -678,8 +676,13 @@ export class OutboundService implements OutboundAdmissionPort {
     });
   }
 
-  listDeliveries(destinationId: string, limit = 100) {
-    return listDeliveryHistory(this.#database, destinationId, limit);
+  /** The newest deliveries, or the newest in one state. */
+  listDeliveries(destinationId: string, limit = 100, state?: OutboundDeliveryHistoryItem["state"]) {
+    return listDeliveryHistory(this.#database, destinationId, limit, state);
+  }
+
+  countWaiting(destinationId: string): number {
+    return countWaitingDeliveries(this.#database, destinationId);
   }
 
   retryDelivery(destinationId: string, deliveryId: string): boolean {
@@ -713,38 +716,6 @@ export class OutboundService implements OutboundAdmissionPort {
       )
       .map((destination) => destination.id);
     return projectConnectivity(this.#database, clock(this.#now), missing);
-  }
-
-  recordFailure(
-    destinationId: string,
-    errorCode: string,
-    failureClass: "authentication" | "connectivity" | "unknown" = "unknown",
-  ): OutboundDestination | undefined {
-    const id = validateOutboundId(destinationId, "destinationId");
-    const now = iso(this.#now);
-    return this.#database.withTransaction(() => {
-      this.#requireMutableDestination(id);
-      recordFailureRow(this.#database, id, errorCode, failureClass, now);
-      const safeCode = /^[a-z0-9][a-z0-9_.:-]{0,119}$/u.test(errorCode)
-        ? errorCode
-        : "delivery_failed";
-      appendOutboundActivity(this.#database, "status_degraded", id, now, {
-        code: safeCode,
-        failure_class: failureClass,
-      });
-      return this.get(id);
-    });
-  }
-
-  recordSuccess(destinationId: string): OutboundDestination | undefined {
-    const id = validateOutboundId(destinationId, "destinationId");
-    const now = iso(this.#now);
-    return this.#database.withTransaction(() => {
-      this.#requireMutableDestination(id);
-      recordSuccessRow(this.#database, id, now);
-      appendOutboundActivity(this.#database, "status_recovered", id, now);
-      return this.get(id);
-    });
   }
 
   admit(database: DatabaseExecutor, event: EventEnvelope): OutboundAdmissionResult {

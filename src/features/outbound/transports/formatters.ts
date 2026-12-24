@@ -163,6 +163,29 @@ function discordDetails(eventType: EventType, data: EventData): string {
 }
 
 /**
+ * The Test button's message. `connection.test` is not one of the registered events: it can't be
+ * queued or subscribed to, and it says nothing about the taproom.
+ */
+export function formatTestEvent(
+  payloadFormat: "standard" | "discord",
+  eventId: string,
+  occurredAt: string,
+): string {
+  return JSON.stringify(
+    payloadFormat === "discord"
+      ? { allowed_mentions: { parse: [] }, content: "Tapboard test: this connection works." }
+      : {
+          data: {},
+          event_id: eventId,
+          event_type: "connection.test",
+          identifiers: {},
+          occurred_at: occurredAt,
+          schema_version: 1,
+        },
+  );
+}
+
+/**
  * Build a deterministic, intentionally small Discord webhook body.  Only the
  * six registered event shapes are rendered; arbitrary envelope data is never
  * dumped or interpreted as a template.

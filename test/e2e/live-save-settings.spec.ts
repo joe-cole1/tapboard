@@ -102,8 +102,8 @@ for (const javaScriptEnabled of [true, false]) {
     browser,
   }) => {
     const { context, page } = await adminPage(browser, javaScriptEnabled);
-    await page.goto("/admin/integrations/brewfather");
-    const form = page.locator('form[action="/admin/integrations/brewfather/discovery-statuses"]');
+    await page.goto("/admin/connections/default");
+    const form = page.locator('form[action="/admin/connections/brewfather/discovery-statuses"]');
     const statuses = ["Planning", "Brewing", "Fermenting", "Conditioning", "Completed", "Archived"];
     const save = form.getByRole("button", { name: "Save batch statuses" });
     const originals = new Map<string, boolean>();
@@ -119,7 +119,7 @@ for (const javaScriptEnabled of [true, false]) {
       const flipped = !originals.get("Planning");
       await target.setChecked(flipped);
       await saveLive(form, "Save batch statuses");
-      await page.goto("/admin/integrations/brewfather");
+      await page.goto("/admin/connections/default");
       await expect(form.getByRole("switch", { name: "Planning" })).toBeChecked({
         checked: flipped,
       });
@@ -133,12 +133,12 @@ for (const javaScriptEnabled of [true, false]) {
         }
       }
       if (!javaScriptEnabled) await saveLive(form, "Save batch statuses");
-      await page.goto("/admin/integrations/brewfather");
+      await page.goto("/admin/connections/default");
       for (const label of statuses) {
         await expect(form.getByRole("switch", { name: label })).not.toBeChecked();
       }
     } finally {
-      await page.goto("/admin/integrations/brewfather");
+      await page.goto("/admin/connections/default");
       for (const label of statuses) {
         const toggle = form.getByRole("switch", { name: label });
         const wanted = originals.get(label) ?? false;

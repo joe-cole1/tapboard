@@ -5,6 +5,9 @@ import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { createLogger } from "../src/shared/logging.ts";
+import { ConnectionService } from "../src/features/connectors/service.ts";
+import type { ConnectorDependencies } from "../src/features/connectors/registry.ts";
+import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
@@ -112,7 +115,7 @@ function buildDependencies(): {
   };
   const outboundService = {
     get: (id: string) => (id === DESTINATION_ID ? current : undefined),
-    listPage: () => [current],
+    list: () => [current],
     listDeliveries: () => [
       {
         id: DELIVERY_ID,
@@ -194,6 +197,7 @@ function buildDependencies(): {
       current = { ...current, retiredAt: "2026-08-17T13:00:00.000Z", enabled: false };
       return current;
     },
+    countWaiting: () => 0,
     retryDelivery: () => true,
     dismissDelivery: () => true,
   };
@@ -241,23 +245,31 @@ function buildDependencies(): {
     layoutMode: "scroll",
     updatedAt: "2026-08-17T00:00:00.000Z",
   };
+  const services = {
+    outboundService,
+    beverageService: {
+      getBrewfatherStatus: () => ({
+        configured: false,
+        apiKeyConfigured: false,
+        totalLinkedBeverages: 0,
+        totalCandidates: 0,
+      }),
+    },
+    telemetryService: { listSources: () => [], listAuthorities: () => [] },
+    tapService: { listTaps: () => [] },
+    healthService: {},
+  };
   const dependencies = {
     router: new Router(logger),
     renderer: createRenderer(),
     canonicalOrigin: ORIGIN,
     authService,
-    outboundService,
     displayService: { getSettings: () => display },
-    beverageService: {
-      getBrewfatherStatus: () => ({
-        configured: false,
-        apiKeyConfigured: false,
-        account: null,
-        totalLinkedBeverages: 0,
-        totalCandidates: 0,
-      }),
-    },
-    telemetryService: { listSources: () => [] },
+    connectionService: new ConnectionService({
+      database: openDatabase(":memory:"),
+      ...services,
+    } as unknown as ConnectorDependencies),
+    ...services,
     dashboardService: {
       getDashboard: () => ({}),
       getHeader: () => ({}),
@@ -266,9 +278,7 @@ function buildDependencies(): {
     storyService: { getStory: () => undefined },
     kegService: {},
     fillService: {},
-    tapService: {},
     detectorService: {},
-    healthService: {},
     liveUpdates: {},
     tapWarsService: {},
     publicTapWarsService: {},
@@ -318,11 +328,11 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   const address = await server.start("127.0.0.1", 0);
   const base = `http://127.0.0.1:${address.port}`;
 
-  const unauthenticated = await request(base, "/admin/integrations/outbound", { auth: false });
+  const unauthenticated = await request(base, "/admin/connections", { auth: false });
   assert.equal(unauthenticated.status, 303);
   assert.equal(unauthenticated.headers.get("location"), "/admin/login");
 
-  const list = await request(base, "/admin/integrations/outbound");
+  const list = await request(base, "/admin/connections");
   assert.equal(list.status, 200);
   const listHtml = await list.text();
   assert.match(listHtml, /Kitchen Home Assistant/u);
@@ -331,7 +341,6 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.doesNotMatch(listHtml, new RegExp(HEADER_SENTINEL, "u"));
 
   const createBody = form({
-    transport: "home_assistant",
     label: "Created destination",
     baseUrl: ENDPOINT_SENTINEL,
     token: TOKEN_SENTINEL,
@@ -350,7 +359,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
     "subscription_integration_status_changed",
   ])
     createBody.set(field, "on");
-  const create = await request(base, "/admin/integrations/outbound/create", {
+  const create = await request(base, "/admin/connections/new/home-assistant", {
     method: "POST",
     body: createBody,
     origin: ORIGIN,
@@ -364,17 +373,17 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.deepEqual(calls.tokens, [TOKEN_SENTINEL]);
   assert.deepEqual(calls.headerSecrets, [HEADER_SENTINEL]);
 
-  const detail = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}`);
+  const detail = await request(base, `/admin/connections/${DESTINATION_ID}`);
   assert.equal(detail.status, 200);
   const detailHtml = await detail.text();
-  assert.match(detailHtml, /Delivery history/u);
+  assert.match(detailHtml, /Not delivered[\s\S]*The receiver answered with an error \(503\)/u);
   assert.match(detailHtml, /Pour finished/u);
-  assert.match(detailHtml, /00000000…082/u);
+  assert.doesNotMatch(detailHtml, /webhook_http_503/u);
   assert.doesNotMatch(detailHtml, new RegExp(ENDPOINT_SENTINEL, "u"));
   assert.doesNotMatch(detailHtml, new RegExp(TOKEN_SENTINEL, "u"));
   assert.doesNotMatch(detailHtml, new RegExp(HEADER_SENTINEL, "u"));
 
-  const settings = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}/settings`, {
+  const settings = await request(base, `/admin/connections/${DESTINATION_ID}/settings`, {
     method: "POST",
     body: form({
       label: "Edited destination",
@@ -393,7 +402,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   });
   assert.equal(calls.endpoints.length, 0);
 
-  const endpoint = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}/endpoint`, {
+  const endpoint = await request(base, `/admin/connections/${DESTINATION_ID}/endpoint`, {
     method: "POST",
     body: form({ url: ENDPOINT_SENTINEL, token: TOKEN_SENTINEL }),
     origin: ORIGIN,
@@ -402,7 +411,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.doesNotMatch(endpoint.headers.get("location") ?? "", /sentinel/iu);
   assert.deepEqual(calls.endpoints.at(-1), { url: ENDPOINT_SENTINEL, token: TOKEN_SENTINEL });
 
-  const headers = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}/headers`, {
+  const headers = await request(base, `/admin/connections/${DESTINATION_ID}/headers`, {
     method: "POST",
     body: form({
       static_header_0_name: "X-Source",
@@ -422,7 +431,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   ]);
   assert.equal(calls.headerSecrets.at(-1), HEADER_SENTINEL);
 
-  const forbidden = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}/enabled`, {
+  const forbidden = await request(base, `/admin/connections/${DESTINATION_ID}/enabled`, {
     method: "POST",
     body: form({ enabled: "false" }),
   });
@@ -431,7 +440,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.equal(calls.enabled.length, 0);
 
   for (const expected of [false, true]) {
-    const response = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}/enabled`, {
+    const response = await request(base, `/admin/connections/${DESTINATION_ID}/enabled`, {
       method: "POST",
       body: form({ enabled: String(expected) }),
       origin: ORIGIN,
@@ -440,10 +449,10 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
     assert.equal(calls.enabled.at(-1), expected);
   }
   for (const [path, body] of [
-    [`/admin/integrations/outbound/${DESTINATION_ID}/required`, form({ required: "false" })],
-    [`/admin/integrations/outbound/${DESTINATION_ID}/token`, form({ token: TOKEN_SENTINEL })],
+    [`/admin/connections/${DESTINATION_ID}/required`, form({ required: "false" })],
+    [`/admin/connections/${DESTINATION_ID}/token`, form({ token: TOKEN_SENTINEL })],
     [
-      `/admin/integrations/outbound/${DESTINATION_ID}/header-secret`,
+      `/admin/connections/${DESTINATION_ID}/header-secret`,
       form({ slot: "x-secret", secret: HEADER_SENTINEL }),
     ],
   ] as const) {
@@ -453,11 +462,11 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.deepEqual(calls.required.at(-1), false);
 
   for (const path of [
-    `/admin/integrations/outbound/${DESTINATION_ID}/token/remove`,
-    `/admin/integrations/outbound/${DESTINATION_ID}/header-secret/remove`,
-    `/admin/integrations/outbound/${DESTINATION_ID}/retire`,
-    `/admin/integrations/outbound/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/retry`,
-    `/admin/integrations/outbound/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/dismiss`,
+    `/admin/connections/${DESTINATION_ID}/token/remove`,
+    `/admin/connections/${DESTINATION_ID}/header-secret/remove`,
+    `/admin/connections/${DESTINATION_ID}/remove`,
+    `/admin/connections/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/retry`,
+    `/admin/connections/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/dismiss`,
   ]) {
     const body = path.endsWith("header-secret/remove") ? form({ slot: "x-secret" }) : form();
     const response = await request(base, path, { method: "POST", body, origin: ORIGIN });
@@ -467,10 +476,10 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.deepEqual(calls.removedHeaders, ["x-secret"]);
   assert.equal(calls.retired, 1);
 
-  const retiredDetail = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}`);
+  const retiredDetail = await request(base, `/admin/connections/${DESTINATION_ID}`);
   assert.equal(retiredDetail.status, 200);
   const retiredHtml = await retiredDetail.text();
-  assert.match(retiredHtml, /receives nothing more/u);
+  assert.match(retiredHtml, /Removed\./u);
   for (const mutation of [
     "/settings",
     "/endpoint",
@@ -479,21 +488,20 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
     "/required",
     "/token",
     "/header-secret",
-    "/retire",
+    "/remove",
+    "/test",
     "/retry",
     "/dismiss",
   ]) {
     assert.equal(retiredHtml.includes(`${DESTINATION_ID}${mutation}`), false, mutation);
   }
-  assert.doesNotMatch(retiredHtml, /Save settings|Save headers|Replacement token/u);
+  assert.doesNotMatch(retiredHtml, /Save settings|Save headers|New access token/u);
 
-  const webhookCreate = await request(base, "/admin/integrations/outbound/create", {
+  const webhookCreate = await request(base, "/admin/connections/new/discord", {
     method: "POST",
     body: form({
-      transport: "webhook",
       label: "Disabled Discord webhook",
       webhookUrl: ENDPOINT_SENTINEL,
-      payloadFormat: "discord",
     }),
     origin: ORIGIN,
   });
@@ -504,10 +512,9 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.equal(webhookInput?.["enabled"], false);
   assert.equal(webhookInput?.["allowPrivateNetwork"], false);
 
-  const privateCreate = await request(base, "/admin/integrations/outbound/create", {
+  const privateCreate = await request(base, "/admin/connections/new/webhook", {
     method: "POST",
     body: form({
-      transport: "webhook",
       label: "Tailscale n8n",
       webhookUrl: "http://n8n.tailnet.example/webhook/tapboard",
       allowPrivateNetwork: "on",
@@ -517,12 +524,11 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.equal(privateCreate.status, 303);
   assert.equal(calls.creates.at(-1)?.["allowPrivateNetwork"], true);
 
-  const malformed = await request(base, "/admin/integrations/outbound/create", {
+  const malformed = await request(base, "/admin/connections/new/home-assistant", {
     method: "POST",
     body: form({
-      transport: "invalid",
       label: "Malformed secret form",
-      baseUrl: ENDPOINT_SENTINEL,
+      baseUrl: "",
       token: TOKEN_SENTINEL,
       secret_header_0_name: "X-Secret",
       secret_header_0_value: HEADER_SENTINEL,
@@ -540,22 +546,26 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   }
 
   const createCount = calls.creates.length;
-  for (const malformedSecretBody of [
-    form({
-      transport: "home_assistant",
-      label: "Malformed HA secret",
-      baseUrl: "http://home-assistant.test",
-      token: `${TOKEN_SENTINEL}\n`,
-    }),
-    form({
-      transport: "webhook",
-      label: "Malformed header secret",
-      webhookUrl: "https://example.test/hook",
-      secret_header_0_name: "Authorization",
-      secret_header_0_value: `${HEADER_SENTINEL}\n`,
-    }),
-  ]) {
-    const response = await request(base, "/admin/integrations/outbound/create", {
+  for (const [kind, malformedSecretBody] of [
+    [
+      "home-assistant",
+      form({
+        label: "Malformed HA secret",
+        baseUrl: "http://home-assistant.test",
+        token: `${TOKEN_SENTINEL}\n`,
+      }),
+    ],
+    [
+      "webhook",
+      form({
+        label: "Malformed header secret",
+        webhookUrl: "https://example.test/hook",
+        secret_header_0_name: "Authorization",
+        secret_header_0_value: `${HEADER_SENTINEL}\n`,
+      }),
+    ],
+  ] as const) {
+    const response = await request(base, `/admin/connections/new/${kind}`, {
       method: "POST",
       body: malformedSecretBody,
       origin: ORIGIN,

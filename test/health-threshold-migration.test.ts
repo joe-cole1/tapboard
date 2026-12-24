@@ -108,6 +108,10 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
     // v34 moves Mystery from the assignment to the Fill.
     assert.deepEqual(after.fill_mystery, []);
     delete after.fill_mystery;
+    // v35 adds the two connection tables, empty without a source, account or destination.
+    assert.deepEqual([after.connections, after.connection_log], [[], []]);
+    delete after.connections;
+    delete after.connection_log;
     after.tap_assignment_mystery = [];
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);

@@ -10,7 +10,7 @@ import { TelemetryService } from "../src/features/telemetry/service.ts";
 import {
   deletionImpactSentence,
   tapDeletionBlockers,
-  telemetryDisableBlockers,
+  connectionRemoveBlockers,
 } from "../src/features/web/admin/blockers.ts";
 import {
   openDatabase,
@@ -104,10 +104,10 @@ void test("blocker lines put the permanent reason first and always name the way 
     "/history",
   );
   assert.deepEqual(
-    telemetryDisableBlockers([{ tapNumber: 2, sensorsHref: "/admin/taps/t/sensors" }]),
+    connectionRemoveBlockers([{ tapNumber: 2, sensorsHref: "/admin/taps/t/sensors" }]),
     [
       {
-        text: "Tap 2 uses this source, so it can't be disabled.",
+        text: "Tap 2 uses this, so it can't be removed.",
         linkLabel: "Change Tap 2's sensors",
         href: "/admin/taps/t/sensors",
       },
@@ -267,7 +267,7 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   assert.doesNotMatch(endedKegDelete, /keg_tare_history/u);
 });
 
-void test("Telemetry adds sources on their own page and blocks disabling a source a Tap uses", async (context) => {
+void test("a scale is added on its own page and can't be removed while a Tap uses it", async (context) => {
   const database = openDatabase(":memory:");
   const { taps, telemetry } = seed(database);
   const tap = taps.createTap({ tapNumber: 3 });
@@ -280,37 +280,36 @@ void test("Telemetry adds sources on their own page and blocks disabling a sourc
   });
   const admin = await adminApp(context, database);
 
-  const listHtml = await admin.get("/admin/integrations/telemetry");
-  assert.match(listHtml, /href="\/admin\/integrations\/telemetry\/new">Add source<\/a>/u);
-  assert.doesNotMatch(listHtml, /telemetry-sources\/create|Key label|name="label"/u);
+  const listHtml = await admin.get("/admin/connections");
+  assert.match(listHtml, /href="\/admin\/connections\/new">Add connection<\/a>/u);
+  assert.doesNotMatch(listHtml, /new\/scale|Key label|name="label"/u);
 
-  const newHtml = await admin.get("/admin/integrations/telemetry/new");
-  const form =
-    /<form[^>]*action="\/admin\/integrations\/telemetry-sources\/create"[\s\S]*?<\/form>/u.exec(
-      newHtml,
-    )?.[0];
+  const newHtml = await admin.get("/admin/connections/new/scale");
+  const form = /<form[^>]*action="\/admin\/connections\/new\/scale"[\s\S]*?<\/form>/u.exec(
+    newHtml,
+  )?.[0];
   assert.ok(form);
   assert.deepEqual(
     [...form.matchAll(/name="([^"]+)"/gu)].map(([, name]) => name),
     ["_csrf", "name"],
   );
-  assert.match(newHtml, /href="\/admin\/integrations\/telemetry">Telemetry<\/a>/u);
+  assert.match(newHtml, /href="\/admin\/connections\/new">Add connection<\/a>/u);
 
-  const assignedHtml = await admin.get(`/admin/integrations/telemetry-sources/${assigned.id}`);
-  assert.deepEqual(blockers(section(assignedHtml, "source-disable-heading")), [
+  const assignedHtml = await admin.get(`/admin/connections/${assigned.id}`);
+  assert.deepEqual(blockers(section(assignedHtml, "connection-remove-heading")), [
     {
-      text: "Tap 3 uses this source, so it can't be disabled. Change Tap 3's sensors →",
+      text: "Tap 3 uses this, so it can't be removed. Change Tap 3's sensors →",
       href: `/admin/taps/${tap.id}/sensors`,
     },
   ]);
-  assert.doesNotMatch(assignedHtml, /\/disable"|Key label|name="label"/u);
+  assert.doesNotMatch(assignedHtml, /\/remove"|Key label|name="label"/u);
   assert.match(assignedHtml, /\/rotate"/u);
 
-  const spareHtml = await admin.get(`/admin/integrations/telemetry-sources/${spare.id}`);
+  const spareHtml = await admin.get(`/admin/connections/${spare.id}`);
   assert.deepEqual(blockers(spareHtml), []);
-  assert.match(section(spareHtml, "source-disable-heading"), /<summary>Disable source<\/summary>/u);
   assert.match(
-    spareHtml,
-    new RegExp(`action="/admin/integrations/telemetry-sources/${spare.id}/disable"`, "u"),
+    section(spareHtml, "connection-remove-heading"),
+    /<summary>Remove connection<\/summary>/u,
   );
+  assert.match(spareHtml, new RegExp(`action="/admin/connections/${spare.id}/remove"`, "u"));
 });

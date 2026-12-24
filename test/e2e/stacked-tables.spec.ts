@@ -18,10 +18,10 @@ const PAGES = [
   "/admin/keg-room/kegs",
   "/admin/keg-room/kegs/new",
   "/admin/keg-room/fills/new",
-  "/admin/integrations",
-  "/admin/integrations/brewfather",
-  "/admin/integrations/telemetry",
-  "/admin/integrations/outbound",
+  "/admin/connections",
+  "/admin/connections/default",
+  "/admin/connections/new",
+  "/admin/connections/new/webhook",
   "/admin/display",
   "/admin/display/shared",
   "/admin/tap-wars",
@@ -36,8 +36,8 @@ const DETAILS: readonly [string, RegExp][] = [
   ["/admin/beverages", /^\/admin\/beverages\/(?!new)[^/?#]+$/u],
   ["/admin/keg-room/kegs", /^\/admin\/keg-room\/kegs\/(?!new)[^/?#]+$/u],
   ["/admin/keg-room", /^\/admin\/keg-room\/fills\/(?!new)[^/?#]+$/u],
-  ["/admin/integrations/telemetry", /^\/admin\/integrations\/telemetry-sources\/[^/?#]+$/u],
-  ["/admin/integrations/outbound", /^\/admin\/integrations\/outbound\/(?!new)[^/?#]+$/u],
+  ["/admin/connections?q=Private+fixture+source", /^\/admin\/connections\/[0-9a-f-]{36}$/u],
+  ["/admin/connections?q=Issue+79", /^\/admin\/connections\/[0-9a-f-]{36}$/u],
 ];
 // 375, 768 and 1280px, just below 40, 48 and 60rem, and 1024px, where the sidebar leaves a wide
 // screen less room than a tablet.

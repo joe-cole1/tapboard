@@ -4,7 +4,6 @@ import type { StatTile, StatusBadge } from "./presentation.ts";
 import { tapHealth, tapStatusBadge } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
 import { adminContext } from "./context.ts";
-import { brewfatherConnectionBadge } from "./integrations.ts";
 import type {
   RegisterOverviewPagesDependencies,
   RegisterAdminEventRoutesDependencies,
@@ -22,9 +21,8 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
       }));
     const attention = health.filter((item) => item.health.needsAttention);
     const kegs = dependencies.kegService.listKegs();
-    const brewfather = dependencies.beverageService.getBrewfatherStatus();
     const header = dependencies.dashboardService.getHeader();
-    const telemetryConfigured = dependencies.telemetryService.listSources().length;
+    const connections = dependencies.connectionService.list();
     renderAdmin(
       dependencies,
       response,
@@ -98,21 +96,16 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
                 ? "healthy"
                 : "degraded",
         } satisfies StatusBadge,
-        integrations: [
+        connections: [
           {
-            label: "Telemetry sources",
-            value: telemetryConfigured,
-            href: "/admin/integrations/telemetry",
+            label: "Working",
+            value: connections.filter(({ status }) => status.word === "working").length,
+            href: "/admin/connections?status=working",
           },
           {
-            label: "Brewfather",
-            value: brewfatherConnectionBadge(brewfather).label,
-            href: "/admin/integrations/brewfather",
-          },
-          {
-            label: "Linked beverages",
-            value: brewfather.totalLinkedBeverages,
-            href: "/admin/integrations/brewfather",
+            label: "Needs attention",
+            value: connections.filter(({ status }) => status.word === "attention").length,
+            href: "/admin/connections?status=attention",
           },
         ] satisfies readonly StatTile[],
       },

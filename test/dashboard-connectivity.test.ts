@@ -14,8 +14,9 @@ import {
   updateBeverageLinkState,
 } from "../src/features/beverages/repository.ts";
 import type { HealthCheckSummary } from "../src/features/health/projections.ts";
+import { recordFailure, recordSuccess } from "../src/features/outbound/repository.ts";
 import { createOutboundService, type OutboundService } from "../src/features/outbound/service.ts";
-import type { OutboundDestination } from "../src/features/outbound/types.ts";
+import type { OutboundDestination, OutboundFailureClass } from "../src/features/outbound/types.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { openDatabase, type DatabaseExecutor } from "../src/infrastructure/database/connection.ts";
 
@@ -156,6 +157,9 @@ function outboundHarness() {
     database,
     outbound,
     secrets,
+    delivered: (id: string) => recordSuccess(database, id, new Date(now).toISOString()),
+    failed: (id: string, code: string, failureClass: OutboundFailureClass) =>
+      recordFailure(database, id, code, failureClass, new Date(now).toISOString()),
     advance: (milliseconds: number) => {
       now += milliseconds;
     },
@@ -401,7 +405,7 @@ for (const unavailable of ["health", "brewfather", "outbound"] as const) {
 }
 
 void test("optional HA failure is ignored, while required failure becomes red at five minutes", () => {
-  const { database, outbound, advance } = outboundHarness();
+  const { database, outbound, advance, delivered, failed } = outboundHarness();
   try {
     const { service, signals } = harness(outbound);
     outbound.create({
@@ -411,7 +415,7 @@ void test("optional HA failure is ignored, while required failure becomes red at
       baseUrl: "http://ha.example.test:8123",
       token: "fixture-token",
     });
-    outbound.recordFailure(DESTINATION, "connect_timeout", "connectivity");
+    failed(DESTINATION, "connect_timeout", "connectivity");
     assertHeader(service, "healthy");
     const workingTaps = signals.taps;
     signals.taps = [];
@@ -423,14 +427,14 @@ void test("optional HA failure is ignored, while required failure becomes red at
     assertHeader(service, "degraded");
     advance(1);
     assertHeader(service, "disconnected");
-    outbound.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     assertHeader(service, "healthy");
-    outbound.recordFailure(DESTINATION, "auth_invalid", "authentication");
+    failed(DESTINATION, "auth_invalid", "authentication");
     assertHeader(service, "disconnected");
     outbound.setEnabled(DESTINATION, false);
     assertHeader(service, "healthy");
     outbound.setEnabled(DESTINATION, true);
-    outbound.recordFailure(DESTINATION, "auth_invalid", "authentication");
+    failed(DESTINATION, "auth_invalid", "authentication");
     outbound.retire(DESTINATION);
     assertHeader(service, "healthy");
   } finally {
@@ -439,7 +443,7 @@ void test("optional HA failure is ignored, while required failure becomes red at
 });
 
 void test("required outbound is never green before success and every failed destination must recover", () => {
-  const { database, outbound, advance } = outboundHarness();
+  const { database, outbound, advance, delivered, failed } = outboundHarness();
   try {
     const { service, signals } = harness(outbound);
     signals.taps = [];
@@ -453,18 +457,18 @@ void test("required outbound is never green before success and every failed dest
       });
     }
     assertHeader(service, "degraded");
-    outbound.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     assertHeader(service, "degraded");
-    outbound.recordSuccess(SECOND_DESTINATION);
+    delivered(SECOND_DESTINATION);
     assertHeader(service, "healthy");
-    outbound.recordFailure(DESTINATION, "connect_timeout", "connectivity");
-    outbound.recordFailure(SECOND_DESTINATION, "webhook_http_500", "connectivity");
+    failed(DESTINATION, "connect_timeout", "connectivity");
+    failed(SECOND_DESTINATION, "webhook_http_500", "connectivity");
     assertHeader(service, "degraded");
     advance(5 * 60_000);
     assertHeader(service, "disconnected");
-    outbound.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     assertHeader(service, "disconnected");
-    outbound.recordSuccess(SECOND_DESTINATION);
+    delivered(SECOND_DESTINATION);
     assertHeader(service, "healthy");
 
     const successful = outbound.get(DESTINATION)!;
@@ -476,7 +480,7 @@ void test("required outbound is never green before success and every failed dest
 });
 
 void test("required auto-disabled missing tokens and header secrets remain Disconnected", () => {
-  const { database, outbound } = outboundHarness();
+  const { database, outbound, delivered } = outboundHarness();
   try {
     const { service } = harness(outbound);
     const missingToken = outbound.create({
@@ -492,7 +496,7 @@ void test("required auto-disabled missing tokens and header secrets remain Disco
     outbound.setEnabled(DESTINATION, true);
     // Replacing credentials does not prove the previous auth failure recovered.
     assertHeader(service, "disconnected");
-    outbound.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     assertHeader(service, "healthy");
 
     const missingHeader = outbound.create({
@@ -513,7 +517,7 @@ void test("required auto-disabled missing tokens and header secrets remain Disco
 });
 
 void test("unavailable configured secrets and missing required config cannot retain a green badge", () => {
-  const { database, outbound, secrets } = outboundHarness();
+  const { database, outbound, secrets, delivered } = outboundHarness();
   try {
     outbound.create({
       id: DESTINATION,
@@ -523,7 +527,7 @@ void test("unavailable configured secrets and missing required config cannot ret
       token: "fixture-token",
       required: true,
     });
-    outbound.recordSuccess(DESTINATION);
+    delivered(DESTINATION);
     assertHeader(harness(outbound).service, "healthy");
     const lockedSecrets = createOutboundService(database, {
       secrets: createSecretsService(database),
@@ -543,7 +547,7 @@ void test("unavailable configured secrets and missing required config cannot ret
       webhookUrl: "https://webhook.example.test/hook",
       required: true,
     });
-    outbound.recordSuccess(SECOND_DESTINATION);
+    delivered(SECOND_DESTINATION);
     assertHeader(harness(outbound).service, "healthy");
     secrets.remove("outbound", webhook.currentVersion!.id, "endpoint");
     assertHeader(harness(outbound).service, "disconnected");

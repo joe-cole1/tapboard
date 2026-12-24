@@ -1,0 +1,153 @@
+import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
+import type { BeverageService } from "../beverages/service.ts";
+import type { HealthService } from "../health/service.ts";
+import type { OutboundService } from "../outbound/service.ts";
+import type { OutboundTransport } from "../outbound/types.ts";
+import type { TapService } from "../taps/service.ts";
+import { TELEMETRY_AUTHORITY_ROLES } from "../telemetry/types.ts";
+import type { TelemetryService } from "../telemetry/service.ts";
+import { listConnectionLog } from "./repository.ts";
+import { brewfatherStatus, destinationStatus, telemetryStatus } from "./status.ts";
+import type { ConnectionSummary, ConnectionTestResult, Connector, ConnectorId } from "./types.ts";
+
+export interface ConnectorDependencies {
+  readonly database: DatabaseExecutor;
+  readonly telemetryService: Pick<
+    TelemetryService,
+    "listSources" | "listAuthorities" | "listLatestReadings"
+  >;
+  readonly tapService: Pick<TapService, "listTaps">;
+  readonly healthService: Pick<HealthService, "readingFreshnessMs">;
+  readonly beverageService: Pick<BeverageService, "getBrewfatherStatus" | "testBrewfather">;
+  readonly outboundService: Pick<OutboundService, "list">;
+  /** Sends a destination's test. The Simulation has no destinations, so it has none. */
+  readonly testDestination?: (destinationId: string) => Promise<ConnectionTestResult>;
+  readonly now?: () => Date;
+}
+
+function telemetryConnector(dependencies: ConnectorDependencies): Connector {
+  const { database, telemetryService, tapService, healthService } = dependencies;
+  return {
+    id: "tapboard-telemetry",
+    label: "Scale or sensor",
+    list() {
+      const now = (dependencies.now ?? (() => new Date()))();
+      const tapsById = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
+      const authorities = telemetryService.listAuthorities();
+      return telemetryService.listSources().map((source): ConnectionSummary => {
+        const taps = authorities.flatMap((authority) => {
+          const roles = TELEMETRY_AUTHORITY_ROLES.filter(
+            (role) => authority[role]?.sourceId === source.id,
+          );
+          const tap = tapsById.get(authority.tapId);
+          return roles.length === 0 || tap === undefined
+            ? []
+            : [{ tapId: tap.id, tapNumber: tap.tapNumber, roles, retired: tap.isRetired }];
+        });
+        const readings = telemetryService.listLatestReadings(source.id);
+        const lastReceivedAt = new Map<number, string>();
+        // Newest first, so the first reading of each Tap is its newest.
+        for (const reading of readings)
+          if (!lastReceivedAt.has(reading.tapNumber))
+            lastReceivedAt.set(reading.tapNumber, reading.receivedAt);
+        const removed = source.disabledAt !== null;
+        return {
+          id: source.id,
+          connectorId: "tapboard-telemetry",
+          name: source.name,
+          removed,
+          status: telemetryStatus({
+            removed,
+            now,
+            taps: taps
+              .filter((tap) => !tap.retired)
+              .map(({ tapId, tapNumber }) => ({
+                tapNumber,
+                freshnessMs: healthService.readingFreshnessMs(tapId),
+              })),
+            lastReceivedAt,
+            history: listConnectionLog(database, source.id),
+          }),
+          taps: taps
+            .map(({ tapNumber, roles, retired }) => ({ tapNumber, roles, retired }))
+            .sort((left, right) => left.tapNumber - right.tapNumber),
+          events: [],
+          readings,
+          discord: false,
+        };
+      });
+    },
+  };
+}
+
+function brewfatherConnector(dependencies: ConnectorDependencies): Connector {
+  const { database, beverageService } = dependencies;
+  return {
+    id: "brewfather",
+    label: "Brewfather",
+    list() {
+      const status = beverageService.getBrewfatherStatus();
+      if (status.account === undefined) return [];
+      const id = status.account.id;
+      return [
+        {
+          id,
+          connectorId: "brewfather",
+          name: "Brewfather",
+          removed: false,
+          status: brewfatherStatus(status, listConnectionLog(database, id)),
+          taps: [],
+          events: [],
+          readings: [],
+          discord: false,
+        },
+      ];
+    },
+    test: () => beverageService.testBrewfather(),
+  };
+}
+
+function destinationConnector(
+  dependencies: ConnectorDependencies,
+  id: ConnectorId,
+  label: string,
+  transport: OutboundTransport,
+): Connector {
+  const { testDestination } = dependencies;
+  return {
+    id,
+    label,
+    list: () =>
+      dependencies.outboundService
+        .list()
+        .filter((destination) => destination.transport === transport)
+        .map((destination) => {
+          const config = destination.currentVersion?.config;
+          return {
+            id: destination.id,
+            connectorId: id,
+            name: destination.label,
+            removed: destination.retiredAt !== null,
+            status: destinationStatus(destination),
+            taps: [],
+            events: destination.subscriptions,
+            readings: [],
+            discord: config?.transport === "webhook" && config.payloadFormat === "discord",
+          };
+        }),
+    ...(testDestination === undefined ? {} : { test: testDestination }),
+  };
+}
+
+/**
+ * Every kind of connection Tapboard knows, compiled in. This is the one place a new kind is
+ * added; Tapboard never loads third-party code at runtime.
+ */
+export function createConnectorRegistry(dependencies: ConnectorDependencies): readonly Connector[] {
+  return [
+    telemetryConnector(dependencies),
+    brewfatherConnector(dependencies),
+    destinationConnector(dependencies, "home-assistant", "Home Assistant", "home_assistant"),
+    destinationConnector(dependencies, "webhook", "Webhook", "webhook"),
+  ];
+}

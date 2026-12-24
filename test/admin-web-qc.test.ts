@@ -8,6 +8,8 @@ import { Router } from "../src/infrastructure/http/router.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { createLogger } from "../src/shared/logging.ts";
 import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { ConnectionService } from "../src/features/connectors/service.ts";
+import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
@@ -361,7 +363,6 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const telemetryDisableCalls: Array<{ id: unknown; actor: unknown }> = [];
   const telemetryKeyInputs: unknown[] = [];
   const telemetryAuthorityCalls: Array<{ id: unknown; input: unknown; actor: unknown }> = [];
-  const telemetryPageCalls: Array<{ q: string; state: string; page: number }> = [];
   const telemetrySources = [
     {
       id: "7e1e0000-0000-4000-8000-00000000000a",
@@ -493,13 +494,12 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       getBrewfatherStatus: () => ({
         configured: true,
         apiKeyConfigured: true,
-        account: { enabled: true },
+        account: { id: "default", enabled: true },
         totalLinkedBeverages: 1,
         links: { refreshed: 1, waiting: 0, failed: 0, oldestRefreshAt: "2026-08-03T00:00:00.000Z" },
         totalCandidates: 0,
         lastDataUpdateAt: "2026-08-03T00:00:00.000Z",
       }),
-      countImportedRecipes: () => 0,
       updatePresentation(
         _id: unknown,
         _expectedUpdatedAt: unknown,
@@ -608,21 +608,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     telemetryService: {
       listSources: () => telemetrySources,
       listAuthorities: () => [],
-      listAdminSourcePage(input: { q: string; state: string; page: number }) {
-        telemetryPageCalls.push(input);
-        const items = telemetrySources.filter((source) =>
-          input.state === "disabled" ? source.disabledAt !== null : source.disabledAt === null,
-        );
-        return {
-          items,
-          total: 50,
-          page: input.page,
-          pageSize: 25,
-          pageCount: 2,
-          query: input.q,
-          state: input.state,
-        };
-      },
+      listLatestReadings: () => [],
       getTapAuthority: (tapId: string) => ({
         tapId,
         level: {
@@ -710,6 +696,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       stats: () => ({ connected: 0 }),
     },
   } as unknown as WebRouteDependencies;
+  Object.assign(dependencies, {
+    connectionService: new ConnectionService({
+      ...dependencies,
+      database: openDatabase(":memory:"),
+      outboundService: { list: () => [] },
+    }),
+  });
 
   registerWebRoutes(dependencies);
   const server = new HttpServer({
@@ -789,74 +782,49 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.doesNotMatch(overviewHtml, />low_keg</u);
   assert.match(overviewHtml, /Retired QC Tap[\s\S]*?badge badge--muted">Retired</u);
 
-  const integrationsResponse = await fetch(`${base}/admin/integrations`, { headers: getHeaders });
-  assert.equal(integrationsResponse.status, 200);
-  const integrationsHtml = await integrationsResponse.text();
-  assert.match(integrationsHtml, /href="\/admin\/integrations\/brewfather"/);
-  assert.match(integrationsHtml, /href="\/admin\/integrations\/telemetry"/);
-  assert.doesNotMatch(integrationsHtml, /Quick actions|Save Brewfather configuration/);
-  assert.doesNotMatch(integrationsHtml, /tbk_/);
+  const connectionsResponse = await fetch(`${base}/admin/connections`, { headers: getHeaders });
+  assert.equal(connectionsResponse.status, 200);
+  const connectionsHtml = await connectionsResponse.text();
+  assert.match(connectionsHtml, /href="\/admin\/connections\/default">Brewfather</);
+  assert.match(connectionsHtml, />QC telemetry source</);
+  assert.doesNotMatch(connectionsHtml, /Disabled QC source/);
+  assert.doesNotMatch(connectionsHtml, /Quick actions|Save Brewfather configuration/);
+  assert.doesNotMatch(connectionsHtml, /tbk_/);
 
-  const brewfatherResponse = await fetch(`${base}/admin/integrations/brewfather`, {
+  // Removed connections are kept apart, and searching keeps the chosen filter.
+  const removedResponse = await fetch(`${base}/admin/connections?q=QC&status=removed`, {
+    headers: getHeaders,
+  });
+  const removedListHtml = await removedResponse.text();
+  assert.match(removedListHtml, />Disabled QC source</);
+  assert.doesNotMatch(removedListHtml, />QC telemetry source</);
+  assert.match(removedListHtml, /value="removed" selected/);
+
+  const brewfatherResponse = await fetch(`${base}/admin/connections/default`, {
     headers: getHeaders,
   });
   assert.equal(brewfatherResponse.status, 200);
   const brewfatherHtml = await brewfatherResponse.text();
-  assert.match(brewfatherHtml, /Last data update:/);
+  assert.match(brewfatherHtml, /Last data update</);
   assert.match(
     brewfatherHtml,
     /datetime="2026-08-03T00:00:00\.000Z">Aug 3, 2026, 12:00 AM UTC<\/time>/,
   );
 
-  const telemetryResponse = await fetch(`${base}/admin/integrations/telemetry`, {
-    headers: getHeaders,
-  });
-  assert.equal(telemetryResponse.status, 200);
-  const telemetryHtml = await telemetryResponse.text();
-  assert.match(telemetryHtml, /Active sources/);
-  assert.match(telemetryHtml, /Disabled sources/);
-  assert.match(telemetryHtml, /QC telemetry source/);
-  assert.match(telemetryHtml, /Disabled QC source/);
-  assert.match(telemetryHtml, /Add a source and copy its key\. The key is shown once\./);
-  assert.match(telemetryHtml, /choose the source for its level, condition or flow/);
-  assert.match(telemetryHtml, /POST \/api\/v1\/telemetry\/taps\/\{tapNumber\}/);
-  assert.match(
-    telemetryHtml,
-    /datetime="2026-08-01T00:00:00\.000Z">Aug 1, 2026, 12:00 AM UTC<\/time>/,
-  );
-  assert.doesNotMatch(telemetryHtml, /2026-08-01T00:00:00\.000Z<\/time>/);
-  assert.doesNotMatch(telemetryHtml, /tbk_/);
-
-  const telemetryPagedResponse = await fetch(
-    `${base}/admin/integrations/telemetry?q=QC&activePage=2&historyPage=2`,
-    { headers: getHeaders },
-  );
-  assert.equal(telemetryPagedResponse.status, 200);
-  const telemetryPagedHtml = await telemetryPagedResponse.text();
-  assert.match(
-    telemetryPagedHtml,
-    /href="\/admin\/integrations\/telemetry\?q=QC&amp;activePage=1&amp;historyPage=2"/,
-  );
-  assert.match(
-    telemetryPagedHtml,
-    /href="\/admin\/integrations\/telemetry\?q=QC&amp;historyPage=1&amp;activePage=2"/,
-  );
-  assert.deepEqual(telemetryPageCalls.slice(-2), [
-    { q: "QC", state: "active", page: 2 },
-    { q: "QC", state: "disabled", page: 2 },
-  ]);
-
   const sourceResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000a`,
+    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000a`,
     { headers: getHeaders },
   );
   assert.equal(sourceResponse.status, 200);
   const sourceHtml = await sourceResponse.text();
-  assert.match(sourceHtml, /<summary>Rotate key<\/summary>/);
-  assert.match(sourceHtml, /Disable source/);
+  assert.match(sourceHtml, /<summary>Replace key<\/summary>/);
+  assert.match(sourceHtml, /Remove connection/);
   assert.match(sourceHtml, />Key ID</);
-  assert.match(sourceHtml, /It is not the key\./);
-  assert.match(sourceHtml, /POST \/api\/v1\/telemetry\/taps\/\{tapNumber\}/);
+  assert.match(sourceHtml, /The key ID is not the key\./);
+  assert.match(
+    sourceHtml,
+    /POST http:\/\/127\.0\.0\.1:3000\/api\/v1\/telemetry\/taps\/\{tapNumber\}/,
+  );
   assert.match(
     sourceHtml,
     /datetime="2026-08-01T00:00:00\.000Z">Aug 1, 2026, 12:00 AM UTC<\/time>/,
@@ -865,7 +833,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
 
   const tokenInAttribute = (html: string, token: string): boolean =>
     new RegExp(`<[^>]*\\s[^=\\s>]+="[^"]*${token}`).test(html);
-  const createdKeyResponse = await fetch(`${base}/admin/integrations/telemetry-sources/create`, {
+  const createdKeyResponse = await fetch(`${base}/admin/connections/new/scale`, {
     method: "POST",
     redirect: "manual",
     headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
@@ -884,7 +852,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.equal(tokenInAttribute(createdKeyHtml, CREATED_TELEMETRY_TOKEN), false);
 
   const rotatedKeyResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000a/rotate`,
+    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000a/rotate`,
     {
       method: "POST",
       redirect: "manual",
@@ -906,17 +874,17 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   ]);
 
   const disabledResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000d`,
+    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000d`,
     { headers: getHeaders },
   );
   assert.equal(disabledResponse.status, 200);
   const disabledHtml = await disabledResponse.text();
-  assert.match(disabledHtml, /be turned on again/);
-  assert.doesNotMatch(disabledHtml, /Rotate key/);
-  assert.doesNotMatch(disabledHtml, /Disable source/);
+  assert.match(disabledHtml, /Removed\./);
+  assert.doesNotMatch(disabledHtml, /Replace key/);
+  assert.doesNotMatch(disabledHtml, /Remove connection/);
 
   const disableResponse = await fetch(
-    `${base}/admin/integrations/telemetry-sources/7e1e0000-0000-4000-8000-00000000000a/disable`,
+    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000a/remove`,
     {
       method: "POST",
       redirect: "manual",
@@ -925,10 +893,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     },
   );
   assert.equal(disableResponse.status, 303);
-  assert.match(
-    disableResponse.headers.get("location") ?? "",
-    /^\/admin\/integrations\/telemetry\?notice=/,
-  );
+  assert.match(disableResponse.headers.get("location") ?? "", /^\/admin\/connections\?notice=/);
   assert.deepEqual(telemetryDisableCalls, [
     {
       id: "7e1e0000-0000-4000-8000-00000000000a",

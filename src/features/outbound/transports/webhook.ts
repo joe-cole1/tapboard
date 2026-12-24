@@ -2,7 +2,7 @@ import { request as httpRequest, type RequestOptions as HttpRequestOptions } fro
 import { request as httpsRequest } from "node:https";
 import { lookup as dnsLookup } from "node:dns/promises";
 
-import { formatDiscordEvent, formatStandardEvent } from "./formatters.ts";
+import { formatDiscordEvent, formatStandardEvent, formatTestEvent } from "./formatters.ts";
 import {
   boundedErrorCode,
   failureResult,
@@ -481,6 +481,30 @@ export class WebhookTransport {
     destination: WebhookDestination,
     envelope: EventEnvelopeInput,
   ): Promise<TransportAttemptResult> {
+    return this.#post(destination, (payloadFormat) => {
+      const resolver =
+        destination.publicContextResolver ?? destination.resolver ?? this.#publicContextResolver;
+      return payloadFormat === "discord"
+        ? formatDiscordEvent(envelope, resolver)
+        : formatStandardEvent(envelope);
+    });
+  }
+
+  /** The Test button: one message through the same checks and limits as an event. */
+  async sendTest(
+    destination: WebhookDestination,
+    eventId: string,
+    occurredAt: string,
+  ): Promise<TransportAttemptResult> {
+    return this.#post(destination, (payloadFormat) =>
+      formatTestEvent(payloadFormat, eventId, occurredAt),
+    );
+  }
+
+  async #post(
+    destination: WebhookDestination,
+    format: (payloadFormat: "standard" | "discord") => string,
+  ): Promise<TransportAttemptResult> {
     if (this.#stopped) return failureResult("permanent_failure", "webhook_stopped");
 
     let url: URL;
@@ -492,12 +516,7 @@ export class WebhookTransport {
       if (payloadFormat !== "standard" && payloadFormat !== "discord") {
         throw new TypeError("Webhook payload format is invalid");
       }
-      const resolver =
-        destination.publicContextResolver ?? destination.resolver ?? this.#publicContextResolver;
-      body =
-        payloadFormat === "discord"
-          ? formatDiscordEvent(envelope, resolver)
-          : formatStandardEvent(envelope);
+      body = format(payloadFormat);
       headers = validateHeaders(destination.headers);
     } catch {
       return failureResult("permanent_failure", "webhook_invalid_configuration");

@@ -1,3 +1,4 @@
+import { ApplicationError } from "../../../shared/errors.ts";
 import {
   assertSynchronousCompletion,
   type DatabaseExecutor,
@@ -683,6 +684,56 @@ export class BrewfatherSyncCoordinator {
       }),
       "Beverage density extensions",
     );
+  }
+
+  /**
+   * The Test button: one request with the saved account, on or off. `changed` when the account or
+   * its key was replaced meanwhile, so the answer is about credentials no longer in use.
+   */
+  async test(
+    database: DatabaseExecutor,
+    secretsService: SecretsService,
+    options: SyncOptions = {},
+  ): Promise<{ readonly failure: BrewfatherFailure | null } | "changed"> {
+    this.#assertActive();
+    const account = readBrewfatherAccount(database);
+    let apiKey: string | undefined;
+    let failure: BrewfatherFailure | null = null;
+    try {
+      apiKey = secretsService.revealPrivileged(
+        "brewfather",
+        DEFAULT_BREWFATHER_ACCOUNT_ID,
+        "api_key",
+      );
+    } catch (error) {
+      failure = describeBrewfatherFailure(error);
+    }
+    if (account === undefined || apiKey === undefined) return { failure };
+    const adapter = this.#getOrCreateAdapter(account, apiKey, options);
+    this.#retainAdapter(adapter);
+    try {
+      await adapter.checkAccess();
+    } catch (error) {
+      // Tapboard's own hourly limit: nothing was sent, so nothing was learned.
+      if (isRequestLimit(error))
+        throw new ApplicationError({
+          category: "conflict",
+          code: "brewfather.request_limit",
+          clientMessage:
+            "Tapboard already sent Brewfather all the requests it allows itself this hour. Try again later.",
+        });
+      failure = describeBrewfatherFailure(error);
+    } finally {
+      this.#releaseAdapter(adapter);
+    }
+    this.#assertActive();
+    if (readBrewfatherAccount(database)?.userId !== account.userId) return "changed";
+    try {
+      const current = secretsService.revealPrivileged("brewfather", account.id, "api_key");
+      return current === apiKey ? { failure } : "changed";
+    } catch {
+      return "changed";
+    }
   }
 
   async completeBatch(

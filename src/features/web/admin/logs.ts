@@ -236,7 +236,7 @@ const ACTIVITY_CATEGORY_LABELS: Readonly<Record<ActivityCategory, string>> = {
   security: "Sign-in",
   admin: "Settings",
   domain: "Taps, Kegs and beverages",
-  integration: "Integrations",
+  integration: "Connections",
   outbox: "Delivery queue",
   system: "Command line",
 };

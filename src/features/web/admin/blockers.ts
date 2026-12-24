@@ -125,11 +125,11 @@ export function kegDeletionBlockers(
 }
 
 /** One line per Tap that holds a role from the source; each links to that Tap's sensors. */
-export function telemetryDisableBlockers(
+export function connectionRemoveBlockers(
   taps: readonly { readonly tapNumber: number; readonly sensorsHref: string }[],
 ): readonly BlockerLine[] {
   return taps.map((tap) => ({
-    text: `Tap ${tap.tapNumber} uses this source, so it can't be disabled.`,
+    text: `Tap ${tap.tapNumber} uses this, so it can't be removed.`,
     linkLabel: `Change Tap ${tap.tapNumber}'s sensors`,
     href: tap.sensorsHref,
   }));

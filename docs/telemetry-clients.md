@@ -7,7 +7,7 @@ device or bridge side. The machine contract is [`openapi/telemetry-v1.json`](../
 
 ## 1. Create a source and select it for a Tap
 
-1. In Admin, open **Integrations → Telemetry** and choose **Add source**. Give it a name (for
+1. In Admin, open **Connections**, choose **Add connection**, then **Scale or sensor**. Give it a name (for
    example `Keg scale 1`); its key is labelled with that name. The machine key (`tbk_…`) is shown
    **once**; store it in the device or bridge configuration, not in a shared document.
 2. Open the Tap in Admin (**Taps → the Tap → Sensors**), choose a **Scale**
@@ -21,7 +21,7 @@ device or bridge side. The machine contract is [`openapi/telemetry-v1.json`](../
      condition role to a probe.
    - A sample with no reading of a role the source holds is rejected as
      `telemetry.not_authoritative`.
-3. Rotating the key (source page → **Rotate key**) issues a new secret and revokes the old one.
+3. Replacing the key (its page under **Connections** → **Replace key**) issues a new secret and revokes the old one.
    The source, its Tap assignments, and its idempotency history are kept.
 
 The examples below read the base URL and key from the environment:
@@ -360,7 +360,7 @@ migration; see [the architecture guide](architecture.md#telemetry).
 
 | Symptom                                               | Check                                                                                                                   |
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 401                                                   | The header is `Authorization: Bearer tbk_…` with the whole key; the key wasn't rotated; the source isn't disabled       |
+| 401                                                   | The header is `Authorization: Bearer tbk_…` with the whole key; the key wasn't replaced; the source isn't removed       |
 | 404                                                   | The URL's tap number matches a Tap in Admin                                                                             |
 | 409 `telemetry.not_authoritative`                     | The Tap's **Level**, **Condition** or **Flow source** is this source, matching the readings it sends                    |
 | 409 `telemetry.future_timestamp` or `stale_timestamp` | The device clock (NTP) and that `measured_at` is UTC or carries its offset                                              |

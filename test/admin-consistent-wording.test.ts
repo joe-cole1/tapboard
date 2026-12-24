@@ -3,14 +3,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createBeverageService } from "../src/features/beverages/service.ts";
-import type { BrewfatherStatus } from "../src/features/beverages/service.ts";
 import {
   ADMIN_THEME_COLORS,
   DISPLAY_PALETTES,
   displayThemeColors,
 } from "../src/features/display/palette.ts";
 import { beverageTypeLabel } from "../src/features/web/admin/beverage-presentation.ts";
-import { brewfatherConnectionBadge } from "../src/features/web/admin/integrations.ts";
 import { filterForm, timestampLabel } from "../src/features/web/admin/presentation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
@@ -25,75 +23,25 @@ function visibleText(html: string): string {
     .replace(/\s+/gu, " ");
 }
 
-function brewfather(overrides: {
-  readonly configured?: boolean;
-  readonly enabled?: boolean;
-  readonly apiKeyConfigured?: boolean;
-  readonly connectionState?: BrewfatherStatus["connectionState"];
-}): BrewfatherStatus {
-  return {
-    configured: overrides.configured ?? true,
-    account: { enabled: overrides.enabled ?? true } as BrewfatherStatus["account"] & object,
-    apiKeyConfigured: overrides.apiKeyConfigured ?? true,
-    connectionState: overrides.connectionState ?? "healthy",
-    hasFailedLinks: false,
-    links: { refreshed: 0, waiting: 0, failed: 0, oldestRefreshAt: null },
-    totalCandidates: 0,
-    totalLinkedBeverages: 0,
-    lastDataUpdateAt: null,
-  };
-}
-
-void test("each Brewfather state has one word and tone", () => {
-  const cases: [BrewfatherStatus, string, string][] = [
-    [brewfather({ configured: false }), "Not set up", "muted"],
-    [brewfather({ enabled: false, connectionState: "disabled" }), "Disabled", "muted"],
-    [
-      brewfather({ apiKeyConfigured: false, connectionState: "disconnected" }),
-      "API key required",
-      "degraded",
-    ],
-    [brewfather({ connectionState: "unknown" }), "Not checked yet", "muted"],
-    [brewfather({ connectionState: "healthy" }), "Connected", "healthy"],
-    [brewfather({ connectionState: "partial" }), "Refresh incomplete", "degraded"],
-    [brewfather({ connectionState: "disconnected" }), "Disconnected", "degraded"],
-  ];
-  for (const [status, label, tone] of cases) {
-    assert.deepEqual(brewfatherConnectionBadge(status), { label, tone });
-  }
-});
-
-void test("Overview, Integrations and the Brewfather page use the same Brewfather word", async (context) => {
+void test("Overview, the Connections list and a connection's page use the same status word", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const beverages = () => createBeverageService(database);
-  const words = async () => {
-    const overview = await admin.get("/admin/overview");
-    const integrations = await admin.get("/admin/integrations");
-    const page = await admin.get("/admin/integrations/brewfather");
-    const card = integrations.slice(
-      integrations.indexOf(">Beverage sources<"),
-      integrations.indexOf('href="/admin/integrations/brewfather">Open Brewfather'),
-    );
-    return {
-      overview: /card__label">Brewfather<\/span><strong class="card__value">([^<]+)</u.exec(
-        overview,
-      )?.[1],
-      card: /class="badge[^"]*">([^<]+)<\/span>/u.exec(card)?.[1],
-      page,
-    };
-  };
-
-  for (const [label, configure] of [
-    ["Not set up", () => undefined],
-    ["API key required", () => beverages().setBrewfatherAccount({ userId: "brewer" })],
-    ["Disabled", () => beverages().setBrewfatherSyncEnabled(false)],
+  assert.doesNotMatch(await admin.get("/admin/connections"), />Brewfather<\/a>/u, "not set up");
+  for (const [label, overview, configure] of [
+    ["Needs attention", 1, () => beverages().setBrewfatherAccount({ userId: "brewer" })],
+    ["Off", 0, () => beverages().setBrewfatherSyncEnabled(false)],
   ] as const) {
     configure();
-    const seen = await words();
-    assert.equal(seen.overview, label, `Overview for ${label}`);
-    assert.equal(seen.card, label, `Integrations card for ${label}`);
-    assert.match(seen.page, new RegExp(`>${label}</span>`, "u"), `Brewfather page for ${label}`);
+    const list = await admin.get("/admin/connections");
+    const page = await admin.get("/admin/connections/default");
+    const card = await admin.get("/admin/overview");
+    assert.equal(/<td><span[^>]*class="badge[^"]*">([^<]+)</u.exec(list)?.[1], label);
+    assert.match(page, new RegExp(`data-autosave-text="statusLabel"[^>]*>${label}</span>`, "u"));
+    assert.match(
+      card,
+      new RegExp(`Needs attention</span><strong class="card__value">${overview}<`, "u"),
+    );
   }
 });
 
@@ -152,7 +100,7 @@ void test("every list filter renders one Apply button and the same form", async 
     "/admin/keg-room",
     "/admin/keg-room/kegs",
     "/admin/logs",
-    "/admin/integrations/telemetry",
+    "/admin/connections",
   ]) {
     const html = await admin.get(path);
     const forms = html.match(/<form class="form filter-form"[\s\S]*?<\/form>/gu) ?? [];
@@ -205,22 +153,4 @@ void test("sidebar group labels are not headings, so each page's <h1> comes firs
   assert.equal(headings[0], "1");
   assert.equal(headings.filter((level) => level === "1").length, 1);
   assert.match(html, /<ul aria-labelledby="[^"]+">/u);
-});
-
-void test("the Integrations Brewfather card does not call a switched-off account available", async (context) => {
-  const database = openDatabase(":memory:");
-  const admin = await adminApp(context, database, {
-    secretKey: Buffer.alloc(32, 7).toString("base64url"),
-  });
-  await admin.post("/admin/integrations/brewfather", { userId: "brewer", apiKey: "test-key" });
-  await admin.post("/admin/integrations/brewfather/enabled", { enabled: "true" });
-  assert.match(
-    await admin.get("/admin/integrations"),
-    /Your Brewfather batches can be added as beverages\./u,
-  );
-  await admin.post("/admin/integrations/brewfather/enabled", { enabled: "false" });
-  const card = await admin.get("/admin/integrations");
-  assert.match(card, />Disabled<\/span>/u);
-  assert.match(card, /Sync is off\. Linked beverages keep their last Brewfather data\./u);
-  assert.doesNotMatch(card, /can be added as beverages/u);
 });

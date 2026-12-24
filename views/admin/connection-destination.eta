@@ -1,0 +1,119 @@
+<%/* What a Home Assistant, webhook or Discord page shows between Status and History. */%>
+<% const d = it.destination; %>
+<% const homeAssistant = d.transport === "home_assistant"; %>
+<% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
+<% const revision = [{ name: "updatedAt", value: d.updatedAt }]; %>
+<% if (d.undelivered.length > 0) { %>
+  <section aria-labelledby="connection-undelivered-heading">
+    <%~ include("/partials/section-heading", {
+      id: "connection-undelivered-heading",
+      title: "Not delivered",
+      intro: "Tapboard stopped trying to send these.",
+    }) %>
+    <table class="table table--wide">
+      <caption class="sr-only">Events that were not delivered</caption>
+      <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">Why</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        <% for (const row of d.undelivered) { %>
+          <tr>
+            <th scope="row"><%= row.event %></th>
+            <td data-label="When"><%~ include("/partials/timestamp", row.created) %></td>
+            <td class="table__text" data-label="Why"><%= row.problem %></td>
+            <td><% if (!it.connection.removed) { %><div class="cluster">
+              <form method="post" action="<%= it.base %>/deliveries/<%= encodeURIComponent(row.id) %>/retry">
+                <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+                <button class="button button--secondary button--small" type="submit">Retry</button></form>
+              <form method="post" action="<%= it.base %>/deliveries/<%= encodeURIComponent(row.id) %>/dismiss">
+                <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+                <button class="button button--danger button--small" type="submit">Dismiss</button></form>
+            </div><% } %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </section>
+<% } %>
+<% if (it.connection.removed) { %>
+  <section aria-labelledby="connection-gets-heading">
+    <%~ include("/partials/section-heading", { id: "connection-gets-heading", title: "What it got" }) %>
+    <p><%= d.events.join(", ") || "Nothing" %></p>
+  </section>
+<% } else { %>
+  <section aria-labelledby="connection-gets-heading">
+    <%~ include("/partials/section-heading", { id: "connection-gets-heading", title: "Name and what it gets" }) %>
+    <% if (d.waiting > 0) { %><p><%= d.waiting %> <%= d.waiting === 1 ? "event is" : "events are" %> waiting to be sent.</p><% } %>
+    <form class="form form--wide" <%~ include("/partials/autosave-attributes", d.forms.settings) %>>
+      <%~ include("/partials/hidden-fields", { fields: [...csrf, ...revision] }) %>
+      <label class="field">Name <input name="label" maxlength="120" required value="<%= d.label %>" autocomplete="off" /></label>
+      <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields, subscriptions: d.subscriptions }) %>
+      <% if (!homeAssistant) { %>
+        <%~ include("/partials/outbound-payload-format", { payloadFormat: d.config.payloadFormat }) %>
+        <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: d.config.allowPrivateNetwork }) %>
+      <% } %>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+        data-autosave-fallback>Save settings</button><output class="autosave-status" data-autosave-status
+        aria-live="polite"></output></div>
+    </form>
+    <form class="cluster" <%~ include("/partials/autosave-attributes", d.forms.required) %>>
+      <%~ include("/partials/hidden-fields", { fields: [...csrf, ...revision] }) %>
+      <input type="hidden" name="required" value="<%= d.required ? "false" : "true" %>" /><button type="submit"
+        class="switch" role="switch" aria-checked="<%= d.required %>"><span class="switch__control"
+        aria-hidden="true"></span>Required</button><output class="autosave-status" data-autosave-status
+        aria-live="polite"></output></form>
+    <p class="muted">Failed deliveries to a required connection show as a connection problem on Overview.</p>
+  </section>
+
+  <section aria-labelledby="connection-settings-heading">
+    <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: homeAssistant ? "Address and access token" : "Address" }) %>
+    <% if (homeAssistant) { %>
+      <p class="muted">Access token: <%= d.config.credentialLabel %>. If the scheme, host or port changes, Tapboard discards the
+        saved token and the events still waiting, so enter the token for the new address too.</p>
+    <% } else { %>
+      <p class="muted">Address: <%= d.config.credentialLabel %>. Tapboard never shows it and doesn't follow redirects. If the
+        scheme, host or port changes, Tapboard discards the saved secret header values and the events still waiting.</p>
+    <% } %>
+    <form class="form" action="<%= it.base %>/endpoint" method="post">
+      <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+      <div class="auto-grid auto-grid--lg">
+        <label class="field">New address <input name="url" type="url" maxlength="2048" required autocomplete="off" /></label>
+        <% if (homeAssistant) { %><label class="field">Token for the new address <input name="token" type="password" maxlength="4096" autocomplete="new-password" /></label><% } %>
+      </div>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit">Change address</button></div>
+    </form>
+    <% if (homeAssistant) { %>
+      <form class="form" method="post" action="<%= it.base %>/token">
+        <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+        <label class="field">New access token <input name="token" type="password" maxlength="4096"
+          autocomplete="new-password" required /></label>
+        <div class="form-actions"><button class="button button--secondary button--small" type="submit">Replace token</button></div>
+      </form>
+      <% if (d.config.credentialConfigured) { %>
+        <%~ include("/partials/permanent-action", { id: "connection-token-remove", blockers: [],
+          action: `${it.base}/token/remove`, hiddenFields: csrf, disclosure: "Remove token",
+          buttonLabel: "Remove token and stop sending" }) %>
+      <% } %>
+    <% } %>
+  </section>
+
+  <section aria-labelledby="connection-headers-heading">
+    <%~ include("/partials/section-heading", { id: "connection-headers-heading", title: "Extra headers" }) %>
+    <form class="form form--wide" action="<%= it.base %>/headers" method="post">
+      <%~ include("/partials/hidden-fields", { fields: csrf }) %>
+      <%~ include("/partials/outbound-headers", { staticHeaders: d.config.staticHeaders, secretHeaders: d.config.secretHeaders, maxHeaderRows: it.maxHeaderRows }) %>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit">Save headers</button></div>
+    </form>
+    <% for (const header of d.config.secretHeaders) { %>
+      <div class="outbound-secret-row"><span><strong><%= header.name %></strong><small>Secret value: <%= header.stateLabel %></small></span>
+        <form class="form" method="post" action="<%= it.base %>/header-secret">
+          <%~ include("/partials/hidden-fields", { fields: [...csrf, { name: "slot", value: header.slot }] }) %>
+          <label class="sr-only" for="secret-replace-<%= header.slot %>">New value for <%= header.name %></label><input
+            id="secret-replace-<%= header.slot %>" name="secret" type="password" maxlength="1024"
+            autocomplete="new-password" required /><button class="button button--secondary button--small"
+            type="submit">Replace value</button></form>
+        <%~ include("/partials/permanent-action", { id: `secret-remove-${header.slot}`, blockers: [],
+          action: `${it.base}/header-secret/remove`, hiddenFields: [...csrf, { name: "slot", value: header.slot }],
+          disclosure: "Remove value", buttonLabel: "Remove value and stop sending" }) %>
+      </div>
+    <% } %>
+  </section>
+<% } %>

@@ -15,7 +15,7 @@
         disabled<% } %>><span class="switch__control" aria-hidden="true"></span>Enable simulation</button>
       <p class="muted"><% if (simulation.changing) { %>Switching…<% } else if (simulation.enabled) { %>Simulation is on. Open displays are showing your sample
         workspace, and sensor readings continue while this page is closed.<% } else { %>Simulation is off. Your sample
-        workspace is kept, so you can continue where you left off. External integrations are unavailable in
+        workspace is kept, so you can continue where you left off. Connections can't be added or changed in
         simulation.<% } %></p>
     </form>
     <% if (simulation.enabled) { %><a class="button button--primary" href="/"
@@ -25,7 +25,7 @@
   <p data-simulation-feedback role="status" aria-live="polite" hidden></p>
   <% if (simulation.enabled) { %>
     <div class="simulator-note">
-      <p><strong>Your sample workspace</strong> · Changes and history are saved separately. External integrations are unavailable here.</p>
+      <p><strong>Your sample workspace</strong> · Changes and history are saved separately. Connections can't be added or changed here.</p>
       <p class="muted" data-simulation-connection>Live sensor readings</p>
     </div>
     <section aria-labelledby="simulator-sensors-heading">

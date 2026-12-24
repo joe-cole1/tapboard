@@ -7,6 +7,7 @@ import {
 import { ApplicationError } from "../../shared/errors.ts";
 import { validationError } from "../../shared/validation.ts";
 import { appendActivity } from "../activity/operations.ts";
+import { insertConnection, recordConnectionResult } from "../connectors/repository.ts";
 import type { MachineKeyService } from "../machine-keys/service.ts";
 import {
   findActiveAssignmentByTapId,
@@ -37,8 +38,6 @@ import {
   listTapTelemetryAuthoritiesForTap,
   listActiveTelemetrySources,
   listTelemetrySources,
-  countTelemetrySourcesPage,
-  listTelemetrySourcePage,
   listTelemetryRollups,
   mergeTelemetryRollup,
   pruneMeasurementsOlderThan,
@@ -60,6 +59,8 @@ import {
   upsertSourceTapReading,
   upsertSourceTapStatus,
   upsertTapTelemetryAuthority,
+  listLatestSourceReadings,
+  readLastReceivedAt,
 } from "./repository.ts";
 import {
   TELEMETRY_ROLLUP_MAX_BUCKETS,
@@ -87,25 +88,16 @@ import type {
   TelemetrySourceRow,
   TelemetrySourceTapStatus,
   TelemetrySourceWithKeyDetails,
-  TelemetryAdminSourcePage,
-  TelemetryAdminSourcePageQuery,
   TelemetryIngestItem,
   TelemetryRollupQuery,
   UpdateTelemetrySettingsInput,
+  TelemetrySourceLatestReading,
 } from "./types.ts";
 
 function compareCanonicalStrings(left: string, right: string): number {
   if (left < right) return -1;
   if (left > right) return 1;
   return 0;
-}
-
-function boundedAdminSourceQuery(value: string): string {
-  const characters = Array.from(value.trim());
-  while (characters.length > 0 && Buffer.byteLength(characters.join(""), "utf8") > 80) {
-    characters.pop();
-  }
-  return characters.join("");
 }
 
 function mapTapAuthority(
@@ -184,6 +176,8 @@ export interface TelemetryServiceDependencies {
   readonly rateLimiter?: TelemetryRateLimiter | undefined;
   readonly authorityExtensionPort?: TelemetryAuthorityExtensionPort | undefined;
   readonly acceptedExtensionPort?: AcceptedTelemetryExtensionPort | undefined;
+  /** How long a Tap may go without a reading before its history says readings came back. */
+  readonly readingFreshnessMs?: ((tapId: string) => number) | undefined;
   readonly idGenerator?: (() => string) | undefined;
   readonly clock?: (() => Date) | undefined;
 }
@@ -194,6 +188,8 @@ export class TelemetryService {
   private readonly rateLimiter: TelemetryRateLimiter;
   private readonly authorityExtensionPort: TelemetryAuthorityExtensionPort;
   private readonly acceptedExtensionPort: AcceptedTelemetryExtensionPort;
+  private readonly readingFreshnessMs: (tapId: string) => number;
+  private readonly rateLimitLoggedAt = new Map<string, number>();
   private readonly idGenerator: () => string;
   private readonly clock: () => Date;
   private samplesUntilMaintenance = TELEMETRY_MAINTENANCE_SAMPLE_INTERVAL;
@@ -208,6 +204,7 @@ export class TelemetryService {
     this.acceptedExtensionPort = dependencies.acceptedExtensionPort ?? {
       onAcceptedSample: (_database, _event) => {},
     };
+    this.readingFreshnessMs = dependencies.readingFreshnessMs ?? (() => 5 * 60_000);
     this.idGenerator = dependencies.idGenerator ?? randomUUID;
     this.clock = dependencies.clock ?? (() => new Date());
   }
@@ -245,6 +242,7 @@ export class TelemetryService {
         updated_at: nowIso,
         disabled_at: null,
       });
+      insertConnection(this.database, sourceId, "tapboard-telemetry", nowIso);
 
       appendActivity(
         this.database,
@@ -500,31 +498,13 @@ export class TelemetryService {
     return this.listSourceRows(listTelemetrySources(this.database));
   }
 
-  listActiveSources(): readonly TelemetrySourceWithKeyDetails[] {
-    return this.listSourceRows(listActiveTelemetrySources(this.database));
+  /** The newest value of each metric this source sent for each Tap. */
+  listLatestReadings(sourceIdRaw: string): readonly TelemetrySourceLatestReading[] {
+    return listLatestSourceReadings(this.database, validateTelemetrySourceId(sourceIdRaw));
   }
 
-  listAdminSourcePage(query: TelemetryAdminSourcePageQuery): TelemetryAdminSourcePage {
-    const normalizedQuery = boundedAdminSourceQuery(query.q);
-    const { state } = query;
-    const requestedPage = Number.isInteger(query.page)
-      ? Math.max(1, Math.min(10_000, query.page))
-      : 1;
-    const total = countTelemetrySourcesPage(this.database, normalizedQuery, state);
-    const pageSize = 25;
-    const pageCount = Math.max(1, Math.ceil(total / pageSize));
-    const page = Math.min(requestedPage, pageCount);
-    return {
-      items: this.listSourceRows(
-        listTelemetrySourcePage(this.database, normalizedQuery, state, page, pageSize),
-      ),
-      total,
-      page,
-      pageSize,
-      pageCount,
-      query: normalizedQuery,
-      state,
-    };
+  listActiveSources(): readonly TelemetrySourceWithKeyDetails[] {
+    return this.listSourceRows(listActiveTelemetrySources(this.database));
   }
 
   private listSourceRows(
@@ -853,6 +833,14 @@ export class TelemetryService {
       const { tapNumber: requestedTapNumber, sample } = items[i]!;
       const tap = findTapByNumber(this.database, requestedTapNumber);
       if (!tap) {
+        recordConnectionResult(this.database, {
+          connectionId: source.id,
+          kind: "reading",
+          outcome: "problem",
+          code: "taps.tap_not_found",
+          tapNumber: requestedTapNumber,
+          at: this.clock().toISOString(),
+        });
         throw new ApplicationError({
           category: "not_found",
           code: "taps.tap_not_found",
@@ -948,6 +936,12 @@ export class TelemetryService {
     // Execute in transaction
     this.database.withTransaction(() => {
       const transactionSettings = this.getSettings();
+      const previousReadings = new Map(
+        [...new Set(preflightItems.map((item) => item.tapId))].map((tapId) => [
+          tapId,
+          readLastReceivedAt(this.database, source.id, tapId),
+        ]),
+      );
       for (const item of itemsToProcess) {
         const res = this.processSingleSample(
           this.database,
@@ -996,6 +990,7 @@ export class TelemetryService {
           }
         }
       }
+      this.recordHistory(source.id, receivedAt, previousReadings, preflightItems, results);
     });
 
     let acceptedCount = 0;
@@ -1020,6 +1015,49 @@ export class TelemetryService {
       duplicateCount,
       results,
     };
+  }
+
+  /**
+   * History keeps what changed: a Tap's first reading, readings that came back, and refusals.
+   * Ordinary readings add nothing, or a scale reporting ten times a second would fill it.
+   */
+  private recordHistory(
+    sourceId: string,
+    receivedAt: Date,
+    previousReadings: ReadonlyMap<string, string | null>,
+    items: readonly { readonly tapId: string }[],
+    results: readonly BatchItemIngestResult[],
+  ): void {
+    const at = receivedAt.toISOString();
+    const accepted = new Set<string>();
+    for (const [index, result] of results.entries()) {
+      if (result.duplicate) continue;
+      const { tapId } = items[index]!;
+      const { tapNumber } = result;
+      const entry = { connectionId: sourceId, kind: "reading", tapNumber, at } as const;
+      if (result.outcome === "rejected") {
+        if (result.code === "telemetry.rate_limited" && !this.rateLimitDue(sourceId, tapId, at))
+          continue;
+        recordConnectionResult(this.database, { ...entry, outcome: "problem", code: result.code });
+        continue;
+      }
+      if (accepted.has(tapId)) continue;
+      accepted.add(tapId);
+      const previous = previousReadings.get(tapId) ?? null;
+      const gapMs = previous === null ? null : receivedAt.getTime() - Date.parse(previous);
+      if (gapMs !== null && gapMs < this.readingFreshnessMs(tapId)) continue;
+      const code = gapMs === null ? "readings_started" : "readings_resumed";
+      recordConnectionResult(this.database, { ...entry, outcome: "ok", code });
+    }
+  }
+
+  /** A device over its rate limit is noted once a minute, so refusing it stays cheap. */
+  private rateLimitDue(sourceId: string, tapId: string, at: string): boolean {
+    const key = `${sourceId}:${tapId}`;
+    const now = Date.parse(at);
+    if (now - (this.rateLimitLoggedAt.get(key) ?? -Infinity) < 60_000) return false;
+    this.rateLimitLoggedAt.set(key, now);
+    return true;
   }
 
   private processSingleSample(

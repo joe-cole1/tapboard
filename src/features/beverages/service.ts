@@ -14,6 +14,8 @@ import {
 } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
+import { insertConnection, recordConnectionResult } from "../connectors/repository.ts";
+import type { ConnectionTestResult } from "../connectors/types.ts";
 import type { SecretDescriptor, SecretsService } from "../secrets/service.ts";
 import { resolveBeverageDensity } from "./density.ts";
 import { resolveCustomPresentation, resolveLinkedPresentation } from "./presentation.ts";
@@ -39,7 +41,6 @@ import {
   readBrewfatherStatusStats,
   readCandidate,
   readCurrentRecipeSnapshot,
-  countImportedRecipeBeverages,
   readCustomProfile,
   readCustomRecipe,
   readPresentationOverrides,
@@ -260,6 +261,8 @@ export class BeverageService {
   readonly #logger: Logger | undefined;
   #periodicFailureFingerprint: string | undefined;
   #periodicGeneration = 0;
+
+  #testingBrewfather = false;
 
   constructor(database: DatabaseExecutor, options: BeverageServiceOptions = {}) {
     this.#database = database;
@@ -1489,6 +1492,7 @@ export class BeverageService {
 
     const account = this.#database.withTransaction(() => {
       const saved = upsertBrewfatherAccountIdentity(this.#database, input.userId, now);
+      insertConnection(this.#database, accountId, "brewfather", now);
 
       if (input.apiKey !== undefined) {
         if (!this.#secretsService) {
@@ -1502,6 +1506,14 @@ export class BeverageService {
           ...(actorOptions.now ? { now: actorOptions.now } : {}),
         });
       }
+      // Earlier results in the history say nothing about these credentials.
+      recordConnectionResult(this.#database, {
+        connectionId: accountId,
+        kind: "connect",
+        outcome: "ok",
+        code: "account_saved",
+        at: now,
+      });
 
       appendActivity(this.#database, {
         category: "admin",
@@ -1646,11 +1658,6 @@ export class BeverageService {
     };
   }
 
-  /** Custom beverages holding a recipe imported from a file. */
-  countImportedRecipes(): number {
-    return countImportedRecipeBeverages(this.#database, OFFLINE_RECIPE_ACCOUNT_ID);
-  }
-
   #brewfatherConnectionStatus(
     account: BrewfatherAccount | undefined,
     secrets: readonly SecretDescriptor[],
@@ -1791,8 +1798,13 @@ export class BeverageService {
       if (startedWith.result?.partial !== true) delete startedWith.result;
       return;
     }
+    const failed = accountFailed || result.linkedErrors > 0;
+    this.#recordBrewfatherResult(
+      "sync",
+      failed ? (result?.failures?.[0]?.code ?? "brewfather.unexpected") : null,
+    );
     startedWith.result = {
-      partial: accountFailed || result.linkedErrors > 0,
+      partial: failed,
       authenticationFailed:
         (accountFailed || result.connectionVerified !== true) &&
         (result?.authenticationFailed === true ||
@@ -1803,6 +1815,51 @@ export class BeverageService {
           ? null
           : (startedWith.result?.failureSince ?? null),
     };
+  }
+
+  /** The Test button: one small request with the saved account. It never turns sync on. */
+  async testBrewfather(): Promise<ConnectionTestResult> {
+    if (this.#disposed || this.#secretsService === undefined)
+      throw new BrewfatherError("disposed", "Brewfather integration is shut down.");
+    if (this.#testingBrewfather)
+      throw new ApplicationError({
+        category: "conflict",
+        code: "connections.test_running",
+        clientMessage: "A test is already running. Wait for its result.",
+      });
+    this.#testingBrewfather = true;
+    try {
+      const result = await this.#syncCoordinator.test(this.#database, this.#secretsService, {
+        now: this.#now,
+      });
+      if (this.#disposed || result === "changed") return { outcome: "changed" };
+      const code = result.failure?.code ?? null;
+      this.#recordBrewfatherResult("test", code);
+      this.#refreshBrewfatherConnection();
+      const evidence = this.#brewfatherConnection;
+      if (evidence !== undefined) {
+        const authenticationFailed = code === "brewfather.auth" || code === "brewfather.forbidden";
+        evidence.result = {
+          partial: code !== null,
+          authenticationFailed,
+          failureSince:
+            code === null ? null : (evidence.result?.failureSince ?? this.#now().getTime()),
+        };
+      }
+      return code === null ? { outcome: "ok" } : { outcome: "problem", code };
+    } finally {
+      this.#testingBrewfather = false;
+    }
+  }
+
+  #recordBrewfatherResult(kind: "sync" | "test", failureCode: string | null): void {
+    recordConnectionResult(this.#database, {
+      connectionId: DEFAULT_BREWFATHER_ACCOUNT_ID,
+      kind,
+      outcome: failureCode === null ? "ok" : "problem",
+      code: failureCode ?? (kind === "sync" ? "synced" : "tested"),
+      at: this.#now().toISOString(),
+    });
   }
 
   async completeBrewfatherBatch(

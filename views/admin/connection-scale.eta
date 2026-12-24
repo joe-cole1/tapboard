@@ -1,0 +1,51 @@
+<%/* What a scale or sensor's page shows between Status and History. */%>
+<% const s = it.scale; %>
+<% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
+<section aria-labelledby="connection-latest-heading">
+  <%~ include("/partials/section-heading", { id: "connection-latest-heading", title: "Latest data" }) %>
+  <% if (it.readings.length === 0) { %>
+    <%~ include("/partials/empty-state", { text: "No readings yet." }) %>
+  <% } else { %>
+    <table class="table">
+      <caption class="sr-only">Newest readings</caption>
+      <thead><tr><th scope="col">Reading</th><th scope="col">Value</th><th scope="col">Tap</th><th scope="col">Received</th></tr></thead>
+      <tbody>
+        <% for (const reading of it.readings) { %>
+          <tr>
+            <th scope="row"><%= reading.label %></th>
+            <td><%= reading.value %></td>
+            <td>Tap <%= reading.tapNumber %></td>
+            <td><%~ include("/partials/timestamp", reading.received) %></td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  <% } %>
+</section>
+<section aria-labelledby="connection-gives-heading">
+  <%~ include("/partials/section-heading", { id: "connection-gives-heading", title: "What it gives" }) %>
+  <% if (s.taps.length === 0) { %>
+    <p class="muted">No Tap uses it<% if (!it.connection.removed) { %> yet. Choose it on a Tap's Sensors page<% } %>.</p>
+  <% } else { %>
+    <ul>
+      <% for (const tap of s.taps) { %>
+        <li><a href="<%= tap.sensorsHref %>">Tap <%= tap.tapNumber %></a>: <%= tap.roles %></li>
+      <% } %>
+    </ul>
+  <% } %>
+</section>
+<% if (!it.connection.removed) { %>
+  <section aria-labelledby="connection-settings-heading">
+    <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: "Settings" }) %>
+    <p>Send the whole key as <code>Authorization: Bearer …</code>. Tapboard can't call the device, so the next reading is the test.</p>
+    <dl class="key-value-list">
+      <div><dt>Send readings to</dt><dd><code>POST <%= s.endpointUrl %></code></dd></div>
+      <div><dt>Key ID</dt><dd><code><%= s.keyPublicId %></code></dd></div>
+      <div><dt>Key issued</dt><dd><%~ include("/partials/timestamp", s.keyIssued) %></dd></div>
+      <div><dt>Added</dt><dd><%~ include("/partials/timestamp", s.added) %></dd></div>
+    </dl>
+    <%~ include("/partials/permanent-action", { id: "connection-key", blockers: [],
+      impact: "The key ID is not the key. A new key is shown once, and the current one stops working right away.",
+      action: `${it.base}/rotate`, hiddenFields: csrf, disclosure: "Replace key", buttonLabel: "Replace key" }) %>
+  </section>
+<% } %>
