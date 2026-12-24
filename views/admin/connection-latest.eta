@@ -1,4 +1,4 @@
-<%/* What a device's own JSON or Home Assistant's sensors say now, and what it becomes. */%>
+<%/* What a device's own JSON, Home Assistant's sensors or a broker's topics say now, and what it becomes. */%>
 <% const m = it.mapping; %>
 <section aria-labelledby="connection-latest-heading">
   <%~ include("/partials/section-heading", { id: "connection-latest-heading", title: "Latest data",
@@ -7,7 +7,7 @@
   <% if (m.mapped) { %>
     <table class="table">
       <caption class="sr-only">What each mapped field becomes</caption>
-      <thead><tr><th scope="col"><%= it.sensors ? "Sensor" : "Field" %></th><th scope="col">Received</th><th scope="col">Becomes</th><th scope="col">Goes to</th></tr></thead>
+      <thead><tr><th scope="col"><%= m.noun %></th><th scope="col">Received</th><th scope="col">Becomes</th><th scope="col">Goes to</th></tr></thead>
       <tbody>
         <% for (const row of m.rows) { %>
           <tr>

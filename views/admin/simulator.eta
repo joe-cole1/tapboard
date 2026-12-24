@@ -112,7 +112,15 @@
         <% for (const [index, message] of simulation.messages.entries()) { %>
           <details class="disclosure"<% if (index === 0) { %> open<% } %>>
             <summary><%= message.label %></summary>
+            <p class="muted">An MQTT broker would get it on <code><%= message.topic %></code></p>
             <pre class="message-preview" tabindex="0" role="region" aria-label="Live state of <%= message.label %>"><code data-simulation-message="<%= message.key %>"><%= message.json %></code></pre>
+          </details>
+        <% } %>
+        <% if (simulation.readAnswer) { %>
+          <details class="disclosure">
+            <summary>Answer to a read key</summary>
+            <p class="muted">What your own program would get for these Taps, as of when you opened this page. A real read key always gets your real taproom, also while the simulation is on.</p>
+            <pre class="message-preview" tabindex="0" role="region" aria-label="Answer to a read key"><code><%= simulation.readAnswer %></code></pre>
           </details>
         <% } %>
       </div>

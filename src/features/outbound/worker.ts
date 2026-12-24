@@ -15,6 +15,7 @@ import {
   readDestinationCredentialRevision,
   readDestinationProfile,
   recordFailure,
+  clearConnectivityState,
   recordSuccess,
   releaseClaim,
   setEnabledState,
@@ -36,12 +37,17 @@ import type {
 } from "./types.ts";
 import {
   HA_TOKEN_SLOT,
+  MQTT_PASSWORD_SLOT,
   MAX_OUTBOUND_DESTINATIONS,
   WEBHOOK_ENDPOINT_SLOT,
   credentialOrigin,
 } from "./outbound-validation.ts";
-import { boundedErrorCode, type TransportAttemptResult } from "./transport-types.ts";
-import type { HomeAssistantConnectionStateEvent } from "./transports/home-assistant.ts";
+import type { MqttReceived } from "./transports/mqtt.ts";
+import {
+  boundedErrorCode,
+  type ConnectionStateEvent,
+  type TransportAttemptResult,
+} from "./transport-types.ts";
 
 const DEFAULT_OWNER = "outbound-worker";
 /**
@@ -110,7 +116,7 @@ function promiseLike<T>(value: T | PromiseLike<T>): Promise<T> {
   return Promise.resolve(value);
 }
 
-type MissingSecret = "token" | "endpoint" | "header";
+type MissingSecret = "token" | "password" | "endpoint" | "header";
 const RESULT_CODES = {
   connect: "connected",
   delivery: "delivered",
@@ -119,6 +125,7 @@ const RESULT_CODES = {
 } as const;
 const MISSING_SECRET_CODES: Readonly<Record<MissingSecret, string>> = {
   token: "token_missing",
+  password: "password_missing",
   endpoint: "endpoint_missing",
   header: "header_secret_missing",
 };
@@ -190,7 +197,7 @@ export class OutboundWorker {
     this.#running = true;
     const generation = this.#generation;
     this.#timer = this.#setInterval(() => this.#poll(generation), this.#pollIntervalMs);
-    void this.#probeEnabledHomeAssistant(generation).catch((error: unknown) =>
+    void this.#openConnections(generation).catch((error: unknown) =>
       this.#reportError(error, generation),
     );
     this.#poll(generation);
@@ -399,8 +406,73 @@ export class OutboundWorker {
    */
   async testDestination(destinationId: string): Promise<ConnectionTestResult> {
     const generation = this.#generation;
-    const startedAt = now(this.#clock).toISOString();
-    const destination = this.#readDestination(destinationId, startedAt);
+    const test = this.#transports.test?.bind(this.#transports);
+    if (test === undefined) throw new Error("This transport has no test");
+    const tried = await this.#tryOut(destinationId, test);
+    if ("missing" in tried) {
+      const at = now(this.#clock).toISOString();
+      const result = { outcome: "failure", code: tried.missing } as const;
+      this.#recordResult(destinationId, "test", result, at);
+      return { outcome: "problem", code: tried.missing };
+    }
+    const { destination, result, isCurrent } = tried;
+    const wasWorking = destination.state === "healthy";
+    const stored = this.#database.withTransaction(() => {
+      const current = isCurrent();
+      if (current === undefined) return undefined;
+      const finishedAt = now(this.#clock).toISOString();
+      this.#recordResult(destinationId, "test", result, finishedAt);
+      // A connection that is off keeps its state; turning it on checks it again.
+      if (current.enabled)
+        this.#recordTransportStatus(destinationId, result, finishedAt, generation);
+      return { enabled: current.enabled };
+    });
+    if (stored === undefined) return { outcome: "changed" };
+    if (result.outcome !== "success") return { outcome: "problem", code: result.code };
+    // The connection that stays open may have given up on a refused sign-in.
+    if (stored.enabled && !wasWorking && destination.transport !== "webhook")
+      this.onDestinationCredentialsChanged(destinationId);
+    return { outcome: "ok" };
+  }
+
+  /** Passes on what a broker's topics say for a while. Nothing of it is recorded. */
+  async listen(
+    destinationId: string,
+    filter: string,
+    forMs: number,
+    onMessage: (message: MqttReceived) => void,
+  ): Promise<ConnectionTestResult> {
+    const listen = this.#transports.listen?.bind(this.#transports);
+    if (listen === undefined) throw new Error("This transport can't listen");
+    const tried = await this.#tryOut(destinationId, (input) =>
+      listen(input, filter, forMs, onMessage),
+    );
+    if ("missing" in tried) return { outcome: "problem", code: tried.missing };
+    if (tried.isCurrent() === undefined) return { outcome: "changed" };
+    const { outcome, code } = tried.result;
+    return outcome === "success" ? { outcome: "ok" } : { outcome: "problem", code };
+  }
+
+  /** Reaches a destination once with its current settings, on or off, one attempt at a time. */
+  async #tryOut(
+    destinationId: string,
+    attempt: (
+      input: Omit<OutboundTransportSendInput, "envelope">,
+    ) =>
+      | TransportAttemptResult
+      | OutboundTransportOutcome
+      | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>,
+  ): Promise<
+    | { readonly missing: string }
+    | {
+        readonly destination: OutboundDestination;
+        readonly result: ReturnType<typeof normalizeResult>;
+        /** The destination, while its address and credentials are still the ones that were tried. */
+        readonly isCurrent: () => OutboundDestination | undefined;
+      }
+  > {
+    const generation = this.#generation;
+    const destination = this.#readDestination(destinationId, now(this.#clock).toISOString());
     const version = destination?.currentVersion ?? null;
     if (destination === undefined || version === null || destination.retiredAt !== null)
       throw new ApplicationError({
@@ -414,7 +486,6 @@ export class OutboundWorker {
         code: "connections.test_running",
         clientMessage: "A test is already running. Wait for its result.",
       });
-    if (this.#transports.test === undefined) throw new Error("This transport has no test");
     this.#testing.add(destinationId);
     try {
       let input: Omit<OutboundTransportSendInput, "envelope">;
@@ -422,42 +493,28 @@ export class OutboundWorker {
         input = this.#transportInput(destination, version);
       } catch (error) {
         if (!(error instanceof MissingSecretError)) throw error;
-        const code = MISSING_SECRET_CODES[error.missing];
-        this.#recordResult(destinationId, "test", { outcome: "failure", code }, startedAt);
-        return { outcome: "problem", code };
+        return { missing: MISSING_SECRET_CODES[error.missing] };
       }
       let result: TransportAttemptResult | OutboundTransportOutcome;
       try {
-        result = await promiseLike(this.#transports.test(input));
+        result = await promiseLike(attempt(input));
       } catch {
         result = { outcome: "retryable_failure", errorCode: "transport_exception" };
       }
-      const normalized = normalizeResult(result);
-      const wasWorking = destination.state === "healthy";
-      const stored = this.#database.withTransaction(() => {
-        const finishedAt = now(this.#clock).toISOString();
-        const current = this.#readDestination(destinationId, finishedAt);
-        if (
-          !this.#isCurrent(generation) ||
-          current === undefined ||
-          current.retiredAt !== null ||
-          current.currentVersion?.id !== version.id ||
-          input.bindingGeneration !==
-            readDestinationCredentialRevision(this.#database, destinationId)
-        )
-          return undefined;
-        this.#recordResult(destinationId, "test", normalized, finishedAt);
-        // A connection that is off keeps its state; turning it on checks it again.
-        if (current.enabled)
-          this.#recordTransportStatus(destinationId, normalized, finishedAt, generation);
-        return { enabled: current.enabled };
-      });
-      if (stored === undefined) return { outcome: "changed" };
-      if (normalized.outcome !== "success") return { outcome: "problem", code: normalized.code };
-      // Home Assistant's lasting connection may have given up on a refused sign-in.
-      if (stored.enabled && !wasWorking && destination.transport === "home_assistant")
-        this.onDestinationCredentialsChanged(destinationId);
-      return { outcome: "ok" };
+      return {
+        destination,
+        result: normalizeResult(result),
+        isCurrent: () => {
+          const current = this.#readDestination(destinationId, now(this.#clock).toISOString());
+          return this.#isCurrent(generation) &&
+            current?.retiredAt === null &&
+            current.currentVersion?.id === version.id &&
+            input.bindingGeneration ===
+              readDestinationCredentialRevision(this.#database, destinationId)
+            ? current
+            : undefined;
+        },
+      };
     } finally {
       this.#testing.delete(destinationId);
     }
@@ -466,34 +523,43 @@ export class OutboundWorker {
   /** Lifecycle callback used by the application when a destination is enabled. */
   onDestinationEnabled(destinationId: string): void {
     const generation = this.#generation;
-    void this.#probeHomeAssistant(destinationId, generation).catch((error: unknown) =>
+    void this.#openConnection(destinationId, generation).catch((error: unknown) =>
       this.#reportError(error, generation),
     );
   }
 
-  /** Rebind HA after token replacement; webhooks are intentionally not probed. */
+  /** Open the connection again with what it needs now; a webhook has none. */
   onDestinationCredentialsChanged(destinationId: string): void {
-    if (this.#stopRequested) return;
-    this.#transports.closeDestination?.(destinationId);
+    this.#closeConnection(destinationId);
     this.onDestinationEnabled(destinationId);
   }
 
   /** Lifecycle callback used by the application when disabled or retired. */
   onDestinationDisabled(destinationId: string): void {
+    this.#closeConnection(destinationId);
+  }
+
+  #closeConnection(destinationId: string): void {
     if (this.#stopRequested) return;
-    this.#transports.closeDestination?.(destinationId);
+    let destination: OutboundDestination | undefined;
+    try {
+      destination = this.#readDestination(destinationId, now(this.#clock).toISOString());
+    } catch (error) {
+      this.#reportError(error, this.#generation);
+    }
+    this.#transports.closeDestination?.(destinationId, destination);
   }
 
   closeDestination(destinationId: string): void {
     this.onDestinationDisabled(destinationId);
   }
 
-  /** Durable evidence from the current persistent HA connection binding. */
-  onHomeAssistantConnectionState(event: HomeAssistantConnectionStateEvent): void {
+  /** What happened to a connection that stays open, if it still has the current settings. */
+  onConnectionState(event: ConnectionStateEvent): void {
     const generation = this.#generation;
     if (!this.#isCurrent(generation)) return;
-    // Home Assistant may have restarted, so it gets every current state again.
-    if (event.result.outcome === "success")
+    // The other side may have restarted, so it gets every current state again.
+    if (event.result.outcome === "success" || event.isOpen === true)
       this.#stateQueues.get(event.destinationId)?.queue.sendAll();
     this.#database.withTransaction(() => {
       const timestamp = now(this.#clock).toISOString();
@@ -502,7 +568,7 @@ export class OutboundWorker {
         destination === undefined ||
         !destination.enabled ||
         destination.retiredAt !== null ||
-        destination.transport !== "home_assistant" ||
+        destination.transport === "webhook" ||
         destination.currentVersion === null ||
         destination.currentVersion.id !== event.destinationVersionId ||
         event.bindingGeneration !==
@@ -612,14 +678,17 @@ export class OutboundWorker {
       config.destination.transport === "home_assistant" &&
       config.version.id !== config.destination.currentVersion?.id
     ) {
-      await this.#probeHomeAssistant(claim.destinationId, generation);
+      await this.#openConnection(claim.destinationId, generation);
     }
     return normalized.outcome === "success";
   }
 
   /** Stop a destination that can't be sent as configured, and say so like any other status change. */
   #disableForMissingSecret(destinationId: string, missing: MissingSecret, timestamp: string): void {
-    const reason = missing === "token" ? "token_missing" : "secret_missing";
+    const reason =
+      missing === "token" || missing === "password"
+        ? MISSING_SECRET_CODES[missing]
+        : "secret_missing";
     this.#database.withTransaction(() => {
       const before = this.#integrationStatus(destinationId, timestamp);
       this.#recordResult(
@@ -669,6 +738,7 @@ export class OutboundWorker {
     if (config.transport === "home_assistant") {
       return credentialOrigin(config.transport, config.baseUrl);
     }
+    if (config.transport === "mqtt") return credentialOrigin(config.transport, config.brokerUrl);
     if (!config.endpointConfigured || !config.endpointAvailable || this.#secrets === undefined) {
       return undefined;
     }
@@ -689,8 +759,8 @@ export class OutboundWorker {
     version: OutboundDestinationVersion,
   ): Omit<OutboundTransportSendInput, "envelope"> {
     const config = version.config;
-    if (config.transport === "home_assistant") {
-      // One connection carries every event, so it is always made with the current settings.
+    if (config.transport !== "webhook") {
+      // One connection carries everything, so it is always made with the current settings.
       const current = destination.currentVersion ?? version;
       return {
         ...this.#connectionInput(destination, current),
@@ -717,7 +787,7 @@ export class OutboundWorker {
     };
   }
 
-  /** What every connection to a destination needs: its headers and, for Home Assistant, its token. */
+  /** What every connection to a destination needs: its headers, and its token or password. */
   #connectionInput(
     destination: OutboundDestination,
     version: OutboundDestinationVersion,
@@ -740,7 +810,16 @@ export class OutboundWorker {
       headers,
       bindingGeneration: readDestinationCredentialRevision(this.#database, destination.id),
     };
-    if (config.transport !== "home_assistant") return connection;
+    if (config.transport === "webhook") return connection;
+    if (config.transport === "mqtt") {
+      if (config.username === null) return connection;
+      if (!config.passwordAvailable || this.#secrets === undefined)
+        throw new MissingSecretError("password");
+      return {
+        ...connection,
+        password: this.#secrets.revealPrivileged("outbound", destination.id, MQTT_PASSWORD_SLOT),
+      };
+    }
     if (!config.authConfigured || !config.authAvailable || this.#secrets === undefined)
       throw new MissingSecretError("token");
     return {
@@ -750,7 +829,7 @@ export class OutboundWorker {
     };
   }
 
-  async #probeEnabledHomeAssistant(generation: number): Promise<void> {
+  async #openConnections(generation: number): Promise<void> {
     if (!this.#isCurrent(generation)) return;
     const destinations = listDestinations(this.#database, {
       secrets: descriptors(this.#secrets),
@@ -762,13 +841,13 @@ export class OutboundWorker {
           (destination) =>
             destination.enabled &&
             destination.retiredAt === null &&
-            destination.transport === "home_assistant",
+            destination.transport !== "webhook",
         )
-        .map((destination) => this.#probeHomeAssistant(destination.id, generation)),
+        .map((destination) => this.#openConnection(destination.id, generation)),
     );
   }
 
-  async #probeHomeAssistant(destinationId: string, generation: number): Promise<void> {
+  async #openConnection(destinationId: string, generation: number): Promise<void> {
     if (!this.#isCurrent(generation)) return;
     if (this.#transports.ensureHealthy === undefined) return;
     const timestamp = now(this.#clock).toISOString();
@@ -777,7 +856,7 @@ export class OutboundWorker {
       destination === undefined ||
       !destination.enabled ||
       destination.retiredAt !== null ||
-      destination.transport !== "home_assistant" ||
+      destination.transport === "webhook" ||
       destination.currentVersion === null
     )
       return;
@@ -792,13 +871,21 @@ export class OutboundWorker {
       this.#disableForMissingSecret(destinationId, error.missing, timestamp);
       return;
     }
-    let result: TransportAttemptResult | OutboundTransportOutcome;
+    let result: TransportAttemptResult | OutboundTransportOutcome | undefined;
     try {
       result = await promiseLike(this.#transports.ensureHealthy(input));
     } catch {
-      result = { outcome: "retryable_failure", errorCode: "ha_probe_failed" };
+      result = {
+        outcome: "retryable_failure",
+        errorCode:
+          destination.transport === "home_assistant" ? "ha_probe_failed" : "transport_exception",
+      };
     }
     if (!this.#isCurrent(generation)) return;
+    if (result === undefined) {
+      this.#forgetConnectivity(destinationId, version.id);
+      return;
+    }
     const normalized = normalizeResult(result);
     const completedAt = now(this.#clock).toISOString();
     this.#database.withTransaction(() => {
@@ -812,6 +899,24 @@ export class OutboundWorker {
         input.bindingGeneration,
       );
       if (stored) this.#recordResult(destinationId, "connect", normalized, completedAt);
+    });
+  }
+
+  /** Nothing is read or sent any more, so how the last connection went says nothing now. */
+  #forgetConnectivity(destinationId: string, versionId: string): void {
+    this.#database.withTransaction(() => {
+      const timestamp = now(this.#clock).toISOString();
+      const before = this.#integrationStatus(destinationId, timestamp);
+      if (!clearConnectivityState(this.#database, destinationId, timestamp, versionId)) return;
+      const after = this.#integrationStatus(destinationId, timestamp);
+      if (before === undefined || after === undefined || before.state === after.state) return;
+      this.#onStatusChanged?.(this.#database, {
+        destinationId,
+        integrationType: after.transport,
+        previousState: before.state,
+        state: after.state,
+        occurredAt: timestamp,
+      });
     });
   }
 

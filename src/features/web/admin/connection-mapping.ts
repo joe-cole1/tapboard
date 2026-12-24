@@ -1,5 +1,5 @@
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
-import { hasMapping, type ConnectionSummary } from "../../connectors/types.ts";
+import { hasMapping, type ConnectionSummary, type ConnectorId } from "../../connectors/types.ts";
 import {
   checkMapping,
   evaluateRow,
@@ -14,6 +14,7 @@ import {
   type MappingTargets,
 } from "../../signals/mapping.ts";
 import { canGiveNumbers, isEntityId } from "../../signals/home-assistant.ts";
+import { fieldTopic, shortField, type TopicMessage } from "../../signals/mqtt.ts";
 import {
   canonicalPath,
   readField,
@@ -38,6 +39,7 @@ import {
   ROLE_LABELS,
   SIGNAL_NOUNS,
 } from "./connection-presentation.ts";
+import { problemSentence } from "./connection-sentences.ts";
 import { actor, messageLocation } from "./context.ts";
 import { type AdminPageRequest, registerAdminFormPage, registerAdminGet } from "./http.ts";
 import { renderAdmin } from "./layout.ts";
@@ -119,6 +121,53 @@ const METRIC_CHOICES = Object.entries(MAPPED_METRICS).map(([metric, { units }]) 
   })),
 }));
 
+/** What the mapping page says for each kind of connection. */
+interface MappingWords {
+  readonly noun: string;
+  readonly list: string;
+  /** The page's name before anything is mapped. */
+  readonly first: string;
+  readonly intro: string;
+  /** What the previews use, and what to do when there is nothing yet. */
+  readonly previews: string;
+  readonly nothing: string;
+}
+const DEVICE_WORDS: MappingWords = {
+  noun: "Field",
+  list: "Fields",
+  first: "Edit mapping",
+  intro:
+    "Choose what each field of the device's message is, and which Tap or Equipment it belongs to.",
+  previews: "The previews use the last message. Fields left as Not used are ignored.",
+  nothing:
+    "Send one message from the device and reload this page to pick from its fields, or type them.",
+};
+const HOME_ASSISTANT_WORDS: MappingWords = {
+  noun: "Sensor",
+  list: "Sensors",
+  first: "Choose sensors",
+  intro:
+    "Type part of a sensor's name and pick it, then choose what it is and which Tap or Equipment it belongs to.",
+  previews: "The previews use what Home Assistant shows now.",
+  nothing:
+    "Tapboard isn't connected to Home Assistant now, so it can't list the sensors. You can still type an entity ID.",
+};
+const MQTT_WORDS: MappingWords = {
+  noun: "Topic",
+  list: "Topics",
+  first: "Choose topics",
+  intro: "Choose what each topic says, and which Tap or Equipment it belongs to.",
+  previews: "The previews use the last messages. Topics left as Not used are ignored.",
+  nothing:
+    "Use Find topics below, or type a topic: scale/keg-1 if it sends only a number, or scale/keg-1.weight for a field of its JSON.",
+};
+const wordsFor = (connectorId: ConnectorId): MappingWords =>
+  connectorId === "home-assistant"
+    ? HOME_ASSISTANT_WORDS
+    : connectorId === "mqtt"
+      ? MQTT_WORDS
+      : DEVICE_WORDS;
+
 const goesTo = (row: MappingRow) =>
   `${targetName(row)} ${"equipment" in row ? SIGNAL_NOUNS[row.metric]! : mappedInput(row.metric)}`;
 
@@ -133,8 +182,10 @@ export function mappingDetail(
   connection: ConnectionSummary,
   now: Date,
 ): Record<string, unknown> {
-  const { signalService, homeAssistantSensors } = dependencies;
+  const { signalService, homeAssistantSensors, mqttSensors } = dependencies;
   const homeAssistant = connection.connectorId === "home-assistant";
+  const mqtt = connection.connectorId === "mqtt";
+  const words = wordsFor(connection.connectorId);
   const { timeZone, ...settings } = dependencies.displayService.getSettings();
   const unitSystem = unitSystemOf(settings);
   const input = homeAssistantSensors.getInput(connection.id);
@@ -142,25 +193,35 @@ export function mappingDetail(
   const current = homeAssistant ? homeAssistantSensors.current(connection.id) : undefined;
   const message = homeAssistant
     ? current && { at: now.toISOString(), fields: current }
-    : signalService.lastMessage(connection.id);
+    : mqtt
+      ? undefined
+      : signalService.lastMessage(connection.id);
+  // Each topic has a last message of its own.
+  const topics = new Map(mqttSensors.latest(connection.id).map((topic) => [topic.topic, topic]));
+  const messageFor = ({ field }: MappingRow): { at: string; fields: MessageFields } | undefined =>
+    mqtt ? topics.get(fieldTopic(field)) : message;
   const lastValues = signalService.lastValues(connection.id);
   const time = (value: string) => ({
     datetime: value,
     label: relativeTimeLabel(value, now.toISOString(), timeZone),
   });
-  const results = input.rows.map((row) =>
-    message === undefined ? undefined : evaluateRow(row, message.fields),
-  );
+  const results = input.rows.map((row) => {
+    const said = messageFor(row);
+    return said === undefined ? undefined : evaluateRow(row, said.fields);
+  });
   const missing = results.filter((result) => result?.state === "missing").length;
   const unmatched = message !== undefined && missing === input.rows.length;
   return {
     mappingHref: `${connectionPath(connection.id)}/mapping`,
-    mappingLabel: homeAssistant && input.rows.length === 0 ? "Choose sensors" : "Edit mapping",
-    nothingYet: homeAssistant
-      ? "No sensors chosen yet. Home Assistant can give a Tap or Equipment its weight, temperature or pressure, and a Tap its flow."
-      : connection.connectorId === "json-polling"
-        ? "No answer yet."
-        : "No messages yet.",
+    noun: words.noun,
+    mappingLabel: input.rows.length === 0 ? words.first : "Edit mapping",
+    nothingYet: mqtt
+      ? "No topics chosen yet. A broker can give a Tap or Equipment its weight, temperature or pressure, and a Tap its flow."
+      : homeAssistant
+        ? "No sensors chosen yet. Home Assistant can give a Tap or Equipment its weight, temperature or pressure, and a Tap its flow."
+        : connection.connectorId === "json-polling"
+          ? "No answer yet."
+          : "No messages yet.",
     mapped: input.rows.length > 0,
     received: message === undefined || homeAssistant ? null : time(message.at),
     missing:
@@ -170,26 +231,29 @@ export function mappingDetail(
     rows: input.rows.map((row, position) => {
       const result = results[position];
       const last = lastValues.get(position);
+      const stored = mqtt && topics.get(fieldTopic(row.field))?.stored === true;
       const shown =
-        result?.state === "ok"
-          ? { input: result.input, value: result.value, at: message!.at }
-          : result === undefined || result.state === "missing"
+        result?.state === "ok" && !stored
+          ? { input: result.input, value: result.value, at: messageFor(row)!.at }
+          : result === undefined || result.state === "missing" || stored
             ? last
             : undefined;
       return {
-        field: row.field,
+        field: mqtt ? shortField(row.field) : row.field,
         received:
           shown !== undefined
             ? String(shown.input)
-            : result?.state === "not_a_number"
-              ? "Not a number"
-              : result?.state === "out_of_bounds"
-                ? `${result.input}, too high or low`
-                : result === undefined
-                  ? "Nothing since Tapboard started"
-                  : homeAssistant
-                    ? "Not in Home Assistant now"
-                    : "Not in the last message",
+            : stored
+              ? `${result?.state === "ok" ? `${result.input}, stored` : "Stored"} by the broker, not counted`
+              : result?.state === "not_a_number"
+                ? "Not a number"
+                : result?.state === "out_of_bounds"
+                  ? `${result.input}, too high or low`
+                  : result === undefined
+                    ? "Nothing since Tapboard started"
+                    : homeAssistant
+                      ? "Not in Home Assistant now"
+                      : "Not in the last message",
         at: shown === undefined ? null : time(shown.at),
         becomes:
           shown === undefined
@@ -267,11 +331,15 @@ interface MappingForm {
   readonly taken?: MappingChoices["taken"];
   /** Why the last thing asked for wasn't done. */
   readonly error?: string;
+  /** The filter to find topics with. */
+  readonly topicFilter?: string;
 }
 
 /** What a mapping can choose from, and what each field says now. */
 interface Offered {
   readonly fields: MessageFields | undefined;
+  /** Topics whose last message the broker had stored; undefined for any other connection. */
+  readonly storedTopics?: ReadonlySet<string>;
   /** Home Assistant's own words for its entities; undefined for any other connection. */
   readonly entities?: ReadonlyMap<string, HomeAssistantEntity>;
 }
@@ -292,7 +360,7 @@ function unitWarning(row: MappingRow, unit: string | undefined): string {
 
 function rowPreview(
   row: FormRow,
-  { fields, entities }: Offered,
+  { fields, entities, storedTopics }: Offered,
   targets: MappingTargets,
   unitSystem: UnitSystem,
 ): string {
@@ -305,6 +373,7 @@ function rowPreview(
   const result = evaluateRow(checked, fields);
   switch (result.state) {
     case "missing":
+      if (storedTopics !== undefined) return "Nothing heard from it yet.";
       return entities === undefined ? "Not in the last message." : "Not in Home Assistant.";
     case "not_a_number":
       return entities === undefined
@@ -313,15 +382,21 @@ function rowPreview(
     case "out_of_bounds":
       return `${result.input} is higher or lower than Tapboard accepts for this.`;
     case "ok":
-      return `${result.input} → ${readingValue({ metric: checked.metric, value: result.value }, unitSystem)} → ${goesTo(checked)}${warning === "" ? "" : `.${warning}`}`;
+      return `${result.input} → ${readingValue({ metric: checked.metric, value: result.value }, unitSystem)} → ${goesTo(checked)}${storedTopics?.has(fieldTopic(checked.field)) ? ". The broker had stored this message, so Tapboard waits for the next one." : warning === "" ? "" : `.${warning}`}`;
   }
 }
 
 export function registerConnectionMapping(
   dependencies: RegisterConnectionMappingDependencies,
 ): void {
-  const { signalService, homeAssistantSensors, connectionService, equipmentService, tapService } =
-    dependencies;
+  const {
+    signalService,
+    homeAssistantSensors,
+    mqttSensors,
+    connectionService,
+    equipmentService,
+    tapService,
+  } = dependencies;
   const mappingPath = `${CONNECTIONS_PATH}/:id/mapping`;
   const pathOf = (params: Readonly<Record<string, string>>) =>
     `${connectionPath(params.id ?? "")}/mapping`;
@@ -357,12 +432,28 @@ export function registerConnectionMapping(
     return connection;
   };
 
+  const isHomeAssistant = (id: string) =>
+    connectionService.get(id).connectorId === "home-assistant";
+  const isMqtt = (id: string) => connectionService.get(id).connectorId === "mqtt";
+
+  /** What each topic last said: the ones just found, then the ones that are read. */
+  const heard = (id: string): readonly TopicMessage[] => [
+    ...new Map(
+      [...(mqttSensors.found(id) ?? []), ...mqttSensors.latest(id)].map((message) => [
+        message.topic,
+        message,
+      ]),
+    ).values(),
+  ];
+  const topicFields = (id: string): MessageFields =>
+    new Map(heard(id).flatMap(({ fields }) => [...fields]));
+
   const savedForm = (id: string): MappingForm => {
     const { timeField, rows, revision } = homeAssistantSensors.getInput(id);
     return {
       timeField: timeField ?? "",
       rows: rows.map((row) => ({
-        field: row.field,
+        field: isMqtt(id) ? shortField(row.field) : row.field,
         is: `${row.metric}:${row.unit}`,
         scale: String(row.scale),
         offset: String(row.offset),
@@ -378,17 +469,30 @@ export function registerConnectionMapping(
       [form.timeField, ...form.rows.map((row) => row.field)].map((field) => canonicalPath(field)),
     );
     const belongs = firstTarget(targetsNow());
-    const ready = [...(signalService.lastMessage(id)?.fields ?? [])]
+    const ready = [
+      ...(isMqtt(id) ? topicFields(id) : (signalService.lastMessage(id)?.fields ?? [])),
+    ]
       .filter(([field, { type }]) => type === "number" && !used.has(field))
       .slice(0, Math.max(0, MAX_MAPPING_ROWS - EMPTY_ROWS - form.rows.length))
-      .map(([field]) => ({ field, is: "", scale: "", offset: "", belongs }));
+      .map(([field]) => ({
+        field: isMqtt(id) ? shortField(field) : field,
+        is: "",
+        scale: "",
+        offset: "",
+        belongs,
+      }));
     return { ...form, rows: [...form.rows, ...ready] };
   };
 
-  const isHomeAssistant = (id: string) =>
-    connectionService.get(id).connectorId === "home-assistant";
-
   const offered = async (id: string): Promise<Offered> => {
+    if (isMqtt(id)) {
+      const fields = topicFields(id);
+      const stored = heard(id).filter((message) => message.stored);
+      return {
+        fields: fields.size === 0 ? undefined : fields,
+        storedTopics: new Set(stored.map(({ topic }) => topic)),
+      };
+    }
     if (!isHomeAssistant(id)) return { fields: signalService.lastMessage(id)?.fields };
     const entities = await homeAssistantSensors.entities(id);
     return {
@@ -436,6 +540,9 @@ export function registerConnectionMapping(
     // It may have been removed while Home Assistant answered.
     const connection = mappable(id);
     const { fields, entities } = offer;
+    const words = wordsFor(connection.connectorId);
+    const mqtt = connection.connectorId === "mqtt";
+    const found = mqtt ? mqttSensors.found(id) : undefined;
     const { timeZone, ...settings } = dependencies.displayService.getSettings();
     const unitSystem = unitSystemOf(settings);
     const targets = targetsNow();
@@ -459,9 +566,7 @@ export function registerConnectionMapping(
     const problemsFor = (row: number | null) =>
       problems.filter((problem) => problem.row === row).map((problem) => problem.message);
     const title =
-      entities !== undefined && homeAssistantSensors.getInput(id).rows.length === 0
-        ? "Choose sensors"
-        : "Edit mapping";
+      homeAssistantSensors.getInput(id).rows.length === 0 ? words.first : "Edit mapping";
     renderAdmin(
       dependencies,
       page.response,
@@ -511,9 +616,28 @@ export function registerConnectionMapping(
           },
         ].filter(({ options }) => options.length > 0),
         homeAssistant: entities !== undefined,
+        words,
+        finder: mqtt
+          ? {
+              filter: form.topicFilter ?? "",
+              found:
+                found?.map(({ topic, stored, fields: said }) => ({
+                  topic,
+                  stored,
+                  fields: [...said].map(([field, { type, number }]) => ({
+                    field: shortField(field),
+                    // Text could be private; numbers are what the page is for.
+                    says: type === "number" ? String(number) : TYPE_LABELS[type],
+                  })),
+                })) ?? null,
+            }
+          : null,
         fieldNames:
           entities === undefined
-            ? [...(fields?.keys() ?? [])].map((value) => ({ value, label: "" }))
+            ? [...(fields?.keys() ?? [])].map((field) => ({
+                value: mqtt ? shortField(field) : field,
+                label: "",
+              }))
             : [...entities.values()]
                 .filter(canGiveNumbers)
                 .map((entity) => ({ value: entity.id, label: entityLabel(entity) }))
@@ -557,6 +681,7 @@ export function registerConnectionMapping(
     timeField: form.timeField ?? "",
     rows: rowsFromForm(form),
     revision: form.revision ?? "",
+    topicFilter: form.topicFilter ?? "",
     taken: Object.fromEntries(
       Object.entries(form).flatMap(([name, answer]) =>
         name.startsWith("taken_") && (answer === "add" || answer === "instead")
@@ -572,6 +697,38 @@ export function registerConnectionMapping(
     readFormOptions: MAPPING_FORM,
     act: posted,
     page: (form, page) => render(page, page.params.id ?? "", form),
+  });
+
+  registerAdminFormPage(dependencies, `${mappingPath}/find`, {
+    returnPath: pathOf,
+    failure: "The topics could not be found.",
+    readFormOptions: MAPPING_FORM,
+    act: (values, _context, params): MappingForm => {
+      if (mappable(params.id ?? "").connectorId !== "mqtt")
+        throw new ApplicationError({
+          category: "not_found",
+          code: "connections.not_found",
+          clientMessage: "Connection not found.",
+        });
+      return posted(values);
+    },
+    page: async (form, page) => {
+      const id = page.params.id ?? "";
+      // What was found takes the place of the empty rows.
+      const usedRows = form.rows.filter(({ field, is }) => field.trim() !== "" || is !== "");
+      let error: string | undefined;
+      try {
+        const result = await mqttSensors.findTopics(id, (form.topicFilter ?? "").trim());
+        if (result.outcome === "changed") error = "The settings changed meanwhile. Try again.";
+        if (result.outcome === "problem") error = `Nothing found. ${problemSentence(result.code)}.`;
+      } catch (thrown) {
+        if (!isApplicationError(thrown)) throw thrown;
+        error = thrown.clientMessage;
+      }
+      const next =
+        error === undefined ? withSuggestions(id, { ...form, rows: usedRows }) : { ...form, error };
+      await render(page, id, next);
+    },
   });
 
   registerAdminFormPage(dependencies, `${mappingPath}/load`, {
@@ -623,6 +780,8 @@ export function registerConnectionMapping(
         const choices = { revision: form.revision, taken: form.taken ?? {} };
         if (connection.connectorId === "home-assistant")
           homeAssistantSensors.saveMapping(connection, mapping, choices, actor(context));
+        else if (connection.connectorId === "mqtt")
+          mqttSensors.saveMapping(connection, mapping, choices, actor(context));
         else signalService.saveMapping(id, mapping, choices, actor(context));
         return null;
       } catch (error) {

@@ -98,6 +98,7 @@ export function signalTaproom(
     rootKey: Buffer.alloc(32, 7).toString("base64url"),
   });
   const connections = new ConnectionService({
+    readKeyService: { list: () => [] },
     database,
     telemetryService: telemetry,
     signalService: signals,

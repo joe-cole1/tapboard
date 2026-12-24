@@ -16,14 +16,7 @@
       <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "revision", value: it.revision }, { name: "units", value: it.units }] }) %>
       <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="enabled" value="on"<% if (f.enabled === "on") { %> checked<% } %>
         /><span>Send live state <small><%= it.filtered ? "For the Taps its filter allows." : "For every Tap that is turned on." %></small></span></label>
-      <fieldset class="fieldset">
-        <legend>Equipment</legend>
-        <p class="muted">Choose what else to send. Equipment never shows on public pages.</p>
-        <% if (it.equipment.length === 0) { %><p class="muted">There is no Equipment yet.</p><% } %>
-        <% for (const { name, label } of it.equipment) { %>
-          <label class="choice"><input type="checkbox" name="<%= name %>" value="on"<% if (f[name] === "on") { %> checked<% } %> /> <span><%= label %></span></label>
-        <% } %>
-      </fieldset>
+      <%~ include("/partials/equipment-choices", { intro: "Choose what else to send. Equipment never shows on public pages.", boxes: it.equipment, form: f }) %>
       <fieldset class="fieldset">
         <legend>When</legend>
         <div class="auto-grid auto-grid--md">
@@ -34,9 +27,15 @@
         </div>
         <p class="muted">Smaller changes than these wait for the next repeat. The gap and the repeat count for each Tap. Another keg, a Mystery change, and readings that stop or come back are sent within seconds.</p>
       </fieldset>
-      <% if (it.homeAssistant) { %>
+      <% if (it.broker) { %>
+        <label class="field">Topic word <input name="topicWord" value="<%= f.topicWord %>" maxlength="40" required autocomplete="off" autocapitalize="none" spellcheck="false" />
+          <small class="field__help">Every topic starts with it. Give each Tapboard on the same broker its own word, or they overwrite each other.</small></label>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="discovery" value="on"<% if (f.discovery === "on") { %> checked<% } %>
+          /><span>Add them to Home Assistant <small>For a Home Assistant that uses the same broker. It gets a device with sensors for each Tap and piece of Equipment.</small></span></label>
+      <% } %>
+      <% if (it.homeAssistant || it.broker) { %>
         <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="showMysteryNames" value="on"<% if (f.showMysteryNames === "on") { %> checked<% } %>
-          /><span>Show Mystery Taps' real names <small>Anyone who sees them in Home Assistant can then learn what a Mystery Tap is.</small></span></label>
+          /><span>Show Mystery Taps' real names <small><%= it.broker ? "Anyone who may read these topics can then learn what a Mystery Tap is." : "Anyone who sees them in Home Assistant can then learn what a Mystery Tap is." %></small></span></label>
       <% } %>
       <div class="form-actions">
         <button class="button button--primary" type="submit">Save live state</button>
@@ -44,6 +43,27 @@
       </div>
     </form>
   </section>
+  <% if (it.broker) { %>
+    <section aria-labelledby="topics-heading">
+      <%~ include("/partials/section-heading", { id: "topics-heading", title: "Topics",
+        intro: "The broker stores the last message of each, so a program that connects later gets it at once." }) %>
+      <% if (it.broker.topics.length > 0) { %>
+        <table class="table">
+          <caption class="sr-only">Where each state is sent</caption>
+          <thead><tr><th scope="col">What</th><th scope="col">Topic</th></tr></thead>
+          <tbody>
+            <% for (const { label, topic } of it.broker.topics) { %>
+              <tr><th scope="row"><%= label %></th><td class="table__text"><code><%= topic %></code></td></tr>
+            <% } %>
+          </tbody>
+        </table>
+      <% } else { %>
+        <%~ include("/partials/empty-state", { text: "Turn on live state and save to see them." }) %>
+      <% } %>
+      <p class="muted">Anyone who may read the broker sees what Tapboard sends there. When a Tap is removed or no longer sent, Tapboard deletes its message from the broker. If the broker can't be reached at that moment, Tapboard does it when it connects again, as long as this connection stays on.</p>
+      <p class="muted">Tapboard never reads these topics as a scale. It can't recognize a value another program calculates from them, so don't choose such a value for a Tap.</p>
+    </section>
+  <% } %>
   <% if (it.homeAssistant) { %>
     <section aria-labelledby="ha-sensors-heading">
       <%~ include("/partials/section-heading", { id: "ha-sensors-heading", title: "Sensors for Home Assistant",

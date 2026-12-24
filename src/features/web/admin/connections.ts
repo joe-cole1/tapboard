@@ -1,8 +1,9 @@
 import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
-import { hasMapping, type ConnectionSummary } from "../../connectors/types.ts";
+import { hasMapping, worksBothWays, type ConnectionSummary } from "../../connectors/types.ts";
 import type { EventType } from "../../events/types.ts";
+import { ownSecret } from "../../outbound/own-secret.ts";
 import type { OutboundService } from "../../outbound/service.ts";
 import {
   validateHeaderSecretValue,
@@ -26,6 +27,7 @@ import {
 } from "../../beverages/beverage-validation.ts";
 import { validateCreateTelemetrySourceInput } from "../../telemetry/telemetry-validation.ts";
 import { POLL_INTERVALS, type PollingInput } from "../../signals/polling.ts";
+import { STATE_PATH } from "../../read-api/routes.ts";
 import { WEBHOOK_PATH } from "../../signals/routes.ts";
 import {
   type AdminActionResult,
@@ -59,6 +61,7 @@ import {
 import { targetName } from "../../signals/mapping.ts";
 import { mappingDetail } from "./connection-mapping.ts";
 import { outputRows } from "./connection-outputs.ts";
+import { newReadKeyFields, readKeyDetail, scopeFromForm } from "./connection-read-key.ts";
 import {
   CONNECTIONS_PATH,
   connectionPath,
@@ -106,6 +109,11 @@ const CONNECTION_KINDS = [
     text: "Gives Taps and Equipment readings from its sensors, and gets pours, kicked kegs and warnings.",
   },
   {
+    key: "mqtt",
+    label: "MQTT broker",
+    text: "Reads sensors from a broker you run, sends live state to it, or both.",
+  },
+  {
     key: "webhook",
     label: "Webhook",
     text: "Gets the same events at a web address, such as n8n or Node-RED.",
@@ -115,7 +123,15 @@ const CONNECTION_KINDS = [
     label: "Discord",
     text: "Posts the same events as messages in a Discord channel.",
   },
+  {
+    key: "read-key",
+    label: "Read key",
+    text: "Lets your own program or device ask for the current state.",
+  },
 ] as const;
+
+/** The kinds that are added as a destination, whatever else they can do. */
+const DESTINATION_KINDS = ["home-assistant", "mqtt", "webhook", "discord"] as const;
 
 /** The newest results are open; the rest of the last 200 sit behind one button. */
 const HISTORY_SHOWN = 10;
@@ -143,6 +159,10 @@ function kindLabel(connection: ConnectionSummary): string {
       return "Home Assistant";
     case "webhook":
       return connection.discord ? "Discord" : "Webhook";
+    case "mqtt":
+      return "MQTT broker";
+    case "read-key":
+      return "Read key";
   }
 }
 
@@ -151,7 +171,9 @@ function exchangeLabel(connection: ConnectionSummary): string {
   if (connection.connectorId === "brewfather") return "Gives beers";
   const gives = givesLabel(connection);
   if (isTelemetrySource(connection)) return gives;
-  // Home Assistant can do both, and one is enough.
+  if (connection.connectorId === "read-key")
+    return `Reads the current state${onlyTapsLabel(connection)}`;
+  // Home Assistant and a broker can do both, and one is enough.
   const gets = getsLabel(connection);
   const getsNothing = connection.events.length === 0 && connection.liveState === null;
   return gives === "" ? gets : getsNothing ? gives : `${gives} · ${gets}`;
@@ -173,7 +195,13 @@ function givesLabel({ taps: all, equipment }: ConnectionSummary): string {
   return given.length === 0 ? "" : `Gives ${given.join(", ")}`;
 }
 
-function getsLabel({ events, liveState, onlyTaps }: ConnectionSummary): string {
+function onlyTapsLabel({ onlyTaps }: ConnectionSummary): string {
+  if (onlyTaps === null) return "";
+  return onlyTaps === 0 ? ", for no Tap" : `, for ${onlyTaps} ${onlyTaps === 1 ? "Tap" : "Taps"}`;
+}
+
+function getsLabel(connection: ConnectionSummary): string {
+  const { events, liveState } = connection;
   const what = [
     ...(events.length === 0
       ? []
@@ -187,13 +215,7 @@ function getsLabel({ events, liveState, onlyTaps }: ConnectionSummary): string {
     ...(liveState === null ? [] : ["live state"]),
   ];
   if (what.length === 0) return "Gets nothing";
-  const taps =
-    onlyTaps === null
-      ? ""
-      : onlyTaps === 0
-        ? ", for no Tap"
-        : `, for ${onlyTaps} ${onlyTaps === 1 ? "Tap" : "Taps"}`;
-  return `Gets ${what.join(" and ")}${taps}`;
+  return `Gets ${what.join(" and ")}${onlyTapsLabel(connection)}`;
 }
 
 const LIST_FILTERS = [
@@ -285,7 +307,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
         kinds: CONNECTION_KINDS.filter(
           ({ key }) =>
             (key !== "brewfather" || !configured) &&
-            (!["home-assistant", "webhook", "discord"].includes(key) ||
+            (!DESTINATION_KINDS.some((kind) => kind === key) ||
               dependencies.outboundService !== undefined),
         ).map((kind) => ({ ...kind, href: `${CONNECTIONS_PATH}/new/${kind.key}` })),
       },
@@ -318,6 +340,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
           eventFields: EVENT_FIELDS,
           maxHeaderRows: MAX_HEADER_ROWS,
           pollIntervals: POLL_INTERVAL_OPTIONS,
+          readKey: kind.key === "read-key" ? newReadKeyFields(dependencies) : null,
         },
       );
     },
@@ -347,7 +370,7 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
         repeats:
           entry.repeatCount > 1 &&
           entry.code !== "telemetry.rate_limited" &&
-          !/^(?:signal|polling)\./u.test(entry.code)
+          !/^(?:signal|polling|read)\./u.test(entry.code)
             ? `${entry.repeatCount} times since ${timestampLabel(entry.firstAt, timeZone)}`
             : null,
       }));
@@ -408,12 +431,20 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
           brewfather:
             connection.connectorId === "brewfather" ? brewfatherDetail(dependencies, time) : null,
           destination:
-            connection.connectorId === "home-assistant" || connection.connectorId === "webhook"
+            worksBothWays(connection.connectorId) || connection.connectorId === "webhook"
               ? destinationDetail(dependencies, connection, time, now)
               : null,
-          sensors:
-            connection.connectorId === "home-assistant"
-              ? { removeBlockers: removeBlockers(dependencies, connection) }
+          sensors: worksBothWays(connection.connectorId)
+            ? { removeBlockers: removeBlockers(dependencies, connection) }
+            : null,
+          readKey:
+            connection.connectorId === "read-key"
+              ? readKeyDetail(
+                  dependencies,
+                  connection,
+                  originOf(dependencies.canonicalOrigin),
+                  time,
+                )
               : null,
           eventFields: EVENT_FIELDS,
           maxHeaderRows: MAX_HEADER_ROWS,
@@ -571,7 +602,9 @@ function destinationDetail(
         action: `${base}/settings`,
         mode: "blur",
         resource,
-        fields: SETTINGS_FIELDS.join(","),
+        fields: (destination.transport === "mqtt" ? BROKER_SETTINGS_FIELDS : SETTINGS_FIELDS).join(
+          ",",
+        ),
       },
     } satisfies Readonly<Record<string, AutosaveForm>>,
   };
@@ -602,7 +635,7 @@ export function registerConnectionMutations(
     },
   );
 
-  for (const kind of ["home-assistant", "webhook", "discord"] as const)
+  for (const kind of DESTINATION_KINDS)
     registerAdminAction(
       dependencies,
       `${CONNECTIONS_PATH}/new/${kind}`,
@@ -659,6 +692,22 @@ export function registerConnectionMutations(
     { maxBytes: 16_384, maxFields: 20 },
   );
 
+  registerAdminAction(
+    dependencies,
+    `${CONNECTIONS_PATH}/:id/scope`,
+    pathFromParams,
+    (form, context, params) => {
+      dependencies.readKeyService.update(
+        params.id ?? "",
+        { name: form.name, scope: scopeFromForm(dependencies, form) },
+        form.revision ?? "",
+        actor(context),
+      );
+    },
+    "Settings saved.",
+    { maxBytes: 65_536, maxFields: 400 },
+  );
+
   const saveSettings = (
     form: Readonly<Record<string, string>>,
     params: Readonly<Record<string, string>>,
@@ -697,14 +746,14 @@ export function registerConnectionMutations(
     "/admin/connections/:id/endpoint",
     pathFromParams,
     (form, _context, params) => {
-      const url = (form.url ?? "").trim();
-      if (url === "") invalidForm("Enter the new address.", "url");
-      requireOutboundService(dependencies).changeEndpoint(params.id ?? "", {
+      const url = requiredAddress(form, "Enter the new address.");
+      const { id, transport } = destinationFor(params);
+      requireOutboundService(dependencies).changeEndpoint(id, {
         url,
-        ...tokenFromForm(form),
+        ...(transport === "mqtt" ? signInFromForm(form) : tokenFromForm(form)),
       });
     },
-    "Address changed.",
+    "Address saved.",
     { maxBytes: 16_384, maxFields: 20 },
   );
 
@@ -858,6 +907,7 @@ export function registerConnectionMutations(
       if (connectorId === "brewfather")
         invalidForm("Remove the API key to stop Brewfather updates.");
       if (connectorId === "json-polling") dependencies.pollingService.remove(id, actor(context));
+      else if (connectorId === "read-key") dependencies.readKeyService.remove(id, actor(context));
       else if (isTelemetrySource({ connectorId }))
         dependencies.telemetryService.disableSource(id, actor(context));
       else requireOutboundService(dependencies).retire(id);
@@ -1016,14 +1066,14 @@ export function registerConnectionMutations(
     title: string,
     source: { readonly id: string; readonly name: string },
     machineKey: string,
-    webhook?: { readonly keyInAddress: boolean },
+    use: KeyUse = "telemetry",
   ): void =>
     sendHtml(
       response,
       200,
       dependencies.renderer.render(
         "/admin/machine-key",
-        machineKeyPageData(dependencies, context, title, source, machineKey, webhook),
+        machineKeyPageData(dependencies, context, title, source, machineKey, use),
       ),
     );
 
@@ -1062,6 +1112,21 @@ export function registerConnectionMutations(
     page: ({ source, token, keyInAddress }, page) =>
       showKey(page, "JSON webhook added", source, token, { keyInAddress }),
   });
+  registerAdminFormPage(dependencies, `${CONNECTIONS_PATH}/new/read-key`, {
+    returnPath: () => `${CONNECTIONS_PATH}/new/read-key`,
+    failure: "The read key could not be added.",
+    readFormOptions: { maxBytes: 65_536, maxFields: 400 },
+    done: {
+      path: () => CONNECTIONS_PATH,
+      message: "Read key added, but it could not be shown. Replace the key to get a new one.",
+    },
+    act: (form, context) =>
+      dependencies.readKeyService.create(
+        { name: form.name, scope: scopeFromForm(dependencies, form) },
+        actor(context),
+      ),
+    page: ({ client, token }, page) => showKey(page, "Read key added", client, token, "read"),
+  });
   registerAdminFormPage(dependencies, `${CONNECTIONS_PATH}/:id/rotate`, {
     returnPath: pathFromParams,
     failure: "The key could not be replaced.",
@@ -1071,6 +1136,11 @@ export function registerConnectionMutations(
     },
     act: (form, context, params) => {
       const id = params.id ?? "";
+      const connection = connectionService.get(id);
+      if (connection.connectorId === "read-key") {
+        const token = dependencies.readKeyService.replaceKey(id, actor(context));
+        return { source: connection, token, use: "read" as const };
+      }
       // Only a JSON webhook's form asks where the device puts the key.
       if (form.keyPlace === undefined) {
         const issued = dependencies.telemetryService.rotateSourceKey(id, actor(context));
@@ -1078,10 +1148,9 @@ export function registerConnectionMutations(
       }
       const keyInAddress = keyInAddressFromForm(form);
       const token = dependencies.signalService.replaceKey(id, keyInAddress, actor(context));
-      return { source: connectionService.get(id), token, webhook: { keyInAddress } };
+      return { source: connection, token, use: { keyInAddress } };
     },
-    page: ({ source, token, webhook }, page) =>
-      showKey(page, "Key replaced", source, token, webhook),
+    page: ({ source, token, use }, page) => showKey(page, "Key replaced", source, token, use),
   });
 }
 
@@ -1141,6 +1210,9 @@ const SETTINGS_FIELDS = [
   "allowPrivateNetwork",
 ];
 
+/** A broker gets no events. */
+const BROKER_SETTINGS_FIELDS = ["label", "allowPrivateNetwork"];
+
 /** A one-click switch posts the value it changes to: "true" or "false". */
 function switchValue(
   form: Readonly<Record<string, string>>,
@@ -1164,7 +1236,9 @@ function settingsResource(destination: OutboundDestination): Record<string, unkn
         destination.subscriptions.includes(field.eventType),
       ]),
     ),
-    ...(config?.transport === "webhook" ? { allowPrivateNetwork: config.allowPrivateNetwork } : {}),
+    ...(config === undefined || config.transport === "home_assistant"
+      ? {}
+      : { allowPrivateNetwork: config.allowPrivateNetwork }),
   };
 }
 
@@ -1243,19 +1317,32 @@ function outboundDestinationOrNotFound(
 /** The settings a destination's forms start from: never its address, token or a secret value. */
 function configPresentation(destination: OutboundDestination): Record<string, unknown> {
   const config = destination.currentVersion?.config;
-  const homeAssistant = config?.transport === "home_assistant";
-  const configured = homeAssistant ? config.authConfigured : config?.endpointConfigured === true;
-  const available = homeAssistant ? config.authAvailable : config?.endpointAvailable === true;
+  const { configured, available, missingCode } =
+    config === undefined
+      ? { configured: false, available: false, missingCode: "endpoint_missing" as const }
+      : ownSecret(config);
   return {
     credentialConfigured: configured,
     credentialLabel: available
       ? "Saved"
       : configured
         ? "Saved, but can't be read"
-        : homeAssistant
-          ? "No token"
-          : "No address",
-    ...(config?.transport === "webhook" ? { allowPrivateNetwork: config.allowPrivateNetwork } : {}),
+        : {
+            token_missing: "No token",
+            password_missing: "No password",
+            endpoint_missing: "No address",
+          }[missingCode],
+    ...(config === undefined || config.transport === "home_assistant"
+      ? {}
+      : { allowPrivateNetwork: config.allowPrivateNetwork }),
+    broker:
+      config?.transport === "mqtt"
+        ? {
+            url: config.brokerUrl,
+            username: config.username,
+            passwordSaved: config.passwordConfigured,
+          }
+        : null,
     staticHeaders: config?.staticHeaders ?? [],
     secretHeaders: (config?.secretHeaders ?? []).map((header) => ({
       name: header.name,
@@ -1314,11 +1401,38 @@ function tokenFromForm(form: Readonly<Record<string, string>>): {
     : { token: validateHomeAssistantToken(form.token) };
 }
 
+function requiredAddress(form: Readonly<Record<string, string>>, message: string): string {
+  const url = (form.url ?? "").trim();
+  return url === "" ? invalidForm(message, "url") : url;
+}
+
+/** A broker's user name and password; a blank password keeps the stored one. */
+function signInFromForm(form: Readonly<Record<string, string>>): {
+  readonly username: string | null;
+  readonly password?: string;
+} {
+  const username = (form.username ?? "").trim();
+  return {
+    username: username === "" ? null : username,
+    ...(form.password === undefined || form.password === "" ? {} : { password: form.password }),
+  };
+}
+
 /** The add form of a destination. */
 function destinationFromForm(
   form: Readonly<Record<string, string>>,
-  kind: "home-assistant" | "webhook" | "discord",
+  kind: (typeof DESTINATION_KINDS)[number],
 ): CreateOutboundDestinationInput {
+  if (kind === "mqtt")
+    return {
+      label: form.label ?? "",
+      transport: "mqtt",
+      required: form.required === "on",
+      enabled: form.enabled === "on",
+      brokerUrl: requiredAddress(form, "Enter the broker's address."),
+      allowPrivateNetwork: form.allowPrivateNetwork === "on",
+      ...signInFromForm(form),
+    };
   const transport = kind === "home-assistant" ? "home_assistant" : "webhook";
   const common = {
     label: form.label ?? "",
@@ -1352,8 +1466,10 @@ function settingsFromForm(
 ): OutboundSettingsInput {
   return {
     label: form.label ?? "",
-    subscriptions: subscriptionsFromForm(form),
-    ...(transport === "webhook" ? { allowPrivateNetwork: form.allowPrivateNetwork === "on" } : {}),
+    ...(transport === "mqtt" ? {} : { subscriptions: subscriptionsFromForm(form) }),
+    ...(transport === "home_assistant"
+      ? {}
+      : { allowPrivateNetwork: form.allowPrivateNetwork === "on" }),
   };
 }
 
@@ -1365,13 +1481,16 @@ function headersFromForm(form: Readonly<Record<string, string>>): OutboundHeader
   };
 }
 
+/** What the page that shows a key explains: posting readings, posting JSON, or reading. */
+type KeyUse = "telemetry" | "read" | { readonly keyInAddress: boolean };
+
 function machineKeyPageData(
   dependencies: MachineKeyPageDataDependencies,
   context: AdminContext,
   title: string,
   source: { readonly id: string; readonly name: string },
   machineKey: string,
-  webhook?: { readonly keyInAddress: boolean },
+  use: KeyUse,
 ): Readonly<Record<string, unknown>> {
   const display = dependencies.displayService.getSettings();
   const returnPath = connectionPath(source.id);
@@ -1393,14 +1512,17 @@ function machineKeyPageData(
     nav: adminNav(returnPath, breadcrumbs),
     source: { name: source.name },
     machineKey,
-    webhook: webhook ?? null,
+    read: use === "read",
+    webhook: typeof use === "string" ? null : use,
     endpointUrl:
-      webhook === undefined
-        ? telemetryEndpointUrl(dependencies.canonicalOrigin)
-        : webhookUrl(
-            dependencies.canonicalOrigin,
-            source.id,
-            webhook.keyInAddress ? machineKey : undefined,
-          ),
+      use === "read"
+        ? `${originOf(dependencies.canonicalOrigin)}${STATE_PATH}`
+        : use === "telemetry"
+          ? telemetryEndpointUrl(dependencies.canonicalOrigin)
+          : webhookUrl(
+              dependencies.canonicalOrigin,
+              source.id,
+              use.keyInAddress ? machineKey : undefined,
+            ),
   };
 }

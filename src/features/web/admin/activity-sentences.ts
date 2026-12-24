@@ -204,6 +204,22 @@ function sourceSentence(entry: Entry): string | null {
   }
 }
 
+function readKeySentence({ action, facts }: Entry): string | null {
+  const key = facts.name ?? "a deleted read key";
+  switch (action) {
+    case "api_key_created":
+      return `${key} added as a read key`;
+    case "api_key_rotated":
+      return `${key} key replaced`;
+    case "api_key_revoked":
+      return `${key} removed`;
+    case "entity_changed":
+      return `${key} settings changed`;
+    default:
+      return null;
+  }
+}
+
 function healthSentence({ facts }: Entry): string | null {
   if (facts.checkId === null) return null;
   const equipment = (EQUIPMENT_CHECK_IDS as readonly string[]).includes(facts.checkId);
@@ -262,6 +278,8 @@ function recordSentence(entry: Entry, unitSystem: string): string | null {
       return brewfatherSentence(facts);
     case "telemetry_source":
       return sourceSentence(entry);
+    case "read_client":
+      return readKeySentence(entry);
     case "outbound_destination":
       return outboundSentence(entry);
     case "equipment":

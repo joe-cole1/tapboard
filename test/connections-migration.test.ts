@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ import {
   type DatabaseExecutor,
 } from "../src/infrastructure/database/connection.ts";
 import { CURRENT_SCHEMA_VERSION, MIGRATIONS } from "../src/infrastructure/database/migrations.ts";
-import { fakeReceivers } from "./fixtures/fake-receivers.ts";
+import { fakeReceivers, type ReceivedMessage } from "./fixtures/fake-receivers.ts";
 
 const fixture = (version: number) =>
   readFileSync(new URL(`./fixtures/schema-${version}.sql`, import.meta.url), "utf8");
@@ -51,9 +52,17 @@ const targetRows = (database: DatabaseExecutor, sql: string) =>
     assert.equal(equipmentId, null);
     return row;
   });
+/** The rows of a table. Version 40 gave keys a permission: each older one can only write. */
+const tableRows = (database: DatabaseExecutor, table: string, order = "") =>
+  rows(database, `SELECT * FROM ${table} ${order}`).map((row) => {
+    if (table !== "machine_api_keys") return row;
+    const { permission = "write", ...key } = row;
+    assert.equal(permission, "write");
+    return key;
+  });
 const snapshot = (database: DatabaseExecutor) =>
   Object.fromEntries(
-    UNCHANGED.map((table) => [table, rows(database, `SELECT * FROM ${table} ORDER BY 1, 2, 3`)]),
+    UNCHANGED.map((table) => [table, tableRows(database, table, "ORDER BY 1, 2, 3")]),
   );
 const idOf = (database: DatabaseExecutor, label: string) =>
   rows(database, `SELECT id FROM outbound_destinations WHERE label = '${label}'`)[0]!.id as string;
@@ -392,13 +401,13 @@ for (const version of [34, 35, 36, 37])
     }
   });
 
-/** Every table with rows of its own, except the migration ledger. */
+/** Every table with rows of its own, except the migration ledger and version 40's new table. */
 const everything = (database: DatabaseExecutor): Record<string, unknown> =>
   Object.fromEntries(
     rows(
       database,
-      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations' ORDER BY name",
-    ).map(({ name }) => [name, rows(database, `SELECT * FROM ${name as string}`)]),
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('schema_migrations', 'read_clients') ORDER BY name",
+    ).map(({ name }) => [name, tableRows(database, name as string)]),
   ) as Record<string, unknown>;
 
 void test("a version 38 database keeps every row, and takes event types it doesn't know yet", (context) => {
@@ -407,7 +416,7 @@ void test("a version 38 database keeps every row, and takes event types it doesn
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name <> 'outbound_destination_subscriptions' AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'machine_api_keys', 'read_clients') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 38, (database) => {
     earlier = everything(database);
@@ -451,21 +460,8 @@ void test("a version 38 database keeps every row, and takes event types it doesn
   }
 });
 
-void test("after upgrading version 38 keys and secrets work, and each queued event arrives once with the body it had", async (context) => {
-  const queued = new Map<string, readonly string[]>();
-  const { path } = taproomAt(context, 38, (database) => {
-    for (const label of ["Fake Home Assistant", "Fake webhook", "Fake light"])
-      queued.set(
-        label,
-        rows(
-          database,
-          `SELECT envelope_json AS body FROM outbound_events e
-           JOIN outbound_deliveries d ON d.event_id = e.id
-           WHERE d.state = 'pending' AND d.destination_id = '${idOf(database, label)}'
-           ORDER BY e.occurred_at`,
-        ).map(({ body }) => body as string),
-      );
-  });
+/** Starts the current Tapboard on a database and lets it deliver everything that was queued. */
+async function deliverQueued(path: string): Promise<readonly ReceivedMessage[]> {
   const receivers = fakeReceivers();
   const sent = receivers.received;
   let worker: OutboundWorker | undefined;
@@ -479,17 +475,22 @@ void test("after upgrading version 38 keys and secrets work, and each queued eve
     },
     logger: { ...console, error: () => undefined, info: () => undefined },
     fetchJson: () => Promise.resolve({ text: "{}" }),
-    createOutboundRuntime: ({ database, secrets, publicContextResolver }) => {
+    createOutboundRuntime: ({ database, secrets, publicContextResolver, messageNamesResolver }) => {
       const webhook = new WebhookTransport(receivers.transport);
       worker = new OutboundWorker({
         database,
         secrets,
-        clock: { now: () => new Date("2026-12-24T19:00:00.000Z") },
+        clock: { now: () => new Date("2026-12-25T19:00:00.000Z") },
         transports: {
           send: (input) => {
             if (input.destination.transport !== "home_assistant")
               return webhook.sendEvent(
-                { ...input, endpoint: input.endpoint!, publicContextResolver },
+                {
+                  ...input,
+                  endpoint: input.endpoint!,
+                  publicContextResolver,
+                  namesResolver: messageNamesResolver,
+                },
                 input.envelope,
               );
             sent.push({
@@ -506,8 +507,27 @@ void test("after upgrading version 38 keys and secrets work, and each queued eve
     },
   });
   await application.start();
-  for (let poll = 0; poll < 12; poll += 1) await worker!.pollOnce();
+  for (let poll = 0; poll < 20; poll += 1) await worker!.pollOnce();
   await application.stop();
+  return sent;
+}
+
+void test("after upgrading version 38 keys and secrets work, and each queued event arrives once with the body it had", async (context) => {
+  const queued = new Map<string, readonly string[]>();
+  const { path } = taproomAt(context, 38, (database) => {
+    for (const label of ["Fake Home Assistant", "Fake webhook", "Fake light"])
+      queued.set(
+        label,
+        rows(
+          database,
+          `SELECT envelope_json AS body FROM outbound_events e
+           JOIN outbound_deliveries d ON d.event_id = e.id
+           WHERE d.state = 'pending' AND d.destination_id = '${idOf(database, label)}'
+           ORDER BY e.occurred_at`,
+        ).map(({ body }) => body as string),
+      );
+  });
+  const sent = await deliverQueued(path);
   // Starting up also ends the flow pour that was open on Tap 2, which is an event of its own.
   const earlier = sent.filter(({ body }) => !/293ec117|Tap 2/u.test(body));
   const received = (to: string) => earlier.filter((message) => message.to === to);
@@ -577,7 +597,118 @@ void test("after upgrading version 38 keys and secrets work, and each queued eve
   }
 });
 
-for (const version of [34, 35, 36, 37, 38])
+void test("a version 39 database keeps every row, and every key it has can only write", (context) => {
+  let earlier: unknown;
+  let schema: unknown;
+  const schemaOf = (database: DatabaseExecutor) =>
+    rows(
+      database,
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('machine_api_keys', 'read_clients') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+    );
+  const { path } = taproomAt(context, 39, (database) => {
+    earlier = everything(database);
+    schema = schemaOf(database);
+  });
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.equal(database.pragma<number>("user_version", { simple: true }), 40);
+      assert.deepEqual(everything(database), earlier, start);
+      assert.deepEqual(rows(database, "SELECT * FROM read_clients"), []);
+      assert.deepEqual(
+        rows(database, "SELECT permission, count(*) AS count FROM machine_api_keys GROUP BY 1"),
+        [{ permission: "write", count: 7 }],
+      );
+      assert.deepEqual(schemaOf(database), schema, start);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+      assert.throws(
+        () => database.execute("UPDATE machine_api_keys SET permission = 'admin'"),
+        /CHECK/u,
+      );
+    } finally {
+      database.close();
+    }
+  }
+});
+
+void test("after upgrading version 39 keys, secrets and sensors work, and each queued event arrives once with the body it had", async (context) => {
+  const { path } = taproomAt(context, 39);
+  const sent = (await deliverQueued(path)).filter(({ body }) => !/293ec117|Tap 2/u.test(body));
+  const received = (to: string) =>
+    sent.filter((message) => message.to === to).map(({ body }) => body);
+  // As version 39 wrote them. Each was queued under another template.
+  assert.deepEqual(received("own.example.test/FAKE_OWN"), [
+    '{"poured":510,"tap":1}',
+    '{"ml":520,"tap":1}',
+  ]);
+  assert.deepEqual(
+    received("names.example.test/FAKE_NAMES").map((body) => {
+      const { data, names } = JSON.parse(body) as Record<string, unknown>;
+      return { data, names };
+    }),
+    [510, 520].map((ml) => ({
+      data: { volume_ml: ml },
+      names: {
+        beverage: { abv: null, mystery: false, name: "Fake beer", style: null },
+        equipment: null,
+        tap: { name: null, number: 1 },
+      },
+    })),
+  );
+  const counts = new Map<string, number>();
+  for (const { to } of sent) counts.set(to, (counts.get(to) ?? 0) + 1);
+  assert.deepEqual(Object.fromEntries(counts), {
+    "Home Assistant": 6,
+    "chat.example.test/FAKE_CHAT": 1,
+    "chat.example.test/FAKE_CHAT_2": 4,
+    "hooks.example.test/FAKE_PATH": 6,
+    "light.example.test/FAKE_LIGHT": 5,
+    "names.example.test/FAKE_NAMES": 2,
+    "own.example.test/FAKE_OWN": 2,
+  });
+  // Every message to the byte, as the version 39 code sent them.
+  assert.equal(
+    createHash("sha256")
+      .update(
+        sent
+          .map(({ to, body }) => `${to} ${body}`)
+          .sort()
+          .join("\n"),
+      )
+      .digest("hex"),
+    "9c2f47d5616fb8963dea81a17709e55632a8cc1b13248a2b1601beaec8426ada",
+  );
+  for (const [to, value] of [
+    ["own", "FAKE_OWN_HEADER"],
+    ["names", "FAKE_NAMES_HEADER"],
+  ] as const)
+    for (const message of sent.filter((item) => item.to.startsWith(to)))
+      assert.equal(message.headers["x-key"], value);
+
+  const database = openDatabase(path);
+  try {
+    const telemetry = new TelemetryService({
+      database,
+      machineKeyService: createMachineKeyService(database),
+    });
+    const key = (name: string) => new RegExp(`${name} = (tbk_\\S+)`, "u").exec(fixture(39))![1]!;
+    assert.equal(telemetry.authenticateSourceToken(key("Fake scale 1"))?.name, "Fake scale 1");
+    assert.equal(telemetry.authenticateSourceToken(key("Fake removed scale")), undefined);
+    for (const name of ["Fake webhook meter", "Fake tank scale"])
+      assert.equal(telemetry.authenticateSourceToken(key(name), "json-webhook")?.name, name);
+    const secrets = createSecretsService(database, { rootKey: ROOT_KEY });
+    const polled = rows(database, "SELECT connection_id AS id FROM signal_polls")[0]!.id as string;
+    assert.equal(secrets.revealPrivileged("signal", polled, "header"), "FAKE_POLL_HEADER");
+    assert.equal(
+      secrets.revealPrivileged("brewfather", "default", "api_key"),
+      "FAKE_BREWFATHER_KEY",
+    );
+  } finally {
+    database.close();
+  }
+});
+
+for (const version of [34, 35, 36, 37, 38, 39])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);

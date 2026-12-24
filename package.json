@@ -24,7 +24,8 @@
   },
   "dependencies": {
     "better-sqlite3": "13.0.3",
-    "eta": "4.6.0"
+    "eta": "4.6.0",
+    "mqtt": "5.18.1"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

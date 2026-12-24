@@ -12,7 +12,7 @@ import {
   readConnectorId,
   recordConnectionResult,
 } from "../connectors/repository.ts";
-import type { ConnectorId } from "../connectors/types.ts";
+import { worksBothWays, type ConnectorId } from "../connectors/types.ts";
 import type { MachineKeyService } from "../machine-keys/service.ts";
 import {
   findActiveAssignmentByTapId,
@@ -199,7 +199,7 @@ const TELEMETRY_MAINTENANCE_SAMPLE_INTERVAL = 100;
 /** The kinds of connection that send readings, each through its own address. */
 export type SourceConnectorId = Extract<
   ConnectorId,
-  "tapboard-telemetry" | "json-webhook" | "json-polling" | "home-assistant"
+  "tapboard-telemetry" | "json-webhook" | "json-polling" | "home-assistant" | "mqtt"
 >;
 
 export interface TelemetryActorOptions {
@@ -390,7 +390,9 @@ export class TelemetryService {
   /** Whether Tapboard fetches a source's readings itself, so its key is never used. */
   isReadByTapboard(sourceId: string): boolean {
     const connectorId = readConnectorId(this.database, sourceId);
-    return connectorId === "json-polling" || connectorId === "home-assistant";
+    return (
+      connectorId !== undefined && (connectorId === "json-polling" || worksBothWays(connectorId))
+    );
   }
 
   /** Issues a replacement key, labelled with the source name, and revokes the current one. */
@@ -597,7 +599,10 @@ export class TelemetryService {
     token: string,
     connectorId: SourceConnectorId = "tapboard-telemetry",
   ): TelemetrySource | undefined {
-    const verified = this.machineKeyService.verify(token, { now: this.clock });
+    const verified = this.machineKeyService.verify(token, {
+      permission: "write",
+      now: this.clock,
+    });
     if (!verified) {
       return undefined;
     }

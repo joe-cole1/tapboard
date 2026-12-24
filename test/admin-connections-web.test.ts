@@ -155,7 +155,7 @@ function writtenCodes(): readonly string[] {
     for (const match of source.matchAll(pattern)) codes.add(match[1]!);
   };
   for (const file of readdirSync(new URL("../src/features/outbound/transports/", import.meta.url)))
-    read(`outbound/transports/${file}`, /["'`]((?:ha|webhook)_[a-z_]+)["'`]/gu);
+    read(`outbound/transports/${file}`, /["'`]((?:ha|webhook|mqtt)_[a-z_]+)["'`]/gu);
   for (const file of ["outbound/worker.ts", "outbound/repository.ts"])
     read(file, /["'`]([a-z]+_(?:missing|unreadable|changed|exception|failed|permanent))["'`]/gu);
   read("outbound/service.ts", /["'`]([a-z]+_(?:missing|secret))["'`]/gu);
@@ -171,6 +171,7 @@ function writtenCodes(): readonly string[] {
     "signals/service.ts",
     "signals/polling.ts",
     "signals/fetch-json.ts",
+    "signals/mqtt.ts",
   ])
     read(file, /"((?:signal|polling)\.[a-z_]+|secret[a-z_.]+)"/gu);
   codes.delete("signal.message_arrived"); // Not a problem; checked with the others that worked.

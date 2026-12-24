@@ -1,0 +1,7 @@
+<%/* A read key's name and what it may read. it.form: the current values; it.taps, it.equipment: [{ name, label }] */%>
+<label class="field">Name <input name="name" maxlength="120" required autocomplete="off" value="<%= it.form.name %>" /></label>
+<%~ include("/partials/target-choices", { field: "taps", legend: "Taps", all: "All Taps, also new ones", chosen: "Only these Taps",
+  boxes: it.taps, none: "There are no Taps yet.", form: it.form }) %>
+<%~ include("/partials/equipment-choices", { intro: "Choose what else it may read. Equipment never shows on public pages.", boxes: it.equipment, form: it.form }) %>
+<label class="switch"><input class="switch__control" role="switch" type="checkbox" name="showMysteryNames" value="on"<% if (it.form.showMysteryNames === "on") { %> checked<% } %>
+  /><span>Show Mystery Taps' real names <small>Anyone with this key can then learn what a Mystery Tap is.</small></span></label>

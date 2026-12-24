@@ -1,7 +1,11 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 
+/** What a key is for; never both. */
+export type MachineKeyPermission = "write" | "read";
+
 export interface MachineKeyRow {
   readonly id: string;
+  readonly permission: MachineKeyPermission;
   readonly publicId: string;
   readonly verificationDigest: Uint8Array;
   readonly label: string;
@@ -13,6 +17,7 @@ export interface MachineKeyRow {
 
 interface RawMachineKeyRow {
   readonly id: string;
+  readonly permission: MachineKeyPermission;
   readonly public_id: string;
   readonly verification_digest: Buffer;
   readonly label: string;
@@ -56,6 +61,7 @@ function mapRow(row: RawMachineKeyRow): MachineKeyRow {
     throw new Error("Stored machine key is invalid");
   return {
     id: row.id,
+    permission: row.permission,
     publicId: row.public_id,
     verificationDigest: new Uint8Array(row.verification_digest),
     label: row.label,
@@ -66,7 +72,7 @@ function mapRow(row: RawMachineKeyRow): MachineKeyRow {
   };
 }
 
-const SELECT = `SELECT id, public_id, verification_digest, label, created_at,
+const SELECT = `SELECT id, permission, public_id, verification_digest, label, created_at,
                        last_used_at, revoked_at, replacement_for_id
                 FROM machine_api_keys`;
 
@@ -99,14 +105,25 @@ export function insertMachineKeyRow(database: DatabaseExecutor, row: MachineKeyR
   return (
     database
       .prepare<
-        [string, string, Buffer, string, string, string | null, string | null, string | null]
+        [
+          string,
+          string,
+          string,
+          Buffer,
+          string,
+          string,
+          string | null,
+          string | null,
+          string | null,
+        ]
       >(
         `INSERT INTO machine_api_keys
-     (id, public_id, verification_digest, label, created_at, last_used_at, revoked_at, replacement_for_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+     (id, permission, public_id, verification_digest, label, created_at, last_used_at, revoked_at, replacement_for_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
+        row.permission,
         row.publicId,
         Buffer.from(row.verificationDigest),
         row.label,

@@ -14,6 +14,7 @@ import {
   readMachineKeyByPublicId,
   revokeMachineKeyRow,
   touchMachineKeyRow,
+  type MachineKeyPermission,
   type MachineKeyRow,
 } from "./repository.ts";
 
@@ -125,7 +126,10 @@ export class MachineKeyService {
 
   create(
     label: unknown,
-    options: MachineKeyMutationOptions = {},
+    options: MachineKeyMutationOptions & {
+      /** `write` unless given: for readings. */
+      readonly permission?: MachineKeyPermission;
+    } = {},
   ): { readonly token: string; readonly descriptor: MachineKeyDescriptor } {
     const normalizedLabel = labelValue(label);
     const random = this.#options.randomBytes ?? nodeRandomBytes;
@@ -146,6 +150,7 @@ export class MachineKeyService {
     if (!UUID.test(id)) throw new Error("Machine-key generation failed");
     const row: MachineKeyRow = {
       id,
+      permission: options.permission ?? "write",
       publicId,
       verificationDigest: new Uint8Array(tokenDigest(token)),
       label: normalizedLabel,
@@ -197,6 +202,7 @@ export class MachineKeyService {
     if (!UUID.test(replacementId)) throw new Error("Machine-key generation failed");
     const replacement: MachineKeyRow = {
       id: replacementId,
+      permission: old.permission,
       publicId,
       verificationDigest: new Uint8Array(tokenDigest(token)),
       label: normalizedLabel,
@@ -244,9 +250,10 @@ export class MachineKeyService {
     });
   }
 
+  /** A key with another permission than the one asked for, `write` unless given, is no key. */
   verify(
     token: unknown,
-    options: { readonly now?: () => Date } = {},
+    options: { readonly permission?: MachineKeyPermission; readonly now?: () => Date } = {},
   ): MachineKeyVerification | undefined {
     const parsed = parseMachineKeyToken(token);
     const candidateDigest = tokenDigest(
@@ -257,7 +264,12 @@ export class MachineKeyService {
     const expectedDigest = row?.verificationDigest ?? new Uint8Array(tokenDigest(DUMMY_TOKEN));
     const matches = timingSafeEqual(candidateDigest, Buffer.from(expectedDigest));
     const now = timestamp(options.now ?? this.#options.now);
-    if (!matches || row === undefined || row.revokedAt !== null) {
+    if (
+      !matches ||
+      row === undefined ||
+      row.revokedAt !== null ||
+      row.permission !== (options.permission ?? "write")
+    ) {
       return undefined;
     }
     if (

@@ -3,7 +3,9 @@ import {
   type LiveStateItem,
   type LiveStateReader,
 } from "../outbound/live-state.ts";
-import { DEFAULT_LIVE_STATE } from "../outbound/outbound-validation.ts";
+import { stateTopic } from "../outbound/mqtt-topics.ts";
+import { DEFAULT_LIVE_STATE, DEFAULT_TOPIC_WORD } from "../outbound/outbound-validation.ts";
+import { currentState } from "../read-api/service.ts";
 import type { SimulationMessageView } from "./ui-types.ts";
 
 /**
@@ -11,10 +13,14 @@ import type { SimulationMessageView } from "./ui-types.ts";
  * connection, but they stay in memory. The sample workspace has no destination and no transport.
  */
 export class SimulationLiveState {
+  readonly #reader: LiveStateReader;
+  readonly #equipmentIds: readonly string[];
   readonly #queue: LiveStateQueue;
   readonly #messages = new Map<string, LiveStateItem["message"]>();
 
   constructor(reader: LiveStateReader, equipmentIds: readonly string[]) {
+    this.#reader = reader;
+    this.#equipmentIds = equipmentIds;
     this.#queue = new LiveStateQueue(reader, {
       filter: { tapIds: null, equipmentIds: null, minSeverity: null },
       showMysteryNames: false,
@@ -37,7 +43,14 @@ export class SimulationLiveState {
     return [...this.#messages].map(([key, message]) => ({
       key,
       label: message.target === "tap" ? `Tap ${message.tap.number}` : message.equipment.name,
+      topic: stateTopic(DEFAULT_TOPIC_WORD, { kind: message.target, id: message.id }),
       json: JSON.stringify(message, null, 2),
     }));
+  }
+
+  /** What a read key for everything would get. The real address always answers for the taproom. */
+  readAnswer(): string {
+    const scope = { tapIds: null, equipmentIds: this.#equipmentIds, showMysteryNames: false };
+    return JSON.stringify(currentState(this.#reader, scope, new Date()), null, 2);
   }
 }

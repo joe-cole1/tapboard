@@ -1,0 +1,302 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Tapboard current state",
+    "version": "1.0.0",
+    "description": "What is on each Tap and how much is left, for a program that asks with a read key. Nothing can be changed here. Each state is the `tapboard.state` message, version 1, that live state sends to a webhook. New fields may be added; ignore the ones you don't know. Limits: 120 requests a minute for each key, with a burst of 60. Answers are never cached. There are no CORS headers, so a script on a web page can't use it."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Current Tapboard server"
+    }
+  ],
+  "paths": {
+    "/api/v1/state": {
+      "get": {
+        "summary": "The current state of what this key may read",
+        "operationId": "getState",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Taps by number, then Equipment by name. A Tap that is off or removed isn't in the list.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/States"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`auth.unauthorized`: the key is missing, wrong, replaced or removed, or it is for sending readings. Never retry it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`state.rate_limited`: this key asked too often.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A read key, `tbk_…`, made in Admin under Connections. It works in this header only, never in the address. A scale's or webhook's key doesn't work here, and a read key can't send readings."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "States": {
+        "type": "object",
+        "required": ["version", "sent_at", "states"],
+        "properties": {
+          "version": {
+            "const": 1
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "states": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/TapState"
+                },
+                {
+                  "$ref": "#/components/schemas/EquipmentState"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "TapState": {
+        "type": "object",
+        "required": [
+          "type",
+          "version",
+          "sent_at",
+          "target",
+          "id",
+          "status",
+          "tap",
+          "beverage",
+          "level",
+          "temperature_c",
+          "measured_at"
+        ],
+        "properties": {
+          "type": {
+            "const": "tapboard.state"
+          },
+          "version": {
+            "const": 1
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this answer was made."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Stays the same when the number or the name changes."
+          },
+          "target": {
+            "const": "tap"
+          },
+          "status": {
+            "enum": ["ok", "old", "waiting", "empty"],
+            "description": "`ok`: current. `old`: the last reading is old, and its values are still given. `waiting`: no steady reading yet, so the values are null. `empty`: no keg on the Tap."
+          },
+          "tap": {
+            "type": "object",
+            "required": ["number", "name"],
+            "properties": {
+              "number": {
+                "type": "integer"
+              },
+              "name": {
+                "type": ["string", "null"],
+                "description": "Null without a name, and while a Mystery hides it."
+              }
+            }
+          },
+          "beverage": {
+            "type": ["object", "null"],
+            "description": "Null on an empty Tap. For a Mystery, what the public page shows, unless this key may see real names.",
+            "required": ["name", "style", "abv", "mystery"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "style": {
+                "type": ["string", "null"]
+              },
+              "abv": {
+                "type": ["number", "null"]
+              },
+              "mystery": {
+                "type": "boolean"
+              }
+            }
+          },
+          "level": {
+            "type": "object",
+            "required": ["percent", "volume_ml", "capacity_ml", "servings"],
+            "properties": {
+              "percent": {
+                "type": ["number", "null"]
+              },
+              "volume_ml": {
+                "type": ["number", "null"]
+              },
+              "capacity_ml": {
+                "type": ["number", "null"]
+              },
+              "servings": {
+                "type": ["integer", "null"]
+              }
+            }
+          },
+          "temperature_c": {
+            "type": ["number", "null"]
+          },
+          "measured_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the level was measured. During a pour, the last steady one."
+          }
+        }
+      },
+      "EquipmentState": {
+        "type": "object",
+        "description": "Only for Equipment chosen for this key.",
+        "required": [
+          "type",
+          "version",
+          "sent_at",
+          "target",
+          "id",
+          "status",
+          "equipment",
+          "readings",
+          "measured_at"
+        ],
+        "properties": {
+          "type": {
+            "const": "tapboard.state"
+          },
+          "version": {
+            "const": 1
+          },
+          "sent_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When this answer was made."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Stays the same when the number or the name changes."
+          },
+          "target": {
+            "const": "equipment"
+          },
+          "status": {
+            "enum": ["ok", "old", "waiting", "empty"],
+            "description": "`ok`: current. `old`: the last reading is old, and its values are still given. `waiting`: no steady reading yet, so the values are null. `empty`: no keg on the Tap."
+          },
+          "equipment": {
+            "type": "object",
+            "required": ["name", "kind"],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": ["co2_tank", "fridge", "other"]
+              }
+            }
+          },
+          "readings": {
+            "type": "object",
+            "required": ["weight_g", "percent", "temperature_c", "pressure_kpa"],
+            "properties": {
+              "weight_g": {
+                "type": ["number", "null"]
+              },
+              "percent": {
+                "type": ["number", "null"]
+              },
+              "temperature_c": {
+                "type": ["number", "null"]
+              },
+              "pressure_kpa": {
+                "type": ["number", "null"]
+              }
+            }
+          },
+          "measured_at": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

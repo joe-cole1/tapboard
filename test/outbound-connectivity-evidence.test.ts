@@ -257,7 +257,7 @@ void test("persistent HA evidence requires the current credential generation and
     const versionId = service.get(DESTINATION)!.currentVersion!.id;
     const originalGeneration = readDestinationCredentialRevision(database, DESTINATION);
     const evidence = (generation: string | undefined, result: OutboundTransportOutcome) => {
-      outboundWorker.onHomeAssistantConnectionState({
+      outboundWorker.onConnectionState({
         destinationId: DESTINATION,
         destinationVersionId: versionId,
         ...(generation === undefined ? {} : { bindingGeneration: generation }),

@@ -26,9 +26,11 @@ import {
 import { passesFilter, type EventSeverity } from "./filter.ts";
 import type { LiveStateOptions } from "./live-state.ts";
 import {
+  MQTT_PASSWORD_SLOT,
   type NormalizedDestinationConfig,
   readFilter,
   readSettings,
+  type StoredTransport,
   validateOutboundId,
 } from "./outbound-validation.ts";
 
@@ -74,7 +76,7 @@ export interface DestinationProfileRow {
   readonly enabled: number;
   readonly created_at: string;
   readonly updated_at: string;
-  readonly transport_kind: "ha" | "webhook";
+  readonly transport_kind: StoredTransport;
   readonly required: number;
   readonly current_version_id: string | null;
   readonly retired_at: string | null;
@@ -132,7 +134,10 @@ function jsonObject(value: string, field: string): Record<string, unknown> {
 function parseSummary(value: string): OutboundConfig["urlSummary"] {
   const parsed = jsonObject(value, "safeSummary");
   if (
-    (parsed.scheme !== "http" && parsed.scheme !== "https") ||
+    (parsed.scheme !== "http" &&
+      parsed.scheme !== "https" &&
+      parsed.scheme !== "mqtt" &&
+      parsed.scheme !== "mqtts") ||
     typeof parsed.host !== "string" ||
     (parsed.port !== null && !Number.isSafeInteger(parsed.port))
   ) {
@@ -174,7 +179,7 @@ function parseHeaders(
 }
 
 function parseConfig(
-  transportKind: "ha" | "webhook",
+  transportKind: StoredTransport,
   configJson: string,
   safeSummary: string,
   secrets: readonly OutboundSecretDescriptorLike[] | undefined,
@@ -244,6 +249,28 @@ function parseConfig(
       ...settings,
     };
   }
+  if (transportKind === "mqtt") {
+    const password = (secrets ?? []).find(
+      (item) =>
+        item.integrationType === "outbound" &&
+        item.recordId === destinationId &&
+        item.fieldName === MQTT_PASSWORD_SLOT,
+    );
+    return {
+      transport: "mqtt",
+      brokerUrl: String(parsed.brokerUrl),
+      urlSummary: summary,
+      username: typeof parsed.username === "string" ? parsed.username : null,
+      passwordConfigured: password?.configured ?? false,
+      passwordAvailable: password?.available ?? false,
+      allowPrivateNetwork: parsed.allowPrivateNetwork === true,
+      topicWord: String(parsed.topicWord),
+      discovery: parsed.discovery === true,
+      staticHeaders: headers.staticHeaders,
+      secretHeaders,
+      ...settings,
+    };
+  }
   return {
     transport: "webhook",
     payloadFormat,
@@ -264,7 +291,7 @@ function rowToVersion(
     readonly destination_id: string;
     readonly version_number: number;
     readonly created_at: string;
-    readonly transport_kind: "ha" | "webhook";
+    readonly transport_kind: StoredTransport;
     readonly safe_summary: string;
     readonly config_json: string;
   },
@@ -339,7 +366,7 @@ export function readDestinationVersion(
         readonly destination_id: string;
         readonly version_number: number;
         readonly created_at: string;
-        readonly transport_kind: "ha" | "webhook";
+        readonly transport_kind: StoredTransport;
         readonly safe_summary: string;
         readonly config_json: string;
       }
@@ -437,7 +464,7 @@ function destinationFromRows(
   return {
     id: profile.id,
     label: profile.label,
-    transport: profile.transport_kind === "ha" ? "home_assistant" : "webhook",
+    transport: profile.transport_kind === "ha" ? "home_assistant" : profile.transport_kind,
     enabled: profile.enabled === 1,
     required: profile.required === 1,
     retiredAt: profile.retired_at,
@@ -784,6 +811,27 @@ export function resetConnectivityState(
        WHERE destination_id = ?`,
     )
     .run(now, id(destinationId, "destinationId"));
+}
+
+/** Forget how the last connection went, good or bad. Returns whether there was anything to forget. */
+export function clearConnectivityState(
+  database: DatabaseExecutor,
+  destinationId: string,
+  now: string,
+  versionId: string,
+): boolean {
+  return (
+    database
+      .prepare<[string, string, string]>(
+        `UPDATE outbound_destination_profiles
+         SET connectivity_state = 'unknown', failure_started_at = NULL, last_failure_at = NULL,
+             last_failure_code = NULL, last_success_at = NULL, updated_at = ?,
+             revision = revision + 1
+         WHERE destination_id = ? AND current_version_id = ?
+           AND (connectivity_state <> 'unknown' OR last_failure_code IS NOT NULL)`,
+      )
+      .run(now, id(destinationId, "destinationId"), versionId).changes === 1
+  );
 }
 
 export function shiftDestinationDeliveries(

@@ -181,7 +181,7 @@ async function verifyPublic(origin = baseUrl) {
   const health = await request("/healthz", {}, origin);
   check(health.status === 200, "get-health-status");
   const readiness = await health.json();
-  check(readiness.status === "ok" && readiness.schemaVersion === 39, "schema-39-readiness");
+  check(readiness.status === "ok" && readiness.schemaVersion === 40, "schema-40-readiness");
   const head = await request("/healthz", { method: "HEAD" }, origin);
   check(head.status === 200 && (await head.text()) === "", "head-health");
   for (const path of ["/", "/admin/login"]) {
@@ -229,13 +229,20 @@ function verifyRuntime(credentials) {
   check(readFileSync("/app/data/tapboard-v2.sqlite3")[18] === 2, "write-ahead-logging");
   const require = createRequire("/app/package.json");
   check(
-    typeof require("better-sqlite3") === "function" && typeof require("eta").Eta === "function",
+    typeof require("better-sqlite3") === "function" &&
+      typeof require("eta").Eta === "function" &&
+      typeof require("mqtt").MqttClient === "function",
     "production-dependencies",
   );
   const packageMetadata = readJson("/app/package.json");
   check(packageMetadata.version === credentials.expectedVersion, "image-release-version");
+  // The lock says which packages only development needs: mqtt itself depends on @types/node.
+  const locked = readJson("/app/package-lock.json").packages;
   for (const name of Object.keys(packageMetadata.devDependencies)) {
-    check(!existsSync("/app/node_modules/" + name), "no-development-dependencies");
+    const path = "node_modules/" + name;
+    check(locked[path] !== undefined, "development-dependency-locked");
+    if (locked[path].dev === true)
+      check(!existsSync("/app/" + path), "no-development-dependencies");
   }
   for (const path of [
     "/app/.env",

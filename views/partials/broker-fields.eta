@@ -1,0 +1,9 @@
+<%/* Where a broker is and who signs in. it.broker: { url, username, passwordSaved }, or null to add */%>
+<% const b = it.broker || { url: "", username: null, passwordSaved: false }; %>
+<label class="field">Address <input name="url" type="url" maxlength="2048" value="<%= b.url %>" placeholder="mqtt://192.168.1.20:1883" required autocomplete="off" /></label>
+<p class="muted">Starts with <code>mqtts://</code>, or <code>mqtt://</code> for a broker without encryption. With <code>mqtt://</code>, the password and every message can be read by others on the network between Tapboard and the broker.</p>
+<div class="auto-grid auto-grid--md">
+  <label class="field">User name (optional) <input name="username" maxlength="256" value="<%= b.username || "" %>" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+  <label class="field">Password <input name="password" type="password" maxlength="4096"<% if (b.passwordSaved) { %> placeholder="Saved"<% } %> autocomplete="new-password" /></label>
+</div>
+<p class="muted">Tapboard never shows the password again.<% if (b.passwordSaved) { %> Leave it empty to keep it. An address with another scheme, host or port discards it.<% } %></p>

@@ -42,11 +42,12 @@ requirements.
 - Telemetry in: `telemetry/` (`/api/v1/telemetry`, contract in `openapi/telemetry-v1.json`) →
   `telemetry/detector.ts` (pure pour detector) → pours, forecasts, and `health/` incidents.
 - `signals/`: a device's own JSON in, posted (`/api/v1/webhooks`, contract in
-  `openapi/json-webhook-v1.json`), read from its address (`polling.ts`) or from sensors in Home
-  Assistant (`home-assistant.ts`), mapped to readings that go through `telemetry/`.
+  `openapi/json-webhook-v1.json`), read from its address (`polling.ts`), from sensors in Home
+  Assistant (`home-assistant.ts`) or from topics on an MQTT broker (`mqtt.ts`), mapped to readings
+  that go through `telemetry/`.
 - `equipment/`: sensors that belong to no Tap, fed by mappings, with alerts through `health/`.
-- Events out: `events/` (envelope) → `outbox/` → `outbound/` (Home Assistant and webhook
-  transports). Live state out: `outbound/live-state.ts`, in memory and beside the outbox.
+- Events out: `events/` (envelope) → `outbox/` → `outbound/` (Home Assistant, webhook
+  and MQTT transports). Live state out: `outbound/live-state.ts`, in memory and beside the outbox.
 - `connectors/`: the registry of connection kinds, their status words, Test and history. Each
   kind's own feature still owns its settings and secrets.
 - Brewfather: `beverages/brewfather/`. Flavor: `story/flavor/` (pure functions). To add or update a
@@ -68,8 +69,8 @@ requirements.
 - Never send a stored credential to a host other than the one it was entered for.
 - Public pages and JSON show only what their public projection selects: never secrets, raw
   provider payloads, Admin-only fields, or Mystery-hidden fields.
-- External contracts: `/api/v1/telemetry`, `/api/public/*`, and the outbound event envelope
-  (`schema_version` 1). Change them only deliberately and backward-compatibly.
+- External contracts: `/api/v1/telemetry`, `/api/v1/state`, `/api/public/*`, and the outbound event
+  envelope (`schema_version` 1). Change them only deliberately and backward-compatibly.
 - No new runtime dependency, framework, bundler, database, or background service without
   explicit approval.
 - Keep the Simulation workspace's fake data current in the same PR. When a change adds or alters

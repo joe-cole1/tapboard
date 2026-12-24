@@ -1,6 +1,6 @@
 # Tapboard
 
-Tapboard is a self-hosted taproom display for one homebrewing household. It shows what is on tap, detects pours from keg-scale and flow-meter telemetry, forecasts when each keg runs out, syncs recipes from Brewfather or imports them from recipe files, gives recipe-based flavor guidance, and raises health incidents that can be sent to Home Assistant or any webhook. It runs as one Node 24 process with SQLite and server-rendered pages: `/` is the public dashboard and `/admin` is the PIN-protected Admin. Pages work without JavaScript, and Home Assistant, Brewfather, and every destination are optional.
+Tapboard is a self-hosted taproom display for one homebrewing household. It shows what is on tap, detects pours from keg-scale and flow-meter telemetry, forecasts when each keg runs out, syncs recipes from Brewfather or imports them from recipe files, gives recipe-based flavor guidance, and raises health incidents that can be sent to Home Assistant or any webhook. It can read sensors from an MQTT broker and send its state there. It runs as one Node 24 process with SQLite and server-rendered pages: `/` is the public dashboard and `/admin` is the PIN-protected Admin. Pages work without JavaScript, and Home Assistant, Brewfather, an MQTT broker, and every destination are optional.
 
 ## Quick start
 
@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":39}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":40}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -74,14 +74,16 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **JSON webhooks.** A device that posts its own JSON needs no script: point it at its connection's address and choose in Admin what each field means, with a live preview. Weight, volume, percentage, temperature, pressure, pulses and flow rate are understood, and mappings can be exported and imported.
 - **JSON addresses.** A device that can't post but answers with JSON at an address on your network works too: Tapboard reads that address every 5 seconds to 2 minutes and uses the same mapping.
 - **Home Assistant sensors.** A scale, probe or flow meter that is already in Home Assistant can feed a Tap: pick its sensors by name in Admin, with no automation or YAML.
+- **MQTT sensors.** A device that only speaks MQTT can feed a Tap through a broker you already run: Tapboard finds the topics and you choose what each one says, a plain number or a field of its JSON.
 - **A second choice for every sensor.** Each of a Tap's jobs can have up to three sensors in order. When one goes quiet, the next takes over by itself, and the first returns after five steady minutes, without a false or double pour.
 - **Equipment.** A sensor that belongs to no Tap, such as a CO₂ tank's scale or a keezer thermometer, gets a name, its latest readings, and a low or high limit that warns in Admin and at your destinations.
 - **Recipe flavor guidance.** Brew Story shows eight axes (malt, hops, bitterness, sweetness, body, roast, tartness, alcohol). Each comes from a manual override, the recipe, a reviewed style baseline, or shows as unknown. It is a deterministic heuristic over a local catalog of producers' ingredient data, not a trained model, and needs no extra service. A linked Brewfather batch's description is its recipe `teaser`; batch and recipe notes are never shown. See [the flavor model](docs/flavor-model.md) and [catalog sources](docs/flavor-catalog-sources.md).
 - **Recipe file import.** A Custom beverage can take one recipe file: a Brewfather batch or recipe JSON export, BeerJSON, or BeerXML (BeerSmith, Brewer's Friend, Grainfather and others export it). It feeds the recipe sheet and flavor guidance with no Brewfather account; see [operations](docs/operations.md#import-a-recipe-file).
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
-- **Connections.** One list shows every scale, JSON webhook, JSON address, Brewfather, Home Assistant and webhook connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
+- **Connections.** One list shows every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook and read key connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
 - **Outbound events.** Pours, keg changes, low kegs, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
-- **Live state.** Home Assistant or a webhook can also get what is on each Tap and how much is left, when it changes and on a schedule, for example to show your Taps on a Home Assistant dashboard or in Brewfather's Custom Stream.
+- **Live state.** Home Assistant, a webhook or an MQTT broker can also get what is on each Tap and how much is left, when it changes and on a schedule, for example to show your Taps on a Home Assistant dashboard or in Brewfather's Custom Stream. Over MQTT, Home Assistant can add the Taps as devices by itself.
+- **Read API.** Your own program or device can ask `GET /api/v1/state` for the same state, with a key that can only read and only what you choose. The contract is [`openapi/state-v1.json`](openapi/state-v1.json).
 - **Filters and message formats.** Each connection chooses which Taps, Equipment, events and warnings it gets. A webhook gets Tapboard's standard JSON, the same with names, a Discord message, or JSON you write yourself.
 - **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).
@@ -93,7 +95,7 @@ Admin error messages carry a reference that matches one sanitized event in the s
 - [Operations](docs/operations.md): production Compose, reverse proxy, PIN and key, backup and restore, Simulation, System and Logs, diagnostics.
 - [Development](docs/development.md): running from source, tests, the development container, and pull requests.
 - [Architecture](docs/architecture.md): the current design.
-- [Telemetry clients](docs/telemetry-clients.md) and the contracts [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json) and [`openapi/json-webhook-v1.json`](openapi/json-webhook-v1.json): sending readings.
+- [Telemetry clients](docs/telemetry-clients.md) and the contracts [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json) and [`openapi/json-webhook-v1.json`](openapi/json-webhook-v1.json): sending readings; and [`openapi/state-v1.json`](openapi/state-v1.json): reading the current state.
 - [Flavor model](docs/flavor-model.md) and [flavor catalog sources](docs/flavor-catalog-sources.md).
 - [`docs/adr/`](docs/adr/) and [`docs/history/rebuild/`](docs/history/rebuild/): the decisions and records behind the v2 rebuild. They are background, not requirements.
 

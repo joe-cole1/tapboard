@@ -1,9 +1,10 @@
 import { redirect } from "../../../infrastructure/http/html.ts";
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import type { ConnectionSummary } from "../../connectors/types.ts";
-import { EQUIPMENT_METRICS } from "../../equipment/types.ts";
-import type { DestinationFilter } from "../../outbound/filter.ts";
+import { NO_FILTER, type DestinationFilter } from "../../outbound/filter.ts";
 import { homeAssistantYaml } from "../../outbound/home-assistant-yaml.ts";
+import { stateTopic, statusTopic } from "../../outbound/mqtt-topics.ts";
+import { shownMetrics } from "../../outbound/state-sensors.ts";
 import {
   DEFAULT_LIVE_STATE,
   LIVE_STATE_LIMITS,
@@ -32,6 +33,7 @@ import type {
 } from "../contracts.ts";
 import { CONNECTIONS_PATH, connectionPath } from "./connection-presentation.ts";
 import { eventLabel } from "./connection-sentences.ts";
+import { targetBoxes, targets, ticked, ticks } from "./connection-targets.ts";
 import { messageLocation } from "./context.ts";
 import { type AdminPageRequest, registerAdminFormPage, registerAdminGet } from "./http.ts";
 import { renderAdmin } from "./layout.ts";
@@ -84,26 +86,6 @@ function outputNotFound(): ApplicationError {
     code: "connections.not_found",
     clientMessage: "Connection not found.",
   });
-}
-
-/** Taps and Equipment that can be chosen, in the order Admin shows them. */
-function targets({
-  tapService,
-  equipmentService,
-}: Pick<ConnectionOutputsDependencies, "tapService" | "equipmentService">) {
-  return {
-    taps: tapService
-      .listTaps()
-      .filter((tap) => !tap.isRetired)
-      .sort((left, right) => left.tapNumber - right.tapNumber)
-      .map(({ id, tapNumber, name, enabled }) => ({
-        id,
-        tapNumber,
-        enabled,
-        label: name === null || name === "" ? `Tap ${tapNumber}` : `Tap ${tapNumber}: ${name}`,
-      })),
-    equipment: equipmentService.list(),
-  };
 }
 
 // --- What a connection's page says about them ---
@@ -262,7 +244,8 @@ function register(dependencies: RegisterConnectionOutputsDependencies, page: Out
         outboundService!.updateSettings(destination.id, page.settings(form, config));
         return null;
       } catch (error) {
-        if (!isApplicationError(error) || error.category !== "validation") throw error;
+        if (!isApplicationError(error) || !["validation", "conflict"].includes(error.category))
+          throw error;
         return { form, error: `Not saved. ${error.clientMessage.replace(/\.?$/u, ".")}` };
       }
     },
@@ -295,29 +278,19 @@ const invalid = (message: string): never => {
   });
 };
 
-/** The ticked boxes of a list: their fields are named after what they stand for. */
-const ticked = (form: Form, prefix: string, all: readonly { readonly id: string }[]) =>
-  all.filter(({ id }) => form[`${prefix}_${id}`] === "on").map(({ id }) => id);
-const ticks = (prefix: string, ids: readonly string[]): Form =>
-  Object.fromEntries(ids.map((id) => [`${prefix}_${id}`, "on"]));
-
 export function registerConnectionOutputs(
   dependencies: RegisterConnectionOutputsDependencies,
 ): void {
   const unitSystemNow = () => unitSystemOf(dependencies.displayService.getSettings());
-  const boxes = () => {
-    const { taps, equipment } = targets(dependencies);
-    return {
-      taps: taps.map(({ id, label }) => ({ name: `tap_${id}`, label })),
-      equipment: equipment.map(({ id, name }) => ({ name: `equipment_${id}`, label: name })),
-    };
-  };
-
   register(dependencies, {
     path: "filter",
     title: "Filter",
     view: "/admin/connection-filter",
-    data: () => ({ ...boxes(), severities: SEVERITIES }),
+    data: (_destination, { transport }) => ({
+      ...targetBoxes(dependencies),
+      severities: SEVERITIES,
+      events: transport !== "mqtt",
+    }),
     saved: ({ filter: { tapIds, equipmentIds, minSeverity } }) => ({
       taps: tapIds === null ? "all" : "chosen",
       ...ticks("tap", tapIds ?? []),
@@ -325,17 +298,20 @@ export function registerConnectionOutputs(
       ...ticks("equipment", equipmentIds ?? []),
       minSeverity: minSeverity ?? "",
     }),
-    settings: (form) => {
+    settings: (form, { transport }) => {
       const { taps, equipment } = targets(dependencies);
       const chosen = (field: "taps" | "equipment"): boolean => {
         if (form[field] !== "all" && form[field] !== "chosen")
           invalid(`Choose which ${field === "taps" ? "Taps" : "Equipment"} it gets.`);
         return form[field] === "chosen";
       };
+      const tapIds = chosen("taps") ? ticked(form, "tap", taps) : null;
+      // Equipment is chosen under Live state, and nothing else is sent to a broker.
+      if (transport === "mqtt") return { filter: { ...NO_FILTER, tapIds } };
       const severity = SEVERITIES.find(({ value }) => value === (form.minSeverity ?? ""));
       return {
         filter: {
-          tapIds: chosen("taps") ? ticked(form, "tap", taps) : null,
+          tapIds,
           equipmentIds: chosen("equipment") ? ticked(form, "equipment", equipment) : null,
           minSeverity: (severity ?? invalid("Choose which warnings it gets.")).value || null,
         },
@@ -403,17 +379,22 @@ export function registerConnectionOutputs(
       const system = form.units === "us" || form.units === "metric" ? form.units : unitSystemNow();
       const homeAssistant = config.transport === "home_assistant";
       return {
-        equipment: boxes().equipment,
+        equipment: targetBoxes(dependencies).equipment,
         homeAssistant,
         units: system,
         temperatureUnit: unitLabel("temperatureChange", system),
-        discord: !homeAssistant && config.payloadFormat === "discord",
-        noTemplate: !homeAssistant && noStateTemplate(config),
+        discord: config.transport === "webhook" && config.payloadFormat === "discord",
+        noTemplate: config.transport === "webhook" && noStateTemplate(config),
         filtered: config.filter.tapIds !== null,
+        broker:
+          config.transport === "mqtt"
+            ? { topics: config.liveState === null ? [] : topicsOf(dependencies, config) }
+            : null,
         yaml: homeAssistant && config.liveState !== null ? yamlFor(dependencies, config) : null,
       };
     },
-    saved: ({ liveState, showMysteryNames }) => {
+    saved: (config) => {
+      const { liveState, showMysteryNames } = config;
       const values = liveState ?? DEFAULT_LIVE_STATE;
       const units = unitSystemNow();
       return {
@@ -425,14 +406,21 @@ export function registerConnectionOutputs(
         minGap: String(values.minGapSeconds),
         repeat: measurementInput("minutes", values.repeatSeconds * 1_000, units),
         ...(showMysteryNames ? { showMysteryNames: "on" } : {}),
+        ...(config.transport === "mqtt"
+          ? { topicWord: config.topicWord, ...(config.discovery ? { discovery: "on" } : {}) }
+          : {}),
       };
     },
     settings: (form, config) => {
-      const mystery =
-        config.transport === "home_assistant"
-          ? { showMysteryNames: form.showMysteryNames === "on" }
-          : {};
-      if (form.enabled !== "on") return { liveState: null, ...mystery };
+      const others = {
+        ...(config.transport === "webhook"
+          ? {}
+          : { showMysteryNames: form.showMysteryNames === "on" }),
+        ...(config.transport === "mqtt"
+          ? { topicWord: (form.topicWord ?? "").trim(), discovery: form.discovery === "on" }
+          : {}),
+      };
+      if (form.enabled !== "on") return { liveState: null, ...others };
       const units = formUnitSystem(form);
       const current = config.liveState ?? DEFAULT_LIVE_STATE;
       const within = (
@@ -449,7 +437,7 @@ export function registerConnectionOutputs(
       const seconds = (value: number) => measurementText("seconds", value * 1_000, units);
       const minutes = (value: number) => measurementText("minutes", value * 1_000, units);
       return {
-        ...mystery,
+        ...others,
         liveState: {
           equipmentIds: ticked(form, "equipment", targets(dependencies).equipment),
           minPercent: within(
@@ -487,6 +475,26 @@ export function registerConnectionOutputs(
   });
 }
 
+/** Where a broker gets each state. */
+function topicsOf(
+  dependencies: ConnectionOutputsDependencies,
+  { filter, liveState, topicWord }: Extract<OutboundConfig, { transport: "mqtt" }>,
+): readonly { readonly label: string; readonly topic: string }[] {
+  const { taps, equipment } = targets(dependencies);
+  return [
+    ...taps
+      .filter(({ id, enabled }) => enabled && filter.tapIds?.includes(id) !== false)
+      .map(({ id, label }) => ({ label, topic: stateTopic(topicWord, { kind: "tap", id }) })),
+    ...equipment
+      .filter(({ id }) => liveState?.equipmentIds.includes(id))
+      .map(({ id, name }) => ({
+        label: name,
+        topic: stateTopic(topicWord, { kind: "equipment", id }),
+      })),
+    { label: "Whether Tapboard is connected", topic: statusTopic(topicWord) },
+  ];
+}
+
 /** Sensors for the Taps and Equipment this Home Assistant is sent. */
 function yamlFor(
   dependencies: ConnectionOutputsDependencies,
@@ -500,9 +508,7 @@ function yamlFor(
       .map(({ id, name, readings, inputs }) => ({
         id,
         name,
-        metrics: EQUIPMENT_METRICS.filter(
-          (metric) => inputs.has(metric) || readings.some((reading) => reading.metric === metric),
-        ),
+        metrics: shownMetrics({ inputs, readings }),
       })),
   );
 }

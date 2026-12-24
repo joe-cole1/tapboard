@@ -4,6 +4,7 @@ import type { EquipmentService } from "../equipment/service.ts";
 import type { HealthService } from "../health/service.ts";
 import type { OutboundService } from "../outbound/service.ts";
 import type { OutboundTransport } from "../outbound/types.ts";
+import type { ReadKeyService } from "../read-api/service.ts";
 import type { SignalService } from "../signals/service.ts";
 import type { TapService } from "../taps/service.ts";
 import { TELEMETRY_AUTHORITY_ROLES } from "../telemetry/types.ts";
@@ -12,6 +13,7 @@ import { listConnectionLog, readConnectorId } from "./repository.ts";
 import { brewfatherStatus, bothWaysStatus, destinationStatus, telemetryStatus } from "./status.ts";
 import {
   hasMapping,
+  worksBothWays,
   type ConnectionSummary,
   type ConnectionTestResult,
   type Connector,
@@ -30,11 +32,12 @@ export interface ConnectorDependencies {
   readonly healthService: Pick<HealthService, "readingFreshnessMs">;
   readonly beverageService: Pick<BeverageService, "getBrewfatherStatus" | "testBrewfather">;
   readonly outboundService: Pick<OutboundService, "list">;
+  readonly readKeyService: Pick<ReadKeyService, "list">;
   /** Sends a destination's test. The Simulation has no destinations, so it has none. */
   readonly testDestination?: (destinationId: string) => Promise<ConnectionTestResult>;
-  /** Reads a JSON address once. The Simulation never uses the network, so it has none. */
   /** When a destination last took a state, since Tapboard started. */
   readonly liveStateSentAt?: (destinationId: string) => Date | undefined;
+  /** Reads a JSON address once. The Simulation never uses the network, so it has none. */
   readonly testPolling?: (connectionId: string) => Promise<ConnectionTestResult>;
   readonly now?: () => Date;
 }
@@ -179,6 +182,40 @@ function brewfatherConnector(dependencies: ConnectorDependencies): Connector {
   };
 }
 
+/** How many of the chosen Taps are still there; null when all of them are chosen. */
+const countTaps = (
+  { tapService }: Pick<ConnectorDependencies, "tapService">,
+  tapIds: readonly string[] | null,
+): number | null =>
+  tapIds &&
+  tapService.listTaps().filter(({ id, isRetired }) => !isRetired && tapIds.includes(id)).length;
+
+/** A key with which the operator's own program asks for the current state. */
+function readKeyConnector(dependencies: ConnectorDependencies): Connector {
+  return {
+    id: "read-key",
+    label: "Read key",
+    list: () =>
+      dependencies.readKeyService.list().map(({ id, name, scope, lastUsedAt, removedAt }) => ({
+        id,
+        connectorId: "read-key",
+        name,
+        removed: removedAt !== null,
+        status:
+          removedAt !== null
+            ? { word: "off" }
+            : lastUsedAt === null
+              ? { word: "waiting" }
+              : { word: "working", lastWorkedAt: lastUsedAt },
+        taps: [],
+        equipment: [],
+        readings: [],
+        ...SENT_NOTHING,
+        onlyTaps: countTaps(dependencies, scope.tapIds),
+      })),
+  };
+}
+
 function destinationConnector(
   dependencies: ConnectorDependencies,
   id: ConnectorId,
@@ -190,8 +227,8 @@ function destinationConnector(
     id,
     label,
     list: () => {
-      // Home Assistant can give readings too, over the same connection.
-      const sources = id === "home-assistant" ? listSources(dependencies, id) : [];
+      // Some give readings too, over the same connection.
+      const sources = worksBothWays(id) ? listSources(dependencies, id as SourceConnectorId) : [];
       return dependencies.outboundService
         .list()
         .filter((destination) => destination.transport === transport)
@@ -212,6 +249,7 @@ function destinationConnector(
                 sentAt,
               ),
               taps.length + equipment.length === 0 ? undefined : source?.status,
+              destination.subscriptions.length > 0 || Boolean(config?.liveState),
             ),
             taps,
             equipment,
@@ -219,13 +257,7 @@ function destinationConnector(
             readings,
             discord: config?.transport === "webhook" && config.payloadFormat === "discord",
             liveState: config === undefined || config.liveState === null ? null : { sentAt },
-            onlyTaps:
-              config === undefined || config.filter.tapIds === null
-                ? null
-                : dependencies.tapService
-                    .listTaps()
-                    .filter(({ id, isRetired }) => !isRetired && config.filter.tapIds!.includes(id))
-                    .length,
+            onlyTaps: config === undefined ? null : countTaps(dependencies, config.filter.tapIds),
           };
         });
     },
@@ -245,5 +277,7 @@ export function createConnectorRegistry(dependencies: ConnectorDependencies): re
     brewfatherConnector(dependencies),
     destinationConnector(dependencies, "home-assistant", "Home Assistant", "home_assistant"),
     destinationConnector(dependencies, "webhook", "Webhook", "webhook"),
+    destinationConnector(dependencies, "mqtt", "MQTT broker", "mqtt"),
+    readKeyConnector(dependencies),
   ];
 }

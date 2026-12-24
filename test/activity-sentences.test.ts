@@ -345,6 +345,12 @@ const SHARED_WRITERS: Readonly<
       "disabled",
     ].map((change) => ["configuration_changed", "outbound_destination", change] as const),
   ],
+  "read-api/service.ts": [
+    ["api_key_created", "read_client"],
+    ["entity_changed", "read_client"],
+    ["api_key_rotated", "read_client"],
+    ["api_key_revoked", "read_client"],
+  ],
   "tap-wars/service.ts": ["started", "paused", "resumed", "stopped", "dismissed"].map(
     (transition) => ["transition", "tap_war", transition] as const,
   ),

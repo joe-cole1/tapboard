@@ -5,6 +5,7 @@ import test, { type TestContext } from "node:test";
 import { insertConnection } from "../src/features/connectors/repository.ts";
 import type { HomeAssistantEntity } from "../src/features/outbound/transports/home-assistant.ts";
 import { canGiveNumbers, HomeAssistantSensors } from "../src/features/signals/home-assistant.ts";
+import { LinkedReadings } from "../src/features/signals/linked-readings.ts";
 import type { MappingRow } from "../src/features/signals/mapping.ts";
 import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
 import { isApplicationError } from "../src/shared/errors.ts";
@@ -50,6 +51,11 @@ function taproom(context: TestContext, name = "Home Assistant") {
     states,
     calls,
     sensors,
+    readings: new LinkedReadings({
+      database: room.database,
+      telemetryService: room.telemetry,
+      signalService: room.signals,
+    }),
     messages,
     offers: (next: readonly HomeAssistantEntity[]) => {
       entities = next;
@@ -262,14 +268,14 @@ void test("a name JavaScript gives a meaning to is only a name", async (context)
 
 void test("removing is refused while a Tap uses it, and then stops the readings", async (context) => {
   const room = taproom(context);
-  room.sensors.removed(room.id);
+  room.readings.removed(room.id);
   room.map(scale());
   room.states.set(WEIGHT, "23");
-  assert.throws(() => room.sensors.removed(room.id), /assigned to a Tap/u);
+  assert.throws(() => room.readings.removed(room.id), /assigned to a Tap/u);
   room.map();
   assert.equal(room.telemetry.getTapAuthority(room.tapId).level, null);
-  room.sensors.removed(room.id);
-  room.sensors.renamed(room.id, "Something else");
+  room.readings.removed(room.id);
+  room.readings.renamed(room.id, "Something else");
   await room.pass(30);
   assert.equal(room.messages(), 0);
   assert.deepEqual(room.sensors.watchedEntities(room.id), []);
@@ -277,12 +283,12 @@ void test("removing is refused while a Tap uses it, and then stops the readings"
 
 void test("the source keeps the connection's name", (context) => {
   const room = taproom(context);
-  room.sensors.renamed(room.id, "Not a source yet");
+  room.readings.renamed(room.id, "Not a source yet");
   room.map(scale());
   room.telemetry.createSource({ name: "Kitchen" });
-  room.sensors.renamed(room.id, "Home");
+  room.readings.renamed(room.id, "Home");
   assert.equal(room.telemetry.getSourceById(room.id)!.name, "Home");
-  assert.throws(() => room.sensors.renamed(room.id, "Kitchen"), /called Kitchen/u);
+  assert.throws(() => room.readings.renamed(room.id, "Kitchen"), /called Kitchen/u);
 });
 
 void test("only what can be a number is suggested, and the list is kept for a minute", async (context) => {
@@ -357,7 +363,7 @@ void test("a sensor can belong to Equipment, and warns through the same limits",
   await room.pass(90);
   assert.deepEqual(room.events, [["equipment_temperature", "active", "warning"]]);
   assert.equal(room.messages(), 0, "no Tap has a reading from it");
-  assert.throws(() => room.sensors.removed(room.id), /Equipment/u);
+  assert.throws(() => room.readings.removed(room.id), /Equipment/u);
 });
 
 void test("Home Assistant turned off gives way to the second choice, and returns when it is on", async (context) => {
@@ -387,7 +393,7 @@ void test("Home Assistant turned off gives way to the second choice, and returns
   await run(90);
   assert.equal(inUse(), spare.id);
   // Neither can be removed while the Tap still lists it.
-  assert.throws(() => room.sensors.removed(room.id), /assigned to a Tap/u);
+  assert.throws(() => room.readings.removed(room.id), /assigned to a Tap/u);
   assert.throws(() => room.telemetry.disableSource(spare.id), /assigned to a Tap/u);
   room.calls.connected = true;
   await run(240);

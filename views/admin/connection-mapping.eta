@@ -3,9 +3,7 @@
 <% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", { title: it.page.title,
-    intro: it.homeAssistant
-      ? "Type part of a sensor's name and pick it, then choose what it is and which Tap or Equipment it belongs to."
-      : "Choose what each field of the device's message is, and which Tap or Equipment it belongs to." }) %>
+    intro: it.words.intro }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <% if (it.error) { %><p class="error" role="alert"><%= it.error %></p><% } %>
   <% const targets = it.belongs.flatMap(({ options }) => options.map(({ value }) => value)); %>
@@ -13,20 +11,14 @@
     <p class="notice">There is nothing to map to yet. Add <a href="/admin/taps/new">a Tap</a> or <a href="/admin/equipment/new">Equipment</a> first.</p>
   <% } %>
   <section aria-labelledby="mapping-heading">
-    <%~ include("/partials/section-heading", { id: "mapping-heading", title: it.homeAssistant ? "Sensors" : "Fields",
-      intro: it.homeAssistant
-        ? it.hasMessage
-          ? "The previews use what Home Assistant shows now."
-          : "Tapboard isn't connected to Home Assistant now, so it can't list the sensors. You can still type an entity ID."
-        : it.hasMessage
-        ? "The previews use the last message. Fields left as Not used are ignored."
-        : "Send one message from the device and reload this page to pick from its fields, or type them." }) %>
-    <form class="form form--wide" action="<%= it.action %>" method="post" data-preview-form data-preview-action="<%= it.action %>/preview">
+    <%~ include("/partials/section-heading", { id: "mapping-heading", title: it.words.list,
+      intro: it.hasMessage ? it.words.previews : it.words.nothing }) %>
+    <form id="mapping-form" class="form form--wide" action="<%= it.action %>" method="post" data-preview-form data-preview-action="<%= it.action %>/preview">
       <%~ include("/partials/hidden-fields", { fields: [...csrf, { name: "revision", value: it.revision }] }) %>
       <datalist id="mapping-fields"><% for (const { value, label } of it.fieldNames) { %><option value="<%= value %>"><%= label %></option><% } %></datalist>
       <% for (const row of it.rows) { %>
-        <div class="mapping-row" role="group" aria-label="<%= it.homeAssistant ? "Sensor" : "Field" %> <%= row.index + 1 %>">
-          <label class="field"><%= it.homeAssistant ? "Sensor" : "Field" %> <input name="row_<%= row.index %>_field" value="<%= row.field %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-row-<%= row.index %>" /></label>
+        <div class="mapping-row<% if (it.finder) { %> mapping-row--long<% } %>" role="group" aria-label="<%= it.words.noun %> <%= row.index + 1 %>">
+          <label class="field"><%= it.words.noun %> <input name="row_<%= row.index %>_field" value="<%= row.field %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-row-<%= row.index %>" /></label>
           <label class="field">What it is <select name="row_<%= row.index %>_is">
             <option value="">Not used</option>
             <% for (const group of it.choices) { %>
@@ -67,6 +59,38 @@
       </div>
     </form>
   </section>
+  <% if (it.finder) { %>
+    <section aria-labelledby="find-topics-heading">
+      <%~ include("/partials/section-heading", { id: "find-topics-heading", title: "Find topics",
+        intro: "Listens to the broker for 10 seconds and shows what arrives. Nothing of it is saved or counted." }) %>
+      <div class="form">
+        <label class="field">Topic to listen to <input name="topicFilter" form="mapping-form" value="<%= it.finder.filter %>" maxlength="256" placeholder="scale/#" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="find-topics-help" />
+          <small id="find-topics-help" class="field__help">A # at the end stands for everything below it, and # alone for every topic the broker lets you read.</small></label>
+        <div class="form-actions"><button class="button button--secondary" type="submit" form="mapping-form" formaction="<%= it.action %>/find">Find topics</button></div>
+      </div>
+      <% if (it.finder.found) { %>
+        <% if (it.finder.found.length === 0) { %>
+          <%~ include("/partials/empty-state", { text: "Nothing arrived. Check the topic, or try again when the device sends something." }) %>
+        <% } else { %>
+          <p>The numbers are ready to choose in the form above.</p>
+          <table class="table">
+            <caption class="sr-only">Topics found, with what they said</caption>
+            <thead><tr><th scope="col">Topic or field</th><th scope="col">Last value</th></tr></thead>
+            <tbody>
+              <% for (const { topic, stored, fields } of it.finder.found) { %>
+                <% for (const { field, says } of fields) { %>
+                  <tr><th scope="row"><code><%= field %></code></th><td><%= says %><% if (stored) { %><br /><small class="muted">Stored by the broker, not counted</small><% } %></td></tr>
+                <% } %>
+                <% if (fields.length === 0) { %><tr><th scope="row"><code><%= topic %></code></th><td>Nothing in it</td></tr><% } %>
+              <% } %>
+            </tbody>
+          </table>
+        <% } %>
+      <% } %>
+      <p class="muted">Many devices let the broker store their last message. Nobody can tell how old it is, so Tapboard shows it and waits for the next one. A device has to send at least every few minutes, or its readings count as old.</p>
+      <p class="muted">Tapboard never reads its own live state back. It can't recognize a value another program calculates from it, so don't choose such a topic for a Tap.</p>
+    </section>
+  <% } %>
   <section aria-labelledby="mapping-json-heading">
     <details class="disclosure"<% if (it.jsonOpen) { %> open<% } %>>
       <summary id="mapping-json-heading">Advanced: mapping as JSON<small>Copy, edit, import or export it.</small></summary>

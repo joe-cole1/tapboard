@@ -30,6 +30,7 @@ export const SYSTEM_ACTIVITY_ENTITY_TYPES = [
   "machine_api_key",
   "outbound_destination",
   "pour",
+  "read_client",
   "secret",
   "system_retention_settings",
   "tap",
@@ -51,6 +52,7 @@ export const SYSTEM_ACTIVITY_IDENTIFIED_ENTITY_TYPES = [
   "health_incident",
   "keg",
   "outbound_destination",
+  "read_client",
   "tap",
   "tap_war",
   "telemetry_source",
@@ -84,7 +86,7 @@ export interface SystemActivityFacts {
   readonly targetTapNumber: number | null;
   readonly kegNumber: number | null;
   readonly beverageName: string | null;
-  /** A telemetry source, destination, Tap group or piece of Equipment. */
+  /** A telemetry source, destination, read key, Tap group or piece of Equipment. */
   readonly name: string | null;
   /** The sensor a Tap used before this one. */
   readonly previousName: string | null;

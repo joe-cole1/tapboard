@@ -147,6 +147,9 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
         return rest;
       });
     after.tap_assignment_mystery = [];
+    // v40 adds the read keys.
+    assert.deepEqual(after.read_clients, []);
+    delete after.read_clients;
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);
 

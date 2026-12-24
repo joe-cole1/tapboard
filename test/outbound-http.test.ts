@@ -271,6 +271,7 @@ function buildDependencies(): {
     authService,
     displayService: { getSettings: () => display },
     connectionService: new ConnectionService({
+      readKeyService: { list: () => [] },
       database: openDatabase(":memory:"),
       ...services,
     } as unknown as ConnectorDependencies),
@@ -280,6 +281,7 @@ function buildDependencies(): {
       getInput: () => ({ keyInAddress: false, timeField: null, revision: "", rows: [] }),
       current: () => undefined,
     },
+    mqttSensors: { latest: () => [], found: () => undefined },
     dashboardService: {
       getDashboard: () => ({}),
       getHeader: () => ({}),

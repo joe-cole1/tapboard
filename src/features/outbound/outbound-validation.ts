@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { ApplicationError } from "../../shared/errors.ts";
+import { parseBrokerUrl } from "../../shared/network-address.ts";
 import { EVENT_TYPES, type EventType } from "../events/types.ts";
 import { BLOCKED_FILTER, NO_FILTER, type DestinationFilter } from "./filter.ts";
 import { NO_TEMPLATES, parseTemplate, TemplateProblem, type MessageTemplates } from "./template.ts";
@@ -47,6 +48,9 @@ export const MAX_HEADER_VALUE_BYTES = 1_024;
 export const MAX_HEADER_TOTAL_BYTES = 4_096;
 export const HA_TOKEN_SLOT = "token_current";
 export const WEBHOOK_ENDPOINT_SLOT = "endpoint";
+export const MQTT_PASSWORD_SLOT = "password";
+export const DEFAULT_TOPIC_WORD = "tapboard";
+const TOPIC_WORD = /^[A-Za-z0-9_-]{1,40}$/u;
 /** What `config_json` can hold. */
 const MAX_CONFIG_BYTES = 16_384;
 
@@ -73,6 +77,18 @@ export function validateHomeAssistantToken(value: unknown): string {
   ) {
     fail("token", "must be non-empty bounded text");
   }
+  return value;
+}
+
+/** Kept exactly as typed: a space at the end can be part of it. */
+export function validateBrokerPassword(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    Buffer.byteLength(value, "utf8") > 1_024 ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  )
+    fail("password", "must be printable text of at most 1024 bytes");
   return value;
 }
 
@@ -106,10 +122,14 @@ export interface NormalizedSecretHeader {
   readonly slot: string;
 }
 
+/** A transport as `transport_kind` stores it. */
+export type StoredTransport = "ha" | "webhook" | "mqtt";
+
 export interface NormalizedDestinationConfig {
   readonly transport: OutboundTransport;
-  readonly transportKind: "ha" | "webhook";
+  readonly transportKind: StoredTransport;
   readonly baseUrl?: string;
+  readonly brokerUrl?: string;
   readonly endpointSummary: OutboundUrlSummary;
   readonly endpointSlot?: string;
   readonly authSlot?: string;
@@ -153,8 +173,8 @@ export function validateDestinationLabel(value: unknown): string {
 
 export function validateOutboundTransport(value: unknown): OutboundTransport {
   if (value === "ha" || value === "home_assistant") return "home_assistant";
-  if (value === "webhook") return "webhook";
-  fail("transport", "must be home_assistant or webhook");
+  if (value === "webhook" || value === "mqtt") return value;
+  fail("transport", "must be home_assistant, webhook or mqtt");
 }
 
 export function validateSubscriptions(value: unknown): readonly EventType[] {
@@ -339,7 +359,14 @@ function storedSettings(
 }
 
 /** The stored names of the settings that say what is sent, but not where or with what. */
-const SETTINGS_KEYS = ["filter", "showMysteryNames", "liveState", "templates"];
+const SETTINGS_KEYS = [
+  "filter",
+  "showMysteryNames",
+  "liveState",
+  "templates",
+  "topicWord",
+  "discovery",
+];
 
 /** What decides whether a destination can be reached. */
 export function connectionPart(configJson: string): string {
@@ -426,6 +453,8 @@ export function parseOutboundUrl(
 export function credentialOrigin(transport: string, url: string | undefined): string | undefined {
   if (url === undefined) return undefined;
   try {
+    // `origin` is "null" for every address that isn't http or https, so all brokers would be one.
+    if (transport === "mqtt") return `${transport} ${parseBrokerUrl(url).url}`;
     return `${transport} ${new URL(url).origin}`;
   } catch {
     return undefined;
@@ -433,8 +462,14 @@ export function credentialOrigin(transport: string, url: string | undefined): st
 }
 
 function safeConfigJson(config: {
-  readonly transport: "ha" | "webhook";
+  readonly transport: StoredTransport;
   readonly baseUrl?: string;
+  readonly broker?: {
+    readonly brokerUrl: string;
+    readonly username: string | null;
+    readonly topicWord: string;
+    readonly discovery: boolean;
+  };
   readonly summary: OutboundUrlSummary;
   readonly endpointSlot?: string;
   readonly authSlot?: string;
@@ -451,6 +486,7 @@ function safeConfigJson(config: {
     secretHeaders: config.secretHeaders,
   };
   if (config.baseUrl !== undefined) safe.baseUrl = config.baseUrl;
+  Object.assign(safe, config.broker);
   if (config.endpointSlot !== undefined) safe.endpointSlot = config.endpointSlot;
   if (config.authSlot !== undefined) safe.authSlot = config.authSlot;
   if (config.payloadFormat !== undefined) safe.payloadFormat = config.payloadFormat;
@@ -468,12 +504,48 @@ export type DestinationConfigInput = Pick<
   | "transport"
   | "baseUrl"
   | "webhookUrl"
+  | "brokerUrl"
+  | "username"
+  | "topicWord"
+  | "discovery"
   | "staticHeaders"
   | "secretHeaders"
   | "payloadFormat"
   | "allowPrivateNetwork"
 > &
   Pick<OutboundSettingsInput, "filter" | "showMysteryNames" | "liveState" | "templates">;
+
+function normalizeBroker({
+  brokerUrl,
+  username,
+  topicWord = DEFAULT_TOPIC_WORD,
+  discovery = false,
+}: DestinationConfigInput) {
+  const address = bounded(brokerUrl, "address", 2_048);
+  let parsed: ReturnType<typeof parseBrokerUrl>;
+  try {
+    parsed = parseBrokerUrl(address);
+  } catch {
+    fail("address", "must look like mqtt://host or mqtts://host, without a user name or path");
+  }
+  if (!TOPIC_WORD.test(topicWord))
+    fail("topic word", "must be one word of at most 40 letters, digits, - and _");
+  // Home Assistant says there whether it is online, and looks there for devices.
+  if (topicWord.toLowerCase() === "homeassistant")
+    fail("topic word", "can't be homeassistant, which Home Assistant uses itself");
+  return {
+    summary: {
+      scheme: parsed.secure ? ("mqtts" as const) : ("mqtt" as const),
+      host: parsed.hostname,
+      port: parsed.port,
+    },
+    brokerUrl: parsed.url,
+    username:
+      username == null || username.trim() === "" ? null : bounded(username, "user name", 256),
+    topicWord,
+    discovery,
+  };
+}
 
 export function normalizeDestinationConfig(
   input: DestinationConfigInput,
@@ -546,6 +618,32 @@ export function normalizeDestinationConfig(
     };
   }
 
+  if (transport === "mqtt") {
+    if (staticHeaders.length + secretHeaders.length > 0)
+      fail("headers", "aren't part of MQTT. Use the user name and password");
+    const { summary, ...broker } = normalizeBroker(input);
+    return {
+      transport,
+      transportKind: "mqtt",
+      brokerUrl: broker.brokerUrl,
+      endpointSummary: summary,
+      payloadFormat: "standard",
+      allowPrivateNetwork,
+      staticHeaders,
+      secretHeaders,
+      configJson: safeConfigJson({
+        transport: "mqtt",
+        broker,
+        summary,
+        staticHeaders,
+        secretHeaders,
+        allowPrivateNetwork,
+        settings,
+      }),
+      safeSummary: JSON.stringify(summary),
+    };
+  }
+
   const parsed = parseOutboundUrl(webhookUrl, "webhookUrl");
   const configJson = safeConfigJson({
     transport: "webhook",
@@ -571,6 +669,18 @@ export function normalizeDestinationConfig(
   };
 }
 
+/** A broker gets live state only. */
+export function withoutEvents(value: readonly EventType[]): readonly EventType[] {
+  if (value.length > 0) fail("subscriptions", "aren't sent to an MQTT broker, only live state");
+  return [];
+}
+
+function brokerSecret({ username, password }: CreateOutboundDestinationInput): string | undefined {
+  if (password === undefined) return undefined;
+  if (username == null || username.trim() === "") fail("password", "needs a user name");
+  return validateBrokerPassword(password);
+}
+
 export function normalizeCreateInput(input: CreateOutboundDestinationInput): {
   readonly label: string;
   readonly transport: OutboundTransport;
@@ -578,7 +688,7 @@ export function normalizeCreateInput(input: CreateOutboundDestinationInput): {
   readonly enabled: boolean;
   readonly subscriptions: readonly EventType[];
   readonly config: NormalizedDestinationConfig;
-  /** The transport's own secret: the Home Assistant token, or the webhook endpoint URL. */
+  /** The transport's own secret: the token, the webhook's address or the broker's password. */
   readonly secret?: string;
 } {
   const label = validateDestinationLabel(input.label);
@@ -588,21 +698,26 @@ export function normalizeCreateInput(input: CreateOutboundDestinationInput): {
   if (input.enabled !== undefined && typeof input.enabled !== "boolean")
     fail("enabled", "must be boolean");
   const config = normalizeDestinationConfig(input);
-  if (transport === "webhook" && input.token !== undefined) {
-    fail("token", "is not accepted for webhook endpoints");
+  if (transport !== "home_assistant" && input.token !== undefined) {
+    fail("token", "is only for Home Assistant");
   }
   const secret =
     transport === "webhook"
       ? parseOutboundUrl(input.webhookUrl, "webhookUrl").url
-      : input.token === undefined
-        ? undefined
-        : validateHomeAssistantToken(input.token);
+      : transport === "mqtt"
+        ? brokerSecret(input)
+        : input.token === undefined
+          ? undefined
+          : validateHomeAssistantToken(input.token);
   return {
     label,
     transport,
     required: input.required ?? false,
     enabled: input.enabled ?? true,
-    subscriptions: validateSubscriptions(input.subscriptions),
+    subscriptions:
+      transport === "mqtt"
+        ? withoutEvents(input.subscriptions ?? [])
+        : validateSubscriptions(input.subscriptions),
     config,
     ...(secret === undefined ? {} : { secret }),
   };

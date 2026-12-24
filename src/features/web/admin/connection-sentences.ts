@@ -1,5 +1,6 @@
 import {
   hasMapping,
+  worksBothWays,
   type ConnectionLogEntry,
   type ConnectorId,
   type ConnectionSummary,
@@ -96,7 +97,21 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   webhook_stopped: RESTARTED,
   webhook_timeout: RECEIVER_SLOW,
   endpoint_missing: "The address is missing",
-  // Either kind
+  // MQTT brokers
+  mqtt_address_not_allowed: ADDRESS_NOT_ALLOWED,
+  mqtt_auth_refused: "The broker refused the user name or password",
+  mqtt_certificate: "The broker's certificate can't be trusted",
+  mqtt_closed: "The broker closed the connection",
+  mqtt_closed_here: CHANGED,
+  mqtt_invalid_settings: "The broker's address can't be used",
+  mqtt_not_found: "Can't find that address",
+  mqtt_refused: "The broker refused the connection",
+  mqtt_timeout: "The broker took too long to answer",
+  mqtt_topic_refused: "The broker doesn't let Tapboard read one of the topics",
+  mqtt_unreachable: "Can't reach a broker at that address",
+  mqtt_unreadable: "The broker sent an answer Tapboard can't read",
+  password_missing: "The password is missing",
+  // Any kind
   header_secret_missing: HEADER_MISSING,
   secret_missing: HEADER_MISSING,
   pending_secret: HEADER_MISSING,
@@ -137,6 +152,8 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "signal.time_unreadable": "Refused a message, because its time can't be read",
   "signal.no_match": "A message had none of the mapped fields",
   "signal.rate_limited": "Refused messages that came too fast",
+  // Read keys
+  "read.rate_limited": "Refused requests that came too fast",
 };
 
 /** What a problem is about: a Tap, Equipment, or neither, such as Equipment that was removed. */
@@ -210,8 +227,10 @@ export function historySentence(entry: ConnectionLogEntry, connectorId?: Connect
       return event === null ? "Event sent" : `Sent ${event}`;
     case "state_sent":
       return "Live state sent";
+    case "read.answered":
+      return "Answered with the current state";
     case "connected":
-      return "Connected to Home Assistant";
+      return connectorId === "mqtt" ? "Connected to the broker" : "Connected to Home Assistant";
     case "tested":
       return "Test worked";
     case "account_saved":
@@ -259,8 +278,7 @@ export function isTelemetrySource({
   connectorId,
 }: Pick<ConnectionSummary, "connectorId">): boolean {
   return (
-    connectorId === "tapboard-telemetry" ||
-    (hasMapping(connectorId) && connectorId !== "home-assistant")
+    connectorId === "tapboard-telemetry" || (hasMapping(connectorId) && !worksBothWays(connectorId))
   );
 }
 
@@ -281,11 +299,18 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
         : `${sentence} (since ${sinceLabel(since, now, timeZone)}).`;
     }
     case "waiting":
+      if (connection.connectorId === "read-key") return "Not used yet.";
       if (connection.connectorId === "brewfather") return "Not checked yet.";
       if (connection.connectorId === "json-webhook")
         return status.unmapped
           ? "A message arrived. Choose what its fields mean."
           : "No messages yet.";
+      if (
+        connection.connectorId === "mqtt" &&
+        connection.taps.length + connection.equipment.length === 0 &&
+        connection.liveState === null
+      )
+        return "Nothing to do yet. Choose topics to read, or turn on live state.";
       if (connection.connectorId === "json-polling")
         return status.unmapped
           ? "The device answered. Choose what its fields mean."
@@ -302,6 +327,7 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
       const at = status.lastWorkedAt;
       if (at === null || at === undefined) return "The last check worked.";
       const ago = relativeTimeLabel(at, now.toISOString(), timeZone);
+      if (connection.connectorId === "read-key") return `Last used ${ago}.`;
       if (isTelemetrySource(connection) || connection.readings[0]?.receivedAt === at)
         return `Last reading ${ago}.`;
       return connection.connectorId === "brewfather"

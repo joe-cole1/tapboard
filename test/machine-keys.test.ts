@@ -94,3 +94,19 @@ void test("generic machine-key mutations retain one machine_api_key Activity eac
     database.close();
   }
 });
+
+void test("a key works for its own permission only, also after it is replaced", () => {
+  const database = openDatabase(":memory:");
+  const service = createMachineKeyService(database);
+  const write = service.create("Scale");
+  const read = service.create("Display", { permission: "read" });
+  assert.equal(service.verify(write.token, { permission: "read" }), undefined);
+  assert.equal(service.verify(read.token), undefined);
+  for (const { descriptor } of [write, read])
+    assert.equal(service.get(descriptor.id)?.lastUsedAt, null, "a refused key wasn't used");
+  assert.equal(service.verify(read.token, { permission: "read" })?.label, "Display");
+  const replaced = service.rotate(read.descriptor.id);
+  assert.equal(service.verify(replaced.token), undefined);
+  assert.equal(service.verify(replaced.token, { permission: "read" })?.label, "Display");
+  database.close();
+});

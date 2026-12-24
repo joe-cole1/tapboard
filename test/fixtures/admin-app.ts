@@ -44,6 +44,7 @@ export async function adminApp(
   options: {
     readonly secretKey?: string;
     readonly fetchJson?: FetchJson;
+    readonly mqttListenMs?: number;
     readonly createOutboundRuntime?: NonNullable<CreateApplicationOptions["createOutboundRuntime"]>;
   } = {},
 ) {
@@ -65,6 +66,7 @@ export async function adminApp(
     // Never the network: without its own fake device, a test reads this one.
     fetchJson:
       options.fetchJson ?? (() => Promise.resolve({ text: '{"liters":12.5,"door":"closed"}' })),
+    ...(options.mqttListenMs === undefined ? {} : { mqttListenMs: options.mqttListenMs }),
     logger: createLogger({ sink: () => undefined }),
     ...(options.createOutboundRuntime === undefined
       ? {}
@@ -140,7 +142,11 @@ export async function adminApp(
     /** A page a form post answers with, instead of a redirect. */
     async submit(path: string, values: Record<string, string>) {
       const response = await send(path, values);
-      return { status: response.status, body: response.chunks.join("") };
+      return {
+        status: response.status,
+        body: response.chunks.join(""),
+        location: response.headers.location,
+      };
     },
     async get(path: string): Promise<string> {
       const response = await send(path);

@@ -4,8 +4,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 import {
   addAddress,
+  addBroker,
   addEquipment,
   addHomeAssistant,
+  addReadKey,
   addReceiver,
   addWebhook,
   belongsTo,
@@ -40,6 +42,8 @@ const HEADING_PAGES = [
   "/admin/connections/new/webhook",
   "/admin/connections/new/json-webhook",
   "/admin/connections/new/json-polling",
+  "/admin/connections/new/mqtt",
+  "/admin/connections/new/read-key",
   "/admin/display",
   "/admin/display/shared",
   "/admin/system",
@@ -60,6 +64,8 @@ async function mappedPages(page: Page): Promise<readonly string[]> {
   const mapping = new URL(page.url()).pathname;
   const homeAssistant = await addHomeAssistant(page, `Home Assistant ${Date.now()}`);
   const webhook = await addReceiver(page, `Receiver ${Date.now()}`);
+  const broker = await addBroker(page, `Broker ${Date.now()}`);
+  const readKey = await addReadKey(page, `Read key ${Date.now()}`);
   return [
     equipment.path,
     path,
@@ -72,6 +78,11 @@ async function mappedPages(page: Page): Promise<readonly string[]> {
     `${homeAssistant}/live-state`,
     webhook,
     `${webhook}/format`,
+    broker,
+    `${broker}/mapping`,
+    `${broker}/filter`,
+    `${broker}/live-state`,
+    readKey.path,
   ];
 }
 

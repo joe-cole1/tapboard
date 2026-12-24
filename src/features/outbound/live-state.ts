@@ -37,6 +37,8 @@ interface CurrentState {
   readonly body: StateBody;
   /** Tells one keg from the next, also when it is the same beer. Never sent. */
   readonly keg: string | null;
+  /** A steady level follows within moments, so what isn't asked for can wait for it. */
+  readonly settling?: true;
 }
 
 interface SettledLevel {
@@ -66,18 +68,14 @@ export class LiveStateReader {
     return this.#sources.tapIds();
   }
 
-  /** Undefined: it is gone. "wait": there is no level yet that would be right. */
-  read(
-    target: LiveStateTarget,
-    showMystery: boolean,
-    nowMs: number,
-  ): CurrentState | "wait" | undefined {
+  /** Undefined: it is gone. */
+  read(target: LiveStateTarget, showMystery: boolean, nowMs: number): CurrentState | undefined {
     return target.kind === "tap"
       ? this.#tap(target.id, showMystery, nowMs)
       : this.#equipment(target.id, nowMs);
   }
 
-  #tap(id: string, showMystery: boolean, nowMs: number): CurrentState | "wait" | undefined {
+  #tap(id: string, showMystery: boolean, nowMs: number): CurrentState | undefined {
     const now = this.#sources.tap(id, showMystery);
     if (now === undefined) {
       this.#settled.delete(id);
@@ -122,7 +120,8 @@ export class LiveStateReader {
       this.#settled.set(id, { fillId: now.fillId, measuredAt, level });
     } else {
       if (sameKeg && !isOld(last.measuredAt)) return state("ok", last.level, last.measuredAt);
-      if (known && !sameKeg && !isOld(measuredAt)) return "wait";
+      if (known && !sameKeg && !isOld(measuredAt))
+        return { ...state("waiting", NO_LEVEL, null), settling: true };
     }
     if (!known) return state("waiting", NO_LEVEL, null);
     return state(isOld(measuredAt) ? "old" : "ok", level, measuredAt);
@@ -313,7 +312,7 @@ export class LiveStateQueue {
       };
       let state = this.#reader.read(target, this.#options.showMysteryNames, nowMs);
       this.#changed.delete(key);
-      if (state === "wait") {
+      if (state?.settling) {
         entry.checkAt = Infinity;
         continue;
       }
