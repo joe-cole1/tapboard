@@ -5,7 +5,7 @@ export function volume(ml: number, unit: string): string {
   return unit === "metric" ? `${(ml / 1000).toFixed(1)} L` : `${(ml / 3785.411784).toFixed(1)} gal`;
 }
 
-/** A single pour is too small for litres or gallons. */
+/** A single pour is too small for liters or gallons. */
 export function pourVolume(ml: number, unit: string): string {
   return unit === "metric" ? `${Math.round(ml)} mL` : `${(ml / ML_PER_US_FL_OZ).toFixed(1)} fl oz`;
 }
@@ -20,10 +20,6 @@ export function tareLabel(grams: number, unit: string): string {
   const pounds = Math.floor(totalOunces / 16);
   const ounces = totalOunces % 16;
   return `${pounds} lb ${ounces} oz`;
-}
-
-export function isActionableHealth(state: string, severity: string): boolean {
-  return state === "active" || severity === "warning" || severity === "critical";
 }
 
 export function temperature(c: number, unit: string): string {
@@ -68,6 +64,13 @@ export function timestampLabel(value: string | null | undefined, timeZone: strin
   const parts = zonedParts(date, timeZone);
   const minute = String(parts.minute).padStart(2, "0");
   return `${ADMIN_TIMESTAMP_MONTHS[parts.month - 1]} ${parts.day}, ${parts.year}, ${parts.hour12}:${minute} ${parts.dayPeriod} ${parts.zoneName}`;
+}
+
+/** "Nov 25, 2026": a calendar date stored as "2026-11-25", which has no time zone. */
+export function dateLabel(value: string): string {
+  const [year, month, day] = value.split("-").map(Number);
+  const name = ADMIN_TIMESTAMP_MONTHS[(month ?? 0) - 1];
+  return name === undefined || !day ? value : `${name} ${day}, ${year}`;
 }
 
 const RELATIVE_TIME = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });

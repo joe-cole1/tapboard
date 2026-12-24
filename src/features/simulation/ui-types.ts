@@ -1,6 +1,7 @@
 import type { SessionMaterial } from "../auth/service.ts";
+import type { UnitSystem } from "../web/admin/units.ts";
 
-/** The deliberately small, credential-free view exposed to Simulator clients. */
+/** A simulated sensor, without its credentials. */
 export interface SimulationSensorView {
   readonly tapId: string;
   readonly tapNumber: number;
@@ -18,6 +19,7 @@ export interface SimulationStatus {
   readonly enabled: boolean;
   readonly revision: number;
   readonly changing: boolean;
+  readonly unitSystem: UnitSystem;
   readonly sensors: readonly SimulationSensorView[];
 }
 

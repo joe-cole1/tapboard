@@ -11,20 +11,19 @@
     <%~ include("/partials/section-heading", {
       id: "outbound-status-heading",
       title: "Status",
-      intro: "Safe operational state and configuration metadata.",
       badge: { label: d.statusLabel, tone: d.statusClass, labelField: "statusLabel", toneField: "statusClass" },
     }) %>
     <dl class="key-value-list">
-      <div><dt>Subscriptions</dt><dd><%= d.subscriptions.length %> of 6</dd></div>
+      <div><dt>Events</dt><dd><%= d.subscriptions.length %> of 6</dd></div>
       <div>
         <dt>Version</dt>
         <dd data-autosave-text="versionNumber"><%= d.version ? d.version.versionNumber : "—" %></dd>
       </div>
-      <div><dt>Credential / endpoint</dt><dd><%= d.config.credentialStateLabel %></dd></div>
-      <div><dt>Last confirmed success</dt><dd><%= d.lastSuccessAtLabel %></dd></div>
+      <div><dt><%= d.transport === "home_assistant" ? "Token" : "Endpoint" %></dt><dd><%= d.config.credentialStateLabel %></dd></div>
+      <div><dt>Last delivered</dt><dd><%= d.lastSuccessAtLabel %></dd></div>
     </dl>
     <p class="status-line" data-autosave-text="disabledNote"<% if (!d.disabledNote) { %> hidden<% } %>><%= d.disabledNote %></p>
-    <% if (d.failure) { %><p class="status-line"><strong>Last safe error:</strong> <code><%= d.failure.code %></code> · <%= d.failure.failureClass %> · <%= d.failure.occurredAtLabel %></p><% } %>
+    <% if (d.failure) { %><p class="status-line"><strong>Last error:</strong> <code><%= d.failure.code %></code> · <%= d.failure.failureClass %> · <%= d.failure.occurredAtLabel %></p><% } %>
     <% if (!d.retired) { %>
     <div class="cluster">
       <form class="cluster" <%~ include("/partials/autosave-attributes", it.forms.enabled) %>>
@@ -42,16 +41,17 @@
           aria-hidden="true"></span>Required</button><output class="autosave-status" data-autosave-status
           aria-live="polite"></output></form>
     </div>
-    <p class="muted">A required destination's delivery health counts toward the required integration status.</p>
-    <form method="post" action="<%= base %>/retire">
-      <%~ include("/partials/hidden-fields", { fields: csrf }) %>
-      <button class="button button--danger button--small" type="submit">Retire destination</button></form>
+    <p class="muted">Failed deliveries to a required destination show as a connection problem on Overview.</p>
+    <%~ include("/partials/permanent-action", { id: "outbound-retire", blockers: [],
+      impact: "A retired destination receives nothing more and can't be turned on again.",
+      action: `${base}/retire`, hiddenFields: csrf, disclosure: "Retire destination",
+      buttonLabel: "Retire destination" }) %>
     <% } %>
   </section>
 
   <% if (!d.retired) { %>
   <section aria-labelledby="outbound-settings-heading">
-    <h2 id="outbound-settings-heading">Settings</h2>
+    <%~ include("/partials/section-heading", { id: "outbound-settings-heading", title: "Settings" }) %>
     <form class="form form--wide" <%~ include("/partials/autosave-attributes", it.forms.settings) %>>
       <%~ include("/partials/hidden-fields", { fields: csrf }) %><%~ include("/partials/hidden-fields", { fields: revision }) %>
       <label class="field">Friendly name <input name="label" maxlength="120" required value="<%= d.label %>" autocomplete="off" /></label>
@@ -60,14 +60,14 @@
         <%~ include("/partials/outbound-payload-format", { payloadFormat: d.config.payloadFormat }) %>
         <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: d.config.allowPrivateNetwork }) %>
       <% } %>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit"
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
         data-autosave-fallback>Save settings</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
   </section>
 
   <section aria-labelledby="outbound-endpoint-heading">
-    <h2 id="outbound-endpoint-heading"><%= d.transport === "home_assistant" ? "Base URL" : "Endpoint" %></h2>
+    <%~ include("/partials/section-heading", { id: "outbound-endpoint-heading", title: d.transport === "home_assistant" ? "Base URL" : "Endpoint" }) %>
     <% if (d.transport === "home_assistant") { %>
       <p class="muted">Use an <code>http://</code> or <code>https://</code> Home Assistant base URL. Changing the
         scheme, host or port discards the saved token and queued deliveries, so enter the token for the new address here
@@ -88,18 +88,18 @@
   </section>
 
   <section aria-labelledby="outbound-headers-heading">
-    <h2 id="outbound-headers-heading">Headers</h2>
+    <%~ include("/partials/section-heading", { id: "outbound-headers-heading", title: "Headers" }) %>
     <form class="form form--wide" action="<%= base %>/headers" method="post">
       <%~ include("/partials/hidden-fields", { fields: csrf }) %>
       <%~ include("/partials/outbound-headers", { staticHeaders: d.config.staticHeaders, secretHeaders: d.config.secretHeaders, maxHeaderRows: it.maxHeaderRows }) %>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit">Save headers</button></div>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit">Save headers</button></div>
     </form>
   </section>
 
   <% if (d.transport === "home_assistant") { %>
     <section aria-labelledby="outbound-token-heading">
-      <h2 id="outbound-token-heading">Home Assistant token</h2>
-      <p class="muted">Replace or remove the token without displaying the current value.</p>
+      <%~ include("/partials/section-heading", { id: "outbound-token-heading", title: "Home Assistant token" }) %>
+      <p class="muted">The saved token is never shown.</p>
       <div class="outbound-secret-actions">
         <form class="form" method="post" action="<%= base %>/token">
           <%~ include("/partials/hidden-fields", { fields: csrf }) %>
@@ -107,9 +107,9 @@
             autocomplete="new-password" required /></label><button class="button button--secondary button--small"
             type="submit">Replace token</button></form>
         <% if (d.config.endpointConfigured || d.config.endpointAvailable) { %>
-          <form method="post" action="<%= base %>/token/remove">
-            <%~ include("/partials/hidden-fields", { fields: csrf }) %>
-            <button class="button button--danger button--small" type="submit">Remove token</button></form>
+          <%~ include("/partials/permanent-action", { id: "outbound-token-remove", blockers: [],
+            action: `${base}/token/remove`, hiddenFields: csrf, disclosure: "Remove token",
+            buttonLabel: "Remove token and stop delivery" }) %>
         <% } %>
       </div>
     </section>
@@ -117,13 +117,13 @@
 
   <% if (d.config.secretHeaders.length > 0) { %>
     <section aria-labelledby="outbound-header-secret-heading">
-      <h2 id="outbound-header-secret-heading">Secret header values</h2>
-      <p class="muted">Only the safe header name, slot, and configured status are shown.</p>
+      <%~ include("/partials/section-heading", { id: "outbound-header-secret-heading", title: "Secret header values" }) %>
+      <p class="muted">Saved values are never shown.</p>
       <div>
         <% for (const header of d.config.secretHeaders) { %>
           <div class="outbound-secret-row"><span><strong><%= header.name %></strong><small>Slot
             <code><%= header.slot %></code> ·
-            <%= header.available ? "Configured" : header.configured ? "Configured but unavailable" : "Not configured" %></small></span>
+            <%= header.available ? "Saved" : header.configured ? "Saved, but can't be read" : "Not set up" %></small></span>
             <form class="form" method="post" action="<%= base %>/header-secret">
               <%~ include("/partials/hidden-fields", { fields: csrf }) %>
               <input type="hidden" name="slot" value="<%= header.slot %>" /><label class="sr-only"
@@ -131,9 +131,10 @@
                 id="secret-replace-<%= header.slot %>" name="secret" type="password" maxlength="1024"
                 autocomplete="new-password" required /><button class="button button--secondary button--small"
                 type="submit">Replace</button></form>
-            <form method="post" action="<%= base %>/header-secret/remove">
-              <%~ include("/partials/hidden-fields", { fields: csrf }) %>
-              <input type="hidden" name="slot" value="<%= header.slot %>" /><button class="button button--danger button--small" type="submit">Remove</button></form>
+            <%~ include("/partials/permanent-action", { id: `secret-remove-${header.slot}`, blockers: [],
+              action: `${base}/header-secret/remove`,
+              hiddenFields: [...csrf, { name: "slot", value: header.slot }],
+              disclosure: `Remove ${header.name}`, buttonLabel: "Remove header and stop delivery" }) %>
           </div>
         <% } %>
       </div>
@@ -141,8 +142,8 @@
   <% } %>
   <% } else { %>
     <section aria-labelledby="outbound-retired-heading">
-      <h2 id="outbound-retired-heading">Retired configuration</h2>
-      <p class="muted">This destination is permanent read-only history. Configuration and credential actions are no longer available.</p>
+      <%~ include("/partials/section-heading", { id: "outbound-retired-heading", title: "Retired" }) %>
+      <p class="muted">This destination receives nothing more. Its delivery history stays here.</p>
     </section>
   <% } %>
 
@@ -150,9 +151,9 @@
     <%~ include("/partials/section-heading", {
       id: "outbound-history-heading",
       title: "Delivery history",
-      intro: "Showing at most 100 recent records. Event payloads and endpoint values are not retained in this view.",
+      intro: "The last 100 deliveries.",
     }) %>
-    <% if (it.history.length === 0) { %><p class="muted">No delivery history is available.</p><% } else { %>
+    <% if (it.history.length === 0) { %><p class="muted">Nothing sent yet.</p><% } else { %>
       <table class="table table--wide">
         <thead>
           <tr>

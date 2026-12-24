@@ -3,26 +3,34 @@ import { reportFailure } from "../../../shared/diagnostics.ts";
 import { tapDeletionConfirmationLabel, type TapService } from "../../taps/service.ts";
 import type { AdminTapView } from "../../taps/types.ts";
 import { DETECTOR_CONFIG_FIELDS } from "../../telemetry/detector-config.ts";
-import { TELEMETRY_METRICS } from "../../telemetry/metrics.ts";
 import { HEALTH_CHECK_IDS } from "../../health/types.ts";
 import { type AdminContext, requestUrl } from "./context.ts";
-import { safeDashboardTap, safeMysteryPreview, safeHealthOverview } from "./tap-presentation.ts";
+import {
+  safeDashboardTap,
+  safeMysteryPreview,
+  tapHealth,
+  tapStatusBadge,
+} from "./tap-presentation.ts";
 import { TAP_CARD_DISPLAY_FIELDS } from "./presentation-overrides.ts";
 import {
+  configFieldLabel,
+  configInput,
+  configValueText,
   DETECTOR_FIELD_PRESENTATION,
-  formatAdminConfigValue,
   DETECTOR_GROUPS,
   humanizeAdminIdentifier,
   scaleDetectionPresentation,
 } from "./detector-presentation.ts";
-import { HEALTH_SECTION_PRESENTATION } from "./health-presentation.ts";
+import {
+  HEALTH_SECTION_PRESENTATION,
+  type AdminConfigFieldPresentation,
+} from "./health-presentation.ts";
 import { tapDeletionBlockers, tapRetireBlockers } from "./blockers.ts";
 import { renderAdmin } from "./layout.ts";
 import { presentActivityItems } from "./logs.ts";
 import { timestampLabel, type PageHeader } from "./presentation.ts";
+import { measurementInput, unitLabel, unitSystemOf, type UnitSystem } from "./units.ts";
 import type { RenderTapDetailDependencies } from "../contracts.ts";
-
-const KPA_PER_PSI = TELEMETRY_METRICS.pressure!.units.psi!(1);
 
 /** The Tap page's tabs, in order; the first is the Tap's own URL. */
 export const TAP_TABS = [
@@ -88,6 +96,7 @@ export function renderTapDetail(
     "/admin/taps",
     {
       tab,
+      documentTitle: `Tap ${tap.tapNumber} · ${current.label}`,
       header: tapPageHeader(tap),
       tabs: {
         label: tapTitle,
@@ -148,12 +157,8 @@ function assignmentActions(assignment: { readonly fillId: string } | null | unde
 
 function tapPageHeader(tap: AdminTapView): PageHeader {
   return {
-    title: `Tap ${tap.tapNumber} — ${tap.name || "(unnamed)"}`,
-    badge: tap.isRetired
-      ? { label: "Retired" }
-      : tap.enabled
-        ? { label: "Enabled", tone: "active" }
-        : { label: "Disabled" },
+    title: `Tap ${tap.tapNumber}${tap.name ? ` — ${tap.name}` : ""}`,
+    badge: tapStatusBadge(tap),
   };
 }
 
@@ -222,9 +227,21 @@ function cardTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView, r
   };
 }
 
+/** The units a Tap details form asks for: the system it posts back, and each field's unit. */
+export function tapFormUnits(system: UnitSystem) {
+  return {
+    system,
+    pressure: unitLabel("pressure", system),
+    lineLength: unitLabel("lineLength", system),
+    lineDiameter: unitLabel("lineDiameter", system),
+  };
+}
+
 /** Identity: details, the Filled Keg on tap, retiring and deleting. */
 function identityTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView, report: Report) {
-  const { timeZone } = dependencies.displayService.getSettings();
+  const display = dependencies.displayService.getSettings();
+  const { timeZone } = display;
+  const unitSystem = unitSystemOf(display);
   const assignment = tap.activeAssignment ?? null;
   let assignableFills: readonly Record<string, unknown>[] = [];
   try {
@@ -281,9 +298,10 @@ function identityTab(dependencies: RenderTapDetailDependencies, tap: AdminTapVie
   return {
     configuration: {
       gasType: tap.gasType,
-      servingPressureKpa: tap.servingPressureKpa,
-      lineLengthMm: tap.lineLengthMm,
-      lineDiameterMm: tap.lineDiameterMm,
+      servingPressure: measurementInput("pressure", tap.servingPressureKpa, unitSystem),
+      lineLength: measurementInput("lineLength", tap.lineLengthMm, unitSystem),
+      lineDiameter: measurementInput("lineDiameter", tap.lineDiameterMm, unitSystem),
+      units: tapFormUnits(unitSystem),
       notes: tap.notes,
     },
     assignment: {
@@ -325,14 +343,14 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
   let levelSourceId = "";
   let conditionSourceId = "";
   let flowSourceId = "";
-  let authoritySummary = "No sources assigned";
+  let authoritySummary = "No sensors chosen";
   try {
     const authority = dependencies.telemetryService.getTapAuthority(id);
     levelSourceId = authority.level?.sourceId ?? "";
     conditionSourceId = authority.condition?.sourceId ?? "";
     flowSourceId = authority.flow?.sourceId ?? "";
     const name = (sourceId: string) =>
-      sourceId === "" ? "none" : (sourceNames.get(sourceId) ?? "configured source");
+      sourceId === "" ? "none" : (sourceNames.get(sourceId) ?? "unknown source");
     // Roles that share a source read as one entry, e.g. "Level and condition: Scale · Flow: none".
     const roles: Map<string, string[]> = new Map();
     for (const [role, sourceId] of [
@@ -359,11 +377,11 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
   }
 
   let pressureLabel = "No reading";
-  let metric = false;
+  let unitSystem: UnitSystem = "us";
   let timeZone = "UTC";
   try {
     const display = dependencies.displayService.getSettings();
-    metric = display.unitSystem === "metric";
+    unitSystem = unitSystemOf(display);
     timeZone = display.timeZone;
   } catch (error) {
     // The reading is still worth showing; US units and UTC are the defaults.
@@ -372,10 +390,8 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
   try {
     const pressure = dependencies.telemetryService.getCurrentTapReading(id, "pressure");
     if (pressure !== null) {
-      // Readings are stored in kPa; US units show psi, like the gauges.
-      const value = metric
-        ? `${pressure.value.toFixed(1)} kPa`
-        : `${(pressure.value / KPA_PER_PSI).toFixed(1)} psi`;
+      const shown = Number(measurementInput("pressure", pressure.value, unitSystem)).toFixed(1);
+      const value = `${shown} ${unitLabel("pressure", unitSystem)}`;
       pressureLabel = `${value}, measured ${timestampLabel(
         new Date(pressure.measuredAtMs).toISOString(),
         timeZone,
@@ -391,21 +407,21 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
   try {
     const detection = dependencies.detectorService.scaleDetection(id);
     const detectorOverride = dependencies.detectorService.getTapOverride(id)?.override ?? {};
-    detectorFields = DETECTOR_CONFIG_FIELDS.map((field) => {
-      const value = formatAdminConfigValue(
-        detection.config[field],
-        DETECTOR_FIELD_PRESENTATION[field].unit,
-      );
+    detectorFields = DETECTOR_CONFIG_FIELDS.map((name) => {
+      const field: AdminConfigFieldPresentation & { readonly group: string } =
+        DETECTOR_FIELD_PRESENTATION[name];
       return {
-        name: field,
-        ...DETECTOR_FIELD_PRESENTATION[field],
-        override: detectorOverride[field] ?? null,
-        placeholder: `${detection.typedFields.has(field) ? "Global" : "Automatic"}: ${value}`,
+        name,
+        group: field.group,
+        label: configFieldLabel(field, unitSystem),
+        help: field.help,
+        override: configInput(detectorOverride[name], field, unitSystem),
+        placeholder: `${detection.typedFields.has(name) ? "Default" : "Automatic"}: ${configValueText(detection.config[name], field, unitSystem)}`,
       };
     });
     // With a flow source the meter records the pours, so the scale's limits do not matter.
     if (levelSourceId !== "" && flowSourceId === "")
-      scale = scaleDetectionPresentation(detection, metric ? "metric" : "us");
+      scale = scaleDetectionPresentation(detection, unitSystem);
   } catch (error) {
     report("admin.tap.detector_config", error);
     detectorFields = [];
@@ -425,7 +441,7 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
     report("admin.tap.health_config", error);
     healthConfig = null;
   }
-  const healthOverview = safeHealthOverview(dependencies.healthService, id, dependencies.logger);
+  const healthOverview = tapHealth(dependencies.healthService, id, dependencies.logger);
   const healthSections =
     healthConfig === null
       ? []
@@ -445,16 +461,17 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
             id: checkId,
             title: presentation.title,
             description: presentation.description,
-            fields: effectiveFields.map(([field, value]) => ({
-              name: field,
-              ...(presentation.fields[field] ?? {
-                label: "Setting",
-                help: "Tap-specific health setting.",
-              }),
-              effective: value,
-              override: overrideFields.get(field) ?? null,
-              effectiveLabel: formatAdminConfigValue(value, presentation.fields[field]?.unit),
-            })),
+            fields: effectiveFields.map(([name, value]) => {
+              const field = presentation.fields[name] ?? { label: "Setting", help: "" };
+              return {
+                name,
+                label: configFieldLabel(field, unitSystem),
+                help: field.help,
+                effective: value,
+                override: configInput(overrideFields.get(name), field, unitSystem),
+                effectiveLabel: configValueText(value, field, unitSystem),
+              };
+            }),
           };
         });
 
@@ -464,6 +481,7 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
   })).filter((group) => group.fields.length > 0);
 
   return {
+    unitSystem,
     telemetry: {
       authoritySummary,
       levelSourceId,
@@ -475,14 +493,20 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
     detector: {
       scale,
       groups: detectorGroups,
-      autosaveFields: detectorFields.map((field) => `detector.${String(field.name)}`).join(","),
+      autosaveFields: [
+        "units",
+        ...detectorFields.map((field) => `detector.${String(field.name)}`),
+      ].join(","),
     },
     health: {
       overview: healthOverview,
       sections: healthSections,
-      autosaveFields: healthSections
-        .flatMap((section) => section.fields.map((field) => `health.${section.id}.${field.name}`))
-        .join(","),
+      autosaveFields: [
+        "units",
+        ...healthSections.flatMap((section) =>
+          section.fields.map((field) => `health.${section.id}.${field.name}`),
+        ),
+      ].join(","),
     },
   };
 }
@@ -520,7 +544,8 @@ function historyTab(
   request: IncomingMessage,
   report: Report,
 ) {
-  const { timeZone } = dependencies.displayService.getSettings();
+  const display = dependencies.displayService.getSettings();
+  const { timeZone } = display;
   let fills: readonly Record<string, unknown>[] = [];
   try {
     fills = dependencies.tapService.listFillHistory(tap.id).map((entry) => ({
@@ -544,7 +569,7 @@ function historyTab(
         ...(cursor === null ? {} : { cursor }),
       });
       activity = {
-        items: presentActivityItems(page.items, timeZone),
+        items: presentActivityItems(page.items, display),
         hasCursor: cursor !== null,
         nextHref:
           page.nextCursor === null

@@ -88,11 +88,11 @@ test("mobile Settings reaches PIN, System and simulation controls from an empty 
     await expect(page.locator("[data-tap-grid] > [data-tap-id]")).toHaveCount(0);
     await expect(emptyState).toBeVisible();
     await expect(
-      emptyState.getByRole("heading", { name: "No taps to display", exact: true }),
+      emptyState.getByRole("heading", { name: "No Taps to display", exact: true }),
     ).toBeVisible();
     await expect(emptyState).toContainText("Admin");
     // Both Settings links are the shared secondary button (#181).
-    const openSettings = emptyState.getByRole("link", { name: "Open settings", exact: true });
+    const openSettings = emptyState.getByRole("link", { name: "Open Simulation", exact: true });
     const openSettingsLook = await colours(openSettings, ["--surface-raised"]);
     expect(openSettingsLook.background).toBe(openSettingsLook["--surface-raised"]);
     expect(openSettingsLook).toEqual(await colours(settings, ["--surface-raised"]));

@@ -229,7 +229,7 @@ void test("System and Logs are authenticated SSR with bounded Activity paginatio
   assert.equal(systemResponse.status, 200);
   assert.equal(systemResponse.headers.get("cache-control"), "no-store");
   const systemHtml = await systemResponse.text();
-  for (const heading of ["System status", "Application version", "Schema version", "Diagnostics"]) {
+  for (const heading of ["System status", "Version", "Database version", "Stored records"]) {
     assert.ok(systemHtml.includes(heading));
   }
   assert.ok(!systemHtml.includes('id="activity"'), "the Activity log moved to Logs");
@@ -365,16 +365,16 @@ void test("invalid retention horizons reject every setting atomically while vali
   const count = activityCount(f);
   const valid = {
     activityDays: "14",
-    rawSeconds: "300",
-    receiptSeconds: "3600",
-    reconnectSeconds: "60",
+    rawSeconds: "0.25",
+    receiptSeconds: "1",
+    reconnectSeconds: "0.1",
     hourlyRollupDays: "7",
     dailyRollupDays: "90",
     outboxDays: "7",
   };
   for (const invalid of [
-    { ...valid, rawSeconds: "7200" },
-    { ...valid, reconnectSeconds: "7200" },
+    { ...valid, rawSeconds: "2" },
+    { ...valid, reconnectSeconds: "2" },
   ]) {
     assertRejected(
       await post(f, "/admin/logs/retention", invalid, browser),
@@ -399,18 +399,19 @@ void test("valid calculation defaults save through the real System form and surv
   const response = await post(
     f,
     "/admin/system/calculation",
-    { fallbackFg: "1.012", servingSizeMl: "375" },
+    { units: "us", fallbackFg: "1.012", servingSizeMl: "12.5" },
     browser,
   );
   assert.ok(location(response).searchParams.has("notice"));
   const html = await (await get(f, "/admin/system", browser)).text();
   assert.equal(inputValue(html, "fallbackFg"), "1.012");
-  assert.equal(inputValue(html, "servingSizeMl"), "375");
+  assert.equal(inputValue(html, "servingSizeMl"), "12.5");
   assert.ok(activityCount(f) > count);
   const repeated = await post(
     f,
     "/admin/system/calculation",
     {
+      units: "us",
       fallbackFg: inputValue(html, "fallbackFg"),
       servingSizeMl: inputValue(html, "servingSizeMl"),
     },
@@ -419,7 +420,7 @@ void test("valid calculation defaults save through the real System form and surv
   assert.ok(location(repeated).searchParams.has("notice"));
   const refreshed = await (await get(f, "/admin/system", browser)).text();
   assert.equal(inputValue(refreshed, "fallbackFg"), "1.012");
-  assert.equal(inputValue(refreshed, "servingSizeMl"), "375");
+  assert.equal(inputValue(refreshed, "servingSizeMl"), "12.5");
 });
 
 void test("System session-policy forms enforce expected revision and keep the saved policy on conflict", async (context) => {

@@ -81,15 +81,11 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
         empty: index.query
           ? {
               title: "No matching beverages",
-              text: "Try a different search or clear the filter.",
-              actions: [{ label: "Add a beverage", href: "/admin/beverages/new", primary: true }],
+              text: "Try a different search.",
             }
           : {
-              title: "Your beverage library is empty",
-              text: "Create a custom beverage to start building the library.",
-              actions: [
-                { label: "Create the first beverage", href: "/admin/beverages/new", primary: true },
-              ],
+              title: "No beverages yet",
+              text: "Add one here, or connect Brewfather in Integrations.",
             },
         pageNavigation: numberedPageNavigation(
           "Beverage pages",
@@ -118,13 +114,13 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
       request,
       context,
       "/admin/beverage-new",
-      "New Beverage",
+      "Add beverage",
       "/admin/beverages/new",
       {
         beverageTypes: BEVERAGE_TYPE_OPTIONS,
         sensoryAxes: SENSORY_AXIS_OPTIONS,
         fillGlassOptions: fillGlassOptions(),
-        // SRM and colour start unset: a new beer's colour matches its SRM.
+        // SRM and color start unset: a new beer's color matches its SRM.
         colourPicker: displayColourPicker({
           beverageType: "beer",
           srm: null,
@@ -225,7 +221,7 @@ export function registerBeverageMutations(
         actor(context),
       );
     },
-    "Brewfather presentation overrides saved.",
+    "Saved for this beverage.",
     {},
     {
       handle: (body, context, params) => {
@@ -282,7 +278,7 @@ export function registerBeverageMutations(
       const created = dependencies.beverageService.createCustomBeverage(input, actor(context));
       return `/admin/beverages/${created.beverage.id}`;
     },
-    "Beverage created.",
+    "Beverage added.",
   );
   registerAdminAction(
     dependencies,
@@ -298,7 +294,7 @@ export function registerBeverageMutations(
         actor(context),
       );
     },
-    "Fill created.",
+    "Filled Keg added.",
   );
   registerAdminAction(
     dependencies,
@@ -362,7 +358,7 @@ export function registerBeverageMutations(
     tabPath("delete"),
     (form, context, params) => {
       if (form.confirmationName === undefined || form.confirmationName.trim() === "") {
-        invalidForm("Type the exact current beverage name to confirm permanent deletion.");
+        invalidForm("Type the beverage's name exactly as shown to delete it.");
       }
       const reason = nullable(form.reason);
       const input = validateDeleteBeverageInput({
@@ -379,7 +375,7 @@ export function registerBeverageMutations(
     "/admin/beverages/:id/sensory",
     tabPath("sensory"),
     saveSensory,
-    "Sensory guidance saved.",
+    "Flavor values saved.",
     {},
     beverageAutosave(BEVERAGE_SENSORY_AXES, saveSensory),
   );
@@ -416,7 +412,7 @@ export function registerBeverageMutations(
     (_form, context, params) => {
       dependencies.beverageService.unlinkBeverage(params.id!, actor(context));
     },
-    "Beverage unlinked from Brewfather and retained as a Custom Beverage.",
+    "Beverage unlinked. Brewfather no longer updates it.",
   );
   registerAdminAction(
     dependencies,

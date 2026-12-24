@@ -3,9 +3,9 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: "Keg Room",
-    intro: "Keep Filled Kegs moving from available to On Deck to On Tap.",
+    intro: "Every Filled Keg, from Available to On Deck to On Tap.",
   }) %>
-  <div class="cluster page-actions"><a class="button button--primary button--small" href="<%= it.newFillHref %>">Fill a Keg</a></div>
+  <div class="cluster page-actions"><a class="button button--primary button--small" href="<%= it.newFillHref %>">Add Filled Keg</a></div>
   <%~ include("/partials/tabs", { tabs: it.tabs }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <section aria-labelledby="keg-room-filters">
@@ -21,21 +21,20 @@
       <%~ include("/partials/section-heading", {
         id: `keg-room-section-${section.id}`,
         title: section.title,
-        eyebrow: section.eyebrow,
         badge: { label: section.items.length },
       }) %>
       <% if (section.id === "on-deck") { %>
         <div class="reorder-enhancement">
-          <p class="muted" data-reorder-help hidden>Drag the handle to reorder, or use the Move up/down buttons.</p>
+          <p class="muted" data-reorder-help hidden>Drag the handle to reorder, or use Move up and Move down under More.</p>
           <form data-reorder-form action="/admin/fills/reorder-on-deck" method="post"><input type="hidden" name="_csrf"
             value="<%= it.page.csrfToken %>" /><input type="hidden" name="fillIds"
             value="<%= section.itemIds %>" /></form>
           <output data-reorder-status aria-live="polite"></output></div>
       <% } %>
-      <% if (section.items.length === 0) { %><p class="muted">No Filled Kegs in this state.</p><% } else { %>
+      <% if (section.items.length === 0) { %><p class="muted">None.</p><% } else { %>
           <table class="table table--wide table--library">
             <caption class="sr-only"><%= section.title %> Filled Kegs</caption>
-            <thead><tr><th scope="col">Filled Keg</th><th scope="col">Physical Keg</th><th scope="col">Tap or queue</th><th scope="col">Remaining estimate</th><th scope="col">Actions</th></tr></thead>
+            <thead><tr><th scope="col">Filled Keg</th><th scope="col">Keg</th><th scope="col">Tap or queue</th><th scope="col">Remaining</th><th scope="col">Actions</th></tr></thead>
             <tbody<% if (section.id === "on-deck") { %> data-reorder-list<% } %>>
               <% for (const fill of section.items) { %>
                 <tr data-fill-id="<%= fill.id %>"
@@ -49,34 +48,36 @@
                         class="library-cell__type"><%~ include("/partials/status-badge", { label: fill.stateLabel,
                         tone: fill.state }) %></span></div>
                   </th>
-                  <td data-label="Physical Keg"><a href="/admin/keg-room/kegs/<%= fill.kegId || "" %>">Keg <%= fill.kegNumber %><% if (fill.kegLabel) { %> — <%= fill.kegLabel %><% } %></a></td>
+                  <td data-label="Keg"><a href="/admin/keg-room/kegs/<%= fill.kegId || "" %>">Keg <%= fill.kegNumber %><% if (fill.kegLabel) { %> — <%= fill.kegLabel %><% } %></a></td>
                   <td data-label="Tap or queue"><% if (fill.tapNumber && fill.tapId) { %>
                     <a href="/admin/taps/<%= fill.tapId %>">Tap <%= fill.tapNumber %></a>
-                    <% } else if (fill.tapNumber) { %>Tap <%= fill.tapNumber %><% } else if (fill.queuePosition) { %>Queue position
-                    <%= fill.queuePosition %><% } else { %>Not queued<% } %></td>
-                  <td data-label="Remaining estimate"><%= fill.remainingEstimate %></td>
+                    <% } else if (fill.tapNumber) { %>Tap <%= fill.tapNumber %><% } else if (fill.queuePosition) { %><%= fill.queuePosition === 1 ? "Next" : `Number ${fill.queuePosition} in line` %><% } else { %>—<% } %></td>
+                  <td data-label="Remaining"><%= fill.remainingEstimate %></td>
                   <td><div class="cluster">
                   <a class="button button--secondary button--small"
                     href="/admin/keg-room/fills/<%= fill.id %>">Open<span class="sr-only"> <%= fill.beverageName %>, Keg
                     <%= fill.kegNumber %></span></a>
                   <% if (fill.state === "available") { %>
                     <form action="/admin/fills/<%= fill.id %>/on-deck" method="post"><input type="hidden" name="_csrf"
-                      value="<%= it.page.csrfToken %>" /><button class="button button--primary button--small"
+                      value="<%= it.page.csrfToken %>" /><button class="button button--secondary button--small"
                       type="submit">Put On Deck</button></form>
                   <% } else if (fill.state === "on_deck") { %>
+                    <a class="button button--secondary button--small" href="/admin/keg-room/fills/<%= fill.id %>#assignment">Put on a Tap</a>
                     <button class="button button--secondary button--small" type="button" data-reorder-handle
                       draggable="true" hidden
                       aria-label="Drag to reorder <%= fill.beverageName %>">☷ <span class="sr-only">Drag to
                       reorder</span></button>
-                    <a class="button button--primary button--small" href="/admin/keg-room/fills/<%= fill.id %>">Assign to a Tap</a>
-                    <div class="reorder-actions" data-keg-room-reorder-controls>
-                      <form action="/admin/fills/<%= fill.id %>/move" method="post"><input type="hidden" name="_csrf"
-                        value="<%= it.page.csrfToken %>" /><button class="button button--secondary button--small"
-                        name="direction" value="up" type="submit">Move up</button></form>
-                      <form action="/admin/fills/<%= fill.id %>/move" method="post"><input type="hidden" name="_csrf"
-                        value="<%= it.page.csrfToken %>" /><button class="button button--secondary button--small"
-                        name="direction" value="down" type="submit">Move down</button></form>
-                    </div>
+                    <details data-keg-room-reorder-controls>
+                      <summary>More<span class="sr-only"> for <%= fill.beverageName %></span></summary>
+                      <div class="cluster">
+                        <form action="/admin/fills/<%= fill.id %>/move" method="post"><input type="hidden" name="_csrf"
+                          value="<%= it.page.csrfToken %>" /><button class="button button--secondary button--small"
+                          name="direction" value="up" type="submit">Move up</button></form>
+                        <form action="/admin/fills/<%= fill.id %>/move" method="post"><input type="hidden" name="_csrf"
+                          value="<%= it.page.csrfToken %>" /><button class="button button--secondary button--small"
+                          name="direction" value="down" type="submit">Move down</button></form>
+                      </div>
+                    </details>
                   <% } %>
                   </div></td>
                 </tr>

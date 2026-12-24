@@ -3,12 +3,12 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: "Beverages",
-    intro: "A searchable library of every beverage available to the tapboard.",
+    intro: "Every beer, cider, soda or other drink you can put in a keg.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <%~ include("/partials/section-heading", {
     id: "beverage-library-heading",
-    title: "Beverage library",
+    title: "All beverages",
     intro: `${it.pagination.total} beverage${it.pagination.total === 1 ? "" : "s"}`,
     actions: [{ label: "Add beverage", href: "/admin/beverages/new", primary: true }],
   }) %>
@@ -17,8 +17,8 @@
     <%~ include("/partials/empty-state", { ...it.empty, id: "beverage-empty-heading" }) %>
   <% } else { %>
       <table class="table table--library">
-        <caption class="sr-only">Beverage library</caption>
-        <thead><tr><th scope="col">Beverage</th><th scope="col">Style</th><th scope="col">ABV</th><th scope="col">Source</th><th scope="col">Current use</th></tr></thead>
+        <caption class="sr-only">Beverages</caption>
+        <thead><tr><th scope="col">Beverage</th><th scope="col">Style</th><th scope="col">ABV</th><th scope="col">From</th><th scope="col">In use</th></tr></thead>
         <tbody>
           <% for (const beverage of it.beverages) { %>
             <tr data-row-href="/admin/beverages/<%= beverage.id %>">
@@ -29,10 +29,10 @@
                 </a>
                 <span class="library-cell__type"><%= beverage.beverageTypeLabel %><% if (beverage.fillGlass) { %> · <%= beverage.fillGlass %><% } %></span>
               </div></th>
-              <td data-label="Style"><%= beverage.style || "—" %></td>
+              <td class="table__text" data-label="Style"><%= beverage.style || "—" %></td>
               <td data-label="ABV"><%= beverage.abv === null ? "—" : `${beverage.abv}%` %></td>
-              <td data-label="Source"><%~ include("/partials/status-badge", { label: beverage.source }) %></td>
-              <td data-label="Current use"><%= beverage.currentUsage === 0 ? "Not in use" : `${beverage.currentUsage} active fill${beverage.currentUsage === 1 ? "" : "s"}` %></td>
+              <td data-label="From"><%~ include("/partials/status-badge", { label: beverage.source }) %></td>
+              <td data-label="In use"><%= beverage.currentUsage === 0 ? "Not in use" : `${beverage.currentUsage} Filled Keg${beverage.currentUsage === 1 ? "" : "s"}` %></td>
             </tr>
           <% } %>
         </tbody>
@@ -45,8 +45,8 @@
     <section aria-labelledby="brewfather-candidates-heading">
       <%~ include("/partials/section-heading", {
         id: "brewfather-candidates-heading",
-        title: "Unlinked Brewfather batches",
-        intro: "Link a cached batch only when you are ready to manage it here.",
+        title: "Brewfather batches you can add",
+        intro: "Brewfather keeps an added batch up to date.",
       }) %>
         <div class="auto-grid auto-grid--lg">
           <% for (const candidate of it.brewfatherCandidates) { %>
@@ -56,7 +56,7 @@
               <form action="/admin/beverages/brewfather/link" method="post"><input type="hidden" name="_csrf"
                 value="<%= it.page.csrfToken %>" /><input type="hidden" name="sourceBatchId"
                 value="<%= candidate.sourceBatchId %>" /><button class="button button--secondary"
-                type="submit">Link as beverage</button></form>
+                type="submit">Add as beverage</button></form>
             </article>
           <% } %>
         </div>

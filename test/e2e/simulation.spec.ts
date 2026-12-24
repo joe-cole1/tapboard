@@ -73,7 +73,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   await expect(story.locator("[data-sensory-axis]")).toHaveCount(8);
   await expect(story.getByText("Bourbon barrel-aged", { exact: true })).toBeVisible();
   await story.close();
-  await sensor.getByRole("button", { name: "Pour 12 US fl oz from tap 1", exact: true }).click();
+  await sensor.getByRole("button", { name: "Pour 12 fl oz from Tap 1", exact: true }).click();
   await expect(sensor.locator("[data-sensor-status-label]")).toHaveText("Pouring");
   await expect
     .poll(
@@ -114,7 +114,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   const onlineSwitch = page
     .locator("[data-simulation-sensor]")
     .first()
-    .getByRole("switch", { name: /^Online for tap/u });
+    .getByRole("switch", { name: /^Online for Tap/u });
   await expect(onlineSwitch).toHaveAttribute("aria-checked", "true");
   await page.evaluate(() => window.scrollTo(0, 200));
   const scrolled = await page.evaluate(() => window.scrollY);
@@ -211,7 +211,7 @@ test("simulation controls work with JavaScript disabled", async ({ browser }) =>
       page
         .locator("[data-simulation-sensor]")
         .first()
-        .getByRole("switch", { name: /^Online for tap/u });
+        .getByRole("switch", { name: /^Online for Tap/u });
     await expect(online()).toHaveAttribute("aria-checked", "true");
     await online().click();
     await expect(page).toHaveURL(/\/admin\/simulator\?notice=/u);

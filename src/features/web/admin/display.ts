@@ -267,7 +267,7 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
     (form, context) => {
       saveTapCard(form, context);
     },
-    "Shared Tap-card settings saved.",
+    "Tap cards saved.",
     {},
     {
       // The display service checks this form's own revision, so a stale one answers 409.

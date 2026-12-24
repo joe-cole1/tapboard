@@ -1,4 +1,4 @@
-<% layout("/layouts/public", { sharedDisplay: it.sharedDisplay, header: it.header, themeColors: it.themeColors, displayStylesheetHref: it.displayStylesheetHref }) %>
+<% layout("/layouts/public", { recordTitle: it.story?.title, sharedDisplay: it.sharedDisplay, header: it.header, themeColors: it.themeColors, displayStylesheetHref: it.displayStylesheetHref }) %>
 <%~ include("/partials/public-header", { header: it.header, brandHeading: false }) %>
 <main id="main-content" class="story-page">
   <% if (!it.story) { %>
@@ -13,13 +13,12 @@
       <div>
         <h2 id="story-overview">Overview</h2>
         <dl>
-          <% if (presentation.beverageName) { %><dt>Name</dt><dd><%= presentation.beverageName %></dd><% } %>
           <% if (it.labels.beverageType) { %><dt>Type</dt><dd><%= it.labels.beverageType %></dd><% } %>
           <% if (presentation.style) { %><dt>Style</dt><dd><%= presentation.style %></dd><% } %>
           <% if (presentation.abv !== null) { %><dt>ABV</dt><dd><%= presentation.abv %>%</dd><% } %>
           <% if (presentation.ibu !== null) { %><dt>IBU</dt><dd><%= presentation.ibu %></dd><% } %>
-          <% if (presentation.og !== null) { %><dt>OG</dt><dd><%= presentation.og %></dd><% } %>
-          <% if (presentation.fg !== null) { %><dt>FG</dt><dd><%= presentation.fg %></dd><% } %>
+          <% if (presentation.og !== null) { %><dt>OG</dt><dd><%= presentation.og.toFixed(3) %></dd><% } %>
+          <% if (presentation.fg !== null) { %><dt>FG</dt><dd><%= presentation.fg.toFixed(3) %></dd><% } %>
           <% if (presentation.srm !== null) { %><dt>SRM</dt><dd><%= presentation.srm %></dd><% } %>
         </dl>
         <% if (presentation.description) { %><p><%= presentation.description %></p><% } %>
@@ -47,7 +46,7 @@
           </dl>
         </div>
         <% if (!radar.eligible) { %><p class="muted">Some inputs are incomplete or limited. Available estimates are shown without filling unknown values.</p><% } %>
-        <details class="flavor-disclosure"><summary>How this is estimated</summary><p>Recipe and batch inputs support a deterministic estimate of intensity and expected character. These are recipe-informed expectations, not tasting measurements or quality ratings. Character words come only from ingredient makers' own descriptions, or from an ingredient that names its flavour, such as a spice, a fruit or smoked malt. Unknown means there is not enough usable information; none expected requires supporting recipe information.</p></details>
+        <details class="flavor-disclosure"><summary>How this is estimated</summary><p>Recipe and batch inputs support a deterministic estimate of intensity and expected character. These are recipe-informed expectations, not tasting measurements or quality ratings. Character words come only from ingredient makers' own descriptions, or from an ingredient that names its flavor, such as a spice, a fruit or smoked malt. Unknown means there is not enough usable information; none expected requires supporting recipe information.</p></details>
       <% } else { %><p>Flavor profile unavailable.</p><% } %>
     </section>
     <section aria-labelledby="story-recipes">
@@ -63,7 +62,7 @@
         <h2 id="story-fill">Current fill</h2>
         <div class="fill-summary">
           <dl>
-            <% if (current.fillDate) { %><dt>Filled</dt><dd><%= current.fillDate %></dd><% } %>
+            <% if (current.fillDate) { %><dt>Filled</dt><dd><%= it.labels.fillDate %></dd><% } %>
             <% if (it.labels.assigned) { %><dt>Assigned</dt><dd><%~ include("/partials/timestamp", it.labels.assigned) %></dd><% } %>
             <% if (current.fillPercent !== null) { %><dt>Remaining</dt><dd><%= current.fillPercent %>%</dd><% } %>
             <% if (current.remainingVolumeMl !== null && current.capacityMl !== null) { %><dt>Volume</dt><dd data-field="volume"><span data-unit="metric"><%= it.volume(current.remainingVolumeMl, "metric") %> / <%= it.volume(current.capacityMl, "metric") %></span><span data-unit="us"><%= it.volume(current.remainingVolumeMl, "us") %> / <%= it.volume(current.capacityMl, "us") %></span></dd><% } %>

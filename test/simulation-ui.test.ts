@@ -50,6 +50,7 @@ async function fixture(context: TestContext) {
     enabled: true,
     revision: 1,
     changing: false,
+    unitSystem: "us" as "us" | "metric",
     sensors: [
       {
         tapId: SENSOR_ID,
@@ -155,7 +156,23 @@ void test("Simulator requires Admin auth and projects only the public control fi
   const response = await f.request("/api/admin/simulation");
   assert.equal(response.status, 200);
   assert.equal(response.headers["cache-control"], "no-store");
-  assert.deepEqual(JSON.parse(response.body), f.state);
+  const { temperatureC, ...sensor } = f.state.sensors[0]!;
+  assert.equal(temperatureC, 4);
+  // The words and units are finished here, so the page and its script always agree.
+  assert.deepEqual(JSON.parse(response.body), {
+    enabled: true,
+    revision: 1,
+    changing: false,
+    sensors: [
+      {
+        ...sensor,
+        remainingLabel: "2.64 gal",
+        temperatureLabel: "39.2 °F",
+        statusLabel: "Ready",
+        pourBlocked: false,
+      },
+    ],
+  });
   assert.doesNotMatch(response.body, new RegExp(secret, "u"));
   const page = await f.request("/admin/simulator");
   assert.equal(page.status, 200);
@@ -302,7 +319,7 @@ void test("Simulator renders accurate stopped states and enables pouring only wh
     ["ready", "Ready"],
     ["settling", "Settling"],
     ["empty", "Empty"],
-    ["unassigned", "No fill"],
+    ["unassigned", "No Filled Keg"],
     ["unavailable", "Retired"],
     ["stopped", "Stopped"],
     ["error", "Needs attention"],
@@ -335,4 +352,34 @@ void test("Unexpected Simulator errors retain safe client messages and a diagnos
   assert.match(f.logs.join("\n"), /admin\.simulation:\/admin\/simulation\/pour/u);
   assert.match(result.body, /Reference:/u);
   assert.doesNotMatch(result.body + f.logs.join("\n"), new RegExp(secret, "u"));
+});
+
+void test("Simulator shows and pours in the workspace's units", async (context) => {
+  const f = await fixture(context);
+  const us = await f.request("/admin/simulator");
+  assert.match(us.body, /2\.64 gal/u);
+  assert.match(us.body, /39\.2 °F/u);
+  assert.match(us.body, /name="ounces" value="12"/u);
+  f.state.unitSystem = "metric";
+  const metric = await f.request("/admin/simulator");
+  assert.match(metric.body, /10\.00 L/u);
+  assert.match(metric.body, /4\.0 °C/u);
+  assert.match(metric.body, /name="milliliters" value="350"/u);
+  assert.doesNotMatch(metric.body, /name="ounces"/u);
+  const pour = (values: Readonly<Record<string, string>>) =>
+    f.request(
+      "/admin/simulation/pour",
+      { tapId: SENSOR_ID, ...values },
+      { accept: "application/json" },
+    );
+  for (const values of [
+    { milliliters: "29" },
+    { milliliters: "1893" },
+    { milliliters: "350", ounces: "12" },
+  ])
+    assert.equal((await pour(values)).status, 400);
+  assert.equal(f.calls.length, 0);
+  assert.equal((await pour({ milliliters: "350" })).status, 200);
+  const [, , ounces] = f.calls.at(-1) as [string, string, number];
+  assert.ok(Math.abs(ounces - 350 / 29.5735295625) < 1e-9);
 });

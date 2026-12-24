@@ -1,10 +1,19 @@
 import { type HealthCheckId } from "../../health/types.ts";
+import type { Measurement } from "./units.ts";
 
 export interface AdminConfigFieldPresentation {
   readonly label: string;
   readonly help: string;
+  /** A measured value, shown and typed in the Units setting. */
+  readonly measure?: Measurement;
+  /** The unit of a value that is the same in both systems. */
   readonly unit?: string;
 }
+
+const CHECK_ON: AdminConfigFieldPresentation = {
+  label: "Watch this",
+  help: "Turn this check on or off for this Tap.",
+};
 
 export const HEALTH_SECTION_PRESENTATION: Record<
   HealthCheckId,
@@ -16,184 +25,174 @@ export const HEALTH_SECTION_PRESENTATION: Record<
 > = {
   low_keg: {
     title: "Low keg level",
-    description: "Warn when the estimated remaining volume falls below these thresholds.",
+    description: "Warns when the keg is running low.",
     fields: {
-      enabled: {
-        label: "Check enabled",
-        help: "Evaluate low-level thresholds for this Tap.",
-      },
-      thresholdPercent: {
-        label: "Warning threshold (%)",
-        help: "Warn when the remaining fill percentage is at or below this value.",
-        unit: "%",
-      },
+      enabled: CHECK_ON,
+      thresholdPercent: { label: "Warn at", help: "Warn at or below this much beer.", unit: "%" },
       criticalPercent: {
-        label: "Critical threshold (%)",
-        help: "Mark the Tap critical when the remaining fill percentage is at or below this value.",
+        label: "Critical at",
+        help: "Critical at or below this much beer.",
         unit: "%",
       },
       fixedThresholdMl: {
-        label: "Fixed volume threshold (mL)",
-        help: "Optional fixed-volume floor; zero keeps the percentage threshold as the floor.",
-        unit: "mL",
+        label: "Warn at a fixed amount",
+        help: "Also warn at or below this amount. 0 uses only the percentages.",
+        measure: "pourVolume",
       },
       settlingMs: {
-        label: "Threshold settling time (ms)",
-        help: "How long the reading must remain below a threshold before it is reported.",
-        unit: "ms",
+        label: "Wait before warning",
+        help: "The level must stay low for this long.",
+        measure: "minutes",
       },
     },
   },
   scale_availability: {
-    title: "Scale availability",
-    description: "Flag when the authoritative scale has not sent a fresh measurement.",
+    title: "Scale readings",
+    description: "Warns when this Tap's scale stops sending readings.",
     fields: {
-      enabled: {
-        label: "Check enabled",
-        help: "Evaluate freshness of the authoritative scale measurement.",
-      },
+      enabled: CHECK_ON,
       degradedAfterMs: {
-        label: "Degraded after (ms)",
-        help: "Mark the scale degraded after this much time without a fresh measurement.",
-        unit: "ms",
+        label: "Late after",
+        help: "The Tap needs attention after this long without a reading.",
+        measure: "minutes",
       },
       activeAfterMs: {
-        label: "Unavailable after (ms)",
-        help: "Mark the scale unavailable after this much time without a fresh measurement.",
-        unit: "ms",
+        label: "Missing after",
+        help: "Warn after this long without a reading.",
+        measure: "minutes",
       },
     },
   },
   suspected_leak: {
     title: "Suspected leak",
-    description: "Look for unexplained volume loss outside the grace period around a pour.",
+    description: "Warns when the level falls and nobody is pouring.",
     fields: {
-      enabled: {
-        label: "Check enabled",
-        help: "Evaluate unexplained volume loss for this Tap.",
-      },
+      enabled: CHECK_ON,
       lossThresholdMl: {
-        label: "Loss threshold (mL)",
-        help: "Minimum unexplained loss that can become a leak signal.",
-        unit: "mL",
+        label: "Loss that counts as a leak",
+        help: "Warn when at least this much is lost without a pour.",
+        measure: "pourVolume",
       },
       windowMs: {
-        label: "Observation window (ms)",
-        help: "Time window in which unexplained loss is accumulated.",
-        unit: "ms",
+        label: "Time to measure the loss",
+        help: "The loss must happen within this time.",
+        measure: "minutes",
       },
       pourGraceMs: {
-        label: "Pour grace period (ms)",
-        help: "Ignore expected movement for this long after a pour.",
-        unit: "ms",
+        label: "Ignore after a pour",
+        help: "Movement this soon after a pour is not a leak.",
+        measure: "minutes",
       },
       settlingMs: {
-        label: "Baseline settling time (ms)",
-        help: "Wait this long for a stable baseline before evaluating loss.",
-        unit: "ms",
+        label: "Wait for a steady level",
+        help: "The level must hold still for this long first.",
+        measure: "minutes",
       },
       resetMovementMl: {
-        label: "Baseline reset movement (mL)",
-        help: "Movement at or above this amount resets the leak baseline.",
-        unit: "mL",
+        label: "Start over after a movement of",
+        help: "A larger change means the keg was moved, so measuring starts again.",
+        measure: "pourVolume",
       },
       maxSamples: {
-        label: "Maximum samples (count)",
-        help: "Maximum number of leak samples retained in the evaluation window.",
-        unit: "samples",
+        label: "Readings to compare",
+        help: "The most readings to use.",
+        unit: "readings",
       },
     },
   },
   serving_temperature: {
     title: "Serving temperature",
-    description: "Check whether the latest serving temperature stays within the configured bands.",
+    description: "Warns when the beer is too warm or too cold.",
     fields: {
-      enabled: {
-        label: "Check enabled",
-        help: "Evaluate serving temperature for this Tap.",
-      },
+      enabled: CHECK_ON,
       normalMinC: {
-        label: "Normal minimum (°C)",
-        help: "Lower edge of the normal serving-temperature range.",
-        unit: "°C",
+        label: "Coldest normal",
+        help: "Warn below this temperature.",
+        measure: "temperature",
       },
       normalMaxC: {
-        label: "Normal maximum (°C)",
-        help: "Upper edge of the normal serving-temperature range.",
-        unit: "°C",
+        label: "Warmest normal",
+        help: "Warn above this temperature.",
+        measure: "temperature",
       },
       criticalMinC: {
-        label: "Critical minimum (°C)",
-        help: "Temperature at or below which the reading is critical.",
-        unit: "°C",
+        label: "Coldest allowed",
+        help: "Critical at or below this temperature.",
+        measure: "temperature",
       },
       criticalMaxC: {
-        label: "Critical maximum (°C)",
-        help: "Temperature at or above which the reading is critical.",
-        unit: "°C",
+        label: "Warmest allowed",
+        help: "Critical at or above this temperature.",
+        measure: "temperature",
       },
       durationMs: {
-        label: "Out-of-range duration (ms)",
-        help: "How long temperature must remain outside the normal range before reporting.",
-        unit: "ms",
+        label: "Wait before warning",
+        help: "The temperature must stay out of range for this long.",
+        measure: "minutes",
       },
     },
   },
   line_cleaning_due: {
     title: "Line cleaning",
-    description:
-      "Track when the Tap line should be cleaned and when the due state becomes critical.",
+    description: "Reminds you to clean the beer line.",
     fields: {
-      enabled: {
-        label: "Check enabled",
-        help: "Evaluate line-cleaning age for this Tap.",
-      },
-      intervalDays: {
-        label: "Cleaning interval (days)",
-        help: "Number of days between expected line cleanings.",
-        unit: "days",
-      },
+      enabled: CHECK_ON,
+      intervalDays: { label: "Clean every", help: "Days between line cleanings.", unit: "days" },
       criticalGraceDays: {
-        label: "Critical grace period (days)",
-        help: "Additional days after the due date before cleaning becomes critical.",
+        label: "Critical when late by",
+        help: "Days after the due date before it becomes critical.",
         unit: "days",
       },
     },
   },
   serving_pressure: {
     title: "Serving pressure",
-    description:
-      "Check whether the latest gauge pressure from the condition source stays within the configured bands.",
+    description: "Warns when the gauge pressure is too low or too high.",
     fields: {
-      enabled: {
-        label: "Check enabled",
-        help: "Evaluate serving pressure for this Tap.",
-      },
-      normalMin: {
-        label: "Normal minimum (kPa)",
-        help: "Lower edge of the normal serving-pressure range. 1 psi is about 6.895 kPa.",
-        unit: "kPa",
-      },
+      enabled: CHECK_ON,
+      normalMin: { label: "Lowest normal", help: "Warn below this pressure.", measure: "pressure" },
       normalMax: {
-        label: "Normal maximum (kPa)",
-        help: "Upper edge of the normal serving-pressure range.",
-        unit: "kPa",
+        label: "Highest normal",
+        help: "Warn above this pressure.",
+        measure: "pressure",
       },
       criticalMin: {
-        label: "Critical minimum (kPa)",
-        help: "Pressure below which the reading is critical.",
-        unit: "kPa",
+        label: "Lowest allowed",
+        help: "Critical below this pressure.",
+        measure: "pressure",
       },
       criticalMax: {
-        label: "Critical maximum (kPa)",
-        help: "Pressure above which the reading is critical.",
-        unit: "kPa",
+        label: "Highest allowed",
+        help: "Critical above this pressure.",
+        measure: "pressure",
       },
       durationMs: {
-        label: "Out-of-range duration (ms)",
-        help: "How long pressure must remain outside the normal range before reporting.",
-        unit: "ms",
+        label: "Wait before warning",
+        help: "The pressure must stay out of range for this long.",
+        measure: "minutes",
       },
     },
   },
 };
+
+/** Why a check says what it says, for the reasons worth reading; others add nothing. */
+const HEALTH_REASON_LABELS: Readonly<Record<string, string>> = {
+  capacity_inconsistent: "the reading does not fit the keg's capacity",
+  detector_waiting: "waiting for a steady level",
+  detector_warning: "the level is not steady",
+  leak_window_settling: "waiting for a steady level",
+  line_cleaned_missing: "no cleaning recorded yet",
+  line_cleaning_critical: "long overdue",
+  line_cleaning_due: "due now",
+  missing_measurement: "no reading yet",
+  no_active_epoch: "nothing on tap",
+  no_authority: "no sensor chosen",
+  scale_degraded: "the last reading is old",
+  scale_unavailable: "no readings are arriving",
+  stale_measurement: "the last reading is old",
+  threshold_settling: "checking that it lasts",
+};
+
+export function healthReasonLabel(reason: string | null): string | null {
+  return reason === null ? null : (HEALTH_REASON_LABELS[reason] ?? null);
+}

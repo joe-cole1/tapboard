@@ -54,7 +54,7 @@
       </div>
     </div>
   <% } else { %>
-    <% if (recipe.ingredients.length > 0) { %><h4>Ingredients</h4><ul class="story-recipe-list"><% for (const row of recipe.ingredients) { %><li><%= row.name %><% if (row.amount !== null) { %> — <%= row.amount %><% } %><% if (row.unit) { %> <%= row.unit %><% } %><% if (row.note) { %> (<%= row.note %>)<% } %></li><% } %></ul><% } %>
+    <% if (recipe.ingredients.length > 0) { %><h4>Ingredients</h4><ul class="story-recipe-list"><% for (const row of recipe.ingredients) { %><li><%= row.name %><% if (row.amount !== null) { %> — <span data-unit="metric"><%= it.recipeAmount({ ...row, grams: null }, "metric", row.type || "") %></span><span data-unit="us"><%= it.recipeAmount({ ...row, grams: null }, "us", row.type || "") %></span><% } %><% if (row.note) { %> (<%= row.note %>)<% } %></li><% } %></ul><% } %>
     <% if (recipe.steps.length > 0) { %><h4>Steps</h4><ol class="story-recipe-steps"><% for (const step of recipe.steps) { %><li><%= step.name || step.text %><% if (step.temperatureC !== null) { %> · <span data-unit="metric"><%= it.temperature(step.temperatureC, "metric") %></span><span data-unit="us"><%= it.temperature(step.temperatureC, "us") %></span><% } %><% if (step.timeMinutes !== null) { %> · <%= step.timeMinutes %> min<% } %><% if (step.note) { %> — <%= step.note %><% } %></li><% } %></ol><% } %>
     <% if (recipe.ingredients.length === 0 && recipe.steps.length === 0) { %><p class="muted">No recipe details are available.</p><% } %>
   <% } %>

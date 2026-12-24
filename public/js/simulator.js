@@ -14,17 +14,6 @@ if (page?.dataset.simulationEnabled === "true") {
   let lastState;
   let actionVersion = 0;
   let pendingActions = 0;
-  const statusLabels = {
-    stopped: "Stopped",
-    offline: "Paused",
-    unassigned: "No fill",
-    unavailable: "Retired",
-    settling: "Settling",
-    ready: "Ready",
-    pouring: "Pouring",
-    empty: "Empty",
-    error: "Needs attention",
-  };
 
   const report = (message, error = false) => {
     if (!feedback) return;
@@ -49,9 +38,9 @@ if (page?.dataset.simulationEnabled === "true") {
         if (target) target.textContent = value;
       };
       text("[data-sensor-label]", sensor.label);
-      text("[data-sensor-volume]", `${(sensor.remainingMl / 1000).toFixed(2)} L`);
-      text("[data-sensor-temperature]", `${sensor.temperatureC.toFixed(1)} °C`);
-      text("[data-sensor-status-label]", statusLabels[sensor.status] || "Unavailable");
+      text("[data-sensor-volume]", sensor.remainingLabel);
+      text("[data-sensor-temperature]", sensor.temperatureLabel);
+      text("[data-sensor-status-label]", sensor.statusLabel);
       const error = card.querySelector("[data-sensor-error]");
       if (error) {
         error.textContent = sensor.error || "";
@@ -60,12 +49,7 @@ if (page?.dataset.simulationEnabled === "true") {
       if (card.dataset.submitting === "true") continue;
       const blocked = authorizationFailed || state.changing || !state.enabled;
       card.querySelectorAll("[data-pour-button]").forEach((button) => {
-        button.disabled =
-          blocked ||
-          sensor.status !== "ready" ||
-          !sensor.online ||
-          sensor.pouring ||
-          sensor.remainingMl < 29.5735295625;
+        button.disabled = blocked || sensor.pourBlocked;
       });
       const online = card.querySelector('[data-online-form] [name="online"]');
       if (online) online.value = String(!sensor.online);
@@ -102,7 +86,7 @@ if (page?.dataset.simulationEnabled === "true") {
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
           authorizationFailed = true;
-          report(state.error?.message || "Sign in again to continue using the Simulator.", true);
+          report(state.error?.message || "Sign in again to keep using Simulation.", true);
           if (lastState) applyState(lastState);
         } else if (connection) {
           connection.textContent = "Readings temporarily unavailable. Retrying…";
@@ -111,7 +95,7 @@ if (page?.dataset.simulationEnabled === "true") {
       }
       applyState(state);
       if (connection) {
-        connection.textContent = state.changing ? "Switching workspace…" : "Live sensor readings";
+        connection.textContent = state.changing ? "Switching…" : "Live sensor readings";
       }
     } catch {
       if (connection) connection.textContent = "Readings disconnected. Retrying…";

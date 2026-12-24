@@ -26,7 +26,7 @@ for (const javaScriptEnabled of [true, false]) {
     await page.getByRole("link", { name: "Open Tap 6 — Fixture Tap 6" }).click();
     await page.getByRole("link", { name: "Identity", exact: true }).click();
     const deletion = page.locator("section", {
-      has: page.getByRole("heading", { name: "Permanent deletion" }),
+      has: page.getByRole("heading", { name: "Delete Tap" }),
     });
     const value = "Tap 6 — Fixture Tap 6";
     const input = deletion.getByRole("textbox", { name: `Type "${value}" to confirm` });
@@ -63,14 +63,12 @@ for (const javaScriptEnabled of [true, false]) {
     await page.goto("/admin/keg-room/kegs");
     await page.getByRole("link", { name: "Open Keg 2 — Measured fixture keg" }).click();
     const kegDeletion = page.locator("section", {
-      has: page.getByRole("heading", { name: "Permanent deletion" }),
+      has: page.getByRole("heading", { name: "Delete Keg" }),
     });
     await expect(kegDeletion).toContainText(
       "Keg 2 holds a Filled Keg that is still in use, so it can't be deleted.",
     );
-    await expect(kegDeletion.getByRole("button", { name: "Permanently delete Keg" })).toHaveCount(
-      0,
-    );
+    await expect(kegDeletion.getByRole("button", { name: "Delete Keg" })).toHaveCount(0);
     await kegDeletion.getByRole("link", { name: "Open the Filled Keg" }).click();
     await expect(page).toHaveURL(/\/admin\/keg-room\/fills\/[^/]+$/u);
 
@@ -79,8 +77,8 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(page).toHaveURL(/\/admin\/integrations\/telemetry\/new$/u);
     await expect(page.getByRole("textbox", { name: "Key label" })).toHaveCount(0);
     await page.getByRole("textbox", { name: "Source name" }).fill(`E2E added source ${mode}`);
-    await page.getByRole("button", { name: "Create source and show key" }).click();
-    await expect(page.getByRole("heading", { name: "Telemetry key created" })).toBeVisible();
+    await page.getByRole("button", { name: "Add telemetry source" }).click();
+    await expect(page.getByRole("heading", { name: "Telemetry source added" })).toBeVisible();
     await expect(page.locator("#machine-key")).toHaveText(/^tbk_/u);
     await page.context().close();
   });

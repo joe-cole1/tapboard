@@ -203,11 +203,11 @@ test("both switch hosts submit without JavaScript", async ({ browser }) => {
     const srm = page.getByRole("switch", { name: "SRM", exact: true });
     const wasShown = await srm.isChecked();
     await srm.setChecked(!wasShown);
-    await page.getByRole("button", { name: "Save Tap-card settings" }).click();
+    await page.getByRole("button", { name: "Save Tap cards" }).click();
     await page.goto("/admin/display/shared");
     await expect(srm).toBeChecked({ checked: !wasShown });
     await srm.setChecked(wasShown);
-    await page.getByRole("button", { name: "Save Tap-card settings" }).click();
+    await page.getByRole("button", { name: "Save Tap cards" }).click();
     await page.goto("/admin/display/shared");
     await expect(srm).toBeChecked({ checked: wasShown });
 

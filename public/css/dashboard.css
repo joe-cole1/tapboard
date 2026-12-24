@@ -1084,7 +1084,7 @@
   html[data-unit-system="us"] [data-unit="metric"] {
     display: none;
   }
-  [data-show-serving-temperature="false"] .temperature {
+  [data-show-serving-temperature="false"] :is(.temperature, dt:has(+ .temperature)) {
     display: none;
   }
   @media (max-width: 60rem) {

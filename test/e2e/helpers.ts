@@ -62,7 +62,7 @@ export async function closeCurrentWar(page: Page): Promise<void> {
     await stop.click();
     await expect(page.getByRole("heading", { name: "Published result" })).toBeVisible();
   }
-  const dismiss = page.getByRole("button", { name: "Dismiss public result" });
+  const dismiss = page.getByRole("button", { name: "Hide result from guests" });
   if (await dismiss.count()) {
     await dismiss.click();
     await expect(page.getByRole("heading", { name: "Start a Tap War" })).toBeVisible();

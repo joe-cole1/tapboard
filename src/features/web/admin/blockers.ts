@@ -42,12 +42,12 @@ export function tapDeletionBlockers(
   }
   const hasActiveFill = facts.activeAssignmentCount > 0;
   if (facts.firstUsedAt !== null || facts.historicalAssignmentCount > 0) {
-    const reason = facts.firstUsedAt !== null ? "has served beer" : "has assignment history";
+    const reason = facts.firstUsedAt !== null ? "has served beer" : "has had a Filled Keg";
     return [
       hasActiveFill
         ? {
             text: `${tapLabel} ${reason}, so it can't be deleted. Retire it instead, once its Filled Keg is off the tap.`,
-            linkLabel: "Go to Assignment",
+            linkLabel: "Go to its Filled Keg",
             href: links.assignment,
           }
         : {
@@ -61,7 +61,7 @@ export function tapDeletionBlockers(
     return [
       {
         text: `${tapLabel} has a Filled Keg on it, so it can't be deleted yet.`,
-        linkLabel: "Take it off in Assignment",
+        linkLabel: "Take it off tap",
         href: links.assignment,
       },
     ];
@@ -88,7 +88,7 @@ export function tapRetireBlockers(
     ? [
         {
           text: `${tapLabel} has a Filled Keg on it, so it can't be retired yet.`,
-          linkLabel: "Take it off in Assignment",
+          linkLabel: "Take it off tap",
           href: assignmentHref,
         },
       ]
@@ -139,9 +139,9 @@ const IMPACT_NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   beverages: ["beverage", "beverages"],
   fills: ["Filled Keg and its pours", "Filled Kegs and their pours"],
   custom_recipes: ["custom recipe", "custom recipes"],
-  beverage_sensory_overrides: ["sensory override", "sensory overrides"],
+  beverage_sensory_overrides: ["typed flavor value", "typed flavor values"],
   beverage_source_recipe_snapshots: ["imported recipe", "imported recipes"],
-  keg_tare_history: ["tare correction", "tare corrections"],
+  keg_tare_history: ["weight correction", "weight corrections"],
   keg_maintenance_records: ["maintenance record", "maintenance records"],
   kegs: ["Keg", "Kegs"],
   taps: ["Tap", "Taps"],

@@ -3,44 +3,43 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: it.source.name,
-    intro: "Safe source metadata only. Machine key secrets and digests are never displayed.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <section aria-labelledby="source-status-heading">
     <%~ include("/partials/section-heading", {
       id: "source-status-heading",
-      title: "Source status",
-      intro: "Authentication and key information for this source.",
+      title: "Status",
       badge: it.source.badge,
     }) %>
     <table class="table" aria-labelledby="source-status-heading"><tbody>
-      <tr><th scope="row">Key ID (audit reference)</th><td><code><%= it.source.keyPublicId %></code><br /><span class="muted">Reference only; it is not sent in the URL or request.</span></td></tr>
-      <tr><th scope="row">Source created</th><td><time datetime="<%= it.source.createdAt %>"><%= it.source.createdAtLabel %></time></td></tr>
-      <tr><th scope="row">Key created</th><td><time datetime="<%= it.source.keyCreatedAt %>"><%= it.source.keyCreatedAtLabel %></time></td></tr>
+      <tr><th scope="row">Key ID</th><td><code><%= it.source.keyPublicId %></code><br /><span class="muted">It is not the key.</span></td></tr>
+      <tr><th scope="row">Added</th><td><time datetime="<%= it.source.createdAt %>"><%= it.source.createdAtLabel %></time></td></tr>
+      <tr><th scope="row">Key issued</th><td><time datetime="<%= it.source.keyCreatedAt %>"><%= it.source.keyCreatedAtLabel %></time></td></tr>
       <% if (it.source.disabledAt !== null) { %><tr><th scope="row">Disabled</th><td><time datetime="<%= it.source.disabledAt %>"><%= it.source.disabledAtLabel %></time></td></tr><% } %>
     </tbody></table>
   </section>
   <section aria-labelledby="source-usage-heading">
-    <h2 id="source-usage-heading">Usage</h2>
-    <p>Assign this source to a Tap as its level, condition, or flow source (one source can hold several roles), then send measurements to <code>POST /api/v1/telemetry/taps/{tapNumber}</code>.</p>
-    <p>Authenticate with the complete machine key in <code>Authorization: Bearer …</code>. The Key ID above is an audit reference only; it is not sent in the URL or request.</p>
+    <%~ include("/partials/section-heading", { id: "source-usage-heading", title: "Usage" }) %>
+    <p>On a Tap's Sensors page, choose this source for its level, condition or flow. Then send readings to <code>POST /api/v1/telemetry/taps/{tapNumber}</code>.</p>
+    <p>Send the whole key in <code>Authorization: Bearer …</code>.</p>
   </section>
   <% if (it.source.disabledAt === null) { %>
     <section aria-labelledby="source-rotate-heading">
       <%~ include("/partials/section-heading", {
         id: "source-rotate-heading",
         title: "Rotate key",
-        intro: "Issues a replacement key, labelled with the source name, and shows it once. The current key stops working immediately.",
+        intro: "Shows a new key once. The current key stops working right away.",
       }) %>
-      <form class="form" action="/admin/integrations/telemetry-sources/<%= it.source.id %>/rotate" method="post"><input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
-        <div class="form-actions"><button class="button button--primary button--small" type="submit">Rotate key and show replacement once</button></div>
-      </form>
+      <%~ include("/partials/permanent-action", { id: `source-rotate-${it.source.id}`, blockers: [],
+        action: `/admin/integrations/telemetry-sources/${it.source.id}/rotate`,
+        hiddenFields: [{ name: "_csrf", value: it.page.csrfToken }], disclosure: "Rotate key",
+        buttonLabel: "Rotate key" }) %>
     </section>
     <section class="card card--danger" aria-labelledby="source-disable-heading">
       <%~ include("/partials/section-heading", {
         id: "source-disable-heading",
         title: "Disable source",
-        intro: "Disabling revokes the current key for good. The source stays in history and can't be re-enabled.",
+        intro: "Its key stops working for good, and the source can't be turned on again.",
       }) %>
       <%~ include("/partials/permanent-action", { id: `source-disable-${it.source.id}`, blockers: it.disableBlockers,
         action: `/admin/integrations/telemetry-sources/${it.source.id}/disable`,
@@ -48,6 +47,8 @@
         buttonLabel: "Disable source" }) %>
     </section>
   <% } else { %>
-    <section><h2>Immutable history</h2><p>This source is disabled and its current key is revoked. It cannot be rotated, renamed, or re-enabled.</p></section>
+    <section aria-labelledby="source-disabled-heading">
+      <%~ include("/partials/section-heading", { id: "source-disabled-heading", title: "Disabled", intro: "This source can't be turned on again. Add a new one instead." }) %>
+    </section>
   <% } %>
 </main>

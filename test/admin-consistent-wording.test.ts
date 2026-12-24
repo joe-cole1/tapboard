@@ -46,14 +46,14 @@ function brewfather(overrides: {
 
 void test("each Brewfather state has one word and tone", () => {
   const cases: [BrewfatherStatus, string, string][] = [
-    [brewfather({ configured: false }), "Not configured", "muted"],
+    [brewfather({ configured: false }), "Not set up", "muted"],
     [brewfather({ enabled: false, connectionState: "disabled" }), "Disabled", "muted"],
     [
       brewfather({ apiKeyConfigured: false, connectionState: "disconnected" }),
       "API key required",
       "degraded",
     ],
-    [brewfather({ connectionState: "unknown" }), "Awaiting verification", "muted"],
+    [brewfather({ connectionState: "unknown" }), "Not checked yet", "muted"],
     [brewfather({ connectionState: "healthy" }), "Connected", "healthy"],
     [brewfather({ connectionState: "partial" }), "Refresh incomplete", "degraded"],
     [brewfather({ connectionState: "disconnected" }), "Disconnected", "degraded"],
@@ -85,7 +85,7 @@ void test("Overview, Integrations and the Brewfather page use the same Brewfathe
   };
 
   for (const [label, configure] of [
-    ["Not configured", () => undefined],
+    ["Not set up", () => undefined],
     ["API key required", () => beverages().setBrewfatherAccount({ userId: "brewer" })],
     ["Disabled", () => beverages().setBrewfatherSyncEnabled(false)],
   ] as const) {
@@ -214,10 +214,13 @@ void test("the Integrations Brewfather card does not call a switched-off account
   });
   await admin.post("/admin/integrations/brewfather", { userId: "brewer", apiKey: "test-key" });
   await admin.post("/admin/integrations/brewfather/enabled", { enabled: "true" });
-  assert.match(await admin.get("/admin/integrations"), /Beverage data is available for linking\./u);
+  assert.match(
+    await admin.get("/admin/integrations"),
+    /Your Brewfather batches can be added as beverages\./u,
+  );
   await admin.post("/admin/integrations/brewfather/enabled", { enabled: "false" });
   const card = await admin.get("/admin/integrations");
   assert.match(card, />Disabled<\/span>/u);
   assert.match(card, /Sync is off\. Linked beverages keep their last Brewfather data\./u);
-  assert.doesNotMatch(card, /available for linking/u);
+  assert.doesNotMatch(card, /can be added as beverages/u);
 });

@@ -124,6 +124,13 @@ export interface AdminBreadcrumb {
   readonly href?: string;
 }
 
+/** The menu section that contains navigation path `path`. */
+function adminSection(path: string): (typeof ADMIN_NAV)[number] | undefined {
+  return ADMIN_NAV.find((item) =>
+    item.activePaths.some((active) => path === active || path.startsWith(`${active}/`)),
+  );
+}
+
 /**
  * The full trail for an Admin page: Admin / Section / parents / this page. `path` is the
  * page's navigation path (the same one that marks the current menu item) and `pathname` the
@@ -136,9 +143,7 @@ export function adminBreadcrumbs(
   parents: readonly Required<AdminBreadcrumb>[] = [],
 ): readonly AdminBreadcrumb[] {
   const trail: AdminBreadcrumb[] = [{ label: "Admin", href: "/admin/overview" }];
-  const section = ADMIN_NAV.find((item) =>
-    item.activePaths.some((active) => path === active || path.startsWith(`${active}/`)),
-  );
+  const section = adminSection(path);
   if (section !== undefined && section.href !== pathname) {
     trail.push({ label: section.label, href: section.href });
   }
@@ -151,7 +156,7 @@ const ADMIN_TABS = {
     label: "Keg Room",
     items: [
       { label: "Filled Kegs", href: "/admin/keg-room" },
-      { label: "Physical Kegs", href: "/admin/keg-room/kegs" },
+      { label: "Kegs", href: "/admin/keg-room/kegs" },
       { label: "History", href: "/admin/keg-room?state=ended" },
     ],
   },
@@ -200,6 +205,12 @@ export function adminTabs(section: keyof typeof ADMIN_TABS, currentHref: string)
   };
 }
 
+/** "Add Tap · Taps": a page's title, then its section; a section's own page is just its name. */
+function sectionTitle(path: string, title: string): string {
+  const section = adminSection(path);
+  return section === undefined || section.label === title ? title : `${title} · ${section.label}`;
+}
+
 export function renderAdmin(
   dependencies: RenderAdminDependencies,
   response: ServerResponse,
@@ -211,6 +222,8 @@ export function renderAdmin(
   data: Readonly<Record<string, unknown>> & {
     /** Breadcrumb levels between the section and this page. */
     readonly breadcrumbParents?: readonly Required<AdminBreadcrumb>[];
+    /** The browser title for a record's page; other pages use their title and section. */
+    readonly documentTitle?: string;
   } = {},
 ): void {
   const message = pageMessage(request);
@@ -219,6 +232,7 @@ export function renderAdmin(
     includeDashboardStyles: requestedDashboardStyles,
     displayStylesheetHref: requestedDisplayStylesheetHref,
     breadcrumbParents,
+    documentTitle,
     ...viewData
   } = data;
   const breadcrumbs = adminBreadcrumbs(
@@ -229,6 +243,7 @@ export function renderAdmin(
   );
   const page = {
     title,
+    documentTitle: documentTitle ?? sectionTitle(path, title),
     path,
     breadcrumbs,
     csrfToken: context.csrfToken,

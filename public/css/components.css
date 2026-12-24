@@ -315,7 +315,7 @@
   .header-row :is(h1, h2, h3, p) {
     margin-block: 0;
   }
-  .header-row > div {
+  .header-row > div:not(.cluster) {
     display: grid;
     gap: var(--space-1);
     min-width: 0;
@@ -563,7 +563,6 @@
     color: var(--muted);
     font-size: var(--text-caption);
     font-weight: var(--weight-strong);
-    text-transform: capitalize;
   }
   .badge--healthy,
   .badge--active {
@@ -645,7 +644,6 @@
     color: var(--muted);
     font-size: var(--text-small);
     font-weight: var(--weight-medium);
-    text-transform: capitalize;
   }
   /*
    * Tables never scroll sideways. Below the width a table needs, each row stacks: the first
@@ -672,9 +670,10 @@
     text-align: left;
     vertical-align: top;
   }
-  /* A long unbroken name, id or error code wraps instead of widening its column; a badge or a
-   * button keeps its words whole. */
-  .table tbody :is(th, td) {
+  /* Only a cell that can hold a long unbroken name, id or error code may break inside a word, and
+   * it keeps a readable width. Every other cell keeps its words whole. */
+  .table tbody :is(th[scope="row"], .table__text, td:has(a:not(.button), code)) {
+    min-width: 8rem;
     overflow-wrap: anywhere;
   }
   .table :is(.badge, .button) {

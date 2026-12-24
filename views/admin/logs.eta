@@ -9,7 +9,7 @@
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <% if (it.workspace?.enabled) { %><p class="muted">This activity belongs to the saved simulation workspace.</p><% } %>
   <section id="activity" aria-labelledby="system-activity-heading">
-    <h2 id="system-activity-heading">Activity log</h2>
+    <%~ include("/partials/section-heading", { id: "system-activity-heading", title: "Activity log" }) %>
     <%~ include("/partials/filter-form", it.filter) %>
     <% if (it.activity.items.length === 0) { %><p>No activity matches this view.</p><% } else { %>
         <table class="table">
@@ -17,25 +17,21 @@
           <thead>
             <tr>
               <th scope="col">Time</th>
-              <th scope="col">Category</th>
-              <th scope="col">Action</th>
-              <th scope="col">Actor</th>
-              <th scope="col">Resource</th>
+              <th scope="col">What happened</th>
+              <th scope="col">By</th>
             </tr>
           </thead>
           <tbody>
           <% for (const item of it.activity.items) { %>
             <tr>
               <td><%~ include("/partials/timestamp", { datetime: item.occurredAt, label: item.occurredAtLabel }) %></td>
-              <td data-label="Category"><%= item.categoryLabel %></td>
-              <td data-label="Action"><%= item.actionLabel %></td>
-              <td data-label="Actor"><%= item.actorLabel %></td>
-              <td data-label="Resource"><% if (item.entityHref) { %><a href="<%= item.entityHref %>"><%= item.entityLabel %></a><% } else { %><%= item.entityLabel %><% } %></td>
+              <td class="table__text" data-label="What happened"><% if (item.href) { %><a href="<%= item.href %>"><%= item.sentence %></a><% } else { %><%= item.sentence %><% } %></td>
+              <td data-label="By"><%= item.actorLabel %></td>
             </tr>
           <% } %>
         </tbody></table>
     <% } %>
-    <p class="muted">Up to 50 entries per page. Activity records show actions and resource types; private details and authentication tokens are excluded.</p>
+    <p class="muted">50 entries per page. Passwords, keys and typed reasons are never shown here.</p>
     <% if (it.activity.nextHref) { %><a class="button button--secondary" href="<%= it.activity.nextHref %>">Older activity</a><% } %>
     <% if (it.activity.hasCursor) { %><a class="button button--secondary" href="/admin/logs">Latest activity</a><% } %>
   </section>

@@ -252,7 +252,7 @@ for (const [connectivity, connectivityLabel] of [
       );
       assert.ok(emptyState, "The empty state remains available for live dashboard updates.");
       assert.equal(/\shidden(?:\s|=|$)/u.test(emptyState[2]!), populated);
-      assert.match(emptyState[3]!, /<h[1-6]\b[^>]*>\s*No taps to display\s*<\/h[1-6]>/u);
+      assert.match(emptyState[3]!, /<h[1-6]\b[^>]*>\s*No Taps to display\s*<\/h[1-6]>/u);
       assert.match(emptyState[3]!, /Admin/u);
       assert.equal((html.match(/class="tap-card"/gu) ?? []).length, populated ? 6 : 0);
     });
@@ -441,10 +441,9 @@ void test("Admin shell exposes all independently reachable navigation seams", ()
       themeColors: ADMIN_THEME_COLORS,
     },
     nav,
-    quickLinks: [],
-    metrics: [],
+    attention: [],
+    healthSummary: "All Taps are healthy.",
     taps: [],
-    health: [],
     kegRoom: [],
     connectivity: { label: "Connected", tone: "healthy" },
     integrations: [],
@@ -454,8 +453,8 @@ void test("Admin shell exposes all independently reachable navigation seams", ()
   }
   assert.match(html, /aria-current="page"/u);
   assert.match(html, /Skip to content/u);
-  assert.match(html, /Connectivity and integrations/u);
-  assert.match(html, /Health summary/u);
+  assert.match(html, />Integrations<\/h2>/u);
+  assert.match(html, /All Taps are healthy\./u);
 });
 
 const SPLITS = [

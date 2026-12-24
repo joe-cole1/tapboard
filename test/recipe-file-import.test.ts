@@ -307,6 +307,7 @@ void test("Admin labels a Custom beverage's recipe state: importable, imported, 
         { current: 0, total: 0 },
         [],
         undefined,
+        "us",
       ).recipeImport;
     const id = service.createCustomBeverage({ name: "Importable" }).beverage.id;
     assert.equal(state(id), "available");

@@ -25,7 +25,13 @@ export function recipeNumber(value: number, digits = 2): string {
 export function recipeMass(grams: number, system: "metric" | "us", role: string): string {
   if (!validAmount(grams)) return "—";
   const group = role.toLowerCase();
-  if (group === "fermentables" || group === "fermentable") {
+  if (group === "hops" || group === "hop") {
+    return system === "us"
+      ? `${recipeNumber(grams / GRAMS_PER_OUNCE)} oz`
+      : `${recipeNumber(grams)} g`;
+  }
+  // A kilogram or more of anything reads like a grain bill, not like a pinch of salt.
+  if (group === "fermentables" || group === "fermentable" || grams >= 1000) {
     if (system === "us") {
       const pounds = Math.floor(grams / GRAMS_PER_POUND);
       const ounces = (grams % GRAMS_PER_POUND) / GRAMS_PER_OUNCE;
@@ -35,11 +41,6 @@ export function recipeMass(grams: number, system: "metric" | "us", role: string)
       return `${pounds} lb ${fraction} oz`;
     }
     return grams >= 1000 ? `${recipeNumber(grams / 1000, 3)} kg` : `${recipeNumber(grams)} g`;
-  }
-  if (group === "hops" || group === "hop") {
-    return system === "us"
-      ? `${recipeNumber(grams / GRAMS_PER_OUNCE)} oz`
-      : `${recipeNumber(grams)} g`;
   }
   return grams > 0 && grams < 1 ? `${recipeNumber(grams * 1000)} mg` : `${recipeNumber(grams)} g`;
 }
@@ -66,7 +67,8 @@ export function recipeAmount(row: RecipeAmount, system: "metric" | "us", role: s
   }
   // Explicit non-mass units and missing units must never be guessed from grams.
   if (validAmount(row.amount)) {
-    return `${recipeNumber(row.amount)} ${unit || "(unit not recorded)"}`;
+    const word = row.amount === 1 && key === "items" ? "item" : unit;
+    return `${recipeNumber(row.amount)} ${word || "(unit not recorded)"}`;
   }
   return "—";
 }

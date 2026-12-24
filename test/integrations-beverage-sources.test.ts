@@ -40,7 +40,7 @@ void test("Integrations shows Brewfather and Recipe files as separate beverage s
   const html = await admin.get("/admin/integrations");
 
   assert.deepEqual(sourceRow(html, "Brewfather"), {
-    badge: "Not configured",
+    badge: "Not set up",
     counts: { "Linked beverages": "0" },
     link: ["/admin/integrations/brewfather", "Open Brewfather"],
   });

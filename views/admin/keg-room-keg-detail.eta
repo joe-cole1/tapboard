@@ -15,7 +15,7 @@
     }) %>
     <dl class="key-value-list">
       <div>
-        <dt>Current fill</dt>
+        <dt>Holds</dt>
         <dd><% if (keg.currentFill) { %>
           <a href="/admin/keg-room/fills/<%= keg.currentFill.id %>"><%= keg.currentFill.beverageName %></a> · <%= keg.currentFill.stateLabel %>
           <% } else { %>Empty<% } %></dd>
@@ -25,21 +25,21 @@
     <form class="form" <%~ include("/partials/autosave-attributes", it.forms.label) %>>
       <%~ include("/partials/hidden-fields", { fields: revisionFields }) %>
       <label class="field">Label <input name="label" maxlength="120" value="<%= keg.label || "" %>" /></label>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit"
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
         data-autosave-fallback>Save label</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
     <form class="form" <%~ include("/partials/autosave-attributes", it.forms.details) %>>
-      <%~ include("/partials/hidden-fields", { fields: revisionFields }) %>
+      <%~ include("/partials/hidden-fields", { fields: [...revisionFields, { name: "units", value: it.units.system }] }) %>
       <div class="auto-grid auto-grid--sm">
         <label class="field">Keg number <input name="kegNumber" type="number" min="1" value="<%= keg.kegNumber %>" required /></label>
-        <label class="field">Capacity (mL) <input name="capacityMl" type="number" min="1" value="<%= keg.capacityMl %>" required /></label>
+        <label class="field">Capacity (<%= it.units.capacity %>) <input name="capacityMl" type="number" min="0.01" step="any" value="<%= keg.capacity %>" required /></label>
         <label class="field">Status <select name="isActive">
         <option value="true"<% if (keg.isActive) { %> selected<% } %>>Active</option>
         <option value="false"<% if (!keg.isActive) { %> selected<% } %>>Inactive</option>
         </select></label>
       </div>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit"
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
         data-autosave-fallback>Save details</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
@@ -51,7 +51,7 @@
       title: "Fill history",
       actions: [{ label: "Keg Room", href: "/admin/keg-room" }],
     }) %>
-    <% if (keg.fillHistory.length === 0) { %><p class="muted">No Filled Kegs recorded.</p><% } else { %>
+    <% if (keg.fillHistory.length === 0) { %><p class="muted">Never filled.</p><% } else { %>
       <table class="table">
         <caption class="sr-only">Filled Kegs in this Keg, newest first</caption>
         <thead>
@@ -97,21 +97,21 @@
 
   <section aria-labelledby="keg-advanced-heading">
     <details class="disclosure">
-      <summary id="keg-advanced-heading">Advanced settings<small>Tare weight and its corrections.</small></summary>
+      <summary id="keg-advanced-heading">Advanced settings<small>The empty keg's weight and its corrections.</small></summary>
       <form class="form" <%~ include("/partials/autosave-attributes", it.forms.tare) %>>
-        <%~ include("/partials/hidden-fields", { fields: revisionFields }) %>
+        <%~ include("/partials/hidden-fields", { fields: [...revisionFields, { name: "units", value: it.units.system }] }) %>
         <div class="auto-grid auto-grid--sm">
-          <label class="field">Tare (g) <input name="currentTareG" type="number" min="0" step="1" value="<%= keg.currentTareG %>" required /></label>
+          <label class="field">Empty keg weight (<%= it.units.weight %>) <input name="currentTareG" type="number" min="0" step="any" value="<%= keg.emptyWeight %>" required /></label>
           <label class="field" for="keg-tare-reason"><span>Correction reason</span><input id="keg-tare-reason"
             name="reason" maxlength="255" aria-describedby="keg-tare-reason-help" /><small id="keg-tare-reason-help"
-            class="field__help">Recorded with the next tare change.</small></label>
+            class="field__help">Saved with the next change of weight.</small></label>
         </div>
-        <div class="form-actions"><button class="button button--primary button--small" type="submit"
-          data-autosave-fallback>Save tare</button><output class="autosave-status" data-autosave-status
+        <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+          data-autosave-fallback>Save weight</button><output class="autosave-status" data-autosave-status
           aria-live="polite"></output></div>
       </form>
-      <h3>Tare corrections</h3>
-      <% if (keg.tareHistory.length === 0) { %><p class="muted">No tare corrections recorded.</p><% } else { %>
+      <h3>Weight corrections</h3>
+      <% if (keg.tareHistory.length === 0) { %><p class="muted">No corrections yet.</p><% } else { %>
         <ul class="compact-list">
           <% for (const item of keg.tareHistory) { %>
             <li><%= item.changeLabel %> · <time datetime="<%= item.recordedAt %>"><%= item.recordedAtLabel %></time><% if (item.reason) { %> · <%= item.reason %><% } %></li>
@@ -124,12 +124,12 @@
   <section class="card card--danger" aria-labelledby="delete-keg">
     <%~ include("/partials/section-heading", {
       id: "delete-keg",
-      title: "Permanent deletion",
-      intro: "Deletion removes this Keg and its tare and maintenance records.",
+      title: "Delete Keg",
+      intro: "This removes the Keg with its weight and maintenance records.",
     }) %>
     <%~ include("/partials/permanent-action", { id: `keg-delete-${keg.id}`, blockers: keg.deleteBlockers,
       impact: keg.deletionImpact, action: `/admin/kegs/${keg.id}/delete`, hiddenFields: [{ name: "_csrf",
       value: it.page.csrfToken }], confirmation: { field: "confirmation", value: keg.confirmationLabel },
-      reason: true, disclosure: "Delete Keg permanently", buttonLabel: "Permanently delete Keg" }) %>
+      reason: true, disclosure: "Delete Keg", buttonLabel: "Delete Keg" }) %>
   </section>
 </main>

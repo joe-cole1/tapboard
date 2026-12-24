@@ -4,10 +4,10 @@
   it.mode: "inherit", "clear" or "value"
   it.canClear: whether the value can be cleared
 */ %>
-<label class="field">Mode <select name="<%= it.field %>Mode">
-  <option value="inherit"<% if (it.mode === "inherit") { %> selected<% } %>>Reset to inherited</option>
+<label class="field">Use <select name="<%= it.field %>Mode">
+  <option value="inherit"<% if (it.mode === "inherit") { %> selected<% } %>>The recipe's value</option>
   <% if (it.canClear) { %>
-    <option value="clear"<% if (it.mode === "clear") { %> selected<% } %>>Clear</option>
+    <option value="clear"<% if (it.mode === "clear") { %> selected<% } %>>Nothing</option>
   <% } %>
-  <option value="value"<% if (it.mode === "value") { %> selected<% } %>>Override</option>
+  <option value="value"<% if (it.mode === "value") { %> selected<% } %>>Your value</option>
 </select></label>

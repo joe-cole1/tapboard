@@ -256,8 +256,8 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     const logsBeforeDisclosure: number = logs.length;
     // The create form is validated before the service runs, so it needs a source name.
     response = await post(path, `_csrf=${csrf}&name=Disclosure+probe`);
-    assert.match(location(response), /token could not be shown/);
-    assert.match(location(response), /rotation invalidates the previous key/);
+    assert.match(location(response), /key could not be shown/);
+    assert.match(location(response), /Rotate (?:it again|the key) to get/);
     assert.doesNotMatch(location(response), new RegExp(sentinel));
     assert.equal(logs.length, logsBeforeDisclosure + 1);
     const event = JSON.parse(logs[logsBeforeDisclosure]!) as { context: { reference: string } };
@@ -294,7 +294,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   assert.match(location(response), /refresh completed/);
 
   for (const [state, label] of [
-    ["unknown", "Awaiting verification"],
+    ["unknown", "Not checked yet"],
     ["healthy", "Connected"],
     ["partial", "Refresh incomplete"],
     ["disconnected", "Disconnected"],

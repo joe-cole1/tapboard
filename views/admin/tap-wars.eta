@@ -7,7 +7,7 @@
   data-published-id="<%= published.id %>"<% } %>>
   <%~ include("/partials/page-header", {
     title: "Tap Wars",
-    intro: "Run a simple public head-to-head between two currently assigned Taps. Votes are counted exactly as received.",
+    intro: "Let guests vote between two Taps.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <output class="sr-only" aria-live="polite" data-tap-wars-live-status></output>
@@ -41,11 +41,11 @@
         badge: current.heading.badge,
       }) %>
       <% if (current.status === "paused") { const unavailable = current.competitors.filter((side) => !side.eligible); %>
-        <aside class="tap-wars-attention" aria-label="Why voting is paused"><strong>Voting is paused until both original competitors are eligible again.</strong>
+        <aside class="tap-wars-attention" aria-label="Why voting is paused"><strong>Voting is paused until both Taps pour the same beers again.</strong>
           <% if (unavailable.length > 0) { %>
             <ul>
               <% for (const side of unavailable) { %>
-                <li>Tap <%= side.tapNumber %> — <%= side.adminBeverageTitle %>: <%= side.unavailableReason || "Eligibility changed." %></li>
+                <li>Tap <%= side.tapNumber %> — <%= side.adminBeverageTitle %>: <%= side.unavailableReason || "This Tap changed." %></li>
               <% } %>
             </ul>
           <% } %>
@@ -89,7 +89,7 @@
           data-autosave-status aria-live="polite"></output>
           <p class="muted"
             id="tap-wars-mystery-status"><% if (mystery.blockedTapNumber !== null) { %>Tap
-            <%= mystery.blockedTapNumber %> has a different Fill now. Change its Mystery setting on the Tap
+            <%= mystery.blockedTapNumber %> has a different Filled Keg now. Change its Mystery setting on the Tap
             page.<% } else if (mystery.enabled) { %>Guests see “Mystery Tap” instead of either beer. Turning it off also
             clears both Taps' reveal
             choices.<% } else if (mystery.onlyTapNumber !== null) { %>Only Tap <%= mystery.onlyTapNumber %> is a Mystery
@@ -117,11 +117,11 @@
         intro: "Choose two different Taps that each have a Filled Keg.",
       }) %>
       <% if (eligible.length < 2) { %>
-        <div class="tap-wars-setup" role="note"><strong>Two eligible Tap assignments are needed before voting can start.</strong>
-          <p>Enable two non-retired Taps and give each one an active Filled Keg.</p>
+        <div class="tap-wars-setup" role="note"><strong>You need two Taps with a Filled Keg.</strong>
+          <p>Put a Filled Keg on two Taps that are shown on the display.</p>
           <div class="tap-wars-setup__links"><a class="button button--primary button--small"
-            href="/admin/keg-room">Set up Keg Room</a><a class="button button--secondary button--small"
-            href="/admin/taps">Manage Taps</a></div>
+            href="/admin/keg-room">Open Keg Room</a><a class="button button--secondary button--small"
+            href="/admin/taps">Open Taps</a></div>
         </div>
       <% } else { %>
         <form class="form tap-wars-start__form" action="/admin/tap-wars" method="get" data-tap-wars-pair>
@@ -162,14 +162,14 @@
       <% for (const side of published.competitors) { %>
         <article class="card">
           <h3>Tap <%= side.tapNumber %> · <%= side.adminBeverageTitle %></h3>
-          <p>Currently public: <%= side.publicTitle %></p>
-          <p>Public title at completion: <%= side.side === 1 ? published.completionPublicTitleSide1 || "Mystery Tap" : published.completionPublicTitleSide2 || "Mystery Tap" %></p>
+          <p>Shown to guests now: <%= side.publicTitle %></p>
+          <p>Shown to guests at the end: <%= side.side === 1 ? published.completionPublicTitleSide1 || "Mystery Tap" : published.completionPublicTitleSide2 || "Mystery Tap" %></p>
           <strong><%= side.voteCount %> · <%= side.percentage === null || side.percentage === undefined ? "—" : `${side.percentage}%` %></strong></article>
       <% } %>
     </div>
     <form action="/admin/tap-wars/<%= published.id %>/dismiss" method="post"><input type="hidden" name="_csrf"
       value="<%= it.page.csrfToken %>" /><button class="button button--secondary button--small"
-      type="submit">Dismiss public result</button></form>
+      type="submit">Hide result from guests</button></form>
     </section>
   <% } %>
 
@@ -177,8 +177,7 @@
   <%~ include("/partials/section-heading", {
     id: "tap-wars-history-title",
     title: "Tap War history",
-    eyebrow: "Read-only record",
-    badge: { label: history.length },
+        badge: { label: history.length },
   }) %>
   <% if (history.length === 0) { %>
     <p class="muted">Completed Tap Wars will appear here, newest first.</p>
@@ -197,10 +196,9 @@
         <% for (const war of history) { %>
           <tr>
             <td><%~ include("/partials/timestamp", war.completed) %><br /><small>Started <%~ include("/partials/timestamp", war.started) %></small></td>
-            <td data-label="Matchup">
+            <td class="table__text" data-label="Matchup">
               <% for (const side of war.competitors) { %>
-                <div><strong>Tap <%= side.tapNumber %></strong> · <%= side.adminBeverageTitle %><br /><small>Public
-                  snapshot: <%= side.side === 1 ? war.completionPublicTitleSide1 || "Mystery Tap" : war.completionPublicTitleSide2 || "Mystery Tap" %></small></div>
+                <div><strong>Tap <%= side.tapNumber %></strong> · <%= side.adminBeverageTitle %><br /><small>Shown to guests as <%= side.side === 1 ? war.completionPublicTitleSide1 || "Mystery Tap" : war.completionPublicTitleSide2 || "Mystery Tap" %></small></div>
               <% } %>
             </td>
             <td data-label="Final score">
@@ -208,7 +206,7 @@
                 <div>Side <%= side.side %>: <%= side.voteCount %> (<%= side.percentage === null || side.percentage === undefined ? "—" : `${side.percentage}%` %>)</div>
               <% } %>
             </td>
-            <td data-label="Result"><strong><%= war.resultLabel %></strong></td>
+            <td class="table__text" data-label="Result"><strong><%= war.resultLabel %></strong></td>
           </tr>
         <% } %>
       </tbody>

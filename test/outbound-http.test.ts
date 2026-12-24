@@ -368,7 +368,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.equal(detail.status, 200);
   const detailHtml = await detail.text();
   assert.match(detailHtml, /Delivery history/u);
-  assert.match(detailHtml, /Pour completed/u);
+  assert.match(detailHtml, /Pour finished/u);
   assert.match(detailHtml, /00000000…082/u);
   assert.doesNotMatch(detailHtml, new RegExp(ENDPOINT_SENTINEL, "u"));
   assert.doesNotMatch(detailHtml, new RegExp(TOKEN_SENTINEL, "u"));
@@ -470,7 +470,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   const retiredDetail = await request(base, `/admin/integrations/outbound/${DESTINATION_ID}`);
   assert.equal(retiredDetail.status, 200);
   const retiredHtml = await retiredDetail.text();
-  assert.match(retiredHtml, /permanent read-only history/u);
+  assert.match(retiredHtml, /receives nothing more/u);
   for (const mutation of [
     "/settings",
     "/endpoint",

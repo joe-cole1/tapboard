@@ -3,15 +3,15 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: "Admin sessions",
-    intro: "Browsers signed in to Admin. Session lifetimes and the PIN are on",
+    intro: "Browsers signed in to Admin. Sign-in times and the PIN are on",
     introLink: { label: "System", href: "/admin/system" },
   }) %>
   <%~ include("/partials/tabs", { tabs: it.tabs }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
-  <% if (it.workspace?.enabled) { %><p class="muted">Admin sessions are shared with your real installation.</p><% } %>
+  <% if (it.workspace?.enabled) { %><p class="muted">Sign-ins are shared with your real setup.</p><% } %>
   <section aria-labelledby="system-sessions-heading">
     <h2 id="system-sessions-heading" class="sr-only">Signed-in browsers</h2>
-    <p>Up to 100 active sessions are shown, including this session first. Revoking a session signs that browser out.</p>
+    <p>Up to 100 browsers are shown, this one first.</p>
     <div class="stack stack--loose">
       <% for (const session of it.sessions) { %>
         <article class="card" aria-labelledby="session-<%= session.id %>">
@@ -21,12 +21,11 @@
               <div><dt><%= time.term %></dt><dd><%~ include("/partials/timestamp", time) %></dd></div>
             <% } %>
           </dl>
-          <form action="/admin/logs/sessions/<%= session.id %>/revoke" method="post" class="form system-revoke-form">
-            <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
-            <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="confirm"
-              value="revoke" required /> Confirm revocation<%= session.current ? ' of this session' : '' %></label>
-            <button type="submit" class="button button--secondary">Revoke <%= session.current ? 'this session' : 'session' %></button>
-          </form>
+          <%~ include("/partials/permanent-action", { id: `session-end-${session.id}`, blockers: [],
+            action: `/admin/logs/sessions/${session.id}/revoke`,
+            hiddenFields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "confirm", value: "revoke" }],
+            disclosure: session.current ? "Sign out this browser" : "Sign out that browser",
+            buttonLabel: "Sign out" }) %>
         </article>
       <% } %>
     </div>

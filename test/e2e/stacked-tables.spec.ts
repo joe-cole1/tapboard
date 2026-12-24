@@ -281,6 +281,7 @@ test("the On Deck drag handle appears only when the script that drives it runs",
         await page.goto("/admin/keg-room");
       }
       const onDeck = page.getByRole("table", { name: "On Deck Filled Kegs" });
+      await onDeck.locator("[data-keg-room-reorder-controls] summary").first().click();
       await expect(onDeck.getByRole("button", { name: "Move up" }).first()).toBeVisible();
       const handle = onDeck.getByRole("button", { name: /^Drag to reorder/u }).first();
       const help = page.getByText("Drag the handle to reorder", { exact: false });

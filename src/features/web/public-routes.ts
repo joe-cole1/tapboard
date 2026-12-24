@@ -9,6 +9,7 @@ import { displayStylesheetHref, displayThemeColors } from "../display/palette.ts
 import { buildSensoryRadar } from "../story/index.ts";
 import { adminContext, messageLocation } from "./admin/context.ts";
 import {
+  dateLabel,
   pourHistoryEntry,
   temperature,
   timestampLabel,
@@ -40,7 +41,8 @@ function storyPourHistory(
  */
 export function storyLabels(story: PublicStoryView, timeZone: string) {
   const { beverageType } = story.presentation;
-  const { assignedAt, daysRemaining, servingsRemaining, statusMessage } = story.currentFill;
+  const { assignedAt, daysRemaining, fillDate, servingsRemaining, statusMessage } =
+    story.currentFill;
   // An old or missing reading cannot support a forecast, as on the Tap's card.
   const days = statusMessage === null && daysRemaining !== null ? Math.round(daysRemaining) : null;
   return {
@@ -49,6 +51,7 @@ export function storyLabels(story: PublicStoryView, timeZone: string) {
         ? String(Math.max(0, Math.floor(servingsRemaining)))
         : null,
     days: days === null ? null : days < 1 ? "Under 1 day" : days === 1 ? "1 day" : `${days} days`,
+    fillDate: fillDate === null ? null : dateLabel(fillDate),
     beverageType: beverageType === null ? null : beverageTypeLabel(beverageType),
     assigned:
       assignedAt === null

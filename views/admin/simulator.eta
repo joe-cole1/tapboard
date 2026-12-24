@@ -4,7 +4,7 @@
 <main id="main-content" class="admin-page simulator-page" data-simulator data-simulation-enabled="<%= simulation.enabled %>">
   <%~ include("/partials/page-header", {
     title: "Simulation",
-    intro: "Try Tapboard with sample taps, beverages, and kegs, and pour from a sample tap to watch the dashboard update. Your simulation and its history are saved separately from your real setup.",
+    intro: "Try Tapboard with sample Taps, beverages and kegs, and pour from a sample Tap to watch the dashboard update. Your simulation and its history are saved separately from your real setup.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <div class="stack">
@@ -13,8 +13,7 @@
       <button type="submit" class="switch" role="switch" aria-checked="<%= simulation.enabled %>"
         <% if (simulation.changing) { %>
         disabled<% } %>><span class="switch__control" aria-hidden="true"></span>Enable simulation</button>
-      <p class="muted"><% if (simulation.changing) { %>Switching
-        workspace…<% } else if (simulation.enabled) { %>Simulation is on. Open displays are showing your sample
+      <p class="muted"><% if (simulation.changing) { %>Switching…<% } else if (simulation.enabled) { %>Simulation is on. Open displays are showing your sample
         workspace, and sensor readings continue while this page is closed.<% } else { %>Simulation is off. Your sample
         workspace is kept, so you can continue where you left off. External integrations are unavailable in
         simulation.<% } %></p>
@@ -33,7 +32,6 @@
       <%~ include("/partials/section-heading", {
         id: "simulator-sensors-heading",
         title: "Simulated sensors",
-        intro: "Pours in US fl oz",
       }) %>
       <div class="simulator-grid">
         <% for (const sensor of simulation.sensors) { %>
@@ -50,33 +48,33 @@
             <dl class="simulator-sensor__readings">
               <div>
                 <dt>Remaining</dt>
-                <dd data-sensor-volume><%= (sensor.remainingMl / 1000).toFixed(2) %> L</dd>
+                <dd data-sensor-volume><%= sensor.remainingLabel %></dd>
               </div>
               <div>
                 <dt>Temperature</dt>
-                <dd data-sensor-temperature><%= sensor.temperatureC.toFixed(1) %> °C</dd>
+                <dd data-sensor-temperature><%= sensor.temperatureLabel %></dd>
               </div>
             </dl>
             <p class="error simulator-sensor__error" data-sensor-error<% if (!sensor.error) { %> hidden<% } %>><%= sensor.error || '' %></p>
-            <div class="simulator-pour-presets" role="group" aria-label="Quick pours for tap <%= sensor.tapNumber %>">
-              <% for (const ounces of [4, 12, 16]) { %>
+            <div class="simulator-pour-presets" role="group" aria-label="Quick pours for Tap <%= sensor.tapNumber %>">
+              <% for (const amount of simulation.pour.presets) { %>
                 <form action="/admin/simulation/pour" method="post" data-simulation-action
                   data-pour-form><input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>"
                   /><input type="hidden" name="tapId" value="<%= sensor.tapId %>"
-                  /><button class="button button--secondary" type="submit" name="ounces" value="<%= ounces %>"
+                  /><button class="button button--secondary" type="submit" name="<%= simulation.pour.field %>" value="<%= amount %>"
                   data-pour-button<% if (sensor.pourBlocked) { %> disabled<% } %>
-                  aria-label="Pour <%= ounces %> US fl oz from tap <%= sensor.tapNumber %>"><%= ounces %>
-                  oz</button></form>
+                  aria-label="Pour <%= amount %> <%= simulation.pour.unit %> from Tap <%= sensor.tapNumber %>"><%= amount %>
+                  <%= simulation.pour.unit %></button></form>
               <% } %>
             </div>
             <form action="/admin/simulation/pour" method="post" class="form simulator-custom-pour" data-simulation-action data-pour-form>
               <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" /><input type="hidden" name="tapId" value="<%= sensor.tapId %>" />
               <label class="field"
-                for="sensor-<%= sensor.tapId %>-ounces">Custom pour <span class="sr-only">for tap
+                for="sensor-<%= sensor.tapId %>-amount">Custom pour <span class="sr-only">for Tap
                 <%= sensor.tapNumber %></span><span class="simulator-custom-pour__input"><input
-                id="sensor-<%= sensor.tapId %>-ounces" name="ounces" type="number" min="1" max="<%= simulation.maximumPourOunces %>" step="0.01"
-                value="8" inputmode="decimal" required /><span>oz</span></span></label>
-              <button class="button button--primary" type="submit" data-pour-button<% if (sensor.pourBlocked) { %> disabled<% } %>>Pour</button>
+                id="sensor-<%= sensor.tapId %>-amount" name="<%= simulation.pour.field %>" type="number" min="<%= simulation.pour.minimum %>" max="<%= simulation.pour.maximum %>" step="0.01"
+                value="<%= simulation.pour.custom %>" inputmode="decimal" required /><span><%= simulation.pour.unit %></span></span></label>
+              <button class="button button--secondary" type="submit" data-pour-button<% if (sensor.pourBlocked) { %> disabled<% } %>>Pour</button>
             </form>
             <div class="simulator-sensor__controls">
               <form action="/admin/simulation/sensor" method="post" data-simulation-action
@@ -85,7 +83,7 @@
                 value="<%= !sensor.online %>" /><button type="submit" class="switch" role="switch" aria-checked="<%= sensor.online %>"
                 data-online-button<% if (simulation.changing) { %>
                 disabled<% } %>><span class="switch__control"
-                aria-hidden="true"></span>Online<span class="sr-only"> for tap
+                aria-hidden="true"></span>Online<span class="sr-only"> for Tap
                 <%= sensor.tapNumber %></span></button></form>
               <form action="/admin/simulation/noise" method="post" data-simulation-action
                 data-noise-form><input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>"
@@ -93,7 +91,7 @@
                 value="<%= !sensor.noiseEnabled %>" /><button type="submit" class="switch" role="switch"
                 aria-checked="<%= sensor.noiseEnabled %>" data-noise-button<% if (simulation.changing) { %>
                 disabled<% } %>><span class="switch__control"
-                aria-hidden="true"></span>Noise<span class="sr-only"> for tap
+                aria-hidden="true"></span>Noise<span class="sr-only"> for Tap
                 <%= sensor.tapNumber %></span></button></form>
             </div>
           </article>
@@ -102,7 +100,7 @@
       <p class="muted simulator-help">Pause a sensor to stop its readings. Noise adds small changes to the weight between pours.</p>
     </section>
     <section class="simulator-reset" aria-labelledby="simulation-reset-heading">
-      <div><h2 id="simulation-reset-heading">Start fresh</h2><p>Reset restores the original sample taps, beverages, and kegs. It replaces all changes and history in this simulation.</p></div>
+      <div><%~ include("/partials/section-heading", { id: "simulation-reset-heading", title: "Start fresh" }) %><p>Reset restores the original sample Taps, beverages and kegs. It replaces all changes and history in this simulation.</p></div>
       <form class="form" action="/admin/simulation/reset" method="post" data-workspace-action>
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
         <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="confirm" value="yes" required />I want to replace my simulation and its history.</label>

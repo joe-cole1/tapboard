@@ -4,6 +4,14 @@ import type { ScaleDetection } from "../../telemetry/detector-service.ts";
 import { canMergePours, SLOWEST_SUITABLE_INTERVAL_MS } from "../../telemetry/detector-tuning.ts";
 import { pourVolume } from "./presentation.ts";
 import {
+  formUnitSystem,
+  measurementFromForm,
+  measurementInput,
+  measurementText,
+  unitLabel,
+  type UnitSystem,
+} from "./units.ts";
+import {
   DETECTOR_CONFIG_FIELDS,
   type DetectorConfigOverride,
 } from "../../telemetry/detector-config.ts";
@@ -19,142 +27,142 @@ import {
 
 export const DETECTOR_FIELD_PRESENTATION = {
   candidateLossMl: {
-    label: "Candidate loss (mL)",
-    help: "Volume loss that starts a possible pour candidate.",
-    unit: "mL",
-    group: "detection-start",
+    label: "Smallest drop",
+    help: "How far the level must fall before Tapboard suspects a pour.",
+    measure: "pourVolume",
+    group: "start",
   },
   candidateSamples: {
-    label: "Candidate samples (count)",
-    help: "Samples that must support a candidate before arbitration begins.",
-    unit: "samples",
-    group: "detection-start",
+    label: "Readings that agree",
+    help: "How many readings must show the drop.",
+    unit: "readings",
+    group: "start",
   },
   candidateSampleWindowMs: {
-    label: "Candidate sample window (ms)",
-    help: "Time window used to collect candidate samples.",
-    unit: "ms",
-    group: "detection-start",
+    label: "Time for those readings",
+    help: "The readings must arrive within this time.",
+    measure: "seconds",
+    group: "start",
   },
   candidateLookbackMs: {
-    label: "Candidate lookback (ms)",
-    help: "How far back the detector checks for the start of a loss.",
-    unit: "ms",
-    group: "detection-start",
+    label: "Look back",
+    help: "How far back Tapboard looks for the start of the drop.",
+    measure: "seconds",
+    group: "start",
   },
   arbitrationMs: {
-    label: "Arbitration window (ms)",
-    help: "Time allowed to confirm that the candidate is a real pour.",
-    unit: "ms",
-    group: "tap-arbitration",
+    label: "Time to compare Taps",
+    help: "How long Tapboard waits to see which Tap is really pouring.",
+    measure: "seconds",
+    group: "which-tap",
   },
   arbitrationMinimumMl: {
-    label: "Arbitration minimum flow (mL)",
-    help: "Minimum flow needed before a candidate can win arbitration.",
-    unit: "mL",
-    group: "tap-arbitration",
+    label: "Smallest drop to count",
+    help: "A Tap needs at least this drop to be chosen.",
+    measure: "pourVolume",
+    group: "which-tap",
   },
   arbitrationDominanceRatio: {
-    label: "Arbitration dominance ratio",
-    help: "How much stronger the winning signal must be than competing movement.",
-    unit: "ratio",
-    group: "tap-arbitration",
+    label: "How much larger the drop must be",
+    help: "The chosen Tap's drop must be this many times larger than on any other Tap.",
+    unit: "times",
+    group: "which-tap",
   },
   meaningfulFlowMl: {
-    label: "Meaningful flow (mL)",
-    help: "Flow amount treated as meaningful activity during a pour.",
-    unit: "mL",
-    group: "pour-completion",
+    label: "Smallest movement",
+    help: "A smaller change does not keep a pour going.",
+    measure: "pourVolume",
+    group: "end",
   },
   quietPeriodMs: {
-    label: "Quiet period (ms)",
-    help: "Quiet time required before the pour can be considered complete.",
-    unit: "ms",
-    group: "pour-completion",
+    label: "Quiet time",
+    help: "How long the level must hold still before the pour is over.",
+    measure: "seconds",
+    group: "end",
   },
   hardTimeoutMs: {
-    label: "Hard timeout (ms)",
-    help: "Longest a flow meter's pour may last before the next one starts. Scale pours end when the level settles.",
-    unit: "ms",
-    group: "pour-completion",
+    label: "Longest flow meter pour",
+    help: "A flow meter pour that runs longer is recorded, and the next one starts. Scale pours end when the level settles.",
+    measure: "seconds",
+    group: "end",
   },
   minimumPourMl: {
-    label: "Minimum pour (mL)",
-    help: "Smallest completed pour recorded as a pour event.",
-    unit: "mL",
-    group: "pour-completion",
+    label: "Smallest pour",
+    help: "A smaller pour is not recorded.",
+    measure: "pourVolume",
+    group: "end",
   },
   implausibleJumpMl: {
-    label: "Implausible jump (mL)",
-    help: "Volume jump large enough to require stability checks before acceptance.",
-    unit: "mL",
-    group: "pour-completion",
+    label: "Too large to be a pour",
+    help: "A change this large means the keg was moved or swapped, so no pour is recorded.",
+    measure: "pourVolume",
+    group: "end",
   },
   jumpStableSamples: {
-    label: "Jump stability samples (count)",
-    help: "Samples that must agree before a large jump is accepted.",
-    unit: "samples",
-    group: "stability-recovery",
+    label: "Readings after a large change",
+    help: "How many readings must agree before Tapboard accepts the new level.",
+    unit: "readings",
+    group: "steady",
   },
   jumpStableSpanMs: {
-    label: "Jump stability span (ms)",
-    help: "Time span over which large-jump samples must remain stable.",
-    unit: "ms",
-    group: "stability-recovery",
+    label: "Time after a large change",
+    help: "How long those readings must agree.",
+    measure: "seconds",
+    group: "steady",
   },
   jumpBandMl: {
-    label: "Jump stability band (mL)",
-    help: "Allowed variation while confirming a large jump.",
-    unit: "mL",
-    group: "stability-recovery",
+    label: "Allowed wobble after a large change",
+    help: "How far apart those readings may be.",
+    measure: "pourVolume",
+    group: "steady",
   },
   baselineSamples: {
-    label: "Baseline samples (count)",
-    help: "Samples used to establish a stable baseline around the Tap.",
-    unit: "samples",
-    group: "stability-recovery",
+    label: "Readings for the starting level",
+    help: "How many readings set the level a pour is measured from.",
+    unit: "readings",
+    group: "steady",
   },
   baselineSpanMs: {
-    label: "Baseline span (ms)",
-    help: "Time span used to establish the baseline.",
-    unit: "ms",
-    group: "stability-recovery",
+    label: "Time for the starting level",
+    help: "How long those readings must cover.",
+    measure: "seconds",
+    group: "steady",
   },
   baselineBandMl: {
-    label: "Baseline stability band (mL)",
-    help: "Allowed variation while establishing the baseline.",
-    unit: "mL",
-    group: "stability-recovery",
+    label: "Allowed wobble in the starting level",
+    help: "How far apart those readings may be.",
+    measure: "pourVolume",
+    group: "steady",
   },
   settledSamples: {
-    label: "Settled samples (count)",
-    help: "Samples used to confirm that the reading has settled after a pour.",
-    unit: "samples",
-    group: "stability-recovery",
+    label: "Readings after a pour",
+    help: "How many readings show that the level has settled.",
+    unit: "readings",
+    group: "steady",
   },
   settledSpanMs: {
-    label: "Settled span (ms)",
-    help: "Time span over which the post-pour reading must stay settled.",
-    unit: "ms",
-    group: "stability-recovery",
+    label: "Time after a pour",
+    help: "How long the level must stay settled.",
+    measure: "seconds",
+    group: "steady",
   },
   settledBandMl: {
-    label: "Settled stability band (mL)",
-    help: "Allowed variation for a reading to count as settled.",
-    unit: "mL",
-    group: "stability-recovery",
+    label: "Allowed wobble after a pour",
+    help: "How far apart those readings may be.",
+    measure: "pourVolume",
+    group: "steady",
   },
   cooldownMs: {
-    label: "Cooldown (ms)",
-    help: "Quiet time after a completed pour before another event may start.",
-    unit: "ms",
-    group: "stability-recovery",
+    label: "Wait before the next pour",
+    help: "How long after a pour the next one can start.",
+    measure: "seconds",
+    group: "steady",
   },
   historyMs: {
-    label: "History window (ms)",
-    help: "How long recent samples remain available for recovery decisions.",
-    unit: "ms",
-    group: "stability-recovery",
+    label: "Readings kept in mind",
+    help: "How long recent readings help Tapboard find the level again.",
+    measure: "seconds",
+    group: "steady",
   },
 } as const satisfies Record<
   (typeof DETECTOR_CONFIG_FIELDS)[number],
@@ -162,37 +170,65 @@ export const DETECTOR_FIELD_PRESENTATION = {
 >;
 
 export const DETECTOR_GROUPS = [
+  { id: "start", title: "When a pour starts", description: "What makes Tapboard suspect a pour." },
   {
-    id: "detection-start",
-    title: "Detection start",
-    description: "These settings decide when measured volume loss becomes a pour candidate.",
+    id: "which-tap",
+    title: "Which Tap is pouring",
+    description: "Used when Taps sit close together, so a pour on one moves the scale of another.",
   },
   {
-    id: "tap-arbitration",
-    title: "Tap arbitration",
-    description: "These settings confirm that the candidate belongs to this Tap and is meaningful.",
+    id: "end",
+    title: "When a pour ends",
+    description: "When a pour is over, and whether it is recorded.",
   },
   {
-    id: "pour-completion",
-    title: "Pour completion",
-    description: "These settings decide when a pour ends and whether it is recorded.",
-  },
-  {
-    id: "stability-recovery",
-    title: "Stability and recovery",
-    description: "These settings keep baselines stable and recover cleanly after noisy readings.",
+    id: "steady",
+    title: "Steady readings",
+    description: "How Tapboard decides that the level can be trusted.",
   },
 ] as const;
 
-export function formatAdminConfigValue(value: unknown, unit?: string): string {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return typeof value === "boolean" ? (value ? "enabled" : "disabled") : "—";
-  }
-  const formatted = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
-  if (unit !== "ms") return unit === undefined ? formatted : `${formatted} ${unit}`;
-  const seconds = value / 1000;
-  const secondsLabel = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(seconds);
-  return `${formatted} ms (${secondsLabel} s)`;
+/** A rule's value as text: "1 fl oz", "1.5 seconds", "3 readings", "on". */
+export function configValueText(
+  value: unknown,
+  field: AdminConfigFieldPresentation | undefined,
+  system: UnitSystem,
+): string {
+  if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (field?.measure !== undefined) return measurementText(field.measure, value, system);
+  const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(value);
+  if (field?.unit === undefined) return number;
+  return field.unit === "%" ? `${number}%` : `${number} ${field.unit}`;
+}
+
+/** A rule's label with the unit its form asks for: "Smallest pour (fl oz)". */
+export function configFieldLabel(field: AdminConfigFieldPresentation, system: UnitSystem): string {
+  const unit = field.measure === undefined ? field.unit : unitLabel(field.measure, system);
+  return unit === undefined ? field.label : `${field.label} (${unit})`;
+}
+
+/** A rule's own value as its form shows it; empty when the Tap has none. */
+export function configInput(
+  value: unknown,
+  field: AdminConfigFieldPresentation | undefined,
+  system: UnitSystem,
+): unknown {
+  if (value === null || value === undefined) return null;
+  return field?.measure !== undefined && typeof value === "number"
+    ? measurementInput(field.measure, value, system)
+    : value;
+}
+
+function configFromForm(
+  raw: string,
+  field: AdminConfigFieldPresentation | undefined,
+  system: UnitSystem,
+  current: unknown,
+): number {
+  return field?.measure === undefined
+    ? Number(raw)
+    : measurementFromForm(field.measure, raw, system, typeof current === "number" ? current : null);
 }
 
 function interval(ms: number): string {
@@ -243,7 +279,7 @@ export function scaleDetectionPresentation(
       Math.min(config.baselineBandMl, config.settledBandMl) < 3 * noiseMl)
   )
     warnings.push(
-      "Values typed under Advanced settings do not suit this scale, so pours may be missed. Clear them to use automatic values.",
+      "Values typed under Advanced settings do not suit this scale, so pours may be missed. Clear them to let Tapboard choose.",
     );
   return { summary, warnings };
 }
@@ -254,7 +290,7 @@ export function healthCheckPresentation(checkId: string): {
 } {
   const presentation = HEALTH_SECTION_PRESENTATION[checkId as HealthCheckId];
   return presentation === undefined
-    ? { title: "Health check", description: "Current health evaluation for this Tap." }
+    ? { title: "Health check", description: "" }
     : { title: presentation.title, description: presentation.description };
 }
 
@@ -266,26 +302,44 @@ export function humanizeAdminIdentifier(value: unknown, fallback = "Unknown"): s
 
 export function detectorOverrideFromForm(
   form: Readonly<Record<string, string>>,
+  current: DetectorConfigOverride,
 ): DetectorConfigOverride {
+  const system = formUnitSystem(form);
   return Object.fromEntries(
     DETECTOR_CONFIG_FIELDS.flatMap((field) => {
       const value = form[`detector.${field}`];
-      return value === undefined || value === "" ? [] : [[field, Number(value)]];
+      return value === undefined || value === ""
+        ? []
+        : [
+            [
+              field,
+              configFromForm(value, DETECTOR_FIELD_PRESENTATION[field], system, current[field]),
+            ],
+          ];
     }),
   );
 }
 
 export function healthOverrideFromForm(
   form: Readonly<Record<string, string>>,
-  effective: ReturnType<HealthService["getEffectiveConfig"]>["effective"],
+  { effective, override: current }: ReturnType<HealthService["getEffectiveConfig"]>,
 ): HealthConfigOverride | null {
+  const system = formUnitSystem(form);
   const override: Record<string, Record<string, boolean | number>> = {};
   for (const checkId of HEALTH_CHECK_IDS) {
     for (const [field, inheritedValue] of Object.entries(effective[checkId])) {
       const raw = form[`health.${checkId}.${field}`];
       if (raw === undefined || raw === "") continue;
       const section = (override[checkId] ??= {});
-      section[field] = typeof inheritedValue === "boolean" ? raw === "true" : Number(raw);
+      section[field] =
+        typeof inheritedValue === "boolean"
+          ? raw === "true"
+          : configFromForm(
+              raw,
+              HEALTH_SECTION_PRESENTATION[checkId].fields[field],
+              system,
+              (current?.[checkId] as Readonly<Record<string, unknown>> | undefined)?.[field],
+            );
     }
   }
   return Object.keys(override).length === 0 ? null : override;

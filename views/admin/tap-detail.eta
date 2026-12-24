@@ -21,7 +21,7 @@
         data-preview-show-serving-temperature="<%= it.tap.displayDefaults.showServingTemperature !== false %>"><%~ include("/partials/tap-card",
         { tap: it.tap.publicPreview, sharedDisplay: it.tap.displayDefaults }) %></div>
     <% } else { %>
-      <p class="muted">No public card is available for this disabled, retired, or unassigned Tap.</p>
+      <p class="muted">Guests see no card for this Tap. It needs a Filled Keg, and must be shown on the display.</p>
     <% } %>
     </div>
   </section>
@@ -32,7 +32,7 @@
       title: "On the public card",
     }) %>
     <% if (it.tap.cardMetrics.length > 0) { %>
-      <p class="muted">Each switch saves at once. A metric you change here stops following <a href="/admin/display/shared">Display › Default theme</a> until you reset it.</p>
+      <p class="muted">Each switch saves at once. A value you change here stops following <a href="/admin/display/shared">Display › Default theme</a> until you reset it.</p>
       <ul class="tap-card-metrics" aria-labelledby="public-card-heading" data-card-metrics>
         <% for (const metric of it.tap.cardMetrics) { %>
           <li class="cluster" data-metric-field="<%= metric.field %>" data-display-default="<%= metric.displayDefault %>">
@@ -61,7 +61,7 @@
       </ul>
       <output id="card-metrics-status" class="autosave-status" data-autosave-status aria-live="polite"></output>
     <% } else { %>
-      <p class="muted">Per-Tap display settings are unavailable.</p>
+      <p class="muted">These settings are unavailable right now.</p>
     <% } %>
   </section>
 
@@ -71,7 +71,7 @@
       title: "Mystery Tap",
     }) %>
     <% if (!it.tap.assignment.active || !it.tap.assignment.mystery) { %>
-      <p class="muted">Mystery settings are unavailable until this Tap has an active Fill assignment.</p>
+      <p class="muted">Put a Filled Keg on this Tap to make it a Mystery Tap.</p>
     <% } else { %>
       <p class="muted">A Mystery Tap hides the Tap and beverage names. Guests see only the fields you reveal.</p>
       <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/mystery" method="post" data-autosave="blur"
@@ -79,14 +79,14 @@
         data-autosave-fields="enabled,revealBeverageType,revealStyle,revealAbv,revealIbu,revealOg,revealFg,revealSrm,revealDescription,revealRecipe,revealSensory,revealHistory">
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt" value="<%= it.tap.identity.updatedAt %>" />
         <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="enabled"
-          value="true"<% if (it.tap.assignment.mystery.enabled) { %> checked<% } %> /> Enable Mystery Tap</label>
+          value="true"<% if (it.tap.assignment.mystery.enabled) { %> checked<% } %> /> Mystery Tap</label>
         <fieldset class="fieldset">
           <legend>Reveal to guests</legend>
           <div class="auto-grid auto-grid--xs"><% for (const field of it.tap.assignment.revealSwitches) { %><label class="switch"><input class="switch__control" role="switch"
             type="checkbox" name="<%= field.name %>" value="true"<% if (field.checked) { %>
             checked<% } %> /> <%= field.label %></label><% } %></div>
         </fieldset>
-        <div class="form-actions"><button class="button button--primary button--small" type="submit"
+        <div class="form-actions"><button class="button button--secondary button--small" type="submit"
           data-autosave-fallback>Save Mystery settings</button><output class="autosave-status" data-autosave-status
           aria-live="polite"></output></div>
       </form>
@@ -107,32 +107,33 @@
       data-autosave-fields="name">
       <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt" value="<%= it.tap.identity.updatedAt %>" />
       <label class="field">Tap name <input name="name" maxlength="120" value="<%= it.tap.identity.name || "" %>" /></label>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit"
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
         data-autosave-fallback>Save name</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
     <% if (!it.tap.lifecycle.isRetired) { %>
       <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/update" method="post" data-autosave="blur"
         data-autosave-resource="tap:<%= it.tap.identity.id %>" data-autosave-revision="updatedAt"
-        data-autosave-fields="tapNumber,enabled,gasType,servingPressureKpa,lineLengthMm,lineDiameterMm,notes,acknowledgeTelemetryEndpointImpact">
+        data-autosave-fields="units,tapNumber,enabled,gasType,servingPressureKpa,lineLengthMm,lineDiameterMm,notes,acknowledgeTelemetryEndpointImpact">
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
         <input type="hidden" name="updatedAt" value="<%= it.tap.identity.updatedAt %>" />
+        <input type="hidden" name="units" value="<%= it.tap.configuration.units.system %>" />
         <div class="auto-grid auto-grid--sm">
           <label class="field">Tap number <input name="tapNumber" type="number" min="1" max="1000000" value="<%= it.tap.identity.tapNumber %>" required /></label>
-          <label class="field">Public display <select name="enabled">
-          <option value="true"<% if (it.tap.lifecycle.enabled) { %> selected<% } %>>Enabled</option>
-          <option value="false"<% if (!it.tap.lifecycle.enabled) { %> selected<% } %>>Disabled</option>
+          <label class="field">On the display <select name="enabled">
+          <option value="true"<% if (it.tap.lifecycle.enabled) { %> selected<% } %>>Shown</option>
+          <option value="false"<% if (!it.tap.lifecycle.enabled) { %> selected<% } %>>Hidden</option>
           </select></label>
           <label class="field">Gas type <input name="gasType" maxlength="64" value="<%= it.tap.configuration.gasType || "" %>" /></label>
-          <label class="field">Serving pressure (kPa) <input name="servingPressureKpa" type="number" min="0" step="any" value="<%= it.tap.configuration.servingPressureKpa ?? "" %>" /></label>
-          <label class="field">Line length (mm) <input name="lineLengthMm" type="number" min="0" step="1" value="<%= it.tap.configuration.lineLengthMm ?? "" %>" /></label>
-          <label class="field">Line diameter (mm) <input name="lineDiameterMm" type="number" min="0" step="any" value="<%= it.tap.configuration.lineDiameterMm ?? "" %>" /></label>
+          <label class="field">Serving pressure (<%= it.tap.configuration.units.pressure %>) <input name="servingPressureKpa" type="number" min="0" step="any" value="<%= it.tap.configuration.servingPressure %>" /></label>
+          <label class="field">Line length (<%= it.tap.configuration.units.lineLength %>) <input name="lineLengthMm" type="number" min="0" step="any" value="<%= it.tap.configuration.lineLength %>" /></label>
+          <label class="field">Line diameter (<%= it.tap.configuration.units.lineDiameter %>) <input name="lineDiameterMm" type="number" min="0" step="any" value="<%= it.tap.configuration.lineDiameter %>" /></label>
         </div>
         <label class="field">Notes <textarea name="notes" maxlength="2048" rows="4"><%= it.tap.configuration.notes || "" %></textarea></label>
         <label class="switch"><input class="switch__control" role="switch" name="acknowledgeTelemetryEndpointImpact"
-          type="checkbox" value="true" /><span>I understand that changing the number changes
-          <code>/api/v1/telemetry/taps/{tapNumber}</code>.</span></label>
-        <div class="form-actions"><button class="button button--primary button--small" type="submit"
+          type="checkbox" value="true" /><span>I'll update my devices if I change the number. They send
+          readings to <code>/api/v1/telemetry/taps/{tapNumber}</code>.</span></label>
+        <div class="form-actions"><button class="button button--secondary button--small" type="submit"
           data-autosave-fallback>Save Tap details</button><output class="autosave-status" data-autosave-status
           aria-live="polite"></output></div>
       </form>
@@ -144,22 +145,22 @@
   <section id="assignment" aria-labelledby="assignment-heading">
     <%~ include("/partials/section-heading", {
       id: "assignment-heading",
-      title: "Assignment",
+      title: "Filled Keg",
       actions: it.tap.assignment.actions,
     }) %>
     <% if (it.tap.assignment.active) { %>
         <table class="table">
-          <caption class="sr-only">Current Tap assignment</caption>
-          <thead><tr><th scope="col">Field</th><th scope="col">Value</th></tr></thead>
+          <caption class="sr-only">The Filled Keg on this Tap</caption>
+          <thead><tr><th scope="col">Detail</th><th scope="col">Value</th></tr></thead>
           <tbody>
-            <tr><th scope="row">Fill</th><td><a href="/admin/keg-room/fills/<%= it.tap.assignment.active.fillId %>"><%= it.tap.assignment.active.beverageName %></a></td></tr>
+            <tr><th scope="row">Beverage</th><td><a href="/admin/keg-room/fills/<%= it.tap.assignment.active.fillId %>"><%= it.tap.assignment.active.beverageName %></a></td></tr>
             <tr>
-              <th scope="row">Physical keg</th>
+              <th scope="row">Keg</th>
               <td><a href="/admin/keg-room/kegs/<%= it.tap.assignment.active.kegId %>">Keg
                 <%= it.tap.assignment.active.kegNumber %><% if (it.tap.assignment.active.kegLabel) { %> —
                 <%= it.tap.assignment.active.kegLabel %><% } %></a></td>
             </tr>
-            <tr><th scope="row">Assigned</th><td><%= it.tap.assignment.active.assignedAtLabel %></td></tr>
+            <tr><th scope="row">On tap since</th><td><%= it.tap.assignment.active.assignedAtLabel %></td></tr>
           </tbody>
         </table>
       <div class="tap-assignment-actions">
@@ -167,7 +168,7 @@
           <form class="form tap-assignment-action" action="/admin/taps/<%= it.tap.identity.id %>/move" method="post">
             <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
             <input type="hidden" name="updatedAt" value="<%= it.tap.identity.updatedAt %>" />
-            <div class="tap-assignment-action__copy"><label for="tap-move-target">Move to another tap</label><p class="muted">The Filled Keg keeps its pours and history.</p></div>
+            <div class="tap-assignment-action__copy"><label for="tap-move-target">Move to another Tap</label><p class="muted">The Filled Keg keeps its pours and history.</p></div>
             <div class="tap-assignment-action__controls">
               <select id="tap-move-target" name="targetTapId" required>
               <% for (const target of it.tap.moveTargets) { %>
@@ -187,22 +188,22 @@
         <%~ include("/partials/kick-keg-disclosure", { fillId: it.tap.assignment.active.fillId, csrfToken: it.page.csrfToken }) %>
       </div>
     <% } else if (it.tap.lifecycle.isRetired) { %>
-      <p class="muted">Retired Taps cannot receive a new Fill assignment.</p>
+      <p class="muted">A retired Tap can't pour another Filled Keg.</p>
     <% } else if (it.tap.assignableFills.length === 0) { %>
-      <p class="muted">No available Filled Kegs can be assigned right now.</p>
+      <p class="muted">No Filled Keg is available. <a href="/admin/keg-room/fills/new">Add Filled Keg</a>.</p>
     <% } else { %>
       <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/assign" method="post">
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
         <input type="hidden" name="updatedAt" value="<%= it.tap.identity.updatedAt %>" />
-        <label class="field">Available Filled Keg <select name="fillId" required>
-        <option value="">Choose a Fill</option>
+        <label class="field">Filled Keg <select name="fillId" required>
+        <option value="">Choose a Filled Keg</option>
         <% for (const fill of it.tap.assignableFills) { %>
           <option value="<%= fill.id %>"><%= fill.label %></option>
         <% } %>
         </select></label>
         <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="mystery" value="true" aria-describedby="assign-mystery-help" />Keep it a mystery</label>
         <p id="assign-mystery-help" class="muted">Guests see “Mystery Tap” instead of the beer from the start. A Filled Keg marked “mystery” stays one either way.</p>
-        <button class="button button--primary button--small" type="submit">Assign Fill</button>
+        <button class="button button--primary button--small" type="submit">Put on this Tap</button>
       </form>
     <% } %>
   </section>
@@ -212,7 +213,7 @@
     <section id="lifecycle" aria-labelledby="lifecycle-heading">
       <%~ include("/partials/section-heading", {
         id: "lifecycle-heading",
-        title: "Lifecycle",
+        title: "Retire Tap",
         intro: "A retired Tap leaves the public display and keeps its number and history. Retiring can't be undone.",
       }) %>
       <%~ include("/partials/permanent-action", { id: `tap-retire-${it.tap.identity.id}`,
@@ -224,16 +225,16 @@
   <section class="card card--danger" aria-labelledby="tap-delete-heading">
     <%~ include("/partials/section-heading", {
       id: "tap-delete-heading",
-      title: "Permanent deletion",
-      intro: "Only a never-used, non-retired, unassigned Tap can be deleted. Deletion removes the Tap record and its deletion audit entry.",
+      title: "Delete Tap",
+      intro: "Only a Tap that never poured can be deleted. Retire a Tap that has.",
     }) %>
     <% if (it.tap.deletionImpact) { %>
       <%~ include("/partials/permanent-action", { id: `tap-delete-${it.tap.identity.id}`,
         blockers: it.tap.blockers.delete, action: `/admin/taps/${it.tap.identity.id}/delete`,
         hiddenFields: tapHiddenFields,
         confirmation: { field: "confirmation", value: it.tap.identity.confirmationLabel }, reason: true,
-        buttonLabel: "Permanently delete Tap" }) %>
-    <% } else { %><p class="muted">Deletion impact is unavailable right now. <a href="/admin/taps/<%= it.tap.identity.id %>/identity">Try again <span aria-hidden="true">→</span></a></p><% } %>
+        buttonLabel: "Delete Tap" }) %>
+    <% } else { %><p class="muted">Deleting is unavailable right now. <a href="/admin/taps/<%= it.tap.identity.id %>/identity">Try again <span aria-hidden="true">→</span></a></p><% } %>
   </section>
 <% } else if (it.tab === "sensors") { %>
   <section aria-labelledby="sensors-heading">
@@ -251,41 +252,42 @@
       data-autosave-fields="levelSourceId,conditionSourceId,flowSourceId"><input type="hidden" name="_csrf"
       value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt" value="<%= it.tap.identity.updatedAt %>"
       />
-      <p class="muted">One device can supply several roles. Readings a source sends for a role it doesn’t hold are
-        ignored. With a flow source, pours come only from the flow meter and a scale gives remaining volume. Changing
-        the level or flow source needs a fresh baseline.</p>
-      <label class="field">Level source (scale; pours unless a flow source is set) <select name="levelSourceId">
+      <p class="muted">One device can do several jobs. Tapboard ignores readings for a job the device isn’t chosen for.
+        With a flow meter, pours come from the meter and the scale only shows how much is left. After you change the
+        scale or the flow meter, the next steady reading sets the new level.</p>
+      <label class="field">Scale (keg level, and pours without a flow meter) <select name="levelSourceId">
       <option value="">None</option>
       <% for (const source of it.tap.telemetry.sources) { %>
         <option value="<%= source.id %>"<% if (it.tap.telemetry.levelSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
       <% } %>
-      </select></label><label class="field">Condition source (temperature, pressure) <select name="conditionSourceId">
+      </select></label><label class="field">Temperature and pressure <select name="conditionSourceId">
       <option value="">None</option>
       <% for (const source of it.tap.telemetry.sources) { %>
         <option value="<%= source.id %>"<% if (it.tap.telemetry.conditionSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
       <% } %>
-      </select></label><label class="field">Flow source (flow meter, pours) <select name="flowSourceId">
+      </select></label><label class="field">Flow meter (pours) <select name="flowSourceId">
       <option value="">None</option>
       <% for (const source of it.tap.telemetry.sources) { %>
         <option value="<%= source.id %>"<% if (it.tap.telemetry.flowSourceId === source.id) { %> selected<% } %>><%= source.name %></option>
       <% } %>
       </select></label>
-      <div class="form-actions"><button class="button button--primary button--small" type="submit"
-        data-autosave-fallback>Save telemetry sources</button><output class="autosave-status" data-autosave-status
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+        data-autosave-fallback>Save sources</button><output class="autosave-status" data-autosave-status
         aria-live="polite"></output></div>
     </form>
   </section>
 
   <section aria-labelledby="advanced-heading">
     <details class="disclosure">
-      <summary id="advanced-heading">Advanced settings<small>Pour detector and health rules. Blank pour-detector fields follow the scale; blank health fields use the global default.</small></summary>
-      <h3>Pour detector</h3>
+      <summary id="advanced-heading">Advanced settings<small>Pour detection, keg level and health rules.</small></summary>
+      <h3>Pour detection</h3>
       <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/detector-config" method="post"
         data-autosave="blur" data-autosave-resource="tap:<%= it.tap.identity.id %>" data-autosave-revision="updatedAt"
         data-autosave-fields="<%= it.tap.detector.autosaveFields %>"><input
         type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt"
         value="<%= it.tap.identity.updatedAt %>" />
-        <p class="muted">Tapboard fits these to how often the scale reports and how noisy it is. A value you type here stays fixed until you clear it.</p>
+        <input type="hidden" name="units" value="<%= it.tap.unitSystem %>" />
+        <p class="muted">Tapboard chooses these from how often the scale reports and how steady it is. A value you type stays until you clear it.</p>
         <div class="stack stack--loose">
           <% for (const group of it.tap.detector.groups) { %>
             <fieldset class="fieldset">
@@ -301,23 +303,21 @@
             </fieldset>
           <% } %>
         </div>
-        <div class="form-actions"><button class="button button--primary button--small" type="submit"
-          data-autosave-fallback>Save detector override</button><output class="autosave-status" data-autosave-status
+        <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+          data-autosave-fallback>Save pour detection</button><output class="autosave-status" data-autosave-status
           aria-live="polite"></output></div>
       </form>
       <form class="form" action="/admin/taps/<%= it.tap.identity.id %>/rebaseline" method="post"><input type="hidden"
         name="_csrf" value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt"
         value="<%= it.tap.identity.updatedAt %>" /><button class="button button--secondary button--small"
-        type="submit">Manual rebaseline</button></form>
+        type="submit">Reset keg level</button><small class="field__help">Use this after moving the keg or adjusting the
+        scale. The next steady reading becomes the new level, and the change is not counted as a pour.</small></form>
       <h3>Health rules</h3>
-      <p class="muted">Current aggregate:
-        <strong><%= it.tap.health.overview.stateLabel %></strong><% if (it.tap.health.overview.severity !== "none") { %>
-        · <%= it.tap.health.overview.severityLabel %><% } %>.</p>
+      <p class="status-line"><%~ include("/partials/status-badge", it.tap.health.overview.badge) %></p>
       <% if (it.tap.health.overview.checks.length > 0) { %>
         <ul class="compact-list">
           <% for (const check of it.tap.health.overview.checks) { %>
-            <li><strong><%= check.label %></strong>: <%= check.stateLabel %><% if (check.severity !== "none") { %> ·
-              <%= check.severityLabel %><% } %><% if (check.reasonLabel) { %> — <%= check.reasonLabel %><% } %></li>
+            <li><strong><%= check.label %></strong>: <%= check.stateLabel %><% if (check.reasonLabel) { %> — <%= check.reasonLabel %><% } %></li>
           <% } %>
         </ul>
       <% } %>
@@ -326,7 +326,8 @@
         data-autosave-fields="<%= it.tap.health.autosaveFields %>"><input type="hidden"
         name="_csrf" value="<%= it.page.csrfToken %>" /><input type="hidden" name="updatedAt"
         value="<%= it.tap.identity.updatedAt %>" />
-        <p class="muted">Each check below explains what it watches.</p>
+        <input type="hidden" name="units" value="<%= it.tap.unitSystem %>" />
+        <p class="muted">Leave a field blank to use the default.</p>
         <div class="stack stack--loose">
           <% for (const section of it.tap.health.sections) { %>
             <fieldset class="fieldset">
@@ -336,24 +337,24 @@
                 for="health-field-<%= section.id %>-<%= field.name %>"><span><%= field.label %></span><select
                 id="health-field-<%= section.id %>-<%= field.name %>" name="health.<%= section.id %>.<%= field.name %>"
                 aria-describedby="health-help-<%= section.id %>-<%= field.name %>">
-                    <option value="">Inherit (<%= field.effective ? "enabled" : "disabled" %>)</option>
-                    <option value="true"<% if (field.override === true) { %> selected<% } %>>Enabled</option>
-                    <option value="false"<% if (field.override === false) { %> selected<% } %>>Disabled</option>
+                    <option value="">Default (<%= field.effective ? "on" : "off" %>)</option>
+                    <option value="true"<% if (field.override === true) { %> selected<% } %>>On</option>
+                    <option value="false"<% if (field.override === false) { %> selected<% } %>>Off</option>
                     </select><small id="health-help-<%= section.id %>-<%= field.name %>"
                       class="field__help"><%= field.help %></small></label><% } else { %><label class="field"
                       for="health-field-<%= section.id %>-<%= field.name %>"><span><%= field.label %></span><input
                       id="health-field-<%= section.id %>-<%= field.name %>"
                       name="health.<%= section.id %>.<%= field.name %>" type="number" step="any"
                       value="<%= field.override === null ? "" : field.override %>"
-                      placeholder="Inherited: <%= field.effectiveLabel %>"
+                      placeholder="Default: <%= field.effectiveLabel %>"
                       aria-describedby="health-help-<%= section.id %>-<%= field.name %>"
                       /><small id="health-help-<%= section.id %>-<%= field.name %>"
                       class="field__help"><%= field.help %></small></label><% } %><% } %></div>
             </fieldset>
           <% } %>
         </div>
-        <div class="form-actions"><button class="button button--primary button--small" type="submit"
-          data-autosave-fallback>Save health override</button><output class="autosave-status" data-autosave-status
+        <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+          data-autosave-fallback>Save health rules</button><output class="autosave-status" data-autosave-status
           aria-live="polite"></output></div>
       </form>
     </details>
@@ -399,7 +400,7 @@
         <thead>
           <tr>
             <th scope="col">Beverage</th>
-            <th scope="col">Physical keg</th>
+            <th scope="col">Keg</th>
             <th scope="col">On tap</th>
             <th scope="col">Off tap</th>
             <th scope="col">How it ended</th>
@@ -409,7 +410,7 @@
         <% for (const fill of it.tap.history.fills) { %>
           <tr>
             <th scope="row"><a href="/admin/keg-room/fills/<%= fill.fillId %>"><%= fill.beverageName || "Unknown beverage" %></a></th>
-            <td data-label="Physical keg"><% if (fill.kegId) { %><a href="/admin/keg-room/kegs/<%= fill.kegId %>">Keg
+            <td data-label="Keg"><% if (fill.kegId) { %><a href="/admin/keg-room/kegs/<%= fill.kegId %>">Keg
               <%= fill.kegNumber %><% if (fill.kegLabel) { %> —
               <%= fill.kegLabel %><% } %></a><% } else { %>—<% } %></td>
             <td data-label="On tap"><time datetime="<%= fill.assignedAt %>"><%= fill.assignedAtLabel %></time></td>
@@ -425,7 +426,7 @@
     <%~ include("/partials/section-heading", {
       id: "tap-activity-heading",
       title: "Activity",
-      intro: "Changes recorded against this Tap, newest first. Everything else is in the",
+      intro: "Changes to this Tap, newest first. Everything else is in the",
       introLink: { label: "Activity log", href: "/admin/logs" },
     }) %>
     <% if (!it.tap.history.activity) { %>
@@ -438,18 +439,16 @@
         <thead>
           <tr>
             <th scope="col">Time</th>
-            <th scope="col">Action</th>
-            <th scope="col">Category</th>
-            <th scope="col">Actor</th>
+            <th scope="col">What happened</th>
+            <th scope="col">By</th>
           </tr>
         </thead>
         <tbody>
         <% for (const item of it.tap.history.activity.items) { %>
           <tr>
             <td><%~ include("/partials/timestamp", { datetime: item.occurredAt, label: item.occurredAtLabel }) %></td>
-            <td data-label="Action"><%= item.actionLabel %></td>
-            <td data-label="Category"><%= item.categoryLabel %></td>
-            <td data-label="Actor"><%= item.actorLabel %></td>
+            <td class="table__text" data-label="What happened"><%= item.sentence %></td>
+            <td data-label="By"><%= item.actorLabel %></td>
           </tr>
         <% } %>
       </tbody></table>

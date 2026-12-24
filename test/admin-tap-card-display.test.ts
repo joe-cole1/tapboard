@@ -272,11 +272,11 @@ void test(TEST_NAME, async (context) => {
   const displayResponse = await fetch(`${base}/admin/display/shared`, { headers });
   assert.equal(displayResponse.status, 200);
   const displayHtml = await displayResponse.text();
-  assert.match(displayHtml, /Tap-card settings/);
+  assert.match(displayHtml, /Tap cards/);
   assert.match(displayHtml, /name="showAbv"[^>]*checked/);
   assert.match(displayHtml, /name="showSrm"/);
-  assert.match(displayHtml, /Remaining display/);
-  assert.match(displayHtml, /A Tap can override metric visibility/);
+  assert.match(displayHtml, /Beer left/);
+  assert.match(displayHtml, /A Tap can choose its own on its page/);
 
   const tapsResponse = await fetch(`${base}/admin/taps`, { headers });
   assert.equal(tapsResponse.status, 200);

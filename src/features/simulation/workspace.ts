@@ -15,6 +15,7 @@ import { displayStylesheetHref } from "../display/palette.ts";
 import { readSettings, setEnabled, bumpRevision } from "./repository.ts";
 import { seedSimulation } from "./seed.ts";
 import { SimulationRunner } from "./runner.ts";
+import { unitSystemOf } from "../web/admin/units.ts";
 import { registerSimulationRoutes } from "./routes.ts";
 import type { SimulationController, SimulationStatus } from "./ui-types.ts";
 import type { SimulationRuntimeServices, WorkspaceRuntimeHooks } from "./runtime-types.ts";
@@ -171,10 +172,12 @@ export class WorkspaceApplication implements Application, SimulationController {
   }
 
   status(): SimulationStatus {
+    const display = (this.#enabled ? this.#simulation : this.#live)?.displayService.getSettings();
     return {
       enabled: this.#enabled,
       revision: this.#revision,
       changing: this.#changing,
+      unitSystem: display === undefined ? "us" : unitSystemOf(display),
       sensors: (this.#runner?.listSensors() ?? []).map((sensor) => ({
         ...sensor,
         error: sensor.error ?? null,

@@ -4,9 +4,10 @@
   <%~ include("/partials/tap-wars-banner", { tapWars: it.tapWars }) %>
   <section aria-label="Current taps">
     <div class="dashboard-empty" data-dashboard-empty<% if (it.taps.length > 0) { %> hidden<% } %>>
-      <h2>No taps to display</h2>
-      <p>Set up taps in Admin, or enable simulation in System to try sample data.</p>
-      <a class="button button--secondary" href="/admin/system">Open settings</a>
+      <h2>No Taps to display</h2>
+      <p>Add Taps in Admin, or turn on Simulation to try sample data.</p>
+      <a class="button button--secondary" href="/admin/simulator">Open Simulation</a>
+      <a class="button button--secondary" href="/admin/taps">Open Taps</a>
     </div>
     <div class="tap-grid" data-tap-grid<% if (it.taps.length === 0) { %> hidden<% } %>><% for (const tap of it.taps) { %><%~ include("/partials/tap-card", { tap, sharedDisplay: it.sharedDisplay, adminPourPreview: it.adminPourPreview === true, tapWars: it.tapWars }) %><% } %></div>
   </section>
