@@ -407,6 +407,7 @@ void test("Kick fill closes assignment in port, clears on deck, transitions to e
         if (shouldFailPort) {
           throw new Error("Port close failed intentionally");
         }
+        return undefined;
       },
     };
 

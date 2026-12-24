@@ -2,7 +2,7 @@
 <%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
 <% const data = it.tapWars || {}; const current = data.current || null; const published = data.published || null; %>
 <% const eligible = data.eligible || []; const history = data.history || []; %>
-<main id="main-content" class="admin-page" data-admin-tap-wars<% if (current) { %> data-current-id="<%= current.id %>"
+<main id="main-content" class="admin-page" data-admin-tap-wars data-live-position="<%= it.livePosition %>"<% if (current) { %> data-current-id="<%= current.id %>"
   data-current-status="<%= current.status %>"<% } %><% if (published) { %>
   data-published-id="<%= published.id %>"<% } %>>
   <%~ include("/partials/page-header", {

@@ -391,51 +391,33 @@ export interface OutboundTransportSendInput {
   readonly allowPrivateNetwork?: boolean;
 }
 
-export interface OutboundTransportOutcome {
-  readonly outcome: "success" | "retry" | "failure";
-  readonly errorCode?: string;
-  readonly failureClass?: OutboundFailureClass;
-}
-
 export interface OutboundTransportRouter {
   send(
     input: OutboundTransportSendInput,
-  ):
-    | TransportAttemptResult
-    | OutboundTransportOutcome
-    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
+  ): TransportAttemptResult | PromiseLike<TransportAttemptResult>;
   /**
    * Opens a connection that stays open; never used for webhooks. Undefined: nothing is read or
    * sent over it, so there is none.
    */
   ensureHealthy?(
     input: Omit<OutboundTransportSendInput, "envelope">,
-  ):
-    | TransportAttemptResult
-    | OutboundTransportOutcome
-    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome | undefined>;
+  ): TransportAttemptResult | PromiseLike<TransportAttemptResult | undefined>;
   /** The Test button: a fresh sign-in, or one `connection.test` message to a webhook. */
   test?(
     input: Omit<OutboundTransportSendInput, "envelope">,
-  ):
-    | TransportAttemptResult
-    | OutboundTransportOutcome
-    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
+  ): TransportAttemptResult | PromiseLike<TransportAttemptResult>;
   /** What a broker's topics say for a while, over a connection of its own. MQTT only. */
   listen?(
     input: Omit<OutboundTransportSendInput, "envelope">,
     filter: string,
     forMs: number,
     onMessage: (message: MqttReceived) => void,
-  ): PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
+  ): PromiseLike<TransportAttemptResult>;
   /** A Tap's or Equipment's current state, for destinations with live state on. */
   sendState?(
     input: Omit<OutboundTransportSendInput, "envelope">,
     state: StateMessage,
-  ):
-    | TransportAttemptResult
-    | OutboundTransportOutcome
-    | PromiseLike<TransportAttemptResult | OutboundTransportOutcome>;
+  ): TransportAttemptResult | PromiseLike<TransportAttemptResult>;
   /** `destination` is what it is now; undefined when it can't be read. */
   closeDestination?(destinationId: string, destination?: OutboundDestination): void;
   stop?(): void;

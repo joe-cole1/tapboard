@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
@@ -13,14 +13,26 @@ function makeRoot(context: TestContext): string {
   return root;
 }
 
-void test("file rendering uses a layout and partial while escaping hostile values", () => {
-  const renderer = createRenderer();
+void test("file rendering uses a layout and partial while escaping hostile values", (context) => {
+  const root = makeRoot(context);
+  for (const [path, view] of [
+    ["layouts/plain", "<!doctype html><title><%= it.title %></title><%~ it.body %>"],
+    [
+      "pages/proof",
+      '<% layout("/layouts/plain", { title: it.title }) %><main><%~ include("/partials/proof", { message: it.message }) %></main>',
+    ],
+    ["partials/proof", "<p><%= it.message %></p>"],
+  ] as const) {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, `${path}.eta`), view, "utf8");
+  }
+  const renderer = createRenderer({ viewsRoot: root });
   const hostile = '<script>alert("x")</script>&';
-  const html = renderer.render("pages/foundation", { title: hostile, message: hostile });
+  const html = renderer.render("pages/proof", { title: hostile, message: hostile });
 
   assert.match(html, /<!doctype html>/);
-  assert.match(html, /data-foundation="render-proof"/);
-  assert.match(html, /data-foundation="partial"/);
+  assert.match(html, /<title>&lt;script/);
+  assert.match(html, /<main><p>&lt;script/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /&amp;/);

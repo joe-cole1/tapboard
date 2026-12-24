@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":40}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":41}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -30,17 +30,17 @@ For production, use the hardened Compose example described in [operations](docs/
 
 Tapboard reads environment variables only:
 
-| Variable                         | Default                                                 | Purpose                                                                                                     |
-| -------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `TAPBOARD_HOST`                  | `127.0.0.1`                                             | Listen address                                                                                              |
-| `TAPBOARD_PORT`                  | `3000`                                                  | Listen port                                                                                                 |
-| `TAPBOARD_DATABASE_PATH`         | `data/tapboard-v2.sqlite3` (from the working directory) | SQLite file; its directory is created when needed                                                           |
-| `TAPBOARD_EXTERNAL_ORIGIN`       | unset                                                   | The exact `http`/`https` origin browsers use. Admin sign-in and changes are accepted only from this origin. |
-| `TAPBOARD_TRUSTED_PROXIES`       | unset                                                   | Comma-separated exact addresses of trusted reverse proxies                                                  |
-| `TAPBOARD_SECRET_KEY`            | unset                                                   | Canonical 32-byte base64url key that encrypts integration credentials                                       |
-| `TAPBOARD_SESSION_INACTIVITY_MS` | `2592000000` (30 days)                                  | Admin session inactivity limit, until a policy is saved in System                                           |
-| `TAPBOARD_SESSION_ABSOLUTE_MS`   | `31536000000` (365 days)                                | Admin session absolute limit, until a policy is saved in System                                             |
-| `TAPBOARD_SHUTDOWN_GRACE_MS`     | `5000`                                                  | How long shutdown waits for open requests                                                                   |
+| Variable                         | Default                                                 | Purpose                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `TAPBOARD_HOST`                  | `127.0.0.1`                                             | Listen address                                                                                                                           |
+| `TAPBOARD_PORT`                  | `3000`                                                  | Listen port                                                                                                                              |
+| `TAPBOARD_DATABASE_PATH`         | `data/tapboard-v2.sqlite3` (from the working directory) | SQLite file; its directory is created when needed                                                                                        |
+| `TAPBOARD_EXTERNAL_ORIGIN`       | unset                                                   | The exact `http`/`https` origin browsers use. Admin sign-in and changes are accepted only from this origin.                              |
+| `TAPBOARD_TRUSTED_PROXIES`       | unset                                                   | Comma-separated exact addresses of reverse proxies whose `X-Forwarded-For` names the visitor, so wrong PINs are counted for each visitor |
+| `TAPBOARD_SECRET_KEY`            | unset                                                   | Canonical 32-byte base64url key that encrypts integration credentials                                                                    |
+| `TAPBOARD_SESSION_INACTIVITY_MS` | `2592000000` (30 days)                                  | Admin session inactivity limit, until a policy is saved in System                                                                        |
+| `TAPBOARD_SESSION_ABSOLUTE_MS`   | `31536000000` (365 days)                                | Admin session absolute limit, until a policy is saved in System                                                                          |
+| `TAPBOARD_SHUTDOWN_GRACE_MS`     | `5000`                                                  | How long shutdown waits for open requests                                                                                                |
 
 `.env.example` is a template for the Compose `.env` file. The production Compose file adds its own deployment variables and accepts a few legacy names; [operations](docs/operations.md) lists them.
 

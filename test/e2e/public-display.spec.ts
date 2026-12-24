@@ -79,7 +79,9 @@ const offline = (page: Page) => page.getByRole("status").filter({ hasText: /^Off
 
 /** Waits for the live stream, so a test that breaks it is not racing the page load. */
 async function openLive(page: Page, url: string): Promise<void> {
-  const stream = page.waitForResponse((response) => response.url().endsWith("/events"));
+  const stream = page.waitForResponse((response) =>
+    new URL(response.url()).pathname.endsWith("/events"),
+  );
   await page.goto(url);
   await stream;
 }

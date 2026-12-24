@@ -236,46 +236,18 @@ export interface VesselResolution {
   readonly source: "explicit" | "style" | "fallback";
 }
 
-export const MYSTERY_REVEAL_KEYS = [
-  "beverage_type",
-  "style",
-  "abv",
-  "ibu",
-  "og",
-  "fg",
-  "srm",
-  "description",
-  "recipe",
-  "sensory",
-  "history",
-] as const;
-
-export type MysteryRevealKey = (typeof MYSTERY_REVEAL_KEYS)[number];
-
-export interface MysteryRevealConfig {
-  readonly beverage_type?: boolean;
-  readonly style?: boolean;
-  readonly abv?: boolean;
-  readonly ibu?: boolean;
-  readonly og?: boolean;
-  readonly fg?: boolean;
-  readonly srm?: boolean;
-  readonly description?: boolean;
-  readonly recipe?: boolean;
-  readonly sensory?: boolean;
-  readonly history?: boolean;
-  readonly revealBeverageType?: boolean;
-  readonly revealStyle?: boolean;
-  readonly revealAbv?: boolean;
-  readonly revealIbu?: boolean;
-  readonly revealOg?: boolean;
-  readonly revealFg?: boolean;
-  readonly revealSrm?: boolean;
-  readonly revealDescription?: boolean;
-  readonly revealRecipe?: boolean;
-  readonly revealSensory?: boolean;
-  readonly revealHistory?: boolean;
-}
+export type MysteryRevealKey =
+  | "beverage_type"
+  | "style"
+  | "abv"
+  | "ibu"
+  | "og"
+  | "fg"
+  | "srm"
+  | "description"
+  | "recipe"
+  | "sensory"
+  | "history";
 
 export interface MysteryVisibilityPolicy {
   readonly title: "Mystery Tap" | null;

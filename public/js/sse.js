@@ -18,7 +18,11 @@ function showOffline(offline) {
   if (status) status.textContent = offline ? "Offline" : "";
 }
 
-export function connect(path, onEvent, onReconnect) {
+/**
+ * `position` is how current the page was when it was rendered (`data-live-position`). The server
+ * then sends what changed before the page connected, or `resync` if it can't tell.
+ */
+export function connect(path, onEvent, onReconnect, position) {
   let source;
   let reconnectTimer;
   let silenceTimer;
@@ -42,12 +46,21 @@ export function connect(path, onEvent, onReconnect) {
     silenceTimer = window.setTimeout(lost, SILENCE_MS);
   }
 
+  function refresh() {
+    void Promise.resolve(onReconnect()).catch(() => {
+      /* The rendered page remains useful. */
+    });
+  }
+
   function open() {
     if (closed) return;
-    const next = new EventSource(path);
+    // A reconnect refreshes everything, so only the first connection asks what was missed.
+    const first = !reconnecting && position;
+    const next = new EventSource(first ? `${path}?since=${encodeURIComponent(position)}` : path);
     source = next;
     heard();
     next.addEventListener("heartbeat", heard);
+    next.addEventListener("resync", refresh);
     for (const name of EVENT_NAMES)
       next.addEventListener(name, (event) => {
         heard();
@@ -59,9 +72,7 @@ export function connect(path, onEvent, onReconnect) {
       showOffline(false);
       if (!reconnecting) return;
       reconnecting = false;
-      void Promise.resolve(onReconnect()).catch(() => {
-        /* The rendered page remains useful. */
-      });
+      refresh();
     });
     next.addEventListener("error", () => {
       if (next === source) lost();

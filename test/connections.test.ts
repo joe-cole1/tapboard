@@ -14,10 +14,7 @@ import { createMachineKeyService } from "../src/features/machine-keys/service.ts
 import { OutboundService } from "../src/features/outbound/service.ts";
 import type { TransportAttemptResult } from "../src/features/outbound/transport-types.ts";
 import { WebhookTransport } from "../src/features/outbound/transports/webhook.ts";
-import type {
-  OutboundTransportOutcome,
-  OutboundTransportSendInput,
-} from "../src/features/outbound/types.ts";
+import type { OutboundTransportSendInput } from "../src/features/outbound/types.ts";
 import { OutboundWorker } from "../src/features/outbound/worker.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
@@ -71,10 +68,10 @@ function taproom(context: TestContext) {
   const tested: TestInput[] = [];
   let answer: (
     input: TestInput,
-  ) => OutboundTransportOutcome | Promise<OutboundTransportOutcome> = () => ({
+  ) => TransportAttemptResult | Promise<TransportAttemptResult> = () => ({
     outcome: "success",
   });
-  let delivery: OutboundTransportOutcome | TransportAttemptResult = { outcome: "success" };
+  let delivery: TransportAttemptResult = { outcome: "success" };
   const worker = new OutboundWorker({
     database,
     secrets,
@@ -143,7 +140,7 @@ function taproom(context: TestContext) {
           readings: [{ metric: "remaining_volume", value: 12_400, unit: "ml" }],
         }),
       ),
-    deliver: async (result: OutboundTransportOutcome | TransportAttemptResult) => {
+    deliver: async (result: TransportAttemptResult) => {
       delivery = result;
       time += 1_000;
       database.withTransaction(() =>
@@ -399,7 +396,7 @@ for (const [kind, input] of [
     assert.equal(room.word(id), "waiting");
     await room.deliver({ outcome: "success" });
     assert.equal(room.word(id), "working");
-    await room.deliver({ outcome: "failure", errorCode: "webhook_dns_failed" });
+    await room.deliver({ outcome: "permanent_failure", errorCode: "webhook_dns_failed" });
     assert.equal(room.word(id), "attention");
     assert.equal(room.problem(id), "webhook_dns_failed");
     assert.deepEqual(
@@ -438,7 +435,7 @@ for (const [kind, input] of [
     await room.connections.test(id);
     assert.equal(room.word(id), "working");
     room.pass(1_000);
-    room.onTest(() => ({ outcome: "failure", errorCode: "webhook_timeout" }));
+    room.onTest(() => ({ outcome: "permanent_failure", errorCode: "webhook_timeout" }));
     assert.deepEqual(await room.connections.test(id), {
       outcome: "problem",
       code: "webhook_timeout",
@@ -558,7 +555,7 @@ void test("a second test waits for the first, and an exception is an ordinary fa
     transport: "webhook",
     webhookUrl: "https://slow.test/hook",
   });
-  let finish!: (outcome: OutboundTransportOutcome) => void;
+  let finish!: (outcome: TransportAttemptResult) => void;
   room.onTest(() => new Promise((resolve) => (finish = resolve)));
   const first = room.connections.test(id);
   await assert.rejects(room.connections.test(id), /already running/u);
@@ -697,9 +694,12 @@ void test("no secret, address or reading ends up in the history", async (context
     webhookUrl: "https://hooks.test/FAKE_PATH",
     secretHeaders: [{ name: "X-Key", slot: "key", value: "FAKE_HEADER" }],
   });
-  room.onTest(() => ({ outcome: "failure", errorCode: "FAKE_HEADER https://hooks.test" }));
+  room.onTest(() => ({
+    outcome: "permanent_failure",
+    errorCode: "FAKE_HEADER https://hooks.test",
+  }));
   await room.connections.test(id);
-  await room.deliver({ outcome: "failure", errorCode: "FAKE_PATH" });
+  await room.deliver({ outcome: "permanent_failure", errorCode: "FAKE_PATH" });
   const { source } = room.telemetry.createSource({ name: "FAKE_SCALE" });
   room.taps.createTap({ tapNumber: 1 });
   room.read(source, 1);

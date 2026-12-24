@@ -4,7 +4,6 @@ import {
   type HealthCheckId,
   type HealthConfig,
   type HealthConfigInheritance,
-  type HealthConfigInherited,
   type HealthConfigOverride,
   type HealthConfigSource,
   type LineCleaningDueHealthConfig,
@@ -226,19 +225,6 @@ function inheritanceFor(
   return result as unknown as HealthConfigInheritance;
 }
 
-function inheritedFor(inheritance: HealthConfigInheritance): HealthConfigInherited {
-  const result = {} as Record<HealthCheckId, Record<string, boolean>>;
-  for (const id of HEALTH_CHECK_IDS) {
-    const section = {} as Record<string, boolean>;
-    const sources = inheritance[id] as unknown as Record<string, HealthConfigSource>;
-    for (const field of HEALTH_CONFIG_FIELDS[id] as readonly string[]) {
-      section[field] = sources[field] === "default";
-    }
-    result[id] = section;
-  }
-  return result as HealthConfigInherited;
-}
-
 /** Resolve an override and include field-level inheritance metadata. */
 export function resolveHealthConfig(
   override?: HealthConfigOverride | null,
@@ -260,13 +246,9 @@ export function resolveHealthConfig(
       : DEFAULT_HEALTH_CONFIG;
   const override = firstIsBase ? second : first;
   const effective = mergeHealthConfig(base, override);
-  const inheritance = inheritanceFor(override);
   return {
     effective,
-    effectiveConfig: effective,
-    inheritance,
-    sources: inheritance,
-    inherited: inheritedFor(inheritance),
+    inheritance: inheritanceFor(override),
     override: override ?? null,
   };
 }

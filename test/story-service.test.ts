@@ -347,6 +347,7 @@ function fixture(
     },
     healthService: {
       servingTemperatureC: () => 4.5,
+      readingFreshnessMs: () => 300_000,
       staleReadingAgeMs: () => reading.staleMs,
       getAdminOverview: () => {
         healthOverviewReads += 1;
@@ -806,6 +807,39 @@ void test("title resolution rejects assignment mismatches before reading Mystery
   assert.notEqual(title, REPLACEMENT_SENTINEL);
   assert.equal(getAssignmentMysteryCalls(), 0);
   assert.equal(getBeverageCalls(), 0);
+});
+
+void test("a Mystery setting that can't be read hides everything", () => {
+  const { service, setMystery } = fixture();
+  setMystery(mystery({ enabled: true }));
+  const hidden = {
+    card: service.getCard(TAP_ID),
+    story: service.getStory(TAP_ID),
+    title: service.getTitleForAssignment(TAP_ID, ASSIGNMENT_ID),
+    sent: service.getTapState(TAP_ID),
+  };
+  for (const unreadable of [
+    undefined,
+    null,
+    {},
+    "yes",
+    { enabled: 0 },
+    { enabled: "false" },
+    { enabled: null, revealStyle: "true", revealAbv: 1 },
+    { mystery: false, style: true, reveal: { style: true }, config: { enabled: false } },
+  ]) {
+    setMystery(unreadable as unknown as TapAssignmentMysteryConfig);
+    assert.deepEqual(
+      {
+        card: service.getCard(TAP_ID),
+        story: service.getStory(TAP_ID),
+        title: service.getTitleForAssignment(TAP_ID, ASSIGNMENT_ID),
+        sent: service.getTapState(TAP_ID),
+      },
+      hidden,
+      JSON.stringify(unreadable),
+    );
+  }
 });
 
 void test("each Mystery reveal controls only its allowlisted surface", () => {

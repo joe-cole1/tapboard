@@ -568,7 +568,7 @@ test("a missed event is reconciled from the authoritative dashboard on reconnect
 }) => {
   const context = await browser.newContext();
   const publicPage = await context.newPage();
-  await publicPage.route("**/api/public/events", (route) => route.abort());
+  await publicPage.route("**/api/public/events*", (route) => route.abort());
   await publicPage.goto("/");
   await expect(publicPage.locator('[data-tap-number="2"] [data-field="tap-name"]')).toHaveText(
     "Nothing on this Tap",
@@ -602,7 +602,7 @@ test("a missed event is reconciled from the authoritative dashboard on reconnect
     await saveSharedTapboardName(admin, "Reconnect Handoff Tapboard");
     await route.fulfill({ response: snapshot });
   });
-  await publicPage.unroute("**/api/public/events");
+  await publicPage.unroute("**/api/public/events*");
   await expect.poll(() => interceptedReconnectSnapshot, { timeout: 10_000 }).toBe(true);
   await expect.poll(() => reconnectSnapshotAttempts, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
   await expect(publicBrand).toHaveText("Reconnect Handoff Tapboard", { timeout: 10_000 });
@@ -913,7 +913,7 @@ test("failed targeted updates recover through bounded snapshots and preserve car
   const publicPage = await context.newPage();
   const pageErrors: string[] = [];
   publicPage.on("pageerror", (error) => pageErrors.push(error.message));
-  const subscribed = publicPage.waitForResponse("**/api/public/events");
+  const subscribed = publicPage.waitForResponse("**/api/public/events*");
   await publicPage.goto("/");
   await subscribed;
   const brand = publicPage.locator(".public-brand");

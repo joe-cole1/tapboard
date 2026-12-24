@@ -45,7 +45,12 @@ const config = {
   historyMs: 500,
 };
 
-function harness(roles: { readonly scale: boolean; readonly meter: boolean }) {
+function harness(roles: {
+  readonly scale: boolean;
+  readonly meter: boolean;
+  /** The settings a new Tap has, instead of the fast ones above. */
+  readonly shipped?: boolean;
+}) {
   let now = origin;
   let nextId = 1;
   const ids = () => uuid(nextId++);
@@ -110,7 +115,7 @@ function harness(roles: { readonly scale: boolean; readonly meter: boolean }) {
     condition: [],
     flow: roles.meter ? [meter.id] : [],
   });
-  detector.setTapOverride(tap.id, config);
+  if (roles.shipped !== true) detector.setTapOverride(tap.id, config);
   tapService.assignFill(tap.id, { fillId: fill.id });
 
   // `lagMs` is how far the device clock runs behind the server when the reading arrives.
@@ -524,3 +529,30 @@ void test("maintenance reports nothing for a discarded pour or a rolled-back run
     h.close();
   }
 });
+
+// Through the whole service, with the settings a new Tap has: a meter that reports every second.
+for (const { what, pouring, expected } of [
+  { what: "a short pour", pouring: (at: number) => at <= 4, expected: [4 * 30] },
+  { what: "a 60-second pour", pouring: (at: number) => at <= 60, expected: [60 * 30] },
+  {
+    what: "a pour with a 3-second pause",
+    pouring: (at: number) => at <= 10 || (at > 13 && at <= 20),
+    expected: [17 * 30],
+  },
+]) {
+  void test(`${what} from a flow meter is recorded once, in full`, () => {
+    const h = harness({ scale: false, meter: true, shipped: true });
+    try {
+      let counter = 5_000;
+      h.flow(0, counter);
+      for (let second = 1; second <= 120; second += 1) {
+        if (pouring(second)) counter += 30;
+        h.flow(second * 1_000, counter);
+        h.due(second * 1_000 + 500);
+      }
+      assert.deepEqual(h.pours(), expected);
+    } finally {
+      h.close();
+    }
+  });
+}

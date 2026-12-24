@@ -80,7 +80,9 @@ export const EVENT_SUBSCRIPTIONS_SCHEMA_VERSION = 39;
 export const EVENT_SUBSCRIPTIONS_MIGRATION_NAME = "event-subscriptions";
 export const READ_KEYS_SCHEMA_VERSION = 40;
 export const READ_KEYS_MIGRATION_NAME = "read-keys";
-export const CURRENT_SCHEMA_VERSION = READ_KEYS_SCHEMA_VERSION;
+export const SIGN_IN_LIMITS_SCHEMA_VERSION = 41;
+export const SIGN_IN_LIMITS_MIGRATION_NAME = "sign-in-limits";
+export const CURRENT_SCHEMA_VERSION = SIGN_IN_LIMITS_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4862,6 +4864,28 @@ const READ_KEYS_SCHEMA_OBJECTS = [
   ["table", "read_clients"],
 ] as const;
 
+/** A failure belongs to a browser that has signed in before, or else to an address. */
+const SIGN_IN_LIMITS_SCHEMA_SQL = `
+  CREATE TABLE known_browsers (
+    token_digest BLOB PRIMARY KEY NOT NULL CHECK (length(token_digest) = 32),
+    created_at TEXT NOT NULL,
+    last_signed_in_at TEXT NOT NULL
+  );
+  CREATE TABLE sign_in_failures (
+    id INTEGER PRIMARY KEY,
+    browser_digest BLOB REFERENCES known_browsers(token_digest) ON DELETE CASCADE,
+    address TEXT CHECK (length(address) BETWEEN 1 AND 64),
+    failed_at TEXT NOT NULL,
+    CHECK ((browser_digest IS NULL) <> (address IS NULL))
+  );
+`;
+
+const SIGN_IN_LIMITS_SCHEMA_OBJECTS = [
+  ...READ_KEYS_SCHEMA_OBJECTS,
+  ["table", "known_browsers"],
+  ["table", "sign_in_failures"],
+] as const;
+
 function validateHealthThresholdChecksSchema(
   database: DatabaseExecutor,
   version: number = HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION,
@@ -4874,22 +4898,25 @@ function validateHealthThresholdChecksSchema(
   const equipment = version >= EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION;
   const eventSubscriptions = version >= EVENT_SUBSCRIPTIONS_SCHEMA_VERSION;
   const readKeys = version >= READ_KEYS_SCHEMA_VERSION;
+  const signInLimits = version >= SIGN_IN_LIMITS_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    readKeys
-      ? READ_KEYS_SCHEMA_OBJECTS
-      : equipment
-        ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
-        : signalPolling
-          ? SIGNAL_POLLING_SCHEMA_OBJECTS
-          : signalMappings
-            ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
-            : connections
-              ? CONNECTIONS_SCHEMA_OBJECTS
-              : fillMystery
-                ? FILL_MYSTERY_SCHEMA_OBJECTS
-                : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}`,
+    signInLimits
+      ? SIGN_IN_LIMITS_SCHEMA_OBJECTS
+      : readKeys
+        ? READ_KEYS_SCHEMA_OBJECTS
+        : equipment
+          ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
+          : signalPolling
+            ? SIGNAL_POLLING_SCHEMA_OBJECTS
+            : signalMappings
+              ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
+              : connections
+                ? CONNECTIONS_SCHEMA_OBJECTS
+                : fillMystery
+                  ? FILL_MYSTERY_SCHEMA_OBJECTS
+                  : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}${signInLimits ? `\n${SIGN_IN_LIMITS_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -5267,6 +5294,19 @@ export const READ_KEYS_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v41 counts wrong PINs for each browser that has signed in before and for each address, instead
+ * of once for everybody. `login_throttle` keeps its row but is no longer used.
+ */
+export const SIGN_IN_LIMITS_MIGRATION: MigrationDefinition = {
+  version: SIGN_IN_LIMITS_SCHEMA_VERSION,
+  name: SIGN_IN_LIMITS_MIGRATION_NAME,
+  apply(database) {
+    database.execute(SIGN_IN_LIMITS_SCHEMA_SQL);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -5309,6 +5349,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   EQUIPMENT_AND_FALLBACK_MIGRATION,
   EVENT_SUBSCRIPTIONS_MIGRATION,
   READ_KEYS_MIGRATION,
+  SIGN_IN_LIMITS_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5362,7 +5403,8 @@ function applyMigration(
         migration.version === SIGNAL_POLLING_SCHEMA_VERSION ||
         migration.version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION ||
         migration.version === EVENT_SUBSCRIPTIONS_SCHEMA_VERSION ||
-        migration.version === READ_KEYS_SCHEMA_VERSION)
+        migration.version === READ_KEYS_SCHEMA_VERSION ||
+        migration.version === SIGN_IN_LIMITS_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5511,7 +5553,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === SIGNAL_POLLING_SCHEMA_VERSION ||
     version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION ||
     version === EVENT_SUBSCRIPTIONS_SCHEMA_VERSION ||
-    version === READ_KEYS_SCHEMA_VERSION
+    version === READ_KEYS_SCHEMA_VERSION ||
+    version === SIGN_IN_LIMITS_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

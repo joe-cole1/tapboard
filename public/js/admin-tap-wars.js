@@ -163,6 +163,7 @@ if (root) {
       if (name === "tap_wars.updated") void refresh(true);
     },
     () => refresh(false),
+    root.dataset.livePosition,
   );
   // The Mystery Tap switch saves live. Take its description from the server, then refresh
   // the public titles and "What guests see", so redaction stays server-side.

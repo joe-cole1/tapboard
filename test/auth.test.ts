@@ -27,9 +27,9 @@ void test("credential status, login rotation, and PIN change are durable", async
   try {
     const first = openDatabase(path);
     const auth = createAuthService(first, { now: clock, canonicalOrigin: "https://admin.example" });
-    assert.deepEqual(auth.status(), { configured: false, revision: null });
+    assert.deepEqual(auth.getCredentialStatus(), { configured: false, revision: null });
     await auth.setPin("1234");
-    assert.deepEqual(auth.status(), { configured: true, revision: 1 });
+    assert.deepEqual(auth.getCredentialStatus(), { configured: true, revision: 1 });
     const result = await auth.authenticate("1234");
     assert.equal(result.authenticated, true);
     assert.match(result.session ?? "", /^[A-Za-z0-9_-]{43}$/);
@@ -48,7 +48,7 @@ void test("credential status, login rotation, and PIN change are durable", async
     first.close();
 
     const second = openDatabase(path);
-    assert.deepEqual(createAuthService(second, { now: clock }).status(), {
+    assert.deepEqual(createAuthService(second, { now: clock }).getCredentialStatus(), {
       configured: true,
       revision: 3,
     });
@@ -93,7 +93,7 @@ void test("throttling persists, rolls its fixed window, and fails safely at the 
   }
 });
 
-void test("concurrent throttle reservations use generation CAS across SQLite connections", async () => {
+void test("sign-ins at the same time on two SQLite connections count only the wrong PIN", async () => {
   const directory = mkdtempSync("/tmp/tapboard-throttle-race-");
   const path = join(directory, "auth.sqlite3");
   const now = () => new Date("2026-08-13T12:00:00.000Z");
@@ -109,23 +109,12 @@ void test("concurrent throttle reservations use generation CAS across SQLite con
     ]);
     assert.equal(failed.authenticated, false);
     assert.equal(succeeded.authenticated, true);
-    assert.deepEqual(
-      first
-        .prepare<[], { generation: number; attempt_count: number }>(
-          "SELECT generation, attempt_count FROM login_throttle WHERE id = 1",
-        )
-        .get(),
-      { generation: 1, attempt_count: 0 },
-    );
+    const failures = () =>
+      first.prepare<[], { count: number }>("SELECT count(*) AS count FROM sign_in_failures").get()
+        ?.count;
+    assert.equal(failures(), 1);
     assert.equal((await firstAuth.authenticate("9999")).throttled, false);
-    assert.equal(
-      first
-        .prepare<[], { attempt_count: number }>(
-          "SELECT attempt_count FROM login_throttle WHERE id = 1",
-        )
-        .get()?.attempt_count,
-      1,
-    );
+    assert.equal(failures(), 2);
     first.close();
     second.close();
   } finally {
@@ -194,7 +183,7 @@ void test("sessions enforce inactivity, absolute expiry, revocation, rotation, a
       .get()?.count;
     assert.equal(activityCountAfterValidation, activityCountBeforeValidation);
 
-    const rotated = await auth.authenticate("1234", first.session);
+    const rotated = await auth.authenticate("1234", { session: first.session });
     assert.equal(auth.authenticateSession(first.session), undefined);
     assert.notEqual(rotated.session, first.session);
     assert.equal(auth.revoke(rotated.session), true);

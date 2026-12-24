@@ -34,14 +34,9 @@ import { createBeverageService, type BeverageService } from "./features/beverage
 import { registerBeverageRoutes } from "./features/beverages/routes.ts";
 import { EquipmentService } from "./features/equipment/service.ts";
 import { createFillService } from "./features/fills/service.ts";
-import type {
-  FillAssignmentClosedContext,
-  FillAssignmentLifecyclePort,
-  FillEndedContext,
-} from "./features/fills/types.ts";
+import type { FillEndedContext } from "./features/fills/types.ts";
 import { registerFillRoutes } from "./features/fills/routes.ts";
 import { createTapService } from "./features/taps/service.ts";
-import { findActiveAssignmentByFillId } from "./features/taps/repository.ts";
 import type {
   AssignmentClosedContext,
   AssignmentMysteryChangedContext,
@@ -841,30 +836,11 @@ class FoundationApplication implements Application {
           publishTapWars();
         },
       });
-      const tapFillAssignmentPort = rawTapService.asFillAssignmentPort();
-      const fillAssignmentPort: FillAssignmentLifecyclePort = {
-        hasActiveAssignment: (fillId) => tapFillAssignmentPort.hasActiveAssignment(fillId),
-        closeForFillEnd: (database, fillId, endedAt): FillAssignmentClosedContext | undefined => {
-          // Capture before closing because the Tap adapter's legacy return
-          // shape is intentionally void-compatible during migration.
-          const active = findActiveAssignmentByFillId(database, fillId);
-          const closed = tapFillAssignmentPort.closeForFillEnd(database, fillId, endedAt);
-          if (active !== undefined) {
-            return {
-              assignmentId: active.id,
-              tapId: active.tapId,
-              fillId: active.fillId,
-              endedAt,
-            };
-          }
-          return typeof closed === "object" && closed !== null ? closed : undefined;
-        },
-      };
       // Built before the Fill service, which dates an undated Fill in the display time zone.
       const rawDisplayService = createDisplaySettingsService(this.#database);
       const rawFillService = createFillService(this.#database, {
         beverageService,
-        assignmentPort: fillAssignmentPort,
+        assignmentPort: rawTapService.asFillAssignmentPort(),
         timeZone: () => rawDisplayService.getSettings().timeZone,
         onFillEnded: (database, context: FillEndedContext) => {
           if (context.assignmentId !== null && context.tapId !== null) {
@@ -1200,6 +1176,9 @@ class FoundationApplication implements Application {
         ...(this.#config.canonicalExternalOrigin === undefined
           ? {}
           : { canonicalOrigin: this.#config.canonicalExternalOrigin }),
+        ...(this.#config.trustedProxies === undefined
+          ? {}
+          : { trustedProxies: this.#config.trustedProxies }),
         authService,
         dashboardService,
         storyService,

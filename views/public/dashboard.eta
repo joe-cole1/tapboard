@@ -1,6 +1,6 @@
 <% layout("/layouts/public", { sharedDisplay: it.sharedDisplay, header: it.header, themeColors: it.themeColors, displayStylesheetHref: it.displayStylesheetHref }) %>
 <%~ include("/partials/public-header", { header: it.header }) %>
-<main id="main-content" data-dashboard data-admin-pour-preview="<%= it.adminPourPreview === true %>" data-sse-path="<%= it.ssePath %>">
+<main id="main-content" data-dashboard data-admin-pour-preview="<%= it.adminPourPreview === true %>" data-sse-path="<%= it.ssePath %>" data-live-position="<%= it.livePosition %>">
   <%~ include("/partials/tap-wars-banner", { tapWars: it.tapWars }) %>
   <section aria-label="Current taps">
     <div class="dashboard-empty" data-dashboard-empty<% if (it.taps.length > 0) { %> hidden<% } %>>

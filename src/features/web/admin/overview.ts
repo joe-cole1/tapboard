@@ -3,7 +3,7 @@ import { registerAdminGet } from "./http.ts";
 import type { StatTile, StatusBadge } from "./presentation.ts";
 import { tapHealth, tapStatusBadge } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
-import { adminContext } from "./context.ts";
+import { adminContext, requestUrl } from "./context.ts";
 import { equipmentAttention } from "./equipment.ts";
 import type {
   RegisterOverviewPagesDependencies,
@@ -127,6 +127,10 @@ export function registerAdminEventRoutes(dependencies: RegisterAdminEventRoutesD
       });
       return;
     }
-    dependencies.liveUpdates.connectAdmin(response, context.sessionToken);
+    dependencies.liveUpdates.connectAdmin(
+      response,
+      context.sessionToken,
+      requestUrl(request).searchParams.get("since"),
+    );
   });
 }

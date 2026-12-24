@@ -74,19 +74,9 @@ function producerHarness() {
     idFactory: nextId,
   });
   let throwOnEnd = false;
-  const tapAssignmentPort = tapService.asFillAssignmentPort();
   const fillService = createFillService(database, {
     beverageService,
-    assignmentPort: {
-      hasActiveAssignment: (fillId) => tapAssignmentPort.hasActiveAssignment(fillId),
-      closeForFillEnd: (db, fillId, endedAt) => {
-        const active = findActiveAssignmentByFillId(db, fillId);
-        tapAssignmentPort.closeForFillEnd(db, fillId, endedAt);
-        return active === undefined
-          ? undefined
-          : { assignmentId: active.id, tapId: active.tapId, fillId: active.fillId, endedAt };
-      },
-    },
+    assignmentPort: tapService.asFillAssignmentPort(),
     onFillEnded: (db, context) => {
       if (context.assignmentId !== null && context.tapId !== null) {
         outbound.assignmentClosed(

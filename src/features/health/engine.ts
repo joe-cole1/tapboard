@@ -15,13 +15,11 @@ import {
   type HealthDiagnosticCode,
   type HealthEpochPhase,
   type HealthEvaluation,
-  type HealthEvaluationContinuation,
   type HealthEvaluationInput,
   type HealthEvaluationSet,
   type HealthEvaluationTimers,
   type HealthEvidence,
   type HealthLeakSample,
-  type HealthPreviousState,
   type HealthReason,
   type HealthSeverity,
   type HealthState,
@@ -45,60 +43,18 @@ function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function latestMeasurement(input: HealthEvaluationInput): HealthAuthoritativeMeasurement | null {
-  const candidate =
-    input.latestMeasurement ?? input.latestAuthoritativeMeasurement ?? input.measurement ?? null;
-  return candidate && typeof candidate === "object" ? candidate : null;
-}
-
-function currentEpoch(input: HealthEvaluationInput): HealthCurrentEpochEvidence | null {
-  const candidate = input.currentEpoch ?? input.currentEpochEvidence ?? input.epoch ?? null;
-  return candidate && typeof candidate === "object" ? candidate : null;
-}
-
-function previousState(input: HealthEvaluationInput): HealthPreviousState | null {
-  return input.previous ?? input.previousCurrentState ?? input.previousState ?? null;
-}
-
 function timersFor(input: HealthEvaluationInput): HealthEvaluationTimers {
-  const previous = previousState(input);
-  const nested = previous?.timers ?? {};
-  const direct = input.previousTimers ?? {};
-  return {
-    lowKegBelowSinceMs:
-      finite(direct.lowKegBelowSinceMs) ??
-      finite(nested.lowKegBelowSinceMs) ??
-      finite(previous?.lowKegBelowSinceMs) ??
-      null,
-    scaleUnavailableSinceMs:
-      finite(direct.scaleUnavailableSinceMs) ??
-      finite(nested.scaleUnavailableSinceMs) ??
-      finite(previous?.scaleUnavailableSinceMs) ??
-      null,
-    temperatureOutsideSinceMs:
-      finite(direct.temperatureOutsideSinceMs) ??
-      finite(nested.temperatureOutsideSinceMs) ??
-      finite(previous?.temperatureOutsideSinceMs) ??
-      null,
-    temperatureLastMeasuredAtMs:
-      finite(direct.temperatureLastMeasuredAtMs) ??
-      finite(nested.temperatureLastMeasuredAtMs) ??
-      finite(previous?.temperatureLastMeasuredAtMs) ??
-      null,
-    thresholdOutsideSinceMs:
-      finite(direct.thresholdOutsideSinceMs) ?? finite(nested.thresholdOutsideSinceMs) ?? null,
-    thresholdLastMeasuredAtMs:
-      finite(direct.thresholdLastMeasuredAtMs) ?? finite(nested.thresholdLastMeasuredAtMs) ?? null,
-    leakSuppressedUntilMs:
-      finite(direct.leakSuppressedUntilMs) ??
-      finite(nested.leakSuppressedUntilMs) ??
-      finite(previous?.leakSuppressedUntilMs) ??
-      null,
-  };
+  const previous = input.previous?.timers;
+  return Object.fromEntries(
+    Object.keys(EMPTY_TIMERS).map((timer) => [
+      timer,
+      finite(previous?.[timer as keyof HealthEvaluationTimers]),
+    ]),
+  ) as unknown as HealthEvaluationTimers;
 }
 
 function samplesFor(input: HealthEvaluationInput): readonly HealthLeakSample[] {
-  const samples: unknown = input.leakSamples ?? previousState(input)?.leakSamples ?? [];
+  const samples: unknown = input.previous?.leakSamples ?? [];
   if (!Array.isArray(samples)) return [];
   const typedSamples: readonly unknown[] = samples;
   return typedSamples.filter(isHealthLeakSample);
@@ -154,12 +110,12 @@ function epochMeasurementAtMs(
   input: HealthEvaluationInput,
   epoch: HealthCurrentEpochEvidence | null,
 ): number | null {
-  return finite(epoch?.lastMeasuredAtMs) ?? finite(latestMeasurement(input)?.measuredAtMs);
+  return finite(epoch?.lastMeasuredAtMs) ?? finite(input.latestMeasurement?.measuredAtMs);
 }
 
 function epochVolumeValid(epoch: HealthCurrentEpochEvidence | null): boolean {
   const capacity = finite(epoch?.capacityMl);
-  const volume = finite(epoch?.stabilizedVolumeMl ?? epoch?.lastStabilizedVolumeMl);
+  const volume = finite(epoch?.stabilizedVolumeMl);
   return (
     epoch !== null &&
     typeof epoch.epochId === "string" &&
@@ -173,11 +129,11 @@ function epochVolumeValid(epoch: HealthCurrentEpochEvidence | null): boolean {
 }
 
 function epochDiagnosticCode(epoch: HealthCurrentEpochEvidence | null): HealthDiagnosticCode {
-  return epoch?.diagnosticCode ?? epoch?.lastDiagnosticCode ?? null;
+  return epoch?.diagnosticCode ?? null;
 }
 
 function epochVolume(epoch: HealthCurrentEpochEvidence): number | null {
-  return finite(epoch.stabilizedVolumeMl ?? epoch.lastStabilizedVolumeMl);
+  return finite(epoch.stabilizedVolumeMl);
 }
 
 function phaseIs(phase: unknown, value: HealthEpochPhase): boolean {
@@ -197,12 +153,7 @@ function result(
 ): HealthEvaluation {
   const boundedEvidence = validateHealthEvidence(evidence);
   const incidentKey = active ? id : null;
-  const continuation: HealthEvaluationContinuation = {
-    timers: { ...timers },
-    leakSamples: leakSamples.map((sample) => ({ ...sample })),
-  };
   return {
-    id,
     checkId: id,
     state,
     severity,
@@ -210,9 +161,8 @@ function result(
     evaluatedAtMs,
     evidence: boundedEvidence,
     incidentKey,
-    continuation,
-    nextTimers: continuation.timers,
-    nextLeakSamples: continuation.leakSamples,
+    nextTimers: { ...timers },
+    nextLeakSamples: leakSamples.map((sample) => ({ ...sample })),
   };
 }
 
@@ -258,7 +208,7 @@ export function evaluateLowKeg(
   const config = validConfig(suppliedConfig);
   if (!config.low_keg.enabled) return disabledResult(id, input);
   const timers = timersFor(input);
-  const epoch = currentEpoch(input);
+  const epoch = input.currentEpoch ?? null;
   if (epoch === null || typeof epoch.epochId !== "string" || epoch.epochId.length === 0) {
     return result(
       id,
@@ -444,7 +394,7 @@ function awaitsFirstReading(
 ): boolean {
   return (
     measurement === null &&
-    previousState(input)?.state === "healthy" &&
+    input.previous?.state === "healthy" &&
     input.nowMs - chosenAtMs < readingFreshnessMs(config)
   );
 }
@@ -473,12 +423,11 @@ export function evaluateScaleAvailability(
     );
   }
   const authorityAtMs = input.authorityChangedAtMs!;
-  // An explicit scale projection, including null, must not fall back to the
-  // generic measurement aliases used by the other checks.
+  // Null says the scale has no reading, whatever the other checks use.
   const measurement =
-    input.latestScaleMeasurement !== undefined
-      ? input.latestScaleMeasurement
-      : latestMeasurement(input);
+    input.latestScaleMeasurement === undefined
+      ? (input.latestMeasurement ?? null)
+      : input.latestScaleMeasurement;
   const usable = measurementIsUsable(measurement);
   const ageMs = measurementAgeMs(input.nowMs, measurement);
   if (!usable || ageMs === null || ageMs < 0) {
@@ -841,7 +790,7 @@ function leakEpochUsable(
   readonly atMs: number;
   readonly ageMs: number;
 } | null {
-  const epoch = currentEpoch(input);
+  const epoch = input.currentEpoch ?? null;
   if (epoch === null || !epochVolumeValid(epoch) || epochDiagnosticCode(epoch) !== "ok")
     return null;
   if (
@@ -981,7 +930,7 @@ export function evaluateSuspectedLeak(
   const config = validConfig(suppliedConfig);
   if (!config.suspected_leak.enabled) return disabledResult(id, input);
   const timers = timersFor(input);
-  const epoch = currentEpoch(input);
+  const epoch = input.currentEpoch ?? null;
   if (epoch === null || typeof epoch.epochId !== "string" || epoch.epochId.length === 0) {
     return result(
       id,
@@ -1031,13 +980,12 @@ export function evaluateSuspectedLeak(
     );
   }
   const previous = previousSamples.at(-1);
-  const recentPourAt = finite(input.latestCompletedPourAtMs ?? input.recentPourAtMs);
+  const recentPourAt = finite(input.latestCompletedPourAtMs);
   const recentPour =
     recentPourAt !== null &&
     recentPourAt <= atMs &&
     atMs - recentPourAt <= config.suspected_leak.pourGraceMs;
   const detectorActive =
-    input.pourActive === true ||
     phaseIs(current.phase, "candidate") ||
     phaseIs(current.phase, "pouring") ||
     phaseIs(current.phase, "cooldown");
@@ -1154,15 +1102,9 @@ function cleaningBaselineAndDue(
   input: HealthEvaluationInput,
   config: HealthConfig,
 ): { cleanedAtMs: number; dueAtMs: number; criticalAtMs: number } | null {
-  const maintenance = input.latestLineCleaning;
-  const cleanedAtMs =
-    finite(input.lineCleanedAtMs) ??
-    finite(input.latestLineCleanedAtMs) ??
-    finite(input.lineCleaningBaselineAtMs) ??
-    finite(maintenance?.cleanedAtMs);
+  const cleanedAtMs = finite(input.lineCleanedAtMs);
   if (cleanedAtMs === null) return null;
-  const dueInput =
-    finite(input.lineCleaningDueAtMs ?? input.lineDueAtMs) ?? finite(maintenance?.dueAtMs);
+  const dueInput = finite(input.lineCleaningDueAtMs);
   const derived =
     dueInput === null
       ? calculateLineCleaningDue(cleanedAtMs, config.line_cleaning_due)

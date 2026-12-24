@@ -120,5 +120,6 @@
         </div>
         <button class="button button--secondary" type="submit">Change PIN and sign out everywhere</button>
       </form>
+      <p>Tapboard sees this browser at <%= it.system.browserAddress %>.</p>
   </section>
 </main>

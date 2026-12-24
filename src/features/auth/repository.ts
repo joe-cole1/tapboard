@@ -7,14 +7,6 @@ export interface CredentialRecord extends PinVerifier {
   readonly updatedAt: string;
 }
 
-export interface ThrottleRecord {
-  readonly generation: number;
-  readonly attemptSequence: number;
-  readonly windowStartedAt: string | null;
-  readonly attemptCount: number;
-  readonly blockedUntil: string | null;
-}
-
 export interface SessionRecord {
   readonly id: string;
   readonly sessionDigest: Uint8Array;
@@ -51,14 +43,6 @@ interface CredentialRow {
   readonly revision: number;
   readonly created_at: string;
   readonly updated_at: string;
-}
-
-interface ThrottleRow {
-  readonly generation: number;
-  readonly attempt_sequence: number;
-  readonly window_started_at: string | null;
-  readonly attempt_count: number;
-  readonly blocked_until: string | null;
 }
 
 interface SessionRow {
@@ -114,30 +98,6 @@ function mapCredential(row: CredentialRow): CredentialRecord {
   };
   if (!isCanonicalTimestamp(mapped.createdAt) || !isCanonicalTimestamp(mapped.updatedAt)) {
     throw new Error("Stored credential verifier is invalid");
-  }
-  return mapped;
-}
-
-function mapThrottle(row: ThrottleRow): ThrottleRecord {
-  const mapped: ThrottleRecord = {
-    generation: row.generation,
-    attemptSequence: row.attempt_sequence,
-    windowStartedAt: row.window_started_at,
-    attemptCount: row.attempt_count,
-    blockedUntil: row.blocked_until,
-  };
-  if (
-    !Number.isSafeInteger(mapped.generation) ||
-    mapped.generation < 0 ||
-    !Number.isSafeInteger(mapped.attemptSequence) ||
-    mapped.attemptSequence < 0 ||
-    !Number.isSafeInteger(mapped.attemptCount) ||
-    mapped.attemptCount < 0 ||
-    mapped.attemptCount > 5 ||
-    (mapped.windowStartedAt !== null && !isCanonicalTimestamp(mapped.windowStartedAt)) ||
-    (mapped.blockedUntil !== null && !isCanonicalTimestamp(mapped.blockedUntil))
-  ) {
-    throw new Error("Login throttle state is invalid");
   }
   return mapped;
 }
@@ -368,82 +328,102 @@ export function replaceCredential(
   return result.changes === 1;
 }
 
-export function readThrottle(database: DatabaseExecutor): ThrottleRecord {
-  const row = database
-    .prepare<[], ThrottleRow>(
-      `SELECT generation, attempt_sequence, window_started_at,
-              attempt_count, blocked_until
-       FROM login_throttle WHERE id = 1`,
-    )
-    .get();
-  if (row === undefined) throw new Error("Login throttle state is missing");
-  return mapThrottle(row);
+/** Whose wrong PINs these are: a browser that has signed in before, or else an address. */
+export type SignInSource = { readonly browser: Uint8Array } | { readonly address: string };
+
+export function isKnownBrowser(database: DatabaseExecutor, digest: Uint8Array): boolean {
+  return (
+    database
+      .prepare<[Buffer]>("SELECT 1 FROM known_browsers WHERE token_digest = ?")
+      .get(Buffer.from(digest)) !== undefined
+  );
 }
 
-export interface ReservedAttempt extends ThrottleRecord {
-  readonly allowed: boolean;
-}
-
-export function reserveAttempt(database: DatabaseExecutor, now: string): ReservedAttempt {
-  const current = readThrottle(database);
-  const nowMs = Date.parse(now);
-  if (!Number.isFinite(nowMs)) throw new TypeError("Invalid authentication clock");
-  if (current.windowStartedAt !== null && !Number.isFinite(Date.parse(current.windowStartedAt))) {
-    throw new Error("Login throttle state is invalid");
-  }
-  if (current.blockedUntil !== null && !Number.isFinite(Date.parse(current.blockedUntil))) {
-    throw new Error("Login throttle state is invalid");
-  }
-  let windowStartedAt = current.windowStartedAt;
-  let attemptCount = current.attemptCount;
-  let blockedUntil = current.blockedUntil;
-  const windowExpired =
-    windowStartedAt !== null && nowMs >= Date.parse(windowStartedAt) + 15 * 60_000;
-  if (
-    windowStartedAt === null ||
-    windowExpired ||
-    (blockedUntil !== null && nowMs >= Date.parse(blockedUntil))
-  ) {
-    windowStartedAt = now;
-    attemptCount = 0;
-    blockedUntil = null;
-  }
-  const allowed = blockedUntil === null || nowMs >= Date.parse(blockedUntil);
-  if (allowed) {
-    attemptCount += 1;
-    if (attemptCount >= 5) {
-      attemptCount = 5;
-      blockedUntil = new Date(Date.parse(windowStartedAt) + 15 * 60_000).toISOString();
-    }
-  }
-  const nextSequence = current.attemptSequence + 1;
+/** Remembers a browser that just signed in, and forgets all but the newest `keep`. */
+export function rememberBrowser(
+  database: DatabaseExecutor,
+  digest: Uint8Array,
+  now: string,
+  keep: number,
+): void {
   database
-    .prepare<[string | null, number, string | null, number]>(
-      `UPDATE login_throttle
-       SET window_started_at = ?, attempt_count = ?, blocked_until = ?, attempt_sequence = ?
-       WHERE id = 1`,
+    .prepare<[Buffer, string, string]>(
+      `INSERT INTO known_browsers (token_digest, created_at, last_signed_in_at) VALUES (?, ?, ?)
+       ON CONFLICT (token_digest) DO UPDATE SET last_signed_in_at = excluded.last_signed_in_at`,
     )
-    .run(windowStartedAt, attemptCount, blockedUntil, nextSequence);
-  return {
-    generation: current.generation,
-    attemptSequence: nextSequence,
-    windowStartedAt,
-    attemptCount,
-    blockedUntil,
-    allowed,
-  };
+    .run(Buffer.from(digest), now, now);
+  database
+    .prepare<[Buffer, number]>(
+      `DELETE FROM known_browsers WHERE token_digest NOT IN (
+         SELECT token_digest FROM known_browsers
+         ORDER BY token_digest = ? DESC, last_signed_in_at DESC, rowid DESC LIMIT ?
+       )`,
+    )
+    .run(Buffer.from(digest), keep);
 }
 
-export function resetThrottle(database: DatabaseExecutor, generation: number): boolean {
-  const result = database
-    .prepare<[number]>(
-      `UPDATE login_throttle
-       SET generation = generation + 1, window_started_at = NULL,
-           attempt_count = 0, blocked_until = NULL
-       WHERE id = 1 AND generation = ?`,
+export function forgetBrowsers(database: DatabaseExecutor, lastSignedInUntil?: string): void {
+  if (lastSignedInUntil === undefined) database.prepare("DELETE FROM known_browsers").run();
+  else
+    database
+      .prepare<[string]>("DELETE FROM known_browsers WHERE last_signed_in_at <= ?")
+      .run(lastSignedInUntil);
+}
+
+/** Wrong PINs after `since`: of one source, or of every address together. */
+export function countSignInFailures(
+  database: DatabaseExecutor,
+  source: SignInSource | "every address",
+  since: string,
+): number {
+  const [where, values] =
+    source === "every address"
+      ? ["address IS NOT NULL", []]
+      : "browser" in source
+        ? ["browser_digest = ?", [Buffer.from(source.browser)]]
+        : ["address = ?", [source.address]];
+  return database
+    .prepare<(string | Buffer)[], { readonly count: number }>(
+      `SELECT count(*) AS count FROM sign_in_failures WHERE ${where} AND failed_at > ?`,
     )
-    .run(generation);
-  return result.changes === 1;
+    .get(...values, since)!.count;
+}
+
+export function insertSignInFailure(
+  database: DatabaseExecutor,
+  source: SignInSource,
+  now: string,
+): number | bigint {
+  return database
+    .prepare<[Buffer | null, string | null, string]>(
+      "INSERT INTO sign_in_failures (browser_digest, address, failed_at) VALUES (?, ?, ?)",
+    )
+    .run(
+      "browser" in source ? Buffer.from(source.browser) : null,
+      "address" in source ? source.address : null,
+      now,
+    ).lastInsertRowid;
+}
+
+export function deleteSignInFailure(database: DatabaseExecutor, id: number | bigint): void {
+  database.prepare<[number | bigint]>("DELETE FROM sign_in_failures WHERE id = ?").run(id);
+}
+
+export function deleteBrowserFailures(database: DatabaseExecutor, digest: Uint8Array): void {
+  database
+    .prepare<[Buffer]>("DELETE FROM sign_in_failures WHERE browser_digest = ?")
+    .run(Buffer.from(digest));
+}
+
+export function clearSignInFailures(database: DatabaseExecutor): void {
+  database.prepare("DELETE FROM sign_in_failures").run();
+}
+
+/** Drops failures up to `until`, and any after `now`, which a clock that was wrong left behind. */
+export function pruneSignInFailures(database: DatabaseExecutor, until: string, now: string): void {
+  database
+    .prepare<[string, string]>("DELETE FROM sign_in_failures WHERE failed_at <= ? OR failed_at > ?")
+    .run(until, now);
 }
 
 export function insertSession(database: DatabaseExecutor, session: SessionRecord): void {

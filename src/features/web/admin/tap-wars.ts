@@ -23,6 +23,7 @@ import type {
 
 export function registerTapWarsPages(dependencies: RegisterTapWarsPagesDependencies): void {
   registerAdminGet(dependencies, "/admin/tap-wars", (request, response, context) => {
+    const livePosition = dependencies.liveUpdates.position();
     const data = adminTapWarsPageData(dependencies);
     // Without JavaScript, the preview button reloads the page with the chosen pair (a GET form,
     // so the CSRF token never enters the URL). Only eligible assignments are kept.
@@ -56,6 +57,7 @@ export function registerTapWarsPages(dependencies: RegisterTapWarsPagesDependenc
           matchup: { side1, side2, duplicate: side1 !== "" && side1 === side2, banner },
           guestBanner: data.current === null ? (banner ?? data.publicVisible) : data.publicVisible,
         },
+        livePosition,
         // The "What guests see" preview renders the public banner partial.
         includeDashboardStyles: true,
       },

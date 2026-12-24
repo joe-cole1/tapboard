@@ -226,7 +226,7 @@ void test("each operator command works beside the running application", (context
 
   const pin = operator("reset-pin", path, "2468\n");
   assert.equal(pin.status, 0, pin.stderr);
-  assert.equal(createAuthService(application).status().configured, true);
+  assert.equal(createAuthService(application).getCredentialStatus().configured, true);
 
   const rotated = operator("rotate-secret-key", path, `${ROOT_KEY}\n${NEW_ROOT_KEY}\n`);
   assert.equal(rotated.status, 0, rotated.stderr);
@@ -248,7 +248,7 @@ void test("each operator command works beside the running application", (context
   assert.equal(journalMode(copyPath), "rollback");
   const copy = openDatabase(copyPath);
   assert.deepEqual(kegNumbers(copy), [1]);
-  assert.equal(createAuthService(copy).status().configured, true);
+  assert.equal(createAuthService(copy).getCredentialStatus().configured, true);
   copy.close();
 
   addKeg(application, 2);

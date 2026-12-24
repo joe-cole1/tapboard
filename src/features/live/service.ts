@@ -1,7 +1,13 @@
+import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 
 import type { AuthService } from "../auth/service.ts";
-import { SseHub, type SseClientContext, type SseHubStats } from "../../infrastructure/sse/hub.ts";
+import {
+  SseHub,
+  type SseClientContext,
+  type SseEvent,
+  type SseHubStats,
+} from "../../infrastructure/sse/hub.ts";
 
 export type PublicLiveEvent =
   | {
@@ -29,7 +35,14 @@ export interface LiveUpdateServiceOptions {
   readonly onPublished?: (event: PublicLiveEvent) => void;
 }
 
+/** A page rendered before this run, or by another workspace, can't be told what it missed. */
+const RESYNC: SseEvent = { name: "resync", value: {} };
+
 export class LiveUpdateService {
+  readonly #run = randomUUID();
+  #published = 0;
+  /** The latest event of each kind and target with its number, oldest first. */
+  readonly #latest = new Map<string, { readonly number: number; readonly event: SseEvent }>();
   readonly #onPublished: LiveUpdateServiceOptions["onPublished"];
   readonly #publicHub: SseHub;
   readonly #adminHub: SseHub<AdminSseContext>;
@@ -54,12 +67,32 @@ export class LiveUpdateService {
     });
   }
 
-  connectPublic(response: ServerResponse): boolean {
-    return this.#publicHub.connect(response);
+  /** How current a page rendered now is. It says so when it connects, to get what it missed. */
+  position(): string {
+    return `${this.#run}.${this.#published}`;
   }
 
-  connectAdmin(response: ServerResponse, sessionToken: string): boolean {
-    return this.#adminHub.connect(response, { isAdmin: true, sessionToken });
+  /** `since` is the position the page was rendered at; without one, only later events are sent. */
+  connectPublic(response: ServerResponse, since?: string | null): boolean {
+    return this.#publicHub.connect(response, {}, this.#missedSince(since));
+  }
+
+  connectAdmin(response: ServerResponse, sessionToken: string, since?: string | null): boolean {
+    return this.#adminHub.connect(
+      response,
+      { isAdmin: true, sessionToken },
+      this.#missedSince(since),
+    );
+  }
+
+  #missedSince(since: string | null | undefined): readonly SseEvent[] {
+    if (since === null || since === undefined) return [];
+    const [run, digits = "", ...rest] = since.split(".", 3);
+    const number = /^\d{1,15}$/u.test(digits) ? Number(digits) : Infinity;
+    if (run !== this.#run || rest.length > 0 || number > this.#published) return [RESYNC];
+    return [...this.#latest.values()]
+      .filter((latest) => latest.number > number)
+      .map(({ event }) => event);
   }
 
   publish(event: PublicLiveEvent): void {
@@ -67,6 +100,12 @@ export class LiveUpdateService {
     const payload = "tapId" in event ? { tapId: event.tapId } : { target: event.target };
     const dirtyKey =
       "tapId" in event ? `${event.name}:tap:${event.tapId}` : `${event.name}:${event.target}`;
+    this.#published += 1;
+    this.#latest.delete(dirtyKey);
+    this.#latest.set(dirtyKey, {
+      number: this.#published,
+      event: { name: event.name, value: payload, dirtyKey },
+    });
     this.#publicHub.publish(event.name, payload, { dirtyKey });
     this.#adminHub.publish(event.name, payload, { dirtyKey });
   }

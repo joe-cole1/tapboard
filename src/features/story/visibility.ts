@@ -1,15 +1,9 @@
-import {
-  MYSTERY_REVEAL_KEYS,
-  type MysteryRevealConfig,
-  type MysteryRevealKey,
-  type MysteryVisibilityPolicy,
-} from "./types.ts";
+import type { TapAssignmentMysteryConfig } from "../taps/types.ts";
+import type { MysteryRevealKey, MysteryVisibilityPolicy } from "./types.ts";
 
-type AnyRecord = Record<string, unknown>;
+const MYSTERY_TITLE = "Mystery Tap" as const;
 
-export const MYSTERY_TITLE = "Mystery Tap" as const;
-
-const REVEAL_CONFIG_KEYS: Readonly<Record<MysteryRevealKey, keyof MysteryRevealConfig>> = {
+const REVEAL_FIELDS: Readonly<Record<MysteryRevealKey, keyof TapAssignmentMysteryConfig>> = {
   beverage_type: "revealBeverageType",
   style: "revealStyle",
   abv: "revealAbv",
@@ -23,41 +17,16 @@ const REVEAL_CONFIG_KEYS: Readonly<Record<MysteryRevealKey, keyof MysteryRevealC
   history: "revealHistory",
 };
 
-function record(value: unknown): AnyRecord | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as AnyRecord)
-    : null;
-}
-
-function bool(value: unknown): boolean {
-  return value === true;
-}
-
-function configFor(input: unknown): AnyRecord {
-  const root = record(input);
-  const nested = root === null ? null : record(root["config"]);
-  return nested ?? root ?? {};
-}
-
-function enabledFor(input: unknown): boolean {
-  const root = record(input);
-  const config = configFor(input);
-  return bool(root?.["enabled"]) || bool(root?.["mystery"]) || bool(config["enabled"]);
-}
-
-function revealValue(config: AnyRecord, key: MysteryRevealKey): boolean {
-  const camel = REVEAL_CONFIG_KEYS[key];
-  if (bool(config[camel])) return true;
-  if (bool(config[key])) return true;
-  const reveal = record(config["reveal"]);
-  return reveal === null ? false : bool(reveal[key]);
-}
-
-/** Build one centralized, immutable-looking policy for all public projections. */
-export function mysteryVisibilityPolicy(input: unknown): MysteryVisibilityPolicy {
-  const enabled = enabledFor(input);
-  const config = configFor(input);
-  const reveal = {} as Record<MysteryRevealKey, boolean>;
-  for (const key of MYSTERY_REVEAL_KEYS) reveal[key] = revealValue(config, key);
+/**
+ * What everything that leaves Admin may show of a beer. Only a setting that says `enabled: false`
+ * shows it; one that can't be read hides everything.
+ */
+export function mysteryVisibilityPolicy(
+  config: TapAssignmentMysteryConfig | null | undefined,
+): MysteryVisibilityPolicy {
+  const enabled = config?.enabled !== false;
+  const reveal = Object.fromEntries(
+    Object.entries(REVEAL_FIELDS).map(([key, field]) => [key, config?.[field] === true]),
+  ) as Record<MysteryRevealKey, boolean>;
   return { title: enabled ? MYSTERY_TITLE : null, enabled, reveal };
 }

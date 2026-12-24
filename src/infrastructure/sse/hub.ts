@@ -24,6 +24,10 @@ export interface SseHubOptions<C extends SseClientContext = SseClientContext> {
 export interface SsePublishOptions {
   readonly dirtyKey?: string;
 }
+export interface SseEvent extends SsePublishOptions {
+  readonly name: string;
+  readonly value: unknown;
+}
 export interface SseHubStats {
   readonly clients: number;
   readonly blockedClients: number;
@@ -60,6 +64,18 @@ interface Client<C> {
 /** A named event, because browsers never tell a page about an SSE comment. */
 const HEARTBEAT_FRAME = "event: heartbeat\ndata: {}\n\n";
 const EVENT_NAME = /^[A-Za-z][A-Za-z0-9_.-]*$/u;
+
+function eventFrame(name: string, value: unknown): string {
+  if (!EVENT_NAME.test(name)) throw new TypeError("Invalid SSE event name");
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    json = undefined;
+  }
+  if (json === undefined) throw new TypeError("SSE event value must be JSON serializable");
+  return `event: ${name}\ndata: ${json}\n\n`;
+}
 
 export class SseHub<C extends SseClientContext = SseClientContext> {
   readonly #clients = new Set<Client<C>>();
@@ -102,7 +118,8 @@ export class SseHub<C extends SseClientContext = SseClientContext> {
     }
   }
 
-  connect(response: SseResponse, context: C = {} as C): boolean {
+  /** `missed` goes to this client alone, before anything published later. */
+  connect(response: SseResponse, context: C = {} as C, missed: readonly SseEvent[] = []): boolean {
     if (this.#stopped || this.#clients.size >= this.#options.maxClients) {
       response.writeHead?.(503, { "cache-control": "no-store" });
       response.end();
@@ -131,20 +148,13 @@ export class SseHub<C extends SseClientContext = SseClientContext> {
       this.#remove(client);
       return false;
     }
+    for (const { name, value, dirtyKey } of missed)
+      if (this.#clients.has(client)) this.#send(client, eventFrame(name, value), dirtyKey);
     return true;
   }
 
   publish(name: string, value: unknown, options: SsePublishOptions = {}): void {
-    if (!EVENT_NAME.test(name)) throw new TypeError("Invalid SSE event name");
-    let json: string;
-    try {
-      const serialized = JSON.stringify(value);
-      if (serialized === undefined) throw new TypeError("undefined JSON value");
-      json = serialized;
-    } catch {
-      throw new TypeError("SSE event value must be JSON serializable");
-    }
-    const frame = `event: ${name}\ndata: ${json}\n\n`;
+    const frame = eventFrame(name, value);
     for (const client of [...this.#clients]) this.#send(client, frame, options.dirtyKey);
   }
   stats(): SseHubStats {
