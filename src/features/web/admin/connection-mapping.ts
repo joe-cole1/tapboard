@@ -1,5 +1,5 @@
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
-import type { ConnectionSummary } from "../../connectors/types.ts";
+import { hasMapping, type ConnectionSummary } from "../../connectors/types.ts";
 import {
   checkMapping,
   evaluateRow,
@@ -241,7 +241,7 @@ export function registerConnectionMapping(
   /** The connection, if it can still be mapped. */
   const mappable = (id: string): ConnectionSummary => {
     const connection = connectionService.get(id);
-    if (connection.connectorId !== "json-webhook" || connection.removed)
+    if (!hasMapping(connection.connectorId) || connection.removed)
       throw new ApplicationError({
         category: "not_found",
         code: "connections.not_found",

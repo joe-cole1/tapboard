@@ -76,7 +76,7 @@ export const DETECTOR_FIELD_PRESENTATION = {
   },
   quietPeriodMs: {
     label: "Quiet time",
-    help: "How long the level must hold still before the pour is over.",
+    help: "How long the level must hold still before the pour is over. A flow meter that reports slowly gets more time.",
     measure: "seconds",
     group: "end",
   },

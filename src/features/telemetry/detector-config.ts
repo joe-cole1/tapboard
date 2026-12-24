@@ -67,7 +67,7 @@ export const DEFAULT_DETECTOR_CONFIG: DetectorConfig = {
   arbitrationDominanceRatio: 1.5,
   meaningfulFlowMl: 5.9147059125,
   quietPeriodMs: 5000,
-  hardTimeoutMs: 15000,
+  hardTimeoutMs: 600_000,
   minimumPourMl: 29.5735295625,
   implausibleJumpMl: 887.205886875,
   jumpStableSamples: 5,

@@ -27,6 +27,8 @@ import type { SimulationDependencies, SimulationSensor } from "../src/features/s
 import { resolveFlavorProfile } from "../src/features/story/profile.ts";
 import { VESSEL_IDS } from "../src/features/story/vessels.ts";
 import { createTapService, tapDeletionConfirmationLabel } from "../src/features/taps/service.ts";
+import { PollingService } from "../src/features/signals/polling.ts";
+import { createSecretsService } from "../src/features/secrets/service.ts";
 import { SignalService } from "../src/features/signals/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
@@ -76,6 +78,14 @@ function harness(
     clock,
   });
   const signalService = new SignalService({ database, telemetryService, detectorService, clock });
+  const pollingService = new PollingService({
+    database,
+    telemetryService,
+    signalService,
+    secretsService: createSecretsService(database),
+    clock,
+    fetch: () => assert.fail("the sample workspace never uses the network"),
+  });
   const dependencies = {
     database,
     detectorService,
@@ -85,6 +95,7 @@ function harness(
     fillService,
     telemetryService,
     signalService,
+    pollingService,
     displayService: createDisplaySettingsService(database),
   };
   const runner = new SimulationRunner(dependencies, {
@@ -252,13 +263,15 @@ void test("sample Taps send pressure, and Taps 3 and 4 pour through a flow meter
     assert.equal(flowOnly.remainingMl, capacityMl);
     h.runner.pour(scaleAndFlow.tapId, 12);
     h.runner.pour(flowOnly.tapId, 12);
-    // Both pours have finished flowing, but the meter's quiet period has not passed.
-    h.advance(7_000);
+    // Both pours have finished flowing, and Tap 4's meter was read since, but the meters' quiet
+    // periods have not passed.
+    h.advance(10_000);
     assert.equal(count(h.database, "pours"), 0);
     const settling = h.runner.listSensors().find((sensor) => sensor.tapId === flowOnly.tapId)!;
     assert.equal(settling.status, "settling");
     assert.throws(() => h.runner.pour(flowOnly.tapId, 4), /ready/);
-    h.advance(18_000);
+    // Tap 4's meter is read every 10 s, so its pour closes after 25 s without flow.
+    h.advance(30_000);
     assert.equal(h.errors.length, 0);
     for (const sensor of [scaleAndFlow, flowOnly]) {
       const pours = h.database
@@ -284,6 +297,29 @@ void test("sample Taps send pressure, and Taps 3 and 4 pour through a flow meter
     h.advance(10_000);
     assert.equal(count(h.database, "pours"), 2);
     assert.equal(h.errors.length, 0);
+  } finally {
+    h.close();
+  }
+});
+
+void test("Tap 4's flow meter answers with its own JSON, read like a real address", () => {
+  const h = harness();
+  try {
+    warm(h);
+    const { tapId, sourceId } = h.runner.listSensors()[3]!;
+    assert.equal(h.pollingService.getSettings(sourceId).intervalSeconds, 10);
+    assert.deepEqual(
+      [...h.signalService.lastMessage(sourceId)!.fields.keys()],
+      ["device", "flow.total_ml", "line.temp_c", "line.psi"],
+    );
+    const read = count(h.database, "telemetry_measurements", tapId);
+    h.advance(30_000);
+    assert.equal(count(h.database, "telemetry_measurements", tapId), read + 3);
+    // 32 seconds of flow is one pour, though the meter was read only every 10 seconds.
+    h.runner.pour(tapId, 64);
+    h.advance(80_000);
+    assert.equal(count(h.database, "pours"), 1);
+    assert.deepEqual(h.errors, []);
   } finally {
     h.close();
   }
@@ -568,6 +604,8 @@ void test("pause, stop and a real-file restart retain hardware state and never r
     for (const source of h.telemetryService
       .listSources()
       .filter((candidate) => sensorSourceIds.has(candidate.id))) {
+      // Tapboard reads Tap 4's address itself, so that one has no key to replace.
+      if (source.id === h.runner.listSensors()[3]!.sourceId) continue;
       assert.notEqual(source.currentMachineKeyId, keys.get(source.id));
       assert.ok(h.machineKeyService.get(keys.get(source.id)!)!.revokedAt !== null);
     }
@@ -690,8 +728,8 @@ void test("sample notifications observe a committed physical state from a separa
     h.faults.tapId = failed.tapId;
     notifications = 0;
     h.advance(500);
-    // Tap 5's scale reports every 10 s, so only Taps 2 to 4 do in this half second.
-    assert.equal(notifications, 3);
+    // Taps 4 and 5 give readings every 10 s, so only Taps 2 and 3 do in this half second.
+    assert.equal(notifications, 2);
     assert.equal(h.errors.length, 1);
   } finally {
     reader?.close();

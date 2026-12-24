@@ -2,11 +2,13 @@
 
 Any device that can make an HTTPS (or LAN HTTP) request can report to Tapboard: a keg scale, a
 temperature probe, an ESP32 sketch, Home Assistant, or a small script. Tapboard loads no device
-code. There are two ways in:
+code. There are three ways in:
 
 - **The device posts its own JSON.** Add a **JSON webhook** and choose in Admin what each field
   means; see [JSON webhooks](#json-webhooks). The contract is
   [`openapi/json-webhook-v1.json`](../openapi/json-webhook-v1.json).
+- **The device answers with JSON at an address.** Add a **JSON address** and Tapboard reads it on a
+  schedule; see [JSON addresses](#json-addresses).
 - **You choose what the device sends.** Post registered metrics to the telemetry API, which the rest
   of this guide describes. The contract is
   [`openapi/telemetry-v1.json`](../openapi/telemetry-v1.json).
@@ -83,6 +85,24 @@ loaded into the form, where you check and save it:
 `time_field`, `scale` and `offset` are optional. The two extra metrics are `pulses`, with the units of
 `dispensed_volume`, and `flow_rate`, with `l_min`, `ml_min`, `ml_s`, `us_gal_min` or `us_fl_oz_s`. Any
 other setting is refused, and a mapping never holds a key, a formula or a condition.
+
+## JSON addresses
+
+Many devices can't post, but show their readings as JSON at an address on your network, such as
+`http://192.168.1.50/status`.
+
+1. In Admin, open **Connections**, choose **Add connection**, then **JSON address**. Enter the address and
+   how often to read it: every 5, 10 or 30 seconds, or every 1 or 2 minutes. Turn on **Allow private
+   network address** for a device on your home network or VPN.
+2. Tapboard reads the address once. If that works, the mapping opens with its fields listed, and you
+   choose what each one is, as for a [JSON webhook](#json-webhooks). If not, the connection's page says why.
+
+- Tapboard sends a plain `GET` and expects status 200 to 299 and JSON of at most 16 KiB, within 10
+  seconds. It doesn't follow redirects, and it checks `https` certificates.
+- A device that needs a password or key gets it in the one **secret header**, such as `Authorization`
+  or `X-API-Key`. Tapboard stores the value encrypted, never shows it again, and discards it when the
+  address gets another scheme, host or port. Don't put it in the address, which Admin shows.
+- For a flow meter, read every 10 seconds or faster; see [Flow meters](#flow-meters).
 
 ## 1. Create a source and select it for a Tap
 
@@ -219,8 +239,11 @@ Kegboard and Keg Cop do; Tapboard stores no K-factor. With ESPHome, for example,
   On a Tap with no scale, the heartbeat is what keeps the Tap's availability health green.
 - The first reading after the flow source is assigned (or the Tap gets a new Fill) is the
   baseline. An increase opens or extends a pour; the detector's quiet period with no increase
-  closes it, and its hard timeout bounds it (flow that continues opens the next pour). A pour
-  below the minimum pour is discarded. The detector settings are the Tap's usual ones.
+  closes it, and its hard timeout bounds it (10 minutes unless you change it; flow that continues
+  opens the next pour). A pour below the minimum pour is discarded. The detector settings are the Tap's usual ones.
+- A meter that reports slowly gets a longer quiet period: 2.5 times its usual interval, up to 60
+  seconds. At 10 seconds between readings, two pours less than about 25 seconds apart can count as
+  one. At a minute or more between readings, a long pour can still be split.
 - A decrease is a reset (reboot or keg reset): an open pour closes at the last value, and the
   new value is the baseline. An increase that would make one pour larger than the keg's
   capacity (a corrupt reading) is handled the same way, so it records no pour.
@@ -387,7 +410,7 @@ own schedule, add a second `rest_command` whose `readings` contains only `temper
 ## 7. Bridging an off-the-shelf device
 
 Most devices that can post JSON need no code: add a [JSON webhook](#json-webhooks) in Admin and map
-its fields. A device that can't is connected by something outside Tapboard that reads it and posts
+its fields. One that shows JSON at an address needs a [JSON address](#json-addresses). Any other is connected by something outside Tapboard that reads it and posts
 readings:
 
 - **Home Assistant**: if Home Assistant already has an integration for the device, forward its

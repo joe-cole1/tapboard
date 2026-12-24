@@ -1,5 +1,6 @@
 import { ApplicationError } from "../../shared/errors.ts";
 import type { SignalMapping } from "../signals/mapping.ts";
+import { readSignalPoll } from "../signals/repository.ts";
 import type { AdminTapView } from "../taps/types.ts";
 import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validation.ts";
 import {
@@ -26,7 +27,11 @@ const FLOW_TAIL_MS = 600;
  * own JSON to a JSON webhook, and while it is offline it stores its readings to send later.
  */
 export const SLOW_SCALE_TAP = 5;
-const SLOW_SAMPLE_MS = 10_000;
+/** Sample Tap 4 has only a flow meter: its JSON address is read as slowly. */
+export const FLOW_ONLY_TAP = 4;
+export const SLOW_SAMPLE_MS = 10_000;
+/** A slow meter's pour is closed after 2.5 of its readings without flow. */
+const SLOW_FLOW_QUIET_MS = 2.5 * SLOW_SAMPLE_MS;
 /** A device's memory is small: it keeps its last ten minutes. */
 const MAX_STORED_MESSAGES = 60;
 /** An ordinary faucet: 2 US fl oz a second, however large the serving. */
@@ -34,8 +39,6 @@ const FLOW_ML_PER_SECOND = 2 * SIMULATION_OUNCE_ML;
 /** A growler, which takes 32 seconds to fill. */
 export const SIMULATION_MAX_POUR_OUNCES = 64;
 const JITTER = [0, 1, 0, -1, 0, -0.5, 0, 0.5] as const;
-
-const isSlowScale = (tapNumber: number): boolean => tapNumber === SLOW_SCALE_TAP;
 
 /** Each sample Tap's gauge serving pressure: 11 to 13 psi. */
 function servingPressurePsi(tapNumber: number): number {
@@ -51,6 +54,24 @@ export const SAMPLE_WEBHOOK_MAPPING: SignalMapping = {
     { field: "beer.psi", metric: "pressure", unit: "psi" },
   ].map((row) => ({ ...row, scale: 1, offset: 0, tapNumber: SLOW_SCALE_TAP })),
 };
+
+/** What Tap 4's flow meter means by its own field names. */
+export const SAMPLE_POLLING_MAPPING: SignalMapping = {
+  timeField: null,
+  rows: [
+    { field: "flow.total_ml", metric: "dispensed_volume", unit: "ml" },
+    { field: "line.temp_c", metric: "temperature", unit: "c" },
+    { field: "line.psi", metric: "pressure", unit: "psi" },
+  ].map((row) => ({ ...row, scale: 1, offset: 0, tapNumber: FLOW_ONLY_TAP })),
+};
+
+function samplePollingAnswer(dispensedMl: number, temperatureC: number, psi: number): string {
+  return JSON.stringify({
+    device: "flowmeter-4",
+    flow: { total_ml: dispensedMl },
+    line: { temp_c: temperatureC, psi },
+  });
+}
 
 function sampleWebhookMessage(
   at: Date,
@@ -139,7 +160,8 @@ export class SimulationRunner {
             "The simulation telemetry source is disabled or its key is revoked.",
           );
         }
-        if (!this.#tokens.has(source.id)) {
+        // Tapboard reads a JSON address itself, so that one has no key.
+        if (!this.#tokens.has(source.id) && !this.#isPolled(sensor)) {
           const rotated = telemetryService.rotateSourceKey(source.id, { actorType: "system" });
           this.#tokens.set(source.id, rotated.replacementToken);
         }
@@ -254,7 +276,7 @@ export class SimulationRunner {
       flowEndedAtMs: null,
     });
     // A slow scale keeps its own schedule and only sees the pour at its next readings.
-    if (!isSlowScale(view.tapNumber)) this.#nextSampleAt.set(tapId, now + SCHEDULER_MS);
+    if (!this.#isSlow(view)) this.#nextSampleAt.set(tapId, now + SCHEDULER_MS);
     return this.listSensors().find((item) => item.tapId === tapId)!;
   }
 
@@ -347,7 +369,7 @@ export class SimulationRunner {
           if (sensor.online) accepted += 1;
           this.#dispensedMl.set(tap.id, dispensedMl);
           this.#unsent.set(tap.id, unsent);
-          const slow = isSlowScale(tap.tapNumber);
+          const slow = this.#isSlow({ ...sensor, tapNumber: tap.tapNumber });
           const fast =
             !slow &&
             nextPlan !== undefined &&
@@ -365,7 +387,9 @@ export class SimulationRunner {
               nextPlan.flowEndedAtMs !== null &&
               flowMeter &&
               at - nextPlan.flowEndedAtMs <
-                (current.epoch?.snapshots.detectorConfig.quietPeriodMs ?? 0);
+                (slow
+                  ? SLOW_FLOW_QUIET_MS
+                  : (current.epoch?.snapshots.detectorConfig.quietPeriodMs ?? 0));
             if (
               !fast &&
               !flowClosing &&
@@ -426,7 +450,9 @@ export class SimulationRunner {
       let remainingMl = this.#physicalVolume(currentTap, currentSensor);
       let dispensedMl = this.#dispensedMl.get(currentSensor.tapId) ?? 0;
       if (currentPlan !== undefined && currentPlan.remainingToPourMl > 0) {
-        const longestGapMs = isSlowScale(currentTap.tapNumber) ? SLOW_SAMPLE_MS : IDLE_SAMPLE_MS;
+        const longestGapMs = this.#isSlow({ ...currentSensor, tapNumber: currentTap.tapNumber })
+          ? SLOW_SAMPLE_MS
+          : IDLE_SAMPLE_MS;
         const elapsedSeconds =
           Math.max(0, Math.min(longestGapMs, at - currentPlan.lastFlowAtMs)) / 1000;
         const loss = Math.min(
@@ -493,6 +519,18 @@ export class SimulationRunner {
         }
         return commit();
       }
+      if (this.#isPolled(currentSensor)) {
+        const source = telemetryService.getSourceById(currentSensor.sourceId);
+        if (source === undefined || source.disabledAt !== null) throw unavailable();
+        const received = signalService.receive(
+          source,
+          samplePollingAnswer(dispensedMl, currentSensor.temperatureC, pressurePsi),
+        );
+        if (received.outcome !== "read") throw rejected(received.outcome);
+        const refused = received.taps.find((result) => result.outcome !== "accepted");
+        if (refused !== undefined) throw rejected(refused.code);
+        return commit();
+      }
       const payload = validateExternalTelemetryPayload({
         client_sample_id: `simulation:${currentSensor.tapId}:${sequence}`,
         measured_at: now.toISOString(),
@@ -521,7 +559,19 @@ export class SimulationRunner {
 
   /** Sample workspaces from before JSON webhooks keep an ordinary scale on Tap 5. */
   #isWebhook(sensor: SimulationSensor): boolean {
-    return this.#dependencies.signalService.mappedRoles(sensor.tapId).has(sensor.sourceId);
+    return (
+      this.#dependencies.signalService.mappedRoles(sensor.tapId).has(sensor.sourceId) &&
+      !this.#isPolled(sensor)
+    );
+  }
+
+  /** Older sample workspaces keep an ordinary flow meter on Tap 4. */
+  #isPolled(sensor: SimulationSensor): boolean {
+    return readSignalPoll(this.#dependencies.database, sensor.sourceId) !== undefined;
+  }
+
+  #isSlow(sensor: SimulationSensor & { readonly tapNumber: number }): boolean {
+    return sensor.tapNumber === SLOW_SCALE_TAP || this.#isPolled(sensor);
   }
 
   #physicalVolume(tap: AdminTapView, sensor: SimulationSensor): number {

@@ -8,6 +8,7 @@ import { createMachineKeyService } from "../src/features/machine-keys/service.ts
 import type { OutboundTransportSendInput } from "../src/features/outbound/types.ts";
 import { OutboundWorker } from "../src/features/outbound/worker.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
+import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import {
   openDatabase,
@@ -179,7 +180,84 @@ void test("a version 35 database keeps its connections and history, and starts w
   }
 });
 
-for (const version of [34, 35])
+void test("a version 36 database keeps its mappings and an open flow pour, and gets the longer limit", (context) => {
+  const kept = (database: DatabaseExecutor) => [
+    rows(database, "SELECT * FROM connections ORDER BY id"),
+    rows(database, "SELECT * FROM connection_log ORDER BY id"),
+    rows(database, "SELECT * FROM signal_inputs"),
+    rows(database, "SELECT * FROM signal_mappings ORDER BY position"),
+  ];
+  const flowState = (database: DatabaseExecutor) =>
+    rows(database, "SELECT * FROM telemetry_epoch_flow_state")[0]!;
+  let earlier: unknown;
+  let flow: Record<string, unknown> = {};
+  const { path, before } = taproomAt(context, 36, (database) => {
+    earlier = kept(database);
+    flow = flowState(database);
+  });
+  assert.equal(typeof flow.pour_session_id, "string");
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.deepEqual(snapshot(database), before, start);
+      assert.deepEqual(kept(database), earlier, start);
+      assert.deepEqual(flowState(database), { ...flow, reading_interval_ms: null }, start);
+      assert.deepEqual(rows(database, "SELECT * FROM signal_polls"), []);
+      assert.deepEqual(
+        rows(database, "SELECT hard_timeout_ms, revision FROM detector_global_config"),
+        [{ hard_timeout_ms: 600_000, revision: 2 }],
+      );
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+    } finally {
+      database.close();
+    }
+  }
+  const token = /Fake webhook meter = (tbk_\S+)/u.exec(fixture(36))![1]!;
+  const database = openDatabase(path);
+  try {
+    const telemetry = new TelemetryService({
+      database,
+      machineKeyService: createMachineKeyService(database),
+    });
+    assert.equal(
+      telemetry.authenticateSourceToken(token, "json-webhook")?.name,
+      "Fake webhook meter",
+    );
+    // Starting up gives the open epoch the new limit: the pour so far is recorded, once.
+    const detector = new DetectorService(database);
+    detector.reconcileActiveAssignments();
+    detector.reconcileActiveAssignments();
+    assert.deepEqual(rows(database, "SELECT canonical_volume_ml FROM pours"), [
+      { canonical_volume_ml: 300 },
+    ]);
+  } finally {
+    database.close();
+  }
+});
+
+void test("a pour limit the operator chose survives the upgrade", (context) => {
+  const { path } = taproomAt(context, 36, (database) =>
+    database.execute(`
+      UPDATE detector_global_config SET hard_timeout_ms = 45000;
+      INSERT INTO detector_tap_overrides (tap_id, revision, hard_timeout_ms, updated_at)
+        SELECT id, 1, 15000, updated_at FROM taps WHERE tap_number = 1;
+    `),
+  );
+  const database = openDatabase(path);
+  try {
+    assert.deepEqual(
+      rows(database, "SELECT hard_timeout_ms, revision FROM detector_global_config"),
+      [{ hard_timeout_ms: 45_000, revision: 1 }],
+    );
+    assert.deepEqual(rows(database, "SELECT hard_timeout_ms FROM detector_tap_overrides"), [
+      { hard_timeout_ms: 15_000 },
+    ]);
+  } finally {
+    database.close();
+  }
+});
+
+for (const version of [34, 35, 36])
   void test(`after upgrading version ${version} old keys work, secrets decrypt and queued events are delivered`, async (context) => {
     const { path } = taproomAt(context, version);
     const database = openDatabase(path);
@@ -241,7 +319,7 @@ for (const version of [34, 35])
     }
   });
 
-for (const version of [34, 35])
+for (const version of [34, 35, 36])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);

@@ -102,6 +102,8 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/admin/connections/new/home-assistant"],
   ["POST", "/admin/connections/new/webhook"],
   ["POST", "/admin/connections/new/discord"],
+  ["POST", "/admin/connections/new/json-polling"],
+  ["POST", "/admin/connections/:id/polling"],
   ["POST", "/admin/connections/:id/settings"],
   ["POST", "/admin/connections/:id/endpoint"],
   ["POST", "/admin/connections/:id/headers"],

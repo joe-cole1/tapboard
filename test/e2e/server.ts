@@ -284,6 +284,13 @@ insertPrivateTap.run(
 database.close();
 
 const application = createApplication({
+  // Fake devices behind every JSON address: the browser tests never read a real one.
+  fetchJson: ({ url }) =>
+    Promise.resolve(
+      url.includes("broken")
+        ? { problem: "polling.http_404" }
+        : { text: '{"flow":{"liters":12.5},"line":{"temperature":4.1},"door":"closed"}' },
+    ),
   config: {
     host: "127.0.0.1",
     port,

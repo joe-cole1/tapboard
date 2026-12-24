@@ -72,7 +72,9 @@ export const CONNECTIONS_SCHEMA_VERSION = 35;
 export const CONNECTIONS_MIGRATION_NAME = "connections";
 export const SIGNAL_MAPPINGS_SCHEMA_VERSION = 36;
 export const SIGNAL_MAPPINGS_MIGRATION_NAME = "signal-mappings";
-export const CURRENT_SCHEMA_VERSION = SIGNAL_MAPPINGS_SCHEMA_VERSION;
+export const SIGNAL_POLLING_SCHEMA_VERSION = 37;
+export const SIGNAL_POLLING_MIGRATION_NAME = "signal-polling";
+export const CURRENT_SCHEMA_VERSION = SIGNAL_POLLING_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4667,6 +4669,29 @@ const SIGNAL_MAPPINGS_SCHEMA_OBJECTS = [
   ["index", "idx_signal_mappings_tap"],
 ] as const;
 
+const SIGNAL_POLLS_SCHEMA_SQL = `
+  CREATE TABLE signal_polls (
+    connection_id TEXT PRIMARY KEY REFERENCES signal_inputs(connection_id) ON DELETE CASCADE,
+    url TEXT NOT NULL CHECK (length(CAST(url AS BLOB)) BETWEEN 1 AND 2048),
+    interval_seconds INTEGER NOT NULL CHECK (interval_seconds BETWEEN 5 AND 300),
+    allow_private_network INTEGER NOT NULL CHECK (allow_private_network IN (0, 1)),
+    header_name TEXT CHECK (header_name IS NULL OR length(CAST(header_name AS BLOB)) BETWEEN 1 AND 128),
+    updated_at TEXT NOT NULL
+  );
+`;
+const READING_INTERVAL_COLUMN_SQL =
+  "reading_interval_ms INTEGER CHECK (reading_interval_ms IS NULL OR reading_interval_ms > 0)";
+/** The later definition of `telemetry_epoch_flow_state` replaces the one from v29. */
+export const SIGNAL_POLLING_SCHEMA_SQL = `${SIGNAL_POLLS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL.replace(
+  "pour_last_flow_at_epoch_ms INTEGER,\n    updated_at TEXT NOT NULL,",
+  `pour_last_flow_at_epoch_ms INTEGER,\n    updated_at TEXT NOT NULL, ${READING_INTERVAL_COLUMN_SQL},`,
+)}`;
+
+const SIGNAL_POLLING_SCHEMA_OBJECTS = [
+  ...SIGNAL_MAPPINGS_SCHEMA_OBJECTS,
+  ["table", "signal_polls"],
+] as const;
+
 const thresholdColumnRows = (nullable: boolean) =>
   [
     ["enabled", "INTEGER"],
@@ -4691,16 +4716,19 @@ function validateHealthThresholdChecksSchema(
   const fillMystery = version >= FILL_MYSTERY_SCHEMA_VERSION;
   const connections = version >= CONNECTIONS_SCHEMA_VERSION;
   const signalMappings = version >= SIGNAL_MAPPINGS_SCHEMA_VERSION;
+  const signalPolling = version >= SIGNAL_POLLING_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    signalMappings
-      ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
-      : connections
-        ? CONNECTIONS_SCHEMA_OBJECTS
-        : fillMystery
-          ? FILL_MYSTERY_SCHEMA_OBJECTS
-          : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}`,
+    signalPolling
+      ? SIGNAL_POLLING_SCHEMA_OBJECTS
+      : signalMappings
+        ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
+        : connections
+          ? CONNECTIONS_SCHEMA_OBJECTS
+          : fillMystery
+            ? FILL_MYSTERY_SCHEMA_OBJECTS
+            : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -4972,6 +5000,28 @@ export const SIGNAL_MAPPINGS_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v37 adds the addresses Tapboard reads JSON from, and remembers how often a flow meter reports, so
+ * a slow one doesn't split a pour. A flow pour may last 10 minutes instead of 15 seconds, unless
+ * the operator chose another limit.
+ */
+export const SIGNAL_POLLING_MIGRATION: MigrationDefinition = {
+  version: SIGNAL_POLLING_SCHEMA_VERSION,
+  name: SIGNAL_POLLING_MIGRATION_NAME,
+  apply(database) {
+    database.execute(SIGNAL_POLLS_SCHEMA_SQL);
+    database.execute(`
+      ALTER TABLE telemetry_epoch_flow_state ADD COLUMN ${READING_INTERVAL_COLUMN_SQL};
+      UPDATE detector_global_config SET
+        revision = revision + 1,
+        hard_timeout_ms = 600000,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      WHERE id = 1 AND hard_timeout_ms = 15000;
+    `);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -5010,6 +5060,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   FILL_MYSTERY_MIGRATION,
   CONNECTIONS_MIGRATION,
   SIGNAL_MAPPINGS_MIGRATION,
+  SIGNAL_POLLING_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5059,7 +5110,8 @@ function applyMigration(
         migration.version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
         migration.version === FILL_MYSTERY_SCHEMA_VERSION ||
         migration.version === CONNECTIONS_SCHEMA_VERSION ||
-        migration.version === SIGNAL_MAPPINGS_SCHEMA_VERSION)
+        migration.version === SIGNAL_MAPPINGS_SCHEMA_VERSION ||
+        migration.version === SIGNAL_POLLING_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5204,7 +5256,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === SCALE_POUR_DETECTION_SCHEMA_VERSION ||
     version === FILL_MYSTERY_SCHEMA_VERSION ||
     version === CONNECTIONS_SCHEMA_VERSION ||
-    version === SIGNAL_MAPPINGS_SCHEMA_VERSION
+    version === SIGNAL_MAPPINGS_SCHEMA_VERSION ||
+    version === SIGNAL_POLLING_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

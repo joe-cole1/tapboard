@@ -15,12 +15,12 @@ import { createOutboundWorker } from "../src/features/outbound/worker.ts";
 import { HomeAssistantConnectionManager } from "../src/features/outbound/transports/home-assistant.ts";
 import {
   WebhookTransport,
-  type DnsLookupAddress,
   type WebhookRequestLike,
   type WebhookResponseLike,
 } from "../src/features/outbound/transports/webhook.ts";
 import type { TransportAttemptResult } from "../src/features/outbound/transport-types.ts";
 import type { OutboundTransportRouter } from "../src/features/outbound/types.ts";
+import type { DnsLookupAddress } from "../src/shared/network-address.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { isApplicationError } from "../src/shared/errors.ts";
 import { createLogger } from "../src/shared/logging.ts";

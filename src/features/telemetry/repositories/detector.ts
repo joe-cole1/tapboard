@@ -554,13 +554,14 @@ export function listOpenPouringDetectorStatesForGroup(
     .map(due);
 }
 const flowCols =
-  "epoch_id,source_id,counter_ml,counter_at_epoch_ms,pour_session_id,pour_start_counter_ml,pour_started_at_epoch_ms,pour_last_flow_at_epoch_ms,updated_at";
+  "epoch_id,source_id,counter_ml,counter_at_epoch_ms,reading_interval_ms,pour_session_id,pour_start_counter_ml,pour_started_at_epoch_ms,pour_last_flow_at_epoch_ms,updated_at";
 function flowState(r: Record<string, unknown>): TelemetryEpochFlowState {
   return {
     epochId: r.epoch_id as string,
     sourceId: r.source_id as string,
     counterMl: r.counter_ml as number | null,
     counterAtMs: r.counter_at_epoch_ms as number | null,
+    readingIntervalMs: r.reading_interval_ms as number | null,
     pour:
       r.pour_session_id === null
         ? null
@@ -578,6 +579,7 @@ const flowValues = (f: TelemetryEpochFlowState) => [
   f.sourceId,
   f.counterMl,
   f.counterAtMs,
+  f.readingIntervalMs,
   f.pour?.sessionId ?? null,
   f.pour?.startCounterMl ?? null,
   f.pour?.startedAtMs ?? null,

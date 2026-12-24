@@ -3,15 +3,20 @@ import type { DetectorConfig } from "./detector-config.ts";
 /**
  * The flow pour detector (#170). A flow meter sends a cumulative, device-calibrated
  * `dispensed_volume` counter. The first reading sets the baseline; an increase opens or extends
- * a pour; `quietPeriodMs` without an increase closes it; a pour is at most `hardTimeoutMs` long
- * (later flow opens the next pour); a decrease is a reset that closes any open pour at the last
- * value and re-baselines. An increase that would make a pour larger than the keg is treated the
- * same way, so one corrupt counter value cannot record an impossible pour. A pour below
- * `minimumPourMl` is discarded.
+ * a pour; `quietPeriodMs` without an increase closes it, or longer for a meter that reports
+ * slowly; a pour is at most `hardTimeoutMs` long (later flow opens the next pour); a decrease is a
+ * reset that closes any open pour at the last value and re-baselines. An increase that would make
+ * a pour larger than the keg is treated the same way, so one corrupt counter value cannot record
+ * an impossible pour. A pour below `minimumPourMl` is discarded.
  *
  * Readings arrive in measured order (the per-source watermark rejects older ones), so the
  * detector needs no sample history.
  */
+/** A pour stays open for this many usual intervals, so one late reading doesn't split it. */
+const QUIET_INTERVALS = 2.5;
+/** But never longer than this: two pours this far apart are two. */
+const LONGEST_QUIET_MS = 60_000;
+
 export interface FlowPourState {
   readonly sessionId: string;
   /** The counter before the pour's first increase. */
@@ -24,6 +29,8 @@ export interface FlowDetectorState {
   /** The last counter value; null until the first reading sets the baseline. */
   readonly counterMl: number | null;
   readonly counterAtMs: number | null;
+  /** How often the meter reports; null until its second reading. */
+  readonly readingIntervalMs: number | null;
   readonly pour: FlowPourState | null;
 }
 
@@ -56,15 +63,26 @@ export interface FlowDetectorTransition {
 export const waitingFlowState = (): FlowDetectorState => ({
   counterMl: null,
   counterAtMs: null,
+  readingIntervalMs: null,
   pour: null,
 });
+
+/** The latest gap, but at most twice the one before: a single long silence isn't a slow meter. */
+function nextInterval(previous: FlowDetectorState, atMs: number): number | null {
+  if (previous.counterAtMs === null) return previous.readingIntervalMs;
+  const gapMs = atMs - previous.counterAtMs;
+  return previous.readingIntervalMs === null
+    ? gapMs
+    : Math.min(gapMs, 2 * previous.readingIntervalMs);
+}
 
 /** When the open pour closes on its own: after the quiet period or at the hard timeout. */
 export function flowPourDueAt(state: FlowDetectorState, config: FlowDetectorConfig): number | null {
   const pour = state.pour;
   if (pour === null) return null;
+  const slowMs = Math.min(QUIET_INTERVALS * (state.readingIntervalMs ?? 0), LONGEST_QUIET_MS);
   return Math.min(
-    pour.lastFlowAtMs + config.quietPeriodMs,
+    pour.lastFlowAtMs + Math.max(config.quietPeriodMs, slowMs),
     pour.startedAtMs + config.hardTimeoutMs,
   );
 }
@@ -146,5 +164,13 @@ export function reduceFlow(
           : { ...state.pour, lastFlowAtMs: sample.atMs },
     };
   }
-  return { state: { ...state, counterMl: sample.counterMl, counterAtMs: sample.atMs }, effects };
+  return {
+    state: {
+      ...state,
+      counterMl: sample.counterMl,
+      counterAtMs: sample.atMs,
+      readingIntervalMs: nextInterval(previous, sample.atMs),
+    },
+    effects,
+  };
 }

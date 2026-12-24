@@ -171,8 +171,9 @@ for (const javaScriptEnabled of [true, false]) {
       if (response?.status() !== 200) continue;
       const overflow = await horizontalOverflow(page);
       if (overflow > 0) overflowing.push(`${href} (+${overflow}px)`);
+      // A download, such as an exported mapping, has no page to measure.
       const links = await page
-        .locator("a[href]")
+        .locator("a[href]:not([download])")
         .evaluateAll((anchors) => anchors.map((anchor) => (anchor as HTMLAnchorElement).href));
       for (const link of links) {
         const url = new URL(link);

@@ -11,12 +11,26 @@ import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validat
 import { HISTORY_BEERS } from "./history-beers.ts";
 import { LEGACY_BEERS, LEGACY_ON_DECK } from "./legacy-samples.ts";
 import { insertSensor, listSensors, readSettings, setFillVolume, setSeeded } from "./repository.ts";
-import { SAMPLE_WEBHOOK_MAPPING, SIMULATION_OUNCE_ML, SLOW_SCALE_TAP } from "./runner.ts";
+import {
+  FLOW_ONLY_TAP,
+  SAMPLE_POLLING_MAPPING,
+  SAMPLE_WEBHOOK_MAPPING,
+  SIMULATION_OUNCE_ML,
+  SLOW_SAMPLE_MS,
+  SLOW_SCALE_TAP,
+} from "./runner.ts";
 import type { SimulationDependencies, SimulationSensor } from "./types.ts";
 
 /** Tap 3 has a scale and a flow meter (flow pours, scale truth); Tap 4 has only a flow meter. */
 const SCALE_AND_FLOW_TAP = 3;
-const FLOW_ONLY_TAP = 4;
+/** Shown on Tap 4's connection. The sample workspace never reads it: the runner answers for it. */
+const SAMPLE_POLLING_SETTINGS = {
+  url: "http://192.168.1.50/status",
+  intervalSeconds: SLOW_SAMPLE_MS / 1000,
+  allowPrivateNetwork: true,
+  headerName: "",
+  headerValue: "",
+};
 // A flow-only Tap reads its Fill as full until pours are recorded, so Tap 4's keg starts full.
 const FRACTIONS = [0.93, 0.78, 0.6, 1, 0.27, 1, 1] as const;
 const LEGACY_PROFILES = [
@@ -231,6 +245,7 @@ export function seedSimulation(
     fillService,
     telemetryService,
     signalService,
+    pollingService,
     displayService,
   } = dependencies;
   return database.withTransaction(() => {
@@ -297,15 +312,23 @@ export function seedSimulation(
       }
       const tap = tapService.createTap({ tapNumber: number, name: `Sample Tap ${number}` }, actor);
       const name = `Simulation sensor ${number}`;
-      const webhook = number === SLOW_SCALE_TAP;
-      const { source } = webhook
-        ? signalService.createWebhook({ name, keyInAddress: false }, actor)
-        : telemetryService.createSource({ name }, actor);
-      if (webhook)
+      const mapping =
+        number === SLOW_SCALE_TAP
+          ? SAMPLE_WEBHOOK_MAPPING
+          : number === FLOW_ONLY_TAP
+            ? SAMPLE_POLLING_MAPPING
+            : undefined;
+      const source =
+        number === SLOW_SCALE_TAP
+          ? signalService.createWebhook({ name, keyInAddress: false }, actor).source
+          : number === FLOW_ONLY_TAP
+            ? pollingService.create({ name, ...SAMPLE_POLLING_SETTINGS }, actor)
+            : telemetryService.createSource({ name }, actor).source;
+      if (mapping !== undefined)
         // Saving the mapping also makes it the Tap's sensor.
         signalService.saveMapping(
           source.id,
-          SAMPLE_WEBHOOK_MAPPING,
+          mapping,
           { revision: signalService.getInput(source.id).revision, replace: [] },
           actor,
         );
@@ -313,10 +336,9 @@ export function seedSimulation(
         telemetryService.setTapAuthority(
           tap.id,
           {
-            levelSourceId: number === FLOW_ONLY_TAP ? null : source.id,
+            levelSourceId: source.id,
             conditionSourceId: source.id,
-            flowSourceId:
-              number === SCALE_AND_FLOW_TAP || number === FLOW_ONLY_TAP ? source.id : null,
+            flowSourceId: number === SCALE_AND_FLOW_TAP ? source.id : null,
           },
           actor,
         );

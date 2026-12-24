@@ -1,4 +1,8 @@
-import type { ConnectionLogEntry, ConnectionSummary } from "../../connectors/types.ts";
+import {
+  hasMapping,
+  type ConnectionLogEntry,
+  type ConnectionSummary,
+} from "../../connectors/types.ts";
 import type { EventType } from "../../events/types.ts";
 import { zonedParts } from "../../../shared/time-zone.ts";
 import { ADMIN_TIMESTAMP_MONTHS, relativeTimeLabel } from "./presentation.ts";
@@ -44,6 +48,8 @@ const RECEIVER_SLOW = "The receiver took too long to answer";
 const KEY_UNUSABLE =
   "The saved key or token can't be read. Check TAPBOARD_SECRET_KEY on the server";
 const HEADER_MISSING = "A secret header has no value";
+const ADDRESS_NOT_ALLOWED =
+  "That address is on a private network or this server, which isn't allowed for this connection";
 const CHANGED = "The settings changed while it was sending";
 const RESTARTED = "Tapboard stopped while it was sending";
 
@@ -74,8 +80,7 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   // Webhooks
   webhook_connect_timeout: "Can't reach that address",
   webhook_dns_failed: "Can't find that address",
-  webhook_dns_unsafe:
-    "That address is on a private network or this server, which isn't allowed for this connection",
+  webhook_dns_unsafe: ADDRESS_NOT_ALLOWED,
   webhook_invalid_configuration: "The address or headers can't be used",
   webhook_invalid_status: "The receiver sent an answer Tapboard can't read",
   webhook_redirect: "The receiver points to another address, and Tapboard doesn't follow that",
@@ -114,7 +119,16 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "brewfather.key_missing": "The API key is missing",
   "brewfather.beers_failed": "Some beers couldn't be refreshed",
   "brewfather.unexpected": "The refresh failed unexpectedly",
-  // JSON webhooks
+  // JSON addresses
+  "polling.address_not_allowed": ADDRESS_NOT_ALLOWED,
+  "polling.certificate": "The device's certificate can't be trusted",
+  "polling.cut_off": "The device closed the connection before it answered",
+  "polling.invalid_settings": "The address or headers can't be used",
+  "polling.not_found": "Can't find that address",
+  "polling.redirect": "The device points to another address, and Tapboard doesn't follow that",
+  "polling.timeout": "The device took too long to answer",
+  "polling.unreachable": "Can't reach that address",
+  // The JSON of a webhook or an address
   "signal.message_unreadable": "Refused a message, because it isn't a JSON object or list",
   "signal.message_too_large": "Refused a message that was too large or too deeply nested",
   "signal.time_unreadable": "Refused a message, because its time can't be read",
@@ -160,6 +174,10 @@ export function problemSentence(code: string, tapNumber: number | null = null): 
       ? `${value} isn't a number`
       : `Refused ${value}, because Tapboard doesn't accept a value that high or low`;
   }
+  const answered = /^polling\.http_(\d{3})$/u.exec(code)?.[1];
+  if (answered === "401" || answered === "403")
+    return `The device refused the sign-in (${answered})`;
+  if (answered !== undefined) return `The device answered with an error (${answered})`;
   const status = /^webhook_http_(\d{3})$/u.exec(code)?.[1];
   if (status === "401" || status === "403") return `The receiver refused the sign-in (${status})`;
   if (status === "404" || status === "410")
@@ -221,11 +239,11 @@ export function connectionBadge({
   return STATUS_BADGES[status.word];
 }
 
-/** Whether it sends readings: a scale or sensor, or a JSON webhook. */
+/** Whether it gives readings: a scale or sensor, or a device's own JSON. */
 export function isTelemetrySource({
   connectorId,
 }: Pick<ConnectionSummary, "connectorId">): boolean {
-  return connectorId === "tapboard-telemetry" || connectorId === "json-webhook";
+  return connectorId === "tapboard-telemetry" || hasMapping(connectorId);
 }
 
 /** What the status word means for this connection, as one sentence. */
@@ -250,6 +268,10 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
         return status.unmapped
           ? "A message arrived. Choose what its fields mean."
           : "No messages yet.";
+      if (connection.connectorId === "json-polling")
+        return status.unmapped
+          ? "The device answered. Choose what its fields mean."
+          : "No answer yet.";
       if (connection.connectorId !== "tapboard-telemetry") return "Nothing sent yet.";
       return connection.taps.every((tap) => tap.retired)
         ? "No Tap uses it yet."

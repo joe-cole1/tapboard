@@ -5,7 +5,7 @@ export interface StoredMappingRow extends MappingRow {
   readonly tapId: string;
 }
 
-/** What a JSON webhook's messages mean, and where its device puts the key. */
+/** What a connection's messages mean, and where a JSON webhook's device puts the key. */
 export interface SignalInput {
   readonly keyInAddress: boolean;
   readonly timeField: string | null;
@@ -103,7 +103,7 @@ export function replaceMapping(
     );
 }
 
-/** Every JSON webhook with what it is mapped to on one Tap; null when it isn't. */
+/** Every connection with a mapping, and what it is mapped to on one Tap; null when it isn't. */
 export function listMappedMetrics(
   database: DatabaseExecutor,
   tapId: string,
@@ -114,4 +114,98 @@ export function listMappedMetrics(
        LEFT JOIN signal_mappings m ON m.connection_id = i.connection_id AND m.tap_id = ?`,
     )
     .all(tapId);
+}
+
+/** An address Tapboard reads JSON from. The secret header's value is stored encrypted elsewhere. */
+export interface SignalPoll {
+  readonly url: string;
+  readonly intervalSeconds: number;
+  readonly allowPrivateNetwork: boolean;
+  readonly headerName: string | null;
+  /** When it last changed; a save from an older page and an answer to older settings are refused. */
+  readonly revision: string;
+}
+
+export function insertSignalPoll(
+  database: DatabaseExecutor,
+  connectionId: string,
+  poll: SignalPoll,
+): void {
+  database
+    .prepare<[string, string, number, number, string | null, string]>(
+      `INSERT INTO signal_polls
+         (connection_id, url, interval_seconds, allow_private_network, header_name, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      connectionId,
+      poll.url,
+      poll.intervalSeconds,
+      poll.allowPrivateNetwork ? 1 : 0,
+      poll.headerName,
+      poll.revision,
+    );
+}
+
+export function readSignalPoll(
+  database: DatabaseExecutor,
+  connectionId: string,
+): SignalPoll | undefined {
+  const poll = database
+    .prepare<
+      [string],
+      {
+        readonly url: string;
+        readonly interval_seconds: number;
+        readonly allow_private_network: number;
+        readonly header_name: string | null;
+        readonly updated_at: string;
+      }
+    >(
+      `SELECT url, interval_seconds, allow_private_network, header_name, updated_at
+       FROM signal_polls WHERE connection_id = ?`,
+    )
+    .get(connectionId);
+  if (poll === undefined) return undefined;
+  return {
+    url: poll.url,
+    intervalSeconds: poll.interval_seconds,
+    allowPrivateNetwork: poll.allow_private_network === 1,
+    headerName: poll.header_name,
+    revision: poll.updated_at,
+  };
+}
+
+export function updateSignalPoll(
+  database: DatabaseExecutor,
+  connectionId: string,
+  poll: SignalPoll,
+): void {
+  database
+    .prepare<[string, number, number, string | null, string, string]>(
+      `UPDATE signal_polls SET url = ?, interval_seconds = ?, allow_private_network = ?,
+         header_name = ?, updated_at = ?
+       WHERE connection_id = ?`,
+    )
+    .run(
+      poll.url,
+      poll.intervalSeconds,
+      poll.allowPrivateNetwork ? 1 : 0,
+      poll.headerName,
+      poll.revision,
+      connectionId,
+    );
+}
+
+/** The addresses of every connection that wasn't removed. */
+export function listActivePolls(
+  database: DatabaseExecutor,
+): readonly { readonly id: string; readonly intervalSeconds: number }[] {
+  return database
+    .prepare<[], { readonly id: string; readonly intervalSeconds: number }>(
+      `SELECT p.connection_id AS id, p.interval_seconds AS intervalSeconds
+       FROM signal_polls p JOIN telemetry_sources s ON s.id = p.connection_id
+       WHERE s.disabled_at IS NULL ORDER BY p.connection_id`,
+    )
+    .all();
 }

@@ -6,13 +6,15 @@ import test from "node:test";
 import type { RequestOptions } from "node:http";
 import {
   WebhookTransport,
-  isPrivateNetworkAddress,
-  isPublicNetworkAddress,
-  normalizeWebhookUrl,
-  type DnsLookupAddress,
   type WebhookRequestLike,
   type WebhookResponseLike,
 } from "../src/features/outbound/transports/webhook.ts";
+import {
+  isPrivateNetworkAddress,
+  isPublicNetworkAddress,
+  parseNetworkUrl,
+  type DnsLookupAddress,
+} from "../src/shared/network-address.ts";
 
 const EVENT = {
   schema_version: 1 as const,
@@ -164,13 +166,13 @@ function parseObject(value: string): Record<string, unknown> {
 }
 
 void test("webhook URL validation rejects userinfo and non-http schemes", () => {
-  assert.equal(normalizeWebhookUrl("https://example.com/hooks"), "https://example.com/hooks");
+  assert.equal(parseNetworkUrl("https://example.com/hooks").href, "https://example.com/hooks");
   for (const value of [
     "ftp://example.com/hooks",
     "https://user:pass@example.com/hooks",
     "https://example.com/hooks#fragment",
   ]) {
-    assert.throws(() => normalizeWebhookUrl(value));
+    assert.throws(() => parseNetworkUrl(value));
   }
 });
 

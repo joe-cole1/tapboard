@@ -6,6 +6,7 @@ import type { TestContext } from "node:test";
 
 import { createApplication } from "../../src/application.ts";
 import { createAuthService } from "../../src/features/auth/service.ts";
+import type { FetchJson } from "../../src/features/signals/fetch-json.ts";
 import type { DatabaseConnection } from "../../src/infrastructure/database/connection.ts";
 import type { Router } from "../../src/infrastructure/http/router.ts";
 import { createLogger } from "../../src/shared/logging.ts";
@@ -40,7 +41,7 @@ class CapturedResponse extends EventEmitter {
 export async function adminApp(
   context: TestContext,
   database: DatabaseConnection,
-  options: { readonly secretKey?: string } = {},
+  options: { readonly secretKey?: string; readonly fetchJson?: FetchJson } = {},
 ) {
   const auth = createAuthService(database, { canonicalOrigin: ORIGIN });
   await auth.setPin("1234");
@@ -57,6 +58,9 @@ export async function adminApp(
       canonicalExternalOrigin: ORIGIN,
       ...(options.secretKey === undefined ? {} : { secretKey: options.secretKey }),
     },
+    // Never the network: without its own fake device, a test reads this one.
+    fetchJson:
+      options.fetchJson ?? (() => Promise.resolve({ text: '{"liters":12.5,"door":"closed"}' })),
     logger: createLogger({ sink: () => undefined }),
     openDatabase: () => database,
     createHttpServer: (options) => {

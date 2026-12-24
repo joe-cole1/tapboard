@@ -255,6 +255,13 @@ export async function runAdminAutosave(
   }
 }
 
+/** Where a form post lands, if not at its usual place, and what it says there. */
+export type AdminActionResult = { readonly path?: string } & (
+  | { readonly notice: string }
+  /** It was saved, but something about it needs attention. */
+  | { readonly error: string }
+);
+
 export function registerAdminAction(
   dependencies: RegisterAdminActionDependencies,
   path: string,
@@ -269,11 +276,7 @@ export function registerAdminAction(
     form: Readonly<Record<string, string>>,
     context: AdminContext,
     params: Readonly<Record<string, string>>,
-  ) =>
-    | void
-    | string
-    | { readonly notice: string }
-    | Promise<void | string | { readonly notice: string }>,
+  ) => void | string | AdminActionResult | Promise<void | string | AdminActionResult>,
   successMessage = "Saved.",
   readFormOptions: ReadFormOptions = {},
   autosave?: AdminAutosaveSpec,
@@ -314,14 +317,19 @@ export function registerAdminAction(
         });
       }
       const handlerResult = await handler(form, context, params);
-      const destination = typeof handlerResult === "string" ? handlerResult : destinationFor();
+      const result: AdminActionResult =
+        typeof handlerResult === "object"
+          ? handlerResult
+          : {
+              notice: successMessage,
+              ...(typeof handlerResult === "string" ? { path: handlerResult } : {}),
+            };
+      const destination = result.path ?? destinationFor();
       redirect(
         response,
-        messageLocation(
-          destination,
-          "notice",
-          typeof handlerResult === "object" ? handlerResult.notice : successMessage,
-        ),
+        "error" in result
+          ? messageLocation(destination, "error", result.error)
+          : messageLocation(destination, "notice", result.notice),
       );
     } catch (error) {
       if (response.headersSent) throw error;

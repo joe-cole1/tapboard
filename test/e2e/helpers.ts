@@ -88,6 +88,18 @@ export async function startWar(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { name: "Current Tap War" })).toBeVisible();
 }
 
+/** Adds a JSON address, which a fake device answers, and stays where saving leads. */
+export async function addAddress(page: Page, name: string, url: string): Promise<void> {
+  await page.goto("/admin/connections/new");
+  await page.getByRole("link", { name: "JSON address" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Address", { exact: true }).fill(url);
+  await expect(page.getByLabel("Read every")).toHaveValue("10");
+  await expect(page.getByLabel("Allow private network address")).not.toBeChecked();
+  await page.getByText("Allow private network address").click();
+  await page.getByRole("button", { name: "Add JSON address" }).click();
+}
+
 /** Adds a JSON webhook and opens its page; `send` posts to it as its device would. */
 export async function addWebhook(page: Page, name: string) {
   await page.goto("/admin/connections/new");

@@ -271,6 +271,7 @@ interface CarriedFlowBaseline {
   readonly sourceId: string;
   readonly counterMl: number;
   readonly counterAtMs: number;
+  readonly readingIntervalMs: number | null;
   readonly measurementId: string | null;
 }
 
@@ -571,7 +572,12 @@ export class DetectorService
         if (epoch !== undefined) {
           // An upgrade can change the settings under an open epoch, whose snapshot is immutable.
           const { config } = resolveEffectiveDetectorConfig(this.#database, assignment.tapId);
-          if (!detectorConfigsEqual(epoch.config, config))
+          // Only a flow meter has a longest pour; for a scale it is no reason to start over.
+          const inUse =
+            readTelemetryEpochFlowState(this.#database, epoch.id) === undefined
+              ? { ...epoch.config, hardTimeoutMs: config.hardTimeoutMs }
+              : epoch.config;
+          if (!detectorConfigsEqual(inUse, config))
             this.#transition(this.#database, epoch, "detector_config_changed", startedAt);
           continue;
         }
@@ -898,6 +904,7 @@ export class DetectorService
         sourceId: flowSourceId,
         counterMl: carried?.counterMl ?? null,
         counterAtMs: carried?.counterAtMs ?? null,
+        readingIntervalMs: carried?.readingIntervalMs ?? null,
         pour: null,
         updatedAt: epoch.startedAt,
       });
@@ -985,6 +992,7 @@ export class DetectorService
       sourceId: flow.sourceId,
       counterMl: flow.counterMl,
       counterAtMs: flow.counterAtMs,
+      readingIntervalMs: flow.readingIntervalMs,
       measurementId:
         reading?.measured_at_epoch_ms === flow.counterAtMs ? reading.measurement_id : null,
     };

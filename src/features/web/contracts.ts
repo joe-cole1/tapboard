@@ -11,6 +11,7 @@ import type { KegService } from "../kegs/service.ts";
 import type { FillService } from "../fills/service.ts";
 import type { ForecastService } from "../forecasting/service.ts";
 import type { TapService } from "../taps/service.ts";
+import type { PollingService } from "../signals/polling.ts";
 import type { SignalService } from "../signals/service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
@@ -37,6 +38,7 @@ export interface WebRouteDependencies {
   readonly tapService: TapService;
   readonly telemetryService: TelemetryService;
   readonly signalService: SignalService;
+  readonly pollingService: PollingService;
   readonly detectorService: DetectorService;
   readonly healthService: HealthService;
   readonly liveUpdates: LiveUpdateService;
@@ -91,6 +93,7 @@ export type RegisterConnectionPagesDependencies = Pick<
   | "displayService"
   | "logger"
   | "outboundService"
+  | "pollingService"
   | "renderer"
   | "router"
   | "signalService"
@@ -222,6 +225,7 @@ export type RegisterConnectionMutationsDependencies = Pick<
   | "displayService"
   | "logger"
   | "outboundService"
+  | "pollingService"
   | "renderer"
   | "router"
   | "signalService"

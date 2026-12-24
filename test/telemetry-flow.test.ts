@@ -20,7 +20,7 @@ import { openDatabase } from "../src/infrastructure/database/connection.ts";
 const origin = Date.parse("2026-11-20T10:00:00.000Z");
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-// Quiet 100 ms, hard timeout 500 ms, minimum pour 10 ml; fast scale settings.
+// Quiet 100 ms (or 2.5 times the gap between readings), hard timeout 5 s, minimum pour 10 ml; fast scale settings.
 const config = {
   ...DEFAULT_DETECTOR_CONFIG,
   baselineSamples: 2,
@@ -34,7 +34,7 @@ const config = {
   arbitrationMinimumMl: 1,
   meaningfulFlowMl: 1,
   quietPeriodMs: 100,
-  hardTimeoutMs: 500,
+  hardTimeoutMs: 5_000,
   minimumPourMl: 10,
   settledSamples: 1,
   settledSpanMs: 0,
@@ -176,9 +176,9 @@ void test("a flow-only Tap records the counter delta as one pour and derives rem
     h.flow(1_100, 5_200);
     h.flow(1_150, 5_250);
     h.flow(1_200, 5_473);
-    h.due(1_299);
+    h.due(1_324);
     assert.deepEqual(h.pours(), []);
-    h.due(1_300);
+    h.due(1_325);
     assert.deepEqual(h.pours(), [473]);
     const after = h.detector.diagnostics(h.tap.id);
     assert.equal(after.measurement?.publicVolumeMl, 19_000 - 473);
@@ -189,7 +189,7 @@ void test("a flow-only Tap records the counter delta as one pour and derives rem
 
     // A second pour subtracts as well; a heartbeat refreshes the measurement time.
     h.flow(2_000, 5_673);
-    h.due(2_200);
+    h.due(2_250);
     h.flow(60_000, 5_673);
     assert.deepEqual(h.pours(), [473, 200]);
     const latest = h.detector.diagnostics(h.tap.id).measurement;
@@ -291,12 +291,12 @@ void test("changing the flow source needs a fresh baseline; other transitions ca
     assert.equal(h.flowState()?.counterMl, 1_000);
     assert.equal(h.detector.diagnostics(h.tap.id).measurement?.publicVolumeMl, 19_000);
     h.flow(3_000, 1_250);
-    h.due(3_200);
+    h.due(8_000);
     assert.deepEqual(h.pours(), [250]);
 
     // A new flow source starts from a fresh baseline.
     const meter2 = h.telemetryService.createSource({ name: "meter 2" }).source;
-    h.set(4_000);
+    h.set(9_000);
     const changed = h.telemetryService.setTapAuthority(h.tap.id, {
       levelSourceId: null,
       conditionSourceId: null,
@@ -311,12 +311,13 @@ void test("changing the flow source needs a fresh baseline; other transitions ca
         sourceId: meter2.id,
         counterMl: null,
         counterAtMs: null,
+        readingIntervalMs: null,
         pour: null,
         updatedAt: undefined,
       },
     );
     // The old meter is no longer authoritative.
-    assert.equal(h.flow(5_000, 9_000).code, "telemetry.not_authoritative");
+    assert.equal(h.flow(10_000, 9_000).code, "telemetry.not_authoritative");
   } finally {
     h.close();
   }
@@ -349,7 +350,7 @@ void test("a meter whose clock runs behind the server still records whole pours"
       h.due(at + lagMs + 25);
     }
     assert.deepEqual(h.pours(), []);
-    h.due(1_250 + lagMs + 100);
+    h.due(1_250 + lagMs + 125);
     assert.deepEqual(h.pours(), [30]);
   } finally {
     h.close();
@@ -371,7 +372,7 @@ void test("changing only the level source keeps the flow baseline", () => {
     assert.equal(h.flowState()?.counterMl, 1_000);
     assert.equal(h.detector.diagnostics(h.tap.id).measurement?.publicVolumeMl, 19_000);
     h.flow(3_000, 1_150);
-    h.due(3_200);
+    h.due(8_000);
     assert.deepEqual(h.pours(), [150]);
     assert.equal(h.detector.diagnostics(h.tap.id).measurement?.publicVolumeMl, 19_000 - 150);
   } finally {
@@ -418,7 +419,7 @@ void test("a corrupt dispensed_volume jump records no pour larger than the keg (
     assert.equal(h.flow(1_100, 1e15).outcome, "accepted");
     h.flow(1_200, 1_200);
     h.flow(1_300, 1_450);
-    h.due(1_500);
+    h.due(1_550);
     assert.deepEqual(h.pours(), [250]);
     assert.equal(h.detector.diagnostics(h.tap.id).measurement?.publicVolumeMl, 19_000 - 250);
   } finally {
@@ -456,7 +457,7 @@ void test("a lagging meter's pour just after a transition is recorded (#217)", (
     h.detector.setTapOverride(h.tap.id, { ...config, cooldownMs: 200 });
     // A pour measured at device time 2 s arrives after the transition.
     h.flow(2_000, 1_500, "lag-pour", lagMs);
-    h.due(2_000 + lagMs + 200);
+    h.due(2_000 + lagMs + 2_500);
     assert.deepEqual(h.pours(), [500]);
   } finally {
     h.close();
@@ -470,13 +471,13 @@ void test("maintenance reports a closed flow pour's Tap after its transaction co
     h.flow(1_100, 300);
     assert.deepEqual(h.due(1_150), []);
     assert.deepEqual(h.committed, []);
-    assert.deepEqual(h.due(1_300), [h.tap.id]);
+    assert.deepEqual(h.due(1_350), [h.tap.id]);
     assert.deepEqual(h.pours(), [300]);
     assert.deepEqual(h.committed, [{ tapIds: [h.tap.id], inTransaction: false }]);
     // Nothing more is due, and a pour closed by a reading is ingest's to report.
     assert.deepEqual(h.due(5_000), []);
     h.flow(6_000, 400);
-    h.flow(6_200, 500);
+    h.flow(6_600, 500);
     assert.deepEqual(h.pours(), [300, 100]);
     assert.equal(h.committed.length, 1);
   } finally {
@@ -505,18 +506,18 @@ void test("maintenance reports nothing for a discarded pour or a rolled-back run
     // Below the 10 ml minimum: discarded, not recorded.
     h.flow(1_000, 0);
     h.flow(1_100, 5);
-    assert.deepEqual(h.due(1_300), []);
+    assert.deepEqual(h.due(1_350), []);
     assert.deepEqual(h.pours(), []);
 
     h.flow(2_000, 305);
     h.faults.pourCompleted = true;
-    assert.throws(() => h.due(2_200), /Injected pour-completed hook failure/);
+    assert.throws(() => h.due(2_500), /Injected pour-completed hook failure/);
     assert.deepEqual(h.pours(), []);
     assert.deepEqual(h.committed, []);
 
     // The rolled-back pour is still open, so the next run records and reports it once.
     h.faults.pourCompleted = false;
-    assert.deepEqual(h.due(2_200), [h.tap.id]);
+    assert.deepEqual(h.due(2_500), [h.tap.id]);
     assert.deepEqual(h.pours(), [300]);
     assert.deepEqual(h.committed, [{ tapIds: [h.tap.id], inTransaction: false }]);
   } finally {
