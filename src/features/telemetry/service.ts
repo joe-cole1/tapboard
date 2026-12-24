@@ -172,7 +172,7 @@ const TELEMETRY_MAINTENANCE_SAMPLE_INTERVAL = 100;
 /** The kinds of connection that send readings, each through its own address. */
 export type SourceConnectorId = Extract<
   ConnectorId,
-  "tapboard-telemetry" | "json-webhook" | "json-polling"
+  "tapboard-telemetry" | "json-webhook" | "json-polling" | "home-assistant"
 >;
 
 export interface TelemetryActorOptions {
@@ -226,6 +226,8 @@ export class TelemetryService {
     input: CreateTelemetrySourceInput,
     options: TelemetryActorOptions = {},
     connectorId: SourceConnectorId = "tapboard-telemetry",
+    /** The connection that also becomes a source of readings; a new one unless given. */
+    connectionId?: string,
   ): { readonly source: TelemetrySource; readonly initialToken: string } {
     return this.database.withTransaction(() => {
       const existing = readTelemetrySourceByName(this.database, input.name);
@@ -244,7 +246,7 @@ export class TelemetryService {
       });
 
       const nowIso = this.clock().toISOString();
-      const sourceId = this.idGenerator();
+      const sourceId = connectionId ?? this.idGenerator();
 
       insertTelemetrySource(this.database, {
         id: sourceId,
@@ -254,7 +256,8 @@ export class TelemetryService {
         updated_at: nowIso,
         disabled_at: null,
       });
-      insertConnection(this.database, sourceId, connectorId, nowIso);
+      if (connectionId === undefined)
+        insertConnection(this.database, sourceId, connectorId, nowIso);
 
       appendActivity(
         this.database,
@@ -349,6 +352,12 @@ export class TelemetryService {
     });
   }
 
+  /** Whether Tapboard fetches a source's readings itself, so its key is never used. */
+  isReadByTapboard(sourceId: string): boolean {
+    const connectorId = readConnectorId(this.database, sourceId);
+    return connectorId === "json-polling" || connectorId === "home-assistant";
+  }
+
   /** Issues a replacement key, labelled with the source name, and revokes the current one. */
   rotateSourceKey(
     sourceIdRaw: string,
@@ -375,11 +384,11 @@ export class TelemetryService {
         });
       }
 
-      if (readConnectorId(this.database, sourceId) === "json-polling")
+      if (this.isReadByTapboard(sourceId))
         throw new ApplicationError({
           category: "conflict",
           code: "telemetry.source_has_no_key",
-          clientMessage: "Tapboard reads this device itself, so it has no key to replace.",
+          clientMessage: "Tapboard reads this connection itself, so it has no key to replace.",
         });
 
       const issued = this.machineKeyService.rotate(source.current_machine_key_id, source.name, {

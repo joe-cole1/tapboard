@@ -1,4 +1,5 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
+import type { ConnectorId } from "../connectors/types.ts";
 import type { MappingRow } from "./mapping.ts";
 
 export interface StoredMappingRow extends MappingRow {
@@ -101,6 +102,23 @@ export function replaceMapping(
       row.offset,
       row.tapId,
     );
+}
+
+/** The connections of one kind that can have a mapping and weren't removed. */
+export function listActiveInputs(
+  database: DatabaseExecutor,
+  connectorId: ConnectorId,
+): readonly string[] {
+  return database
+    .prepare<[string], { readonly id: string }>(
+      `SELECT i.connection_id AS id
+       FROM signal_inputs i
+       JOIN connections c ON c.id = i.connection_id
+       JOIN telemetry_sources s ON s.id = i.connection_id
+       WHERE c.adapter_id = ? AND s.disabled_at IS NULL ORDER BY i.connection_id`,
+    )
+    .all(connectorId)
+    .map(({ id }) => id);
 }
 
 /** Every connection with a mapping, and what it is mapped to on one Tap; null when it isn't. */

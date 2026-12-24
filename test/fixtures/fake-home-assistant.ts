@@ -2,9 +2,21 @@ import { createHash } from "node:crypto";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 
+interface FakeEntity {
+  readonly state: string;
+  readonly name?: string;
+  readonly unit?: string;
+}
+
 /** A loopback-only Home Assistant WebSocket endpoint that records what it was sent. */
 export interface FakeHomeAssistant {
   readonly baseUrl: string;
+  /** The entity IDs of each subscription, in order. */
+  readonly subscriptions: (readonly string[])[];
+  /** Changes an entity, or removes it, and tells everyone who asked for it. */
+  set(id: string, entity: FakeEntity | null): void;
+  /** Cuts every connection, as a restart does; new ones are welcome. */
+  drop(): void;
   /** Request headers of each WebSocket upgrade, in order. */
   readonly upgrades: IncomingHttpHeaders[];
   /** `event_data.event_id` of each fired event, in order. */
@@ -14,8 +26,11 @@ export interface FakeHomeAssistant {
 
 function textFrame(value: unknown): Buffer {
   const payload = Buffer.from(JSON.stringify(value), "utf8");
-  if (payload.length > 125) throw new Error("The fake server only sends short frames");
-  return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+  if (payload.length <= 125) return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+  const header = Buffer.alloc(10);
+  header.set([0x81, 127]);
+  header.writeBigUInt64BE(BigInt(payload.length), 2);
+  return Buffer.concat([header, payload]);
 }
 
 /** Take one masked client frame off the front of `buffer`, or undefined when it is incomplete. */
@@ -38,15 +53,26 @@ function takeFrame(buffer: Buffer): { opcode: number; text: string; rest: Buffer
   };
 }
 
-export async function startFakeHomeAssistant(): Promise<FakeHomeAssistant> {
+export async function startFakeHomeAssistant(port = 0): Promise<FakeHomeAssistant> {
   const upgrades: IncomingHttpHeaders[] = [];
   const eventIds: string[] = [];
+  const subscriptions: (readonly string[])[] = [];
+  const entities = new Map<string, FakeEntity>();
+  const attributes = ({ name, unit }: FakeEntity) => ({
+    ...(name === undefined ? {} : { friendly_name: name }),
+    ...(unit === undefined ? {} : { unit_of_measurement: unit }),
+  });
+  /** Which entities each connection asked for. */
+  const listeners = new Map<Socket, { id: number; ids: ReadonlySet<string> }>();
   const sockets = new Set<Socket>();
   const server = createServer();
   server.on("upgrade", (request, stream) => {
     const socket = stream as Socket;
     sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
+    socket.on("close", () => {
+      sockets.delete(socket);
+      listeners.delete(socket);
+    });
     socket.on("error", () => undefined);
     upgrades.push(request.headers);
     const accept = createHash("sha1")
@@ -70,20 +96,66 @@ export async function startFakeHomeAssistant(): Promise<FakeHomeAssistant> {
           readonly type: string;
           readonly id?: number;
           readonly event_data?: { readonly event_id: string };
+          readonly entity_ids?: readonly string[];
         };
+        const answer = (result: unknown = null) =>
+          socket.write(textFrame({ id: message.id, type: "result", success: true, result }));
         if (message.type === "auth") socket.write(textFrame({ type: "auth_ok" }));
         if (message.type === "fire_event") {
           eventIds.push(message.event_data!.event_id);
-          socket.write(textFrame({ id: message.id, type: "result", success: true }));
+          answer();
+        }
+        if (message.type === "ping") socket.write(textFrame({ id: message.id, type: "pong" }));
+        if (message.type === "get_states")
+          answer(
+            [...entities].map(([id, entity]) => ({
+              entity_id: id,
+              state: entity.state,
+              attributes: attributes(entity),
+            })),
+          );
+        if (message.type === "unsubscribe_events") {
+          listeners.delete(socket);
+          answer();
+        }
+        if (message.type === "subscribe_entities") {
+          const ids = new Set(message.entity_ids);
+          subscriptions.push([...ids]);
+          listeners.set(socket, { id: message.id!, ids });
+          answer();
+          const a = Object.fromEntries(
+            [...entities]
+              .filter(([id]) => ids.has(id))
+              .map(([id, entity]) => [id, { s: entity.state, a: attributes(entity) }]),
+          );
+          socket.write(textFrame({ id: message.id, type: "event", event: { a } }));
         }
       }
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   return {
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     upgrades,
     eventIds,
+    subscriptions,
+    set: (id, entity) => {
+      const known = entities.has(id);
+      if (entity === null) entities.delete(id);
+      else entities.set(id, entity);
+      const event =
+        entity === null
+          ? { r: [id] }
+          : known
+            ? { c: { [id]: { "+": { s: entity.state } } } }
+            : { a: { [id]: { s: entity.state, a: attributes(entity) } } };
+      for (const [socket, listener] of listeners)
+        if (listener.ids.has(id))
+          socket.write(textFrame({ id: listener.id, type: "event", event }));
+    },
+    drop: () => {
+      for (const socket of sockets) socket.destroy();
+    },
     close: async () => {
       for (const socket of sockets) socket.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));

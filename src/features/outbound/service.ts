@@ -515,6 +515,7 @@ export class OutboundService implements OutboundAdmissionPort {
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
       const before = this.#requireMutableDestination(id);
+      this.#options.readings?.removed(id);
       setRetired(this.#database, id, now);
       this.#revokeSecrets(id);
       appendOutboundActivity(this.#database, "configuration_changed", id, now, {
@@ -957,6 +958,7 @@ export class OutboundService implements OutboundAdmissionPort {
       change.label === undefined ? current.label : validateDestinationLabel(change.label);
     const writeLabel = (): "nothing" | "label" => {
       if (label === current.label) return "nothing";
+      this.#options.readings?.renamed(id, label);
       updateDestinationLabelRequired(this.#database, id, label, current.required, now);
       appendOutboundActivity(this.#database, "configuration_changed", id, now, {
         change: "metadata",
@@ -1039,6 +1041,7 @@ export class OutboundService implements OutboundAdmissionPort {
       config.transport,
       config.transport === "home_assistant" ? config.baseUrl : endpoint,
     );
+    if (label !== current.label) this.#options.readings?.renamed(id, label);
     updateDestinationLabelRequired(this.#database, id, label, current.required, now);
     const versionId = this.#ids();
     insertVersionConfig(this.#database, {

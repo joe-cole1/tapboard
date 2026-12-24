@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { addAddress, addWebhook, signIn } from "./helpers.ts";
+import { addAddress, addHomeAssistant, addWebhook, signIn } from "./helpers.ts";
 
 // Admin pages share one look: section headings have one size, table words stay whole, and what
 // belongs together sits together.
@@ -38,14 +38,22 @@ const HEADING_PAGES = [
   "/admin/simulator",
 ];
 
-/** A JSON webhook's and a JSON address's page and mapping, with a message to show. */
+/** The page and mapping of each kind of connection that has one, with something to show. */
 async function mappedPages(page: Page): Promise<readonly string[]> {
   const { path, send } = await addWebhook(page, `Webhook ${Date.now()}`);
   await send({ sensors: { keg1: { temperature: 4.1 } }, door: "closed" });
   await addAddress(page, `Address ${Date.now()}`, "http://device.example/status");
   await expect(page.getByRole("heading", { level: 1, name: "Edit mapping" })).toBeVisible();
   const mapping = new URL(page.url()).pathname;
-  return [path, `${path}/mapping`, mapping.replace(/\/mapping$/u, ""), mapping];
+  const homeAssistant = await addHomeAssistant(page, `Home Assistant ${Date.now()}`);
+  return [
+    path,
+    `${path}/mapping`,
+    mapping.replace(/\/mapping$/u, ""),
+    mapping,
+    homeAssistant,
+    `${homeAssistant}/mapping`,
+  ];
 }
 
 /** Ordinary words that a table cell draws over two lines, and name cells under 8rem. */

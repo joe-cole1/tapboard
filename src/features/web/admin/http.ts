@@ -375,7 +375,7 @@ export function registerAdminFormPage<Result>(
       context: AdminContext,
       params: Readonly<Record<string, string>>,
     ) => Result;
-    readonly page: (result: Result, page: AdminPageRequest) => void;
+    readonly page: (result: Result, page: AdminPageRequest) => void | Promise<void>;
   },
 ): void {
   const forbidden = "The form could not be authorized. Reload and try again.";
@@ -404,7 +404,7 @@ export function registerAdminFormPage<Result>(
         });
       const result = options.act(form, context, params);
       done = options.done;
-      options.page(result, { request, response, context, params });
+      await options.page(result, { request, response, context, params });
     } catch (error) {
       if (response.headersSent) throw error;
       const failure = reportFailure(error, {

@@ -1,13 +1,13 @@
-<%/* What the last message of a JSON webhook or address said, and what it becomes. */%>
+<%/* What a device's own JSON or Home Assistant's sensors say now, and what it becomes. */%>
 <% const m = it.mapping; %>
 <section aria-labelledby="connection-latest-heading">
   <%~ include("/partials/section-heading", { id: "connection-latest-heading", title: "Latest data",
     ...(m.received ? { intro: "Last message", introTime: m.received } : {}),
-    actions: it.connection.removed ? [] : [{ label: "Edit mapping", href: m.mappingHref, primary: !m.mapped }] }) %>
+    actions: it.connection.removed ? [] : [{ label: m.mappingLabel, href: m.mappingHref, primary: !m.mapped }] }) %>
   <% if (m.mapped) { %>
     <table class="table">
       <caption class="sr-only">What each mapped field becomes</caption>
-      <thead><tr><th scope="col">Field</th><th scope="col">Received</th><th scope="col">Becomes</th><th scope="col">Goes to</th></tr></thead>
+      <thead><tr><th scope="col"><%= it.sensors ? "Sensor" : "Field" %></th><th scope="col">Received</th><th scope="col">Becomes</th><th scope="col">Goes to</th></tr></thead>
       <tbody>
         <% for (const row of m.rows) { %>
           <tr>
@@ -21,7 +21,7 @@
     </table>
     <% if (m.missing) { %><p class="muted"><%= m.missing %></p><% } %>
   <% } else if (!m.shape) { %>
-    <%~ include("/partials/empty-state", { text: it.polling ? "No answer yet." : "No messages yet." }) %>
+    <%~ include("/partials/empty-state", { text: m.nothingYet }) %>
   <% } %>
   <% if (m.shape) { %>
     <p><%= m.mapped ? "The last message had none of the mapped fields. It had these:" : "The last message had these fields. Edit the mapping to choose what they mean." %></p>

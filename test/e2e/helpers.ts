@@ -126,3 +126,22 @@ export async function addWebhook(page: Page, name: string) {
     },
   };
 }
+
+/** Adds a connection to the fake Home Assistant and gives its page's path once it is signed in. */
+export async function addHomeAssistant(page: Page, name: string): Promise<string> {
+  const port = Number(process.env.TAPBOARD_E2E_PORT ?? "4176") + 2;
+  await page.goto("/admin/connections/new/home-assistant");
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Address", { exact: true }).fill(`http://127.0.0.1:${port}`);
+  await page.getByLabel("Access token").fill("fake-ha-token");
+  await page.getByRole("button", { name: "Add Home Assistant" }).click();
+  await expect(page.getByText("Connection added.")).toBeVisible();
+  const { pathname } = new URL(page.url());
+  await expect(async () => {
+    await page.goto(pathname);
+    await expect(page.getByText("Connected to Home Assistant").first()).toBeVisible({
+      timeout: 200,
+    });
+  }).toPass();
+  return pathname;
+}

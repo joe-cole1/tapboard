@@ -270,6 +270,11 @@ function buildDependencies(): {
       ...services,
     } as unknown as ConnectorDependencies),
     ...services,
+    signalService: { lastValues: () => new Map() },
+    homeAssistantSensors: {
+      getInput: () => ({ keyInAddress: false, timeField: null, revision: "", rows: [] }),
+      current: () => undefined,
+    },
     dashboardService: {
       getDashboard: () => ({}),
       getHeader: () => ({}),

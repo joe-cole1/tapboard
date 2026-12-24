@@ -13,6 +13,7 @@ import { TelemetryService } from "../../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../../src/infrastructure/database/connection.ts";
 import { createLogger } from "../../src/shared/logging.ts";
+import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
 
 const databasePath = "/tmp/tapboard-issue-76-e2e.sqlite3";
 const port = Number.parseInt(process.env.TAPBOARD_E2E_PORT ?? "4176", 10);
@@ -283,6 +284,21 @@ insertPrivateTap.run(
 );
 database.close();
 
+// A home with as many entities as a real one, at an address the tests know.
+const homeAssistant = await startFakeHomeAssistant(port + 2);
+for (let number = 1; number <= 1_000; number += 1)
+  homeAssistant.set(`sensor.room_${number}`, {
+    state: String(number / 10),
+    name: `Room ${number} temperature`,
+    unit: "°C",
+  });
+homeAssistant.set("sensor.keg_1_weight", { state: "23.5", name: "Keg 1 weight", unit: "kg" });
+homeAssistant.set("sensor.keg_1_temperature", {
+  state: "39.2",
+  name: "Keg 1 temperature",
+  unit: "°F",
+});
+
 const application = createApplication({
   // Fake devices behind every JSON address: the browser tests never read a real one.
   fetchJson: ({ url }) =>
@@ -309,6 +325,7 @@ const application = createApplication({
 await application.start();
 async function stop(): Promise<void> {
   await application.stop();
+  await homeAssistant.close();
   process.exit(0);
 }
 process.once("SIGINT", () => void stop());

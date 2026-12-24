@@ -3,23 +3,29 @@
 <% const csrf = [{ name: "_csrf", value: it.page.csrfToken }]; %>
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", { title: it.page.title,
-    intro: "Choose what each field of the device's message is, and which Tap it belongs to." }) %>
+    intro: it.homeAssistant
+      ? "Type part of a sensor's name and pick it, then choose what it is and which Tap it belongs to."
+      : "Choose what each field of the device's message is, and which Tap it belongs to." }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <% if (it.error) { %><p class="error" role="alert"><%= it.error %></p><% } %>
   <% if (it.taps.length === 0) { %>
     <p class="notice">There is no Tap to map to yet. <a href="/admin/taps/new">Add a Tap</a> first.</p>
   <% } %>
   <section aria-labelledby="mapping-heading">
-    <%~ include("/partials/section-heading", { id: "mapping-heading", title: "Fields",
-      intro: it.hasMessage
+    <%~ include("/partials/section-heading", { id: "mapping-heading", title: it.homeAssistant ? "Sensors" : "Fields",
+      intro: it.homeAssistant
+        ? it.hasMessage
+          ? "The previews use what Home Assistant shows now."
+          : "Tapboard isn't connected to Home Assistant now, so it can't list the sensors. You can still type an entity ID."
+        : it.hasMessage
         ? "The previews use the last message. Fields left as Not used are ignored."
         : "Send one message from the device and reload this page to pick from its fields, or type them." }) %>
     <form class="form form--wide" action="<%= it.action %>" method="post" data-mapping-form data-preview-action="<%= it.action %>/preview">
       <%~ include("/partials/hidden-fields", { fields: [...csrf, { name: "revision", value: it.revision }] }) %>
-      <datalist id="mapping-fields"><% for (const name of it.fieldNames) { %><option value="<%= name %>"></option><% } %></datalist>
+      <datalist id="mapping-fields"><% for (const { value, label } of it.fieldNames) { %><option value="<%= value %>"><%= label %></option><% } %></datalist>
       <% for (const row of it.rows) { %>
-        <div class="mapping-row" role="group" aria-label="Field <%= row.index + 1 %>">
-          <label class="field">Field <input name="row_<%= row.index %>_field" value="<%= row.field %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-row-<%= row.index %>" /></label>
+        <div class="mapping-row" role="group" aria-label="<%= it.homeAssistant ? "Sensor" : "Field" %> <%= row.index + 1 %>">
+          <label class="field"><%= it.homeAssistant ? "Sensor" : "Field" %> <input name="row_<%= row.index %>_field" value="<%= row.field %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-row-<%= row.index %>" /></label>
           <label class="field">What it is <select name="row_<%= row.index %>_is">
             <option value="">Not used</option>
             <% for (const group of it.choices) { %>
@@ -37,10 +43,10 @@
           <div id="mapping-row-<%= row.index %>" class="mapping-row__preview" data-mapping-live><% for (const problem of row.problems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (row.preview) { %><p class="muted"><%= row.preview %></p><% } %></div>
         </div>
       <% } %>
-      <p class="muted">A value becomes field × scale + offset, in the unit you choose. Preview adds more empty rows.</p>
-      <label class="field">Time field (optional) <input name="timeField" value="<%= it.timeField %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-time-help mapping-time" />
+      <p class="muted">A value becomes <%= it.homeAssistant ? "sensor" : "field" %> × scale + offset, in the unit you choose. Preview adds more empty rows.</p>
+      <% if (!it.homeAssistant) { %><label class="field">Time field (optional) <input name="timeField" value="<%= it.timeField %>" maxlength="256" list="mapping-fields" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="mapping-time-help mapping-time" />
         <small id="mapping-time-help" class="field__help">When the device measured. Only needed when it sends stored readings later. It can be ISO time with an offset, or Unix seconds or milliseconds.</small></label>
-      <div id="mapping-time" data-mapping-live><% for (const problem of it.timeProblems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (it.timePreview) { %><p class="muted"><%= it.timePreview %></p><% } %></div>
+      <div id="mapping-time" data-mapping-live><% for (const problem of it.timeProblems) { %><p class="mapping-row__problem"><%= problem %></p><% } %><% if (it.timePreview) { %><p class="muted"><%= it.timePreview %></p><% } %></div><% } %>
       <div id="mapping-taken" data-mapping-live><% if (it.taken.length > 0) { %>
         <div class="notice">
           <% for (const line of it.taken) { %><p><%= line %></p><% } %>

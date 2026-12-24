@@ -108,6 +108,28 @@ export async function adminApp(
       await route.handle(input as IncomingMessage, response as unknown as ServerResponse);
       return { status: response.status, body: response.chunks.join("") };
     },
+    /** An Admin JSON API call, signed in. */
+    async api(method: string, path: string, body?: unknown) {
+      const input = Object.assign(
+        Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]),
+        {
+          method,
+          url: path,
+          headers: {
+            cookie: `tapboard_admin_session=${login.session!}`,
+            origin: ORIGIN,
+            "content-type": "application/json",
+            "x-csrf-token": login.csrfToken!,
+          },
+        },
+      );
+      const response = new CapturedResponse();
+      await route.handle(
+        input as unknown as IncomingMessage,
+        response as unknown as ServerResponse,
+      );
+      return { status: response.status, body: response.chunks.join("") };
+    },
     /** A page a form post answers with, instead of a redirect. */
     async submit(path: string, values: Record<string, string>) {
       const response = await send(path, values);

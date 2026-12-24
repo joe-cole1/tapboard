@@ -167,6 +167,23 @@ void test("Remove stops the reads and discards the header's value; its key can't
   assert.match(text(removed), /Off Removed\./u);
 });
 
+void test("the Admin API can't stop an address without discarding its header's value", async (context) => {
+  const { admin, add, database } = await taproom(context);
+  const { page } = await add({ headerName: "X-API-Key", headerValue: SECRET });
+  const id = page.split("/").at(-1)!;
+  const refused = await admin.api("POST", `/api/admin/telemetry/sources/${id}/disable`);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body, /Remove this connection under Connections/u);
+  assert.equal(database.prepare("SELECT * FROM encrypted_secrets").all().length, 1);
+  const scale = await admin.api("POST", "/api/admin/telemetry/sources", { name: "Scale" });
+  const { source } = JSON.parse(scale.body) as { source: { id: string } };
+  assert.equal(
+    (await admin.api("POST", `/api/admin/telemetry/sources/${source.id}/disable`)).status,
+    200,
+    "a scale still can be",
+  );
+});
+
 void test("what the operator typed is escaped", async (context) => {
   const { admin, add, device } = await taproom(context);
   device.answer = { text: '{"<img src=x>":1}' };
