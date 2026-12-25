@@ -8,6 +8,7 @@ import { createRenderer, type Renderer } from "../../infrastructure/rendering/re
 import { Router } from "../../infrastructure/http/router.ts";
 import { HttpServer, type HttpServerAddress } from "../../infrastructure/http/server.ts";
 import { sendHttpError, sendJson } from "../../infrastructure/http/error-mapper.ts";
+import { redirect, wantsPage } from "../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { createLogger, type Logger } from "../../shared/logging.ts";
 import type { SessionMaterial } from "../auth/service.ts";
@@ -15,6 +16,7 @@ import { displayStylesheetHref } from "../display/palette.ts";
 import { readSettings, setEnabled, bumpRevision } from "./repository.ts";
 import { seedSimulation } from "./seed.ts";
 import { SimulationRunner } from "./runner.ts";
+import { messageLocation } from "../web/admin/context.ts";
 import { unitSystemOf } from "../web/admin/units.ts";
 import { registerSimulationRoutes } from "./routes.ts";
 import type { ScaleLoad } from "./types.ts";
@@ -232,9 +234,11 @@ export class WorkspaceApplication implements Application, SimulationController {
             path.includes("/brewfather") ||
             path.startsWith("/api/admin/outbound"))
         ) {
-          throw unavailable(
-            "Connections can't be added or changed in Simulation. Return to normal mode to manage them.",
-          );
+          const message =
+            "Connections can't be added or changed in Simulation. Return to normal mode to manage them.";
+          if (!wantsPage(request, path)) throw unavailable(message);
+          redirect(response, messageLocation("/admin/connections", "error", message));
+          return;
         }
         const router = simulation ? this.#simulationRouter : this.#liveRouter;
         if (!router) throw unavailable("The workspace is unavailable.");

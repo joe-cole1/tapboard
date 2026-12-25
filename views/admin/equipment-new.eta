@@ -10,8 +10,8 @@
     <form class="form" action="/admin/equipment/create" method="post">
       <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }] }) %>
       <div class="auto-grid auto-grid--sm">
-        <label class="field">Name <input name="name" maxlength="60" autocomplete="off" required /></label>
-        <label class="field">Kind <select name="kind"><% for (const { value, label } of it.kinds) { %><option value="<%= value %>"><%= label %></option><% } %></select></label>
+        <label class="field">Name <input name="name" maxlength="60" autocomplete="off" value="<%= it.typed.name ?? "" %>" required /></label>
+        <label class="field">Kind <select name="kind"><% for (const { value, label } of it.kinds) { %><option value="<%= value %>"<% if (value === it.typed.kind) { %> selected<% } %>><%= label %></option><% } %></select></label>
       </div>
       <div class="form-actions"><button class="button button--primary" type="submit">Add Equipment</button><a class="button button--secondary" href="/admin/equipment">Cancel</a></div>
     </form>

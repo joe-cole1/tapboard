@@ -1,9 +1,10 @@
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { registerAdminGet } from "./http.ts";
-import type { StatTile, StatusBadge } from "./presentation.ts";
+import type { StatTile } from "./presentation.ts";
 import { tapHealth, tapStatusBadge } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
 import { adminContext, requestUrl } from "./context.ts";
+import { connectionsBadge } from "./connection-presentation.ts";
 import { equipmentAttention } from "./equipment.ts";
 import type {
   RegisterOverviewPagesDependencies,
@@ -23,7 +24,6 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
     const attention = health.filter((item) => item.health.needsAttention);
     const equipment = equipmentAttention(dependencies.equipmentService.list());
     const kegs = dependencies.kegService.listKegs();
-    const header = dependencies.dashboardService.getHeader();
     const connections = dependencies.connectionService.list();
     renderAdmin(
       dependencies,
@@ -93,15 +93,10 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
             href: "/admin/keg-room?state=available",
           },
         ] satisfies readonly StatTile[],
-        connectivity: {
-          label: header.connectivityLabel,
-          tone:
-            header.connectivity === "disconnected"
-              ? "critical"
-              : header.connectivity === "healthy"
-                ? "healthy"
-                : "degraded",
-        } satisfies StatusBadge,
+        connectivity: connectionsBadge(
+          dependencies.dashboardService.getHeader().connectivity,
+          connections,
+        ),
         connections: [
           {
             label: "Working",

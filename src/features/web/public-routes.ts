@@ -18,7 +18,7 @@ import {
 } from "./admin/presentation.ts";
 import { beverageTypeLabel } from "./admin/beverage-presentation.ts";
 import type { PublicStoryHistoryItem, PublicStoryView } from "../story/types.ts";
-import { RATING_BUTTONS } from "./rating-presentation.ts";
+import { likesLabel, RATING_BUTTONS } from "./rating-presentation.ts";
 import { recipeAmount, recipeMass, recipeNumber } from "./recipe-presentation.ts";
 import { acceptsJson, oneRequestHeader } from "./admin/http.ts";
 import type {
@@ -128,6 +128,7 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         recipeNumber,
         story,
         ratingButtons: RATING_BUTTONS,
+        likes: likesLabel(dependencies.ratingsService.publicLikes(params.tapId!)),
         rated: requestUrl(request).searchParams.get("rated"),
         // Only after scanning a tag, so a guest who browses sees no door to Admin here.
         fromTag: requestUrl(request).searchParams.has("tag"),
@@ -224,8 +225,12 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
       requireMutationOrigin(request.headers.origin, dependencies.canonicalOrigin);
       const form = await readFormBody(request, { maxBytes: 256, maxFields: 1 });
       dependencies.ratingsService.rate(tapId, form.rating);
-      // The counts are for the operator, so the answer says nothing about them.
-      if (wantsJson) sendJson(response, 200, { rated: true });
+      // What guests didn't like is for the operator, so the answer has only the likes.
+      if (wantsJson)
+        sendJson(response, 200, {
+          rated: true,
+          likes: likesLabel(dependencies.ratingsService.publicLikes(tapId)),
+        });
       else redirect(response, `${back}?rated=yes#story-rating`);
     } catch (error) {
       if (response.headersSent) throw error;

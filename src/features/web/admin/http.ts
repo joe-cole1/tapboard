@@ -275,6 +275,13 @@ export type AdminActionResult = {
   | { readonly error: string }
 );
 
+/** A form that was refused, for its page to show again with what was typed. */
+export interface RefusedForm {
+  readonly form: Readonly<Record<string, string>>;
+  readonly message: string;
+  readonly status: number;
+}
+
 export function registerAdminAction(
   dependencies: RegisterAdminActionDependencies,
   path: string,
@@ -293,9 +300,13 @@ export function registerAdminAction(
   successMessage = "Saved.",
   readFormOptions: ReadFormOptions = {},
   autosave?: AdminAutosaveSpec,
+  /** Shows the form again when it is refused, instead of going to `returnPath` without it. */
+  showAgain?: (page: AdminPageRequest, refused: RefusedForm) => void,
 ): void {
   dependencies.router.post(path, async (request, response, params) => {
     const context = adminContext(request, dependencies.authService);
+    // Only a form that this session sent itself is shown again.
+    let accepted = false;
     // Empty until the body is read, so an unreadable form returns to the default place.
     let form: Readonly<Record<string, string>> = {};
     const destinationFor = () =>
@@ -329,6 +340,7 @@ export function registerAdminAction(
           clientMessage: "The form could not be authorized. Reload and try again.",
         });
       }
+      accepted = true;
       const handlerResult = await handler(form, context, params);
       const result: AdminActionResult =
         typeof handlerResult === "object"
@@ -355,6 +367,13 @@ export function registerAdminAction(
         context === undefined
           ? "The form could not be authorized. Reload and try again."
           : adminFailureMessage(failure, "The change could not be completed.");
+      if (showAgain !== undefined && accepted && context !== undefined) {
+        showAgain(
+          { request, response, context, params },
+          { form, message, status: failure.status },
+        );
+        return;
+      }
       const destination = destinationFor();
       redirect(
         response,

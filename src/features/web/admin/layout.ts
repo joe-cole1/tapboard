@@ -3,6 +3,7 @@ import { sendHtml } from "../../../infrastructure/http/html.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
 import { type AdminContext, pageMessage, requestUrl } from "./context.ts";
 import type { RenderAdminDependencies } from "../contracts.ts";
+import type { RefusedForm } from "./http.ts";
 
 export const ADMIN_NAV = [
   {
@@ -222,6 +223,8 @@ export function renderAdmin(
     readonly breadcrumbParents?: readonly Required<AdminBreadcrumb>[];
     /** The browser title for a record's page; other pages use their title and section. */
     readonly documentTitle?: string;
+    /** The form this page shows again after refusing it; its view fills it in from `typed`. */
+    readonly refused?: RefusedForm | undefined;
   } = {},
 ): void {
   const message = pageMessage(request);
@@ -231,6 +234,7 @@ export function renderAdmin(
     displayStylesheetHref: requestedDisplayStylesheetHref,
     breadcrumbParents,
     documentTitle,
+    refused,
     ...viewData
   } = data;
   const breadcrumbs = adminBreadcrumbs(
@@ -255,13 +259,15 @@ export function renderAdmin(
       requestedDisplayStylesheetHref ??
       displayStylesheetHref(display.theme, display.accent, display.font),
     ...message,
+    ...(refused === undefined ? {} : { error: refused.message }),
   };
   sendHtml(
     response,
-    200,
+    refused?.status ?? 200,
     dependencies.renderer.render(view, {
       page,
       nav: adminNav(path, breadcrumbs),
+      typed: refused?.form ?? {},
       ...viewData,
     }),
   );

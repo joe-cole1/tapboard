@@ -19,7 +19,7 @@
         simulation.<% } %></p>
     </form>
     <% if (simulation.enabled) { %><a class="button button--primary" href="/"
-      target="_blank" rel="noopener">Open dashboard <span class="sr-only">in a new tab</span><span
+      target="_blank" rel="noopener">Open dashboard <span class="sr-only">in a new tab</span> <span
       aria-hidden="true">↗</span></a><% } %>
   </div>
   <p data-simulation-feedback role="status" aria-live="polite" hidden></p>

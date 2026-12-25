@@ -1,0 +1,7 @@
+<% layout("/layouts/public", { recordTitle: "Page not found", sharedDisplay: it.sharedDisplay, header: it.header, themeColors: it.themeColors, displayStylesheetHref: it.displayStylesheetHref }) %>
+<%~ include("/partials/public-header", { header: it.header, brandHeading: false }) %>
+<main id="main-content" class="story-page">
+  <p><a class="story-back" href="/">← See what's on tap</a></p>
+  <h1>Page not found</h1>
+  <p>There is nothing at this address.</p>
+</main>

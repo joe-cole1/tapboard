@@ -311,7 +311,7 @@ function registerKegTag(dependencies: RegisterTagPagesDependencies): void {
 
 /** Kicks one keg and puts the next one on, with the line cleaning in between, in one step. */
 function registerSwap(dependencies: RegisterTagPagesDependencies): void {
-  const { fillService, kegService, tapService } = dependencies;
+  const { fillService, kegService, storyService, tapService } = dependencies;
 
   registerAdminGet(dependencies, "/admin/taps/:id/swap", (request, response, context, params) => {
     const tap = tapService.getTap(params.id ?? "");
@@ -325,6 +325,11 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
           (left.onDeckOrder ?? Infinity) - (right.onDeckOrder ?? Infinity) ||
           left.kegNumber - right.kegNumber,
       );
+    const percent =
+      current === null ? null : (storyService.getRevealedTapState(tap.id)?.fillPercent ?? null);
+    // Tapboard can be wrong about a nearly empty keg, so only a clear rest is worth a warning.
+    const left =
+      percent !== null && Math.round(percent) > LOW_PERCENT ? `${Math.round(percent)}%` : null;
     const asked = requestUrl(request).searchParams.get("next");
     const chosen =
       waiting.find((fill) => fill.id === asked) ?? waiting.find((fill) => fill.state === "on_deck");
@@ -351,6 +356,8 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
             : {
                 id: current.id,
                 label: fillLabel(current),
+                left,
+                takeOffHref: tapPagePath(tap.id, "identity"),
                 weighHref: `/admin/keg-room/kegs/${kegService.getKeg(current.kegId).keg.id}/weigh`,
               },
         waiting: waiting.map((fill) => ({

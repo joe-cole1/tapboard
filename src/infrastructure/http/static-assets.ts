@@ -1,6 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Router } from "./router.ts";
@@ -20,6 +22,8 @@ export interface StaticAssetOptions {
   readonly cacheControl?: string;
 }
 
+const compress = promisify(gzip);
+
 const MIME: Readonly<Record<StaticAssetKind, string>> = {
   js: "text/javascript; charset=utf-8",
   css: "text/css; charset=utf-8",
@@ -36,6 +40,11 @@ function safeConfiguredPath(value: string): boolean {
     !/[\u0000-\u001f\u007f]/u.test(value) &&
     value.split("/").every(safeToken)
   );
+}
+
+function acceptsGzip(request: IncomingMessage): boolean {
+  const accepted = String(request.headers["accept-encoding"] ?? "");
+  return /(?:^|,)\s*gzip\s*(?:,|$|;\s*q=(?:1|0\.\d*[1-9]))/iu.test(accepted);
 }
 
 export function createStaticAssetHandler(
@@ -59,7 +68,16 @@ export function createStaticAssetHandler(
     if (assets.has(key)) throw new TypeError("Duplicate static asset descriptor");
     assets.set(key, asset);
   }
-  return async (_request, response, params): Promise<void> => {
+  // One compressed copy of each text file, replaced when the file changes.
+  const compressed = new Map<string, { readonly etag: string; readonly body: Buffer }>();
+  const compressedCopy = async (path: string, etag: string, data: Buffer): Promise<Buffer> => {
+    const known = compressed.get(path);
+    if (known?.etag === etag) return known.body;
+    const body = await compress(data);
+    compressed.set(path, { etag, body });
+    return body;
+  };
+  return async (request, response, params): Promise<void> => {
     const asset = assets.get(`${params.kind ?? ""}/${params.file ?? ""}`);
     if (!asset) {
       response.writeHead(404, { "cache-control": "no-store" });
@@ -70,14 +88,30 @@ export function createStaticAssetHandler(
       const file = await resolveContainedPath(root, `/${asset.path}`);
       if (!(await stat(file)).isFile()) throw new Error("not a file");
       const data = await readFile(file);
-      const etag = `"${createHash("sha256").update(data).digest("hex")}"`;
-      response.writeHead(200, {
+      const hash = createHash("sha256").update(data).digest("hex");
+      // Fonts are compressed already. The two forms of a file need different tags.
+      const text = asset.kind !== "font";
+      const zipped = text && acceptsGzip(request);
+      const etag = zipped ? `"${hash}-gzip"` : `"${hash}"`;
+      const headers = {
         "content-type": asset.contentType ?? MIME[asset.kind],
         "cache-control": asset.cacheControl ?? options.cacheControl ?? "no-store",
         "x-content-type-options": "nosniff",
+        ...(text ? { vary: "accept-encoding" } : {}),
         etag,
+      };
+      if (request.headers["if-none-match"] === etag) {
+        response.writeHead(304, headers);
+        response.end();
+        return;
+      }
+      const body = zipped ? await compressedCopy(asset.path, etag, data) : data;
+      response.writeHead(200, {
+        ...headers,
+        ...(zipped ? { "content-encoding": "gzip" } : {}),
+        "content-length": body.length,
       });
-      response.end(data);
+      response.end(body);
     } catch {
       response.writeHead(404, { "cache-control": "no-store" });
       response.end();

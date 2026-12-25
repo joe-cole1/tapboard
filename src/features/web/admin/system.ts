@@ -1,3 +1,4 @@
+import { connectionsBadge } from "./connection-presentation.ts";
 import { CURRENT_SCHEMA_VERSION } from "../../../infrastructure/database/migrations.ts";
 import { clientAddress } from "../../../infrastructure/http/security/client-address.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
@@ -84,7 +85,10 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
             : { label: "Unavailable", tone: "degraded" },
           schemaVersion: CURRENT_SCHEMA_VERSION,
           liveClients: dependencies.liveUpdates.stats(),
-          connectivity: dependencies.dashboardService.getHeader().connectivityLabel,
+          connectivity: connectionsBadge(
+            dependencies.dashboardService.getHeader().connectivity,
+            dependencies.connectionService.list(),
+          ).label,
           diagnostics,
           retention: {
             outcome:

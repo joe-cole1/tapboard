@@ -14,14 +14,12 @@ const emptyState = document.querySelector("[data-dashboard-empty]");
 const onDeckMotionQuery = matchMedia("(prefers-reduced-motion: reduce)");
 let rotationTimer;
 let rotationPage = 0;
-let onDeckFrame;
+let onDeckTimer;
 let onDeckDirection = 1;
-let onDeckPauseUntil = 0;
 let onDeckPaused = false;
 let onDeckHover = false;
 let onDeckFocus = false;
 let onDeckInteractionUntil = 0;
-let onDeckLastFrame;
 let onDeckPosition = 0;
 let onDeckListenersAttached = false;
 
@@ -64,6 +62,11 @@ function publicTapLabel(tap) {
   if (tap.accessibleLabel && tap.statusMessage !== NOTHING_ON_TAP) return tap.accessibleLabel;
   const title = cardTitle(tap);
   return isStoryCard(tap) ? `${title} story` : `Tap ${tap.tapNumber}, ${title}`;
+}
+
+/** What is left and any warning, as in `tap-card.eta`. */
+function describedBy(tap) {
+  return `tap-readings-${tap.id} tap-badges-${tap.id}`;
 }
 
 function plural(value, unit) {
@@ -125,6 +128,7 @@ function createCard(tap) {
     if (!story) card.setAttribute("aria-keyshortcuts", "Shift+Space");
   }
   card.setAttribute("aria-label", publicTapLabel(tap));
+  card.setAttribute("aria-describedby", describedBy(tap));
   if (!story) card.tabIndex = 0;
   const copy = document.createElement("div");
   copy.className = "tap-copy";
@@ -162,10 +166,12 @@ function createCard(tap) {
   );
   const readings = document.createElement("div");
   readings.className = "tap-readings";
+  readings.id = `tap-readings-${tap.id}`;
   readings.append(createTextElement("p", "remaining-readout", "remaining-readout"), forecast);
   visual.append(createGraphic(tap), readings);
   const badges = document.createElement("div");
   badges.className = "tap-badges";
+  badges.id = `tap-badges-${tap.id}`;
   badges.dataset.field = "badges";
   card.append(titleRow, copy, visual, badges);
   return card;
@@ -358,6 +364,7 @@ function patchTap(tap) {
       storyLink.href = tap.storyPath;
       storyLink.hidden = false;
       storyLink.setAttribute("aria-label", publicTapLabel(tap));
+      storyLink.setAttribute("aria-describedby", describedBy(tap));
       if (root?.dataset.adminPourPreview === "true")
         storyLink.setAttribute("aria-keyshortcuts", "Shift+Space");
       else storyLink.removeAttribute("aria-keyshortcuts");
@@ -386,8 +393,30 @@ function patchTap(tap) {
   card.setAttribute("aria-label", publicTapLabel(tap));
   patchUnits(card);
   placeInTapOrder(card);
+  fitDescription(card.querySelector(".tap-copy"));
+  copySizes?.observe(card.querySelector(".tap-copy"));
   return card;
 }
+
+/** Ends a description that doesn't fit with "…". Without this the CSS drops its last lines whole. */
+function fitDescription(copy) {
+  const description = copy?.querySelector(".description");
+  if (!description) return;
+  delete description.dataset.lines;
+  // The lines that don't fit are in a second column, outside the box.
+  if (description.scrollWidth <= description.clientWidth) return;
+  const lineHeight = Number.parseFloat(window.getComputedStyle(description).lineHeight);
+  const lines = Math.max(1, Math.floor((description.clientHeight + 1) / lineHeight));
+  description.style.setProperty("--lines", String(lines));
+  description.dataset.lines = String(lines);
+}
+
+const copySizes =
+  "ResizeObserver" in window
+    ? new window.ResizeObserver((entries) => {
+        for (const { target } of entries) fitDescription(target);
+      })
+    : undefined;
 
 // Move a card only when its Tap number puts it elsewhere. Moving a node restarts the CSS
 // animations inside it, so re-appending every card would make all the bubbles jump back.
@@ -529,40 +558,24 @@ function onDeckShouldPause() {
 }
 
 function stopOnDeckAnimation() {
-  if (onDeckFrame !== undefined) {
-    window.cancelAnimationFrame(onDeckFrame);
-    onDeckFrame = undefined;
-  }
-  onDeckLastFrame = undefined;
+  window.clearTimeout(onDeckTimer);
+  onDeckTimer = undefined;
 }
 
-function runOnDeckAnimation(timestamp) {
+// One pixel at a time, because a screen can't show less: drawing at every frame would keep the
+// small computer behind a wall screen busy for nothing.
+const ON_DECK_STEP_MS = 55;
+
+function runOnDeckAnimation() {
   const { viewport } = onDeckElements();
   if (!viewport) return stopOnDeckAnimation();
   const maxScroll = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
   if (maxScroll <= 0 || onDeckShouldPause()) return stopOnDeckAnimation();
-  if (onDeckLastFrame === undefined) onDeckLastFrame = timestamp;
-  const elapsed = Math.min(80, timestamp - onDeckLastFrame);
-  onDeckLastFrame = timestamp;
-  if (timestamp >= onDeckPauseUntil) {
-    onDeckPosition = Math.max(
-      0,
-      Math.min(maxScroll, onDeckPosition + onDeckDirection * elapsed * 0.018),
-    );
-    viewport.scrollLeft = onDeckPosition;
-    if (onDeckDirection > 0 && onDeckPosition >= maxScroll - 1) {
-      onDeckPosition = maxScroll;
-      viewport.scrollLeft = maxScroll;
-      onDeckDirection = -1;
-      onDeckPauseUntil = timestamp + 1000;
-    } else if (onDeckDirection < 0 && onDeckPosition <= 1) {
-      onDeckPosition = 0;
-      viewport.scrollLeft = 0;
-      onDeckDirection = 1;
-      onDeckPauseUntil = timestamp + 1000;
-    }
-  }
-  onDeckFrame = window.requestAnimationFrame(runOnDeckAnimation);
+  onDeckPosition = Math.max(0, Math.min(maxScroll, onDeckPosition + onDeckDirection));
+  viewport.scrollLeft = onDeckPosition;
+  const atEnd = onDeckDirection > 0 ? onDeckPosition >= maxScroll : onDeckPosition <= 0;
+  if (atEnd) onDeckDirection = -onDeckDirection;
+  onDeckTimer = window.setTimeout(runOnDeckAnimation, atEnd ? 1000 : ON_DECK_STEP_MS);
 }
 
 function syncOnDeckAnimation() {
@@ -580,7 +593,7 @@ function syncOnDeckAnimation() {
     0,
     Math.min(viewport.scrollWidth - viewport.clientWidth, viewport.scrollLeft),
   );
-  onDeckFrame = window.requestAnimationFrame(runOnDeckAnimation);
+  onDeckTimer = window.setTimeout(runOnDeckAnimation, ON_DECK_STEP_MS);
 }
 
 function resetOnDeckAnimation() {
@@ -590,7 +603,6 @@ function resetOnDeckAnimation() {
   viewport.scrollLeft = 0;
   onDeckPosition = 0;
   onDeckDirection = 1;
-  onDeckPauseUntil = 0;
   syncOnDeckAnimation();
 }
 
@@ -1082,5 +1094,6 @@ attachOnDeckListeners();
 attachPourPreviewListeners();
 applyPreferences(readPreferences());
 queueDirty("tapwars");
+for (const copy of grid.querySelectorAll(".tap-copy")) copySizes?.observe(copy);
 updateEmptyState();
 updateRotation();

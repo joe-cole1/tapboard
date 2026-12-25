@@ -4,7 +4,7 @@
     min-height: calc(100dvh - 4.5rem);
     flex-direction: column;
     padding: var(--space-4) clamp(0.75rem, 3vw, 3rem)
-      calc(3.25rem + max(env(safe-area-inset-bottom), 0px));
+      calc(2.625rem + var(--space-4) + max(0.5rem, env(safe-area-inset-bottom)));
   }
   /* Nothing on the bottom line: the cards take its space. */
   main[data-dashboard]:has(> .on-deck[hidden]) {
@@ -142,8 +142,9 @@
     grid-column: 1;
     display: flex;
     min-width: 0;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: var(--space-1) var(--space-2);
     min-height: 0.8rem;
     padding-top: var(--space-1);
   }
@@ -222,7 +223,7 @@
     align-items: center;
     gap: var(--space-1-5);
     color: var(--muted);
-    font-size: var(--text-caption);
+    font-size: clamp(var(--text-caption), 0.75vw, 0.9rem);
     font-weight: var(--weight-bold);
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -243,7 +244,7 @@
     background: var(--surface-accent);
     border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--border));
     border-radius: var(--radius-pill);
-    font-size: var(--text-caption);
+    font-size: clamp(var(--text-caption), 0.75vw, 0.9rem);
     font-weight: var(--weight-black);
     letter-spacing: 0.04em;
     line-height: 1;
@@ -281,9 +282,9 @@
   .tap-metrics dt {
     overflow: hidden;
     color: var(--muted);
-    font-size: clamp(0.7rem, 0.9vw, 0.78rem);
+    font-size: clamp(0.7rem, 4cqi, 0.9rem);
     font-weight: var(--weight-heavy);
-    letter-spacing: 0.08em;
+    letter-spacing: 0.04em;
     line-height: 1.25;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -291,7 +292,7 @@
   .tap-metrics dd {
     overflow: hidden;
     margin: 0.15rem 0 0;
-    font-size: clamp(0.82rem, 1.15vw, 1.2rem);
+    font-size: clamp(0.75rem, 5cqi, 1.2rem);
     font-weight: var(--weight-heavy);
     line-height: 1.25;
     text-overflow: ellipsis;
@@ -315,6 +316,14 @@
     overflow: hidden;
     color: var(--muted);
     line-height: 1.42;
+  }
+  /* Set by dashboard.js when the text doesn't fit: the last whole line then ends in "…". */
+  .description[data-lines] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--lines);
+    line-clamp: var(--lines);
+    column-count: auto;
   }
   .temperature {
     color: var(--muted);
@@ -539,7 +548,7 @@
     flex: 0 0 auto;
     margin: 0;
     color: var(--accent-readable);
-    font-size: var(--text-compact);
+    font-size: clamp(var(--text-compact), 0.9vw, 1.1rem);
     white-space: nowrap;
   }
   .on-deck-items {
@@ -578,7 +587,7 @@
     align-items: center;
     gap: var(--space-1-5);
     color: var(--muted);
-    font-size: var(--text-small);
+    font-size: clamp(var(--text-small), 0.9vw, 1.1rem);
     white-space: nowrap;
   }
   .on-deck-number {
@@ -1076,7 +1085,31 @@
       gap: var(--space-1-5);
     }
   }
+  .story-rating {
+    margin-bottom: var(--space-5);
+  }
+  /* Looks like the other section headings, but the first heading of a page is its title. */
+  .story-rating__title {
+    margin: 0 0 var(--space-4);
+    color: var(--accent-readable);
+    font-size: 1.5em;
+    font-weight: var(--weight-bold);
+  }
+  /* In color, also where the text font has black-and-white signs of its own. */
+  .story-rating__emoji {
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    font-weight: normal;
+    font-size: 1.4em;
+    line-height: 1;
+  }
+  .story-rating__likes {
+    font-size: var(--text-title);
+    font-weight: var(--weight-strong);
+  }
   .story-rating .button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
     min-height: 3rem;
     padding-inline: var(--space-5);
   }
@@ -1197,13 +1230,6 @@
     }
     .tap-metrics div {
       padding-inline: var(--space-1);
-    }
-    .tap-metrics dt {
-      font-size: 0.7rem;
-      letter-spacing: 0.04em;
-    }
-    .tap-metrics dd {
-      font-size: var(--text-caption);
     }
   }
   @media (max-width: 48rem) {

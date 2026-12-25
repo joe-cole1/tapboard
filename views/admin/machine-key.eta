@@ -15,12 +15,12 @@
       <p>Send the device's own JSON here<% if (it.webhook.keyInAddress) { %>. The key is part of the address<% } %>:</p>
       <p><code>POST <%= it.endpointUrl %></code></p>
       <p>To try it from a computer:</p>
-      <pre><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
+      <pre tabindex="0" role="group" aria-label="Example"><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
 <% if (!it.webhook.keyInAddress) { %>  --header "Authorization: Bearer <%= it.machineKey %>" \
 <% } %>  --header "Content-Type: application/json" \
   --data '{"weight": 12.4, "temp": 4.1}'</code></pre>
       <p>From ESPHome, with a sensor whose ID is <code>keg_weight</code>:</p>
-      <pre><code>http_request:
+      <pre tabindex="0" role="group" aria-label="Example"><code>http_request:
 
 interval:
   - interval: 10s
@@ -37,7 +37,7 @@ interval:
       <h3>Log a cleaning</h3>
       <p><code>POST <%= it.endpointUrl %></code></p>
       <p>To try it from a computer, which logs a cleaning for every Tap's line:</p>
-      <pre><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
+      <pre tabindex="0" role="group" aria-label="Example"><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
   --header "Authorization: Bearer <%= it.machineKey %>" \
   --header "Content-Type: application/json" \
   --data '{"type":"line_cleaned","tap":"all"}'</code></pre>
@@ -46,7 +46,7 @@ interval:
       <h3>Ask for the current state</h3>
       <p><code>GET <%= it.endpointUrl %></code></p>
       <p>To try it from a computer:</p>
-      <pre><code>curl --fail-with-body "<%= it.endpointUrl %>" \
+      <pre tabindex="0" role="group" aria-label="Example"><code>curl --fail-with-body "<%= it.endpointUrl %>" \
   --header "Authorization: Bearer <%= it.machineKey %>"</code></pre>
       <p>The answer is JSON with one state for each Tap and piece of Equipment this key may read.</p>
     <% } else { %>
@@ -55,7 +55,7 @@ interval:
     <p><code><%= it.endpointUrl %></code></p>
     <p>First choose it as Tap 1's temperature and pressure source on that Tap's Sensors page. For another Tap, change the number at the end of the endpoint.</p>
     <p>The example sends one test temperature of 4 °C, which the Tap shows until its next reading. It never changes the keg level.</p>
-    <pre><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
+    <pre tabindex="0" role="group" aria-label="Example"><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
   --header "Authorization: Bearer <%= it.machineKey %>" \
   --header "Content-Type: application/json" \
   --data "{\"client_sample_id\":\"curl-$(date -u +%s)\",\"measured_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"readings\":[{\"metric\":\"temperature\",\"value\":4,\"unit\":\"c\"}]}"</code></pre>

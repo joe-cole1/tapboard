@@ -12,7 +12,12 @@ import { equipmentRemoveBlockers } from "./blockers.ts";
 import { connectionPath, readingValue } from "./connection-presentation.ts";
 import { actor } from "./context.ts";
 import { healthCheckPresentation } from "./detector-presentation.ts";
-import { registerAdminAction, registerAdminGet } from "./http.ts";
+import {
+  registerAdminAction,
+  registerAdminGet,
+  type AdminPageRequest,
+  type RefusedForm,
+} from "./http.ts";
 import { renderAdmin } from "./layout.ts";
 import {
   relativeTimeLabel,
@@ -136,7 +141,10 @@ export function registerEquipmentPages(dependencies: RegisterEquipmentPagesDepen
     );
   });
 
-  registerAdminGet(dependencies, `${EQUIPMENT_PATH}/new`, (request, response, context) => {
+  const renderNew = (
+    { request, response, context }: Omit<AdminPageRequest, "params">,
+    refused?: RefusedForm,
+  ): void =>
     renderAdmin(
       dependencies,
       response,
@@ -145,8 +153,10 @@ export function registerEquipmentPages(dependencies: RegisterEquipmentPagesDepen
       "/admin/equipment-new",
       "Add Equipment",
       EQUIPMENT_PATH,
-      { kinds: KINDS },
+      { kinds: KINDS, refused },
     );
+  registerAdminGet(dependencies, `${EQUIPMENT_PATH}/new`, (request, response, context) => {
+    renderNew({ request, response, context });
   });
 
   registerAdminGet(
@@ -239,6 +249,9 @@ export function registerEquipmentPages(dependencies: RegisterEquipmentPagesDepen
       return equipmentPath(id);
     },
     "Equipment added. Next, map a connection to it.",
+    {},
+    undefined,
+    renderNew,
   );
   registerAdminAction(
     dependencies,

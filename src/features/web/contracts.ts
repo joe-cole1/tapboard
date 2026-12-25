@@ -245,6 +245,7 @@ export type RegisterDisplayPagesDependencies = Pick<
 export type RegisterSystemPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
+  | "connectionService"
   | "dashboardService"
   | "displayService"
   | "isReady"
@@ -286,6 +287,8 @@ export type RegisterBeverageMutationsDependencies = Pick<
   | "fillService"
   | "logger"
   | "router"
+  | "displayService"
+  | "renderer"
 >;
 export type RegisterKegRoomMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -298,6 +301,9 @@ export type RegisterKegRoomMutationsDependencies = Pick<
   | "router"
   | "tapService"
   | "ratingsService"
+  | "beverageService"
+  | "displayService"
+  | "renderer"
 >;
 export type RegisterTapMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -311,6 +317,7 @@ export type RegisterTapMutationsDependencies = Pick<
   | "router"
   | "tapService"
   | "telemetryService"
+  | "renderer"
 >;
 export type RegisterConnectionMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -356,6 +363,10 @@ export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageSer
 export type ConnectionStateDependencies = Pick<WebRouteDependencies, "displayService">;
 export type RequireOutboundServiceDependencies = Pick<WebRouteDependencies, "outboundService">;
 export type RenderAdminDependencies = Pick<WebRouteDependencies, "displayService" | "renderer">;
+export type RenderNewFillDependencies = Pick<
+  WebRouteDependencies,
+  "beverageService" | "displayService" | "fillService" | "kegService" | "renderer"
+>;
 export type RegisterConnectionMappingDependencies = Pick<
   WebRouteDependencies,
   | "authService"
@@ -415,7 +426,7 @@ export type RegisterAdminActionDependencies = Pick<
 >;
 export type RegisterAdminNotFoundDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "displayService" | "renderer" | "router"
+  "authService" | "dashboardService" | "displayService" | "renderer" | "router"
 >;
 export type SendTapWarsVoteErrorDependencies = Pick<WebRouteDependencies, "publicTapWarsService">;
 export type AdminTapWarsPageDataDependencies = Pick<

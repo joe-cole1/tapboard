@@ -80,6 +80,11 @@ rating?.addEventListener("submit", async (event) => {
       body: new URLSearchParams({ rating: pressed.value }).toString(),
     });
     counted = response.ok;
+    const { likes } = counted ? await response.json() : {};
+    if (likes) {
+      rating.querySelector("[data-rating-likes-text]").textContent = likes;
+      rating.querySelector("[data-rating-likes]").hidden = false;
+    }
   } catch {
     // The words below say so.
   }

@@ -31,7 +31,7 @@ function summary(rows: readonly RatingRow[]): readonly RatingCount[] {
   });
 }
 
-/** What guests think of a keg. The counts are for the operator only. */
+/** What guests think of a keg. Guests see how many liked it; the rest is for the operator only. */
 export class RatingsService {
   readonly #database: DatabaseExecutor;
   readonly #tapService: RatingsServiceDependencies["tapService"];
@@ -51,6 +51,18 @@ export class RatingsService {
       const { enabled: blind } = this.#tapService.getAssignmentMystery(tapId);
       addRating(this.#database, fillId, rating, blind);
     });
+  }
+
+  /**
+   * How often guests said "Good" or "Love it" about the keg on this Tap. For a mystery that is only
+   * what was said since it became one: a number seen beside the name would give it away.
+   */
+  publicLikes(tapId: string): number {
+    const fillId = this.#publicFillId(tapId);
+    const { enabled: mystery } = this.#tapService.getAssignmentMystery(tapId);
+    return this.forFill(fillId)
+      .filter(({ rating }) => rating !== "not_for_me")
+      .reduce((sum, { count, blind }) => sum + (mystery ? blind : count), 0);
   }
 
   forFill(fillId: string): readonly RatingCount[] {

@@ -153,7 +153,7 @@ export class TapService {
         throw new ApplicationError({
           category: "conflict",
           code: "tap.number_conflict",
-          clientMessage: `A tap with number ${validated.tapNumber} already exists.`,
+          clientMessage: `Tap ${validated.tapNumber} already exists.`,
           details: { tapNumber: validated.tapNumber, existingTapId: existing.id },
         });
       }
@@ -264,7 +264,7 @@ export class TapService {
           throw new ApplicationError({
             category: "conflict",
             code: "tap.number_conflict",
-            clientMessage: `A tap with number ${validated.tapNumber} already exists.`,
+            clientMessage: `Tap ${validated.tapNumber} already exists.`,
             details: { tapNumber: validated.tapNumber, existingTapId: conflicting.id },
           });
         }

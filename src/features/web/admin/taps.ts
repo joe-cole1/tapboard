@@ -7,6 +7,8 @@ import { validateCompleteDetectorConfig } from "../../telemetry/detector-validat
 import { adminTapPageQueryFromRequest, adminTapPageHref } from "./list-query.ts";
 import { safeTapOverrideResource } from "../presenters/display.ts";
 import {
+  type AdminPageRequest,
+  type RefusedForm,
   registerAdminGet,
   registerAdminAction,
   autosaveFieldStrings,
@@ -27,13 +29,20 @@ import { filterForm, numberedPageNavigation } from "./presentation.ts";
 import { renderTapDetail, TAP_TABS, tapFormUnits, tapPagePath } from "./tap-detail.ts";
 import { inputNotes, SENSOR_FIELDS, tapInputsFromForm } from "./tap-sensors.ts";
 import { nullable, invalidForm } from "./forms.ts";
-import { formUnitSystem, measurementFromForm, unitSystemOf, type Measurement } from "./units.ts";
+import {
+  formUnitSystem,
+  measurementFromForm,
+  refusedUnitSystem,
+  unitSystemOf,
+  type Measurement,
+} from "./units.ts";
 import { actor, type AdminContext } from "./context.ts";
 import { tapCardOverrideFromForm } from "./presentation-overrides.ts";
 import { detectorOverrideFromForm, healthOverrideFromForm } from "./detector-presentation.ts";
 import type {
   RegisterTapPagesDependencies,
   RegisterTapMutationsDependencies,
+  RenderAdminDependencies,
 } from "../contracts.ts";
 
 export function registerTapPages(dependencies: RegisterTapPagesDependencies): void {
@@ -135,16 +144,7 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
   });
 
   registerAdminGet(dependencies, "/admin/taps/new", (request, response, context) => {
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/tap-new",
-      "Add Tap",
-      "/admin/taps/new",
-      { units: tapFormUnits(unitSystemOf(dependencies.displayService.getSettings())) },
-    );
+    renderNewTap(dependencies, { request, response, context });
   });
 
   for (const tab of TAP_TABS) {
@@ -156,6 +156,27 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
       },
     );
   }
+}
+
+function renderNewTap(
+  dependencies: RenderAdminDependencies,
+  { request, response, context }: Omit<AdminPageRequest, "params">,
+  refused?: RefusedForm,
+): void {
+  const system = refusedUnitSystem(
+    refused?.form,
+    unitSystemOf(dependencies.displayService.getSettings()),
+  );
+  renderAdmin(
+    dependencies,
+    response,
+    request,
+    context,
+    "/admin/tap-new",
+    "Add Tap",
+    "/admin/taps/new",
+    { units: tapFormUnits(system), refused },
+  );
 }
 
 /** The Tap details form's fields (everything on Identity except the name). */
@@ -332,6 +353,9 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
       );
     },
     "Tap added.",
+    {},
+    undefined,
+    (page, refused) => renderNewTap(dependencies, page, refused),
   );
   registerAdminAction(
     dependencies,

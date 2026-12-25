@@ -135,7 +135,7 @@
         <label class="field">Notes <textarea name="notes" maxlength="2048" rows="4"><%= it.tap.configuration.notes || "" %></textarea></label>
         <label class="switch"><input class="switch__control" role="switch" name="acknowledgeTelemetryEndpointImpact"
           type="checkbox" value="true" /><span>I'll update my devices if I change the number. They send
-          readings to <code>/api/v1/telemetry/taps/{tapNumber}</code>.</span></label>
+          readings to <code class="code-text">/api/v1/telemetry/taps/{tapNumber}</code>.</span></label>
         <div class="form-actions"><button class="button button--secondary button--small" type="submit"
           data-autosave-fallback>Save Tap details</button><output class="autosave-status" data-autosave-status
           aria-live="polite"></output></div>

@@ -16,6 +16,8 @@ import {
   adminKegPageHref,
 } from "./list-query.ts";
 import {
+  type AdminPageRequest,
+  type RefusedForm,
   registerAdminGet,
   registerAdminAction,
   autosaveFieldStrings,
@@ -49,6 +51,7 @@ import { nullable, invalidForm } from "./forms.ts";
 import {
   formUnitSystem,
   measurementFromForm,
+  refusedUnitSystem,
   measurementInput,
   measurementText,
   unitLabel,
@@ -61,6 +64,8 @@ import { safeVesselForDisplay, boundedAdminString } from "./beverage-presentatio
 import type {
   RegisterKegRoomPagesDependencies,
   RegisterKegRoomMutationsDependencies,
+  RenderAdminDependencies,
+  RenderNewFillDependencies,
 } from "../contracts.ts";
 
 const POUR_HISTORY_PAGE_SIZE = 25;
@@ -184,6 +189,87 @@ function missingForFill(noBeverage: boolean, noKeg: boolean) {
 /** A live-saving part of a Physical Keg's page. */
 function kegForm(id: string, fields: string): AutosaveForm {
   return { action: `/admin/kegs/${id}/update`, mode: "blur", resource: `keg:${id}`, fields };
+}
+
+function renderNewKeg(
+  dependencies: RenderAdminDependencies,
+  { request, response, context }: Omit<AdminPageRequest, "params">,
+  refused?: RefusedForm,
+): void {
+  const unitSystem = refusedUnitSystem(
+    refused?.form,
+    unitSystemOf(dependencies.displayService.getSettings()),
+  );
+  const query = requestUrl(request).searchParams;
+  const type = query.get("type");
+  // From a keg's tag that has no keg yet.
+  const number = /^[1-9]\d{0,8}$/u.test(query.get("number") ?? "") ? query.get("number") : null;
+  const preset = KEG_PRESETS.find(({ id }) => id === type);
+  renderAdmin(
+    dependencies,
+    response,
+    request,
+    context,
+    "/admin/keg-room-keg-new",
+    "Add Keg",
+    "/admin/keg-room/kegs/new",
+    {
+      breadcrumbParents: [PHYSICAL_KEGS_CRUMB],
+      refused,
+      kegNumber: number,
+      units: kegFormUnits(unitSystem),
+      presets: KEG_PRESETS.map(({ id, label }) => ({
+        label,
+        href: `/admin/keg-room/kegs/new?type=${id}${number === null ? "" : `&number=${number}`}`,
+        current: id === preset?.id,
+      })),
+      preset:
+        preset === undefined
+          ? null
+          : {
+              label: preset.label,
+              capacity: measurementInput("kegVolume", preset.capacityMl, unitSystem),
+              emptyWeight: measurementInput("weight", preset.tareG, unitSystem),
+            },
+    },
+  );
+}
+
+function renderNewFill(
+  dependencies: RenderNewFillDependencies,
+  { request, response, context }: Omit<AdminPageRequest, "params">,
+  refused?: RefusedForm,
+): void {
+  const activeKegs = dependencies.kegService.listKegs({ isActive: true });
+  const occupiedKegIds = new Set(
+    dependencies.fillService
+      .listFills()
+      .filter((fill) => fill.state !== "ended")
+      .map((fill) => fill.kegId),
+  );
+  const beverages = dependencies.beverageService
+    .listBeverages()
+    .map((item) => ({ id: item.beverage.id, name: item.effectivePresentation.name }));
+  const kegs = activeKegs
+    .filter((keg) => !occupiedKegIds.has(keg.id))
+    .map((keg) => ({ id: keg.id, kegNumber: keg.kegNumber, label: keg.label }));
+  renderAdmin(
+    dependencies,
+    response,
+    request,
+    context,
+    "/admin/keg-room-fill",
+    "Add Filled Keg",
+    "/admin/keg-room/fills/new",
+    {
+      beverages,
+      kegs,
+      refused,
+      chosenKegId: refused?.form.kegId ?? requestUrl(request).searchParams.get("keg"),
+      today: calendarDate(new Date(), dependencies.displayService.getSettings().timeZone),
+      missing: missingForFill(beverages.length === 0, kegs.length === 0),
+    },
+  );
 }
 
 export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependencies): void {
@@ -419,39 +505,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
 
   // Static create path must be registered before /:id for the small path router.
   registerAdminGet(dependencies, "/admin/keg-room/kegs/new", (request, response, context) => {
-    const unitSystem = unitSystemOf(dependencies.displayService.getSettings());
-    const query = requestUrl(request).searchParams;
-    const type = query.get("type");
-    // From a keg's tag that has no keg yet.
-    const number = /^[1-9]\d{0,8}$/u.test(query.get("number") ?? "") ? query.get("number") : null;
-    const preset = KEG_PRESETS.find(({ id }) => id === type);
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/keg-room-keg-new",
-      "Add Keg",
-      "/admin/keg-room/kegs/new",
-      {
-        breadcrumbParents: [PHYSICAL_KEGS_CRUMB],
-        kegNumber: number,
-        units: kegFormUnits(unitSystem),
-        presets: KEG_PRESETS.map(({ id, label }) => ({
-          label,
-          href: `/admin/keg-room/kegs/new?type=${id}${number === null ? "" : `&number=${number}`}`,
-          current: id === preset?.id,
-        })),
-        preset:
-          preset === undefined
-            ? null
-            : {
-                label: preset.label,
-                capacity: measurementInput("kegVolume", preset.capacityMl, unitSystem),
-                emptyWeight: measurementInput("weight", preset.tareG, unitSystem),
-              },
-      },
-    );
+    renderNewKeg(dependencies, { request, response, context });
   });
 
   registerAdminGet(
@@ -544,34 +598,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
   );
 
   registerAdminGet(dependencies, "/admin/keg-room/fills/new", (request, response, context) => {
-    const activeKegs = dependencies.kegService.listKegs({ isActive: true });
-    const occupiedKegIds = new Set(
-      dependencies.fillService
-        .listFills()
-        .filter((fill) => fill.state !== "ended")
-        .map((fill) => fill.kegId),
-    );
-    const beverages = dependencies.beverageService
-      .listBeverages()
-      .map((item) => ({ id: item.beverage.id, name: item.effectivePresentation.name }));
-    const kegs = activeKegs
-      .filter((keg) => !occupiedKegIds.has(keg.id))
-      .map((keg) => ({ id: keg.id, kegNumber: keg.kegNumber, label: keg.label }));
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/keg-room-fill",
-      "Add Filled Keg",
-      "/admin/keg-room/fills/new",
-      {
-        beverages,
-        kegs,
-        chosenKegId: requestUrl(request).searchParams.get("keg"),
-        missing: missingForFill(beverages.length === 0, kegs.length === 0),
-      },
-    );
+    renderNewFill(dependencies, { request, response, context });
   });
 
   registerAdminGet(
@@ -669,6 +696,9 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
       );
     },
     "Keg added.",
+    {},
+    undefined,
+    (page, refused) => renderNewKeg(dependencies, page, refused),
   );
   /**
    * Saves one Keg form: each posts only its own fields, and the rest of the Keg stays as it is.
@@ -802,6 +832,9 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
       );
     },
     "Filled Keg added.",
+    {},
+    undefined,
+    (page, refused) => renderNewFill(dependencies, page, refused),
   );
   // Static queue reorder path is registered before /:id action paths. The
   // browser enhancement submits the complete ordered list; the service

@@ -1,4 +1,4 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 function hasControl(value: string): boolean {
   return /[\r\n\u0000]/u.test(value);
@@ -35,4 +35,9 @@ export function redirect(response: ServerResponse, location: string): void {
   }
   response.writeHead(303, { location, "cache-control": "no-store" });
   response.end();
+}
+
+/** Whether a person's browser asked for this, rather than a script or a device. */
+export function wantsPage(request: IncomingMessage, pathname: string): boolean {
+  return !pathname.startsWith("/api/") && (request.headers.accept ?? "").includes("text/html");
 }

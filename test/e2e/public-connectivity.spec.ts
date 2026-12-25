@@ -77,7 +77,7 @@ test("integration status refreshes stay out of the public header while Admin and
     await admin.goto("/admin/overview");
     await expect(
       admin.getByRole("region", { name: "Connections" }).locator(".status-line"),
-    ).toHaveText(/Connected|Partial|Disconnected/u);
+    ).toHaveText(/Connected|Partly connected|Disconnected/u);
   } finally {
     try {
       await restoreTap?.();

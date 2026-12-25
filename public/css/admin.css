@@ -1418,9 +1418,9 @@
     display: grid;
     gap: var(--space-4);
   }
-  .outbound-subscription-group h3 {
+  .outbound-subscription-group__title {
     margin: 0 0 var(--space-2);
-    font-size: var(--text-body);
+    font-weight: var(--weight-strong);
   }
   .outbound-header-row {
     display: grid;
@@ -1492,6 +1492,9 @@
   }
   .choice-group:has(input[value="all"]:checked) .choice-group__list {
     display: none;
+  }
+  .code-text {
+    overflow-wrap: anywhere;
   }
   .code-text,
   .message-preview {

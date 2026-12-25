@@ -1,3 +1,5 @@
+import type { PublicHeaderView } from "../../dashboard/types.ts";
+import type { StatusBadge } from "./presentation.ts";
 import type { ConnectionReading, ConnectionSummary } from "../../connectors/types.ts";
 import { pourVolume, temperature, volume } from "./presentation.ts";
 import { measurementText, type UnitSystem } from "./units.ts";
@@ -75,4 +77,19 @@ export function readingValue(
     default:
       return `${Math.round(value)}%`;
   }
+}
+
+/** How the connections do as a whole. One that fails doesn't make the others "disconnected". */
+export function connectionsBadge(
+  connectivity: PublicHeaderView["connectivity"],
+  connections: readonly { readonly status: { readonly word: string } }[],
+): StatusBadge {
+  if (connections.length === 0) return { label: "Nothing connected yet", tone: "muted" };
+  if (connectivity === "healthy") return { label: "Connected", tone: "healthy" };
+  if (
+    connectivity === "disconnected" &&
+    !connections.some(({ status }) => status.word === "working")
+  )
+    return { label: "Disconnected", tone: "critical" };
+  return { label: "Partly connected", tone: "degraded" };
 }
