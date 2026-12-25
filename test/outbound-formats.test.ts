@@ -345,7 +345,9 @@ async function mysteryTap(context: TestContext) {
 void test("a Mystery Tap stays hidden in every format, for as long as it is one", async (context) => {
   const h = await mysteryTap(context);
   for (const payloadFormat of ["names", "discord", "template"] as const) h.hook(payloadFormat);
-  const hidden = new RegExp([SECRET, STYLE, TAP_NAME, ...h.ids, "9\\.5"].join("|"), "u");
+  // The ABV, but not the seconds of a time such as 12:06:19.542.
+  const abv = String.raw`(?<!\d)9\.5`;
+  const hidden = new RegExp([SECRET, STYLE, TAP_NAME, ...h.ids, abv].join("|"), "u");
   h.pour();
   const bodies = await h.sent();
   assert.equal(bodies.length, 3);
