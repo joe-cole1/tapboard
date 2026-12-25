@@ -220,8 +220,6 @@
     font-family: var(--font-heading);
     font-size: var(--text-caption);
     font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
   }
   .admin-nav-group ul {
     display: grid;
@@ -904,12 +902,12 @@
 
   .autosave-status {
     min-height: 1.25rem;
-    color: var(--muted-text, var(--muted));
+    color: var(--muted);
     font-size: var(--text-small);
   }
 
   .autosave-status[data-autosave-state="saving"] {
-    color: var(--accent-strong);
+    color: var(--accent-readable);
   }
 
   .autosave-status[data-autosave-state="saved"] {

@@ -28,7 +28,7 @@ void test("display stylesheet params accept only bounded themes, accents, and pr
   assert.equal(validateStylesheetParams("light_minimal", "amber", "comic-sans"), undefined);
   assert.equal(
     displayStylesheetHref("light_minimal", "#abcdef", "system"),
-    "/assets/css/display.css?v=5&theme=light_minimal&accent=%23abcdef&font=system",
+    "/assets/css/display.css?v=6&theme=light_minimal&accent=%23abcdef&font=system",
   );
 });
 
@@ -421,34 +421,6 @@ void test("every Tap badge is readable on its card in every palette", () => {
       }
     }
   }
-});
-
-void test("the unknown-health dot has 3:1 on the card's grounds in every palette and is grey in Monochrome", () => {
-  for (const theme of DISPLAY_THEMES) {
-    for (const accent of EVERY_ACCENT) {
-      for (const [scope, block] of paletteBlocks(
-        generateDisplayStylesheet(theme, accent, "system").css,
-      )) {
-        // A Tap card is the surface at 88% over the background.
-        for (const ground of ["--background", "--surface"]) {
-          const ratio = contrastRatio(role(block, "--unknown"), role(block, ground));
-          assert.ok(
-            ratio >= 3,
-            `${theme}/${accent} ${scope} unknown on ${ground}: ${ratio.toFixed(2)}`,
-          );
-        }
-      }
-    }
-  }
-  const monochrome = paletteBlocks(
-    generateDisplayStylesheet("monochrome", "amber", "system").css,
-  )[0]![1];
-  const unknown = role(monochrome, "--unknown");
-  assert.ok(
-    unknown.slice(1, 3) === unknown.slice(3, 5) && unknown.slice(3, 5) === unknown.slice(5, 7),
-  );
-  // It stays distinguishable from the degraded dot.
-  assert.notEqual(unknown, monochrome.get("--warning"));
 });
 
 void test("the On Deck shadow colour follows the theme", () => {

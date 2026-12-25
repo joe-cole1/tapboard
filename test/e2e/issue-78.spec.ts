@@ -33,7 +33,7 @@ async function startWar(page: Page, firstTap: number, secondTap: number): Promis
   const guest = page.locator("[data-tap-wars-guest-preview]");
   await expect(guest.locator('[data-tap-wars-tap="1"]')).toHaveText(`Tap ${firstTap}`);
   await expect(guest.locator('[data-tap-wars-tap="2"]')).toHaveText(`Tap ${secondTap}`);
-  await expect(guest.locator("[data-tap-wars-status]")).toHaveText("TAP WARS! Vote below");
+  await expect(guest.locator("[data-tap-wars-status]")).toHaveText("Tap Wars! Vote below");
   await page.getByRole("button", { name: "Start Tap War" }).click();
   await expect(page.getByRole("heading", { name: "Current Tap War" })).toBeVisible();
 }
@@ -162,6 +162,28 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
     // Each side's name and percentage sit inside the bar, one at each end, without overlapping.
     expect(geometry.labelsInsideBar).toBe(true);
     expect(geometry.labelsApart).toBe(true);
+    // The vote button never covers the labels at the bottom of its card, in a short window too.
+    const cards = await page.locator("[data-tap-wars-participant]").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        // A card with a description and figures, which the fixture's cards don't all have.
+        const description = node.querySelector<HTMLElement>('[data-field="description"]')!;
+        description.textContent =
+          "A made-up beer with a description of more than one line. ".repeat(3);
+        description.hidden = false;
+        const metrics = node.querySelector<HTMLElement>('[data-field="metrics"]')!;
+        metrics.innerHTML =
+          "<div><dt>IBU</dt><dd>24</dd></div><div><dt>OG</dt><dd>1.050</dd></div>";
+        metrics.hidden = false;
+        const button = node.querySelector("[data-tap-wars-vote] button")!.getBoundingClientRect();
+        const label = node.querySelector("[data-tap-wars-card-badge]")!.getBoundingClientRect();
+        const card = node.getBoundingClientRect();
+        return { clear: button.bottom <= label.top, inside: label.bottom <= card.bottom };
+      }),
+    );
+    expect(cards, `${viewport.width}x${viewport.height}`).toEqual([
+      { clear: true, inside: true },
+      { clear: true, inside: true },
+    ]);
   }
   await expect(banner.locator('[data-tap-wars-label="1"]')).toContainText(war.side1.title);
   await expect(banner.locator('[data-tap-wars-label="2"]')).toContainText("—");

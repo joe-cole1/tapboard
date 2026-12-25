@@ -166,7 +166,8 @@ function count(
     | "telemetry_sources"
     | "telemetry_measurements"
     | "telemetry_ingest_receipts"
-    | "simulation_fill_volumes",
+    | "simulation_fill_volumes"
+    | "machine_api_keys",
   tapId?: string,
 ): number {
   if (table === "pours") return newPours(database, tapId).length;
@@ -855,6 +856,28 @@ void test("rotation, revocation and authority changes fail visibly without steal
       h.runner.listSensors().find((sensor) => sensor.tapId === revoked!.tapId)!.status,
       "error",
     );
+  } finally {
+    h.close();
+  }
+});
+
+void test("restarting the simulator doesn't leave replaced sensor keys behind", () => {
+  const h = harness();
+  try {
+    warm(h);
+    const restart = () => {
+      h.runner.stop();
+      h.runner.start();
+    };
+    // The keys of the last start stay on record as revoked; older ones go.
+    restart();
+    const keys = count(h.database, "machine_api_keys");
+    restart();
+    restart();
+    assert.equal(count(h.database, "machine_api_keys"), keys);
+    h.advance(15_000);
+    assert.equal(h.runner.listSensors()[0]!.status, "ready");
+    assert.equal(h.errors.length, 0);
   } finally {
     h.close();
   }

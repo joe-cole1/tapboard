@@ -51,7 +51,6 @@
     --scrim: rgb(0 0 0 / 60%);
     --warning: #f59e0b;
     --success: #22c55e;
-    --unknown: #a855f7;
     --font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
     --font-heading: var(--font-family);
     --density: 1;

@@ -7,7 +7,7 @@
   const percent = (side) => side.percentage === null ? "—" : side.percentage + "%";
   const winner = war?.winnerSide === 1 ? war.side1 : war?.winnerSide === 2 ? war.side2 : null;
   const leader = war?.leaderSide === 1 ? war.side1 : war?.leaderSide === 2 ? war.side2 : null;
-  const headline = !war ? "" : war.status === "active" ? "TAP WARS! Vote below" : war.status === "paused" ? "TAP WARS! Voting paused" : war.isTie ? "TAP WARS — IT'S A TIE!" : "TAP WARS WINNER — " + winner.title + "!";
+  const headline = !war ? "" : war.status === "active" ? "Tap Wars! Vote below" : war.status === "paused" ? "Tap Wars! Voting paused" : war.isTie ? "Tap Wars — it's a tie!" : "Tap Wars winner — " + winner.title + "!";
   const meterLabel = !war ? "" : noVotes ? war.side1.title + " versus " + war.side2.title + ". No votes yet." : "Vote split: " + war.side1.title + " " + war.side1.percentage + " percent; " + war.side2.title + " " + war.side2.percentage + " percent.";
   const resultLabel = !war ? "" : noVotes ? (war.status === "completed" ? "Final result: Tie. Total votes: 0." : "No votes yet.") : war.status === "completed" ? (war.isTie ? "Final result: Tie." : "Final result: " + winner.title + " wins.") + " Total votes: " + war.totalVotes + "." : war.isTie ? "Tie. Total votes: " + war.totalVotes + "." : leader.title + " is currently leading. Total votes: " + war.totalVotes + ".";
 %>
@@ -25,7 +25,7 @@
   <button type="button" class="button button--primary tap-wars-banner__results" data-tap-wars-results aria-haspopup="dialog" hidden>View results</button>
 </section>
 <dialog class="tap-wars-dialog" data-tap-wars-dialog aria-labelledby="tap-wars-dialog-title">
-  <div class="header-row tap-wars-dialog__header"><div><p class="eyebrow">Tap Wars</p><h2 id="tap-wars-dialog-title">Results</h2></div><form method="dialog"><button class="button button--primary" aria-label="Close Tap Wars results">Close</button></form></div>
+  <div class="header-row tap-wars-dialog__header"><div><p class="eyebrow">Tap Wars</p><h2 id="tap-wars-dialog-title">Results</h2></div><form method="dialog"><button class="button button--secondary" aria-label="Close Tap Wars results">Close</button></form></div>
   <p class="tap-wars-dialog__status" data-tap-wars-dialog-status aria-live="polite"><%= resultLabel %></p>
   <dl class="tap-wars-dialog__results" data-tap-wars-dialog-results>
     <% if (war) { %><% for (const side of [war.side1, war.side2]) { %><div data-tap-wars-dialog-side="<%= side.side %>"><dt>Tap <%= side.tapNumber %> · <%= side.title %></dt><dd><strong><%= side.voteCount %> vote<%= side.voteCount === 1 ? "" : "s" %></strong><span><%= side.percentage === null ? "—" : side.percentage + "%" %></span></dd></div><% } %><% } %>

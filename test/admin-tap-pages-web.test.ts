@@ -66,7 +66,7 @@ void test("Tap Wars previews a matchup before it starts, through the public proj
   const pair = `?side1=${mystery.assignment.id}&side2=${open.assignment.id}`;
   const previewed = await page(pair);
   const guest = guestSection(previewed);
-  assert.match(guest, /data-tap-wars-status>TAP WARS! Vote below</u);
+  assert.match(guest, /data-tap-wars-status>Tap Wars! Vote below</u);
   assert.match(guest, /data-tap-wars-side="1">Mystery Tap</u);
   assert.match(guest, /data-tap-wars-side="2">Open Pale Ale</u);
   assert.match(guest, /data-tap-wars-message>No votes yet</u);

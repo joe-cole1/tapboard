@@ -136,7 +136,7 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   assert.equal(status.sensors.length, 6);
   const simulator = await h.request("/admin/simulator");
   assert.equal(simulator.status, 200);
-  assert.match(await simulator.text(), /SIMULATION/);
+  assert.match(await simulator.text(), /<strong>Simulation<\/strong>/);
   const dashboard = (await (
     await h.request("/api/public/dashboard")
   ).json()) as PublicDashboardView;

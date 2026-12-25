@@ -152,3 +152,14 @@ function validateSensor(value: SimulationSensor): void {
   if (typeof value.online !== "boolean" || typeof value.noiseEnabled !== "boolean")
     throw new TypeError("Simulation sensor switches must be boolean");
 }
+
+/** Every start issues new sensor keys, so the ones replaced by earlier starts would pile up. */
+export function deleteReplacedSensorKeys(database: DatabaseExecutor): void {
+  database
+    .prepare(
+      `DELETE FROM machine_api_keys
+       WHERE revoked_at IS NOT NULL
+         AND id IN (SELECT replacement_for_id FROM machine_api_keys)`,
+    )
+    .run();
+}

@@ -814,7 +814,6 @@
   .workspace-banner strong {
     font-size: var(--text-caption);
     font-weight: var(--weight-black);
-    letter-spacing: 0.1em;
   }
   .workspace-banner a {
     color: inherit;
