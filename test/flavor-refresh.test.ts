@@ -4,7 +4,10 @@ import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { BrewfatherSyncCoordinator } from "../src/features/beverages/brewfather/sync.ts";
-import { sanitizeBatchSummary } from "../src/features/beverages/brewfather/sanitizer.ts";
+import {
+  sanitizeBatchSummary,
+  sanitizeRecipeSnapshot,
+} from "../src/features/beverages/brewfather/sanitizer.ts";
 import {
   saveRecipeSnapshot,
   upsertCandidate,
@@ -23,7 +26,8 @@ const payload = {
     miscs: [],
   },
 };
-function setup(fetchFn: typeof fetch) {
+/** A linked beer, with the recipe of its last sync unless it has none yet. */
+function setup(fetchFn: typeof fetch, { recipe = true } = {}) {
   const db = openDatabase(":memory:");
   const secrets = createSecretsService(db, { rootKey: Buffer.alloc(32, 4).toString("base64url") });
   const coordinator = new BrewfatherSyncCoordinator({ fetchFn });
@@ -45,30 +49,36 @@ function setup(fetchFn: typeof fetch) {
   });
   const linked = service.linkBrewfatherCandidate({ sourceBatchId: "batch" });
   const id = linked.beverage.id;
-  saveRecipeSnapshot(db, {
-    beverageId: id,
-    accountId: "default",
-    sourceBatchId: "batch",
-    sourceRecipeId: "recipe",
-    state: "linked_current",
-    recipeJson: '{"name":"Legacy","ingredients":{"hops":[]}}',
-    recipeFingerprint: "a".repeat(64),
-    createdAt: "before",
-  });
+  if (recipe) {
+    const last = sanitizeRecipeSnapshot({ ...payload.recipe, name: "Last sync" })!;
+    saveRecipeSnapshot(db, {
+      beverageId: id,
+      accountId: "default",
+      sourceBatchId: "batch",
+      sourceRecipeId: "recipe",
+      state: "linked_current",
+      recipeJson: last.recipeJson,
+      recipeFingerprint: last.recipeFingerprint,
+      createdAt: "before",
+    });
+  }
   return { db, service, id };
 }
-void test("unchanged remote detail enriches old schema once, then snapshot hash no-op retains same history", async () => {
+void test("a linked beer waits for its recipe, gets it once, and an unchanged one adds no history", async () => {
   let calls = 0;
-  const c = setup(() => {
-    calls++;
-    return Promise.resolve(Response.json(payload));
-  });
+  const c = setup(
+    () => {
+      calls++;
+      return Promise.resolve(Response.json(payload));
+    },
+    { recipe: false },
+  );
   try {
     assert.equal(c.service.getBeverage(c.id).brewingEnrichmentPending, true);
     await c.service.syncBrewfather();
     assert.equal(c.service.getBeverage(c.id).brewingEnrichmentPending, false);
     const first = readRecipeSnapshots(c.db, c.id);
-    assert.equal(first.length, 2);
+    assert.equal(first.length, 1);
     await c.service.syncBrewfather();
     assert.equal(calls, 2);
     assert.deepEqual(readRecipeSnapshots(c.db, c.id), first);

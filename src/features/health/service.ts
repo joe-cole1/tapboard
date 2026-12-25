@@ -603,7 +603,7 @@ export class HealthService
           );
     const latestScaleMeasurement =
       flowAuthority !== undefined
-        ? flowReading === null || flowReading.measurementId === null
+        ? flowReading === null
           ? null
           : {
               measurementId: flowReading.measurementId,
@@ -627,7 +627,7 @@ export class HealthService
       epoch,
     );
     const latestTemperatureMeasurement =
-      temperatureReading === null || temperatureReading.measurementId === null
+      temperatureReading === null
         ? null
         : {
             measurementId: temperatureReading.measurementId,
@@ -648,7 +648,7 @@ export class HealthService
         conditionAuthority,
         epoch,
       );
-      if (reading !== null && reading.measurementId !== null) {
+      if (reading !== null) {
         latestConditionMeasurements[metric] = {
           measurementId: reading.measurementId,
           measuredAtMs: reading.measuredAtMs,

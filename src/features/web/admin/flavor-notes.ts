@@ -26,7 +26,6 @@ const FLAVOR_NOTES: Readonly<Record<string, string>> = {
   incomplete_grist_collection: "Some malts are missing or not recognized",
   incomplete_or_unsupported_hop_schedule: "Some hop additions are missing or not recognized",
   invalid_manual_override: "Your value could not be used",
-  legacy_snapshot_incomplete: "An older copy of the recipe, with less detail",
   limited_attenuation_body_proxy: "From how far the beer fermented",
   limited_attenuation_finish_proxy: "From how far the beer fermented",
   manual_canonical_scale: "Your value",

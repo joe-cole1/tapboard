@@ -2,14 +2,13 @@
  * Story's versioned heuristics are derived and never written into this contract. */
 export const BREWING_INPUT_SCHEMA_VERSION = 2 as const;
 export type BrewingInputFormat =
-  "brewfather-api-v2" | "brewfather-export-v3" | "beerjson" | "beerxml-1" | "custom" | "legacy";
+  "brewfather-api-v2" | "brewfather-export-v3" | "beerjson" | "beerxml-1" | "custom" | "none";
 export type BrewingProvenance =
   | "operator_override"
   | "batch_reported"
   | "batch_calculated"
   | "batch_estimate"
   | "recipe_target"
-  | "legacy"
   | "unavailable";
 export type BrewingScalarKey =
   | "og"

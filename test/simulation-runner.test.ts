@@ -17,8 +17,6 @@ import {
   readFillVolume,
   readSensor,
   readSettings,
-  setSeeded,
-  setFillVolume,
 } from "../src/features/simulation/repository.ts";
 import {
   SAMPLE_TANK_MAPPING,
@@ -32,8 +30,6 @@ import { estimateWords } from "../src/features/forecasting/forecast.ts";
 import { createForecastService } from "../src/features/forecasting/service.ts";
 import { RatingsService } from "../src/features/ratings/service.ts";
 import { HISTORY_BEERS } from "../src/features/simulation/history-beers.ts";
-import { LEGACY_BEERS } from "../src/features/simulation/legacy-samples.ts";
-import type { SimulationDependencies, SimulationSensor } from "../src/features/simulation/types.ts";
 import { resolveFlavorProfile } from "../src/features/story/profile.ts";
 import { VESSEL_IDS } from "../src/features/story/vessels.ts";
 import { createTapService, tapDeletionConfirmationLabel } from "../src/features/taps/service.ts";
@@ -1130,107 +1126,6 @@ void test("Fill volume follows moves and replacement switches, and survives a ru
   }
 });
 
-/** Seed only a new, dedicated simulation database, through ordinary domain services. */
-function seedLegacySimulation(dependencies: SimulationDependencies): readonly SimulationSensor[] {
-  const { database, tapService, kegService, beverageService, fillService, telemetryService } =
-    dependencies;
-  return database.withTransaction(() => {
-    if (readSettings(database).seeded) return listSensors(database);
-    // A forgotten marker is never permission to mix examples into an existing installation.
-    if (
-      tapService.listTaps().length > 0 ||
-      kegService.listKegs().length > 0 ||
-      beverageService.listBeverages().length > 0 ||
-      fillService.listFills().length > 0 ||
-      telemetryService.listSources().length > 0 ||
-      listSensors(database).length > 0
-    ) {
-      throw new ApplicationError({
-        category: "conflict",
-        code: "simulation.database_not_empty",
-        clientMessage: "Simulation can only be initialized in an empty, separate database.",
-      });
-    }
-
-    const actor = { actorType: "system" } as const;
-    for (const [index, beer] of LEGACY_BEERS.entries()) {
-      const { fraction, ...profile } = beer;
-      const tapNumber = index + 1;
-      const tap = tapService.createTap({ tapNumber, name: `Sample Tap ${tapNumber}` }, actor);
-      const beverage = beverageService.createCustomBeverage(
-        {
-          ...profile,
-          beverageType: "beer",
-          fg: 1.012,
-          description: "Fictional sample beer for the built-in Simulation workspace.",
-        },
-        actor,
-      );
-      const keg = kegService.createKeg(
-        {
-          kegNumber: tapNumber,
-          label: `Sample Keg ${tapNumber}`,
-          capacityMl: 19_000,
-          currentTareG: 4_200,
-        },
-        actor,
-      );
-      const fill = fillService.createFill(
-        { beverageId: beverage.beverage.id, kegId: keg.id },
-        actor,
-      );
-      setFillVolume(database, fill.id, keg.capacityMl * fraction);
-      // Initial plaintext is deliberately discarded. Each runner lifecycle rotates it in memory.
-      const { source } = telemetryService.createSource(
-        { name: `Simulation sensor ${tapNumber}` },
-        actor,
-      );
-      telemetryService.setTapInputs(
-        tap.id,
-        { level: [source.id], condition: [source.id], flow: [] },
-        actor,
-      );
-      tapService.assignFill(tap.id, { fillId: fill.id }, actor);
-      insertSensor(database, {
-        tapId: tap.id,
-        sourceId: source.id,
-        remainingMl: keg.capacityMl * fraction,
-        temperatureC: 4 + index * 0.2,
-        online: true,
-        noiseEnabled: false,
-        sequence: 0,
-      });
-    }
-
-    const onDeckBeer = beverageService.createCustomBeverage(
-      {
-        name: "Harvest Märzen",
-        beverageType: "beer",
-        style: "Märzen",
-        abv: 5.7,
-        ibu: 24,
-        srm: 12,
-        fg: 1.013,
-        fillGlass: "mug",
-        description: "Fictional sample beer waiting On Deck in Simulation.",
-      },
-      actor,
-    );
-    const onDeckKeg = kegService.createKeg(
-      { kegNumber: 7, label: "Sample On Deck Keg", capacityMl: 19_000, currentTareG: 4_200 },
-      actor,
-    );
-    const onDeckFill = fillService.createFill(
-      { beverageId: onDeckBeer.beverage.id, kegId: onDeckKeg.id },
-      actor,
-    );
-    setFillVolume(database, onDeckFill.id, onDeckKeg.capacityMl);
-    fillService.markOnDeck(onDeckFill.id, actor);
-    setSeeded(database);
-    return listSensors(database);
-  });
-}
-
 void test("history snapshots retain selected batch values and real brewing/barrel inputs", () => {
   const h = harness();
   try {
@@ -1275,135 +1170,6 @@ void test("history snapshots retain selected batch values and real brewing/barre
       }
     }
     assert.equal(h.telemetryService.listSources().length, 9);
-  } finally {
-    h.close();
-  }
-});
-
-void test("legacy upgrade preserves IDs, pours, physical volumes, controls and five assignment lifecycles", () => {
-  const h = harness();
-  try {
-    seedLegacySimulation(h);
-    h.runner.start();
-    h.advance(2500);
-    const sensors = h.runner.listSensors();
-    h.runner.pour(sensors[0]!.tapId, 4);
-    h.advance(15000);
-    h.runner.setNoise(sensors[5]!.tapId, true);
-    h.runner.setTemperature(sensors[5]!.tapId, 8);
-    h.runner.setOnline(sensors[5]!.tapId, false);
-    h.runner.stop();
-    const beforeSensors = listSensors(h.database);
-    const beforeFills = h.fillService.listFills();
-    const beforeTaps = h.tapService.listTaps();
-    const physical = h.database
-      .prepare("SELECT * FROM simulation_fill_volumes ORDER BY fill_id")
-      .all();
-    const pours = h.database.prepare("SELECT * FROM pours").all();
-    const settings = readSettings(h.database);
-    h.seed();
-    assert.deepEqual(listSensors(h.database), beforeSensors);
-    assert.deepEqual(
-      h.database.prepare("SELECT * FROM simulation_fill_volumes ORDER BY fill_id").all(),
-      physical,
-    );
-    assert.deepEqual(h.database.prepare("SELECT * FROM pours").all(), pours);
-    assert.deepEqual(readSettings(h.database), settings);
-    assert.deepEqual(
-      new Set(h.fillService.listFills().map((f) => f.id)),
-      new Set(beforeFills.map((f) => f.id)),
-    );
-    for (const tap of beforeTaps.slice(0, 5))
-      assert.equal(h.tapService.getTap(tap.id).activeAssignment!.id, tap.activeAssignment!.id);
-    assert.equal(h.tapService.getTap(beforeTaps[5]!.id).enabled, false);
-    assert.equal(h.tapService.getTap(beforeTaps[5]!.id).activeAssignment, null);
-    assert.deepEqual(
-      h.fillService
-        .listFills({ state: "on_deck" })
-        .toSorted((a, b) => a.onDeckOrder! - b.onDeckOrder!)
-        .map((f) => f.beverageName),
-      ["Hefeweizen", "Spiced Lager"],
-    );
-    const writes = h.database.prepare<[], { n: number }>("SELECT total_changes() AS n").get()!.n;
-    h.seed();
-    assert.equal(
-      h.database.prepare<[], { n: number }>("SELECT total_changes() AS n").get()!.n,
-      writes,
-    );
-    h.runner.start();
-    h.advance(2500);
-    h.runner.pour(sensors[0]!.tapId, 4);
-    h.advance(15000);
-    assert.equal(count(h.database, "pours"), 2);
-    assert.equal(h.errors.length, 0);
-  } finally {
-    h.close();
-  }
-});
-
-void test("legacy customization and changed topology remain authoritative", () => {
-  for (const customization of ["rename", "scalar", "recipe", "manual", "topology"] as const) {
-    const h = harness();
-    try {
-      seedLegacySimulation(h);
-      const tap = h.tapService.listTaps()[0]!;
-      const id = tap.activeAssignment!.beverageId;
-      const current = h.beverageService.getBeverage(id);
-      if (customization === "rename")
-        h.beverageService.updateCustomBeverage(id, current.beverage.updatedAt, { name: "My beer" });
-      if (customization === "scalar")
-        h.beverageService.updateCustomBeverage(id, current.beverage.updatedAt, { og: 1.05 });
-      if (customization === "recipe")
-        h.beverageService.updateCustomBeverage(id, current.beverage.updatedAt, {
-          recipe: { notes: "My recipe" },
-        });
-      if (customization === "manual") h.beverageService.updateSensoryOverrides(id, { roast: 0 });
-      if (customization === "topology") h.tapService.updateTap(tap.id, { name: "My tap" });
-      const before = h.beverageService.getBeverage(id);
-      const assignments = h.tapService.listTaps().map((t) => t.activeAssignment!.id);
-      h.seed();
-      assert.deepEqual(
-        h.tapService.listTaps().map((t) => t.activeAssignment!.id),
-        assignments,
-      );
-      assert.equal(h.fillService.listFills({ state: "on_deck" }).length, 1);
-      const after = h.beverageService.getBeverage(id);
-      if (customization !== "topology") assert.deepEqual(after, before);
-      else assert.equal(after.effectivePresentation.name, "Oktoberfest");
-      assert.equal(
-        h.beverageService.getBeverage(h.tapService.listTaps()[1]!.activeAssignment!.beverageId)
-          .effectivePresentation.name,
-        "Saison",
-      );
-    } finally {
-      h.close();
-    }
-  }
-});
-
-void test("legacy import failure rolls back profiles, snapshots, topology and density epochs", () => {
-  const h = harness();
-  try {
-    seedLegacySimulation(h);
-    h.runner.start();
-    h.advance(2500);
-    h.runner.stop();
-    const before = h.database
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-      )
-      .all() as { name: string }[];
-    const snapshot = () =>
-      before.map(({ name }) => [name, h.database.prepare(`SELECT * FROM ${name}`).all()]);
-    const rows = snapshot();
-    const attach = h.beverageService.attachOfflineRecipeSnapshot.bind(h.beverageService);
-    let calls = 0;
-    h.beverageService.attachOfflineRecipeSnapshot = (...args) => {
-      if (++calls === 3) throw new Error("Injected history import failure");
-      return attach(...args);
-    };
-    assert.throws(() => h.seed(), /Injected history import failure/);
-    assert.deepEqual(snapshot(), rows);
   } finally {
     h.close();
   }

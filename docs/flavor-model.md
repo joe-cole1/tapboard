@@ -6,7 +6,7 @@ The fixed axis order is malt, hops, bitterness, sweetness, body, roast, tartness
 
 ## Inputs and source selection
 
-Beverages owns normalization and persisted source snapshots; Story owns calculation and privacy projections. Snapshot payload schema version 2 contains `brewingInputs`. This payload version is independent of the source record's revision. Legacy snapshots are adapted conservatively without rewriting historical rows; incomplete legacy and Custom ingredient schedules cannot establish absence.
+Beverages owns normalization and persisted source snapshots; Story owns calculation and privacy projections. Snapshot payload schema version 2 contains `brewingInputs`. This payload version is independent of the source record's revision. A beverage without a recipe uses only its own type and numbers; it and an incomplete Custom ingredient schedule cannot establish absence.
 
 Provider scalars use the first **valid** candidate, retaining zero, source path, units, provenance, and invalid-candidate diagnostics:
 
@@ -71,7 +71,7 @@ Radar requires all eight numeric axes with supported recipe or manual sources; l
 
 ## Persistence, refresh, and verification
 
-Malt and hops manual overrides are nullable, like the other six axes. Effective guidance is derived and is not stored. The existing bounded linked-batch detail loop prioritizes old payload schemas for enrichment; it does not discover new accounts or rewrite legacy records opportunistically. Successful refresh persists a coherent last-good source state only after rechecking the same beverage link and account configuration/lifecycle across awaits. Failed detail retrieval preserves last-good data. Enrichment pending is an Admin state, not a health failure.
+Malt and hops manual overrides are nullable, like the other six axes. Effective guidance is derived and is not stored. A linked beverage shows that it waits for recipe details until its first recipe is read. Successful refresh persists a coherent last-good source state only after rechecking the same beverage link and account configuration/lifecycle across awaits. Failed detail retrieval preserves last-good data. Waiting for recipe details is an Admin state, not a health failure.
 
 The full offline fixture corpus stays in test/report tooling. It is never imported into a normal volume, sent to a browser, written to logs, or fetched from a private account for this workflow. Simulation alone uses seven minimized anonymized history snapshots: five on-tap beers (Oktoberfest (fixture B064), Saison (fixture B058), Porter (fixture B061), IPA (fixture B033), Bourbon Barrel Stout (fixture B026)) and two On Deck (Hefeweizen (fixture B052), Spiced Lager (fixture B060)). Their labels are truthful style/fixture identifiers because original names are unavailable. Selected historical scalars, normalized ingredients, and process facts supply recipe guidance without fabricated sensory overrides. The internal offline attachment stores payload-schema-2 snapshots as immutable detached Custom sources in the synthetic `offline-history` namespace, with no real account, external link, HTTP route, or additional schema migration. Historical fermentation volume and simulated keg volume remain separate. Regenerate the machine-readable corpus report with Node 24:
 
