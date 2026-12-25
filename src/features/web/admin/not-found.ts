@@ -1,7 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
+import { redirect, sendHtml, wantsPage } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
-import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
+import {
+  ADMIN_THEME_COLORS,
+  displayStylesheetHref,
+  displayThemeColors,
+} from "../../display/palette.ts";
 import { type AdminContext, adminContext, pageMessage, signInLocation } from "./context.ts";
 import { adminBreadcrumbs, adminNav } from "./layout.ts";
 import type {
@@ -40,6 +44,21 @@ export function renderAdminNotFound(
 export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDependencies): void {
   dependencies.router.setNotFoundHandler((request, response, pathname) => {
     if (!pathname.startsWith("/admin/")) {
+      if (wantsPage(request, pathname)) {
+        const sharedDisplay = dependencies.dashboardService.getDisplayDefaults();
+        const { theme, accent, font } = sharedDisplay;
+        sendHtml(
+          response,
+          404,
+          dependencies.renderer.render("/public/not-found", {
+            sharedDisplay,
+            header: dependencies.dashboardService.getHeader(),
+            themeColors: displayThemeColors(theme),
+            displayStylesheetHref: displayStylesheetHref(theme, accent, font),
+          }),
+        );
+        return;
+      }
       throw new ApplicationError({
         category: "not_found",
         code: "http.not_found",

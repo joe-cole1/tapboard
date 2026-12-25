@@ -93,7 +93,7 @@ export class KegService {
         throw new ApplicationError({
           category: "conflict",
           code: "keg.keg_number_in_use",
-          clientMessage: "A physical keg with this keg number already exists.",
+          clientMessage: "There is already a Keg with this number.",
           details: { kegNumber: validated.kegNumber },
         });
       }
@@ -173,7 +173,7 @@ export class KegService {
           throw new ApplicationError({
             category: "conflict",
             code: "keg.keg_number_in_use",
-            clientMessage: "A physical keg with this keg number already exists.",
+            clientMessage: "There is already a Keg with this number.",
             details: { kegNumber: nextKegNumber },
           });
         }

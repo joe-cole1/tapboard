@@ -6,6 +6,14 @@
     <section aria-labelledby="story-not-found"><h1 id="story-not-found">Story unavailable</h1><p>This tap story is not available.</p></section>
   <% } else { const story = it.story; const presentation = story.presentation; const current = story.currentFill; %>
     <nav class="story-navigation" aria-label="Story navigation"><a class="story-back" href="/">← Back</a><% if (story.recipes && (story.recipes.custom || story.recipes.sources.length > 0)) { %><a class="story-back" href="#story-recipes">View recipe</a><% } %><% if (it.fromTag) { %><a class="story-back" href="/admin/login?next=%2Ft%2F<%= story.tapNumber %>">Admin</a><% } %></nav>
+    <section class="story-rating" aria-labelledby="story-rating">
+      <p class="story-rating__title" id="story-rating">What do you think?</p>
+      <form class="cluster" action="/api/public/taps/<%= encodeURIComponent(it.tapId) %>/ratings" method="post" data-story-rating>
+        <% for (const { value, label, emoji } of it.ratingButtons) { %><button class="button button--secondary" type="submit" name="rating" value="<%= value %>"><span class="story-rating__emoji" aria-hidden="true"><%= emoji %></span> <%= label %></button><% } %>
+        <span class="story-rating__likes"<% if (!it.likes) { %> hidden<% } %> data-rating-likes><span aria-hidden="true">❤️</span> <span data-rating-likes-text><%= it.likes %></span></span>
+        <span class="story-rating__answer" role="status" data-rating-status><%= it.rated === "yes" ? "Thanks!" : it.rated === "no" ? "That could not be counted." : "" %></span>
+      </form>
+    </section>
     <header class="story-header">
       <h1>Tap <%= story.tapNumber %> · <%= story.title %></h1>
     </header>
@@ -23,13 +31,6 @@
         </dl>
         <% if (presentation.description) { %><p><%= presentation.description %></p><% } %>
       </div>
-    </section>
-    <section aria-labelledby="story-rating">
-      <h2 id="story-rating">What do you think?</h2>
-      <form class="cluster story-rating" action="/api/public/taps/<%= encodeURIComponent(it.tapId) %>/ratings" method="post" data-story-rating>
-        <% for (const { value, label } of it.ratingButtons) { %><button class="button button--secondary" type="submit" name="rating" value="<%= value %>"><%= label %></button><% } %>
-        <span class="story-rating__answer" role="status" data-rating-status><%= it.rated === "yes" ? "Thanks!" : it.rated === "no" ? "That could not be counted." : "" %></span>
-      </form>
     </section>
     <section aria-labelledby="story-sensory">
       <h2 id="story-sensory">Flavor profile</h2>

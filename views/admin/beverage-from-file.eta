@@ -36,7 +36,7 @@
             <% } %>
           </tbody>
         </table>
-        <div class="form-actions"><a class="button button--secondary" href="/admin/beverages/from-file">Another file</a><button class="button button--primary" type="submit">Add chosen recipes</button></div>
+        <div class="form-actions"><button class="button button--primary" type="submit">Add chosen recipes</button><a class="button button--secondary" href="/admin/beverages/from-file">Another file</a></div>
       </form>
     </section>
   <% } else { %>
@@ -48,7 +48,7 @@
       <p class="muted" data-file-import-status aria-live="polite"></p>
       <p class="muted">BeerXML, BeerJSON or a Brewfather JSON export, up to 5 MiB, with one or more recipes.
         In BeerSmith: File → Export → BeerXML. Brewing notes and brewer names aren't kept.</p>
-      <div class="form-actions"><a class="button button--secondary" href="/admin/beverages">Cancel</a><button class="button button--primary" type="submit">Read file</button></div>
+      <div class="form-actions"><button class="button button--primary" type="submit">Read file</button><a class="button button--secondary" href="/admin/beverages">Cancel</a></div>
     </form>
   <% } %>
 </main>

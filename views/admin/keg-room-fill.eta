@@ -142,23 +142,23 @@
       intro: "Record what you put in an empty keg.",
     }) %>
     <%~ include("/partials/admin-messages", { page: it.page }) %>
-    <section aria-labelledby="new-fill-form">
+    <section aria-label="Filled Keg details">
       <% if (it.missing) { %>
-        <%~ include("/partials/empty-state", { ...it.missing, id: "new-fill-form" }) %>
+        <%~ include("/partials/empty-state", it.missing) %>
         <% } else { %>
-        <h2 id="new-fill-form" class="sr-only">Filled Keg details</h2>
         <form class="form" action="/admin/fills/create" method="post"><input type="hidden" name="_csrf"
           value="<%= it.page.csrfToken %>" /><label class="field">Beverage <select name="beverageId" required>
           <option value="">Choose a beverage</option>
           <% for (const beverage of it.beverages) { %>
-            <option value="<%= beverage.id %>"><%= beverage.name %></option>
+            <option value="<%= beverage.id %>"<% if (beverage.id === it.typed.beverageId) { %> selected<% } %>><%= beverage.name %></option>
           <% } %>
           </select></label><label class="field">Keg <select name="kegId" required>
           <option value="">Choose a Keg</option>
           <% for (const keg of it.kegs) { %>
             <option value="<%= keg.id %>"<% if (keg.id === it.chosenKegId) { %> selected<% } %>>Keg <%= keg.kegNumber %><% if (keg.label) { %> — <%= keg.label %><% } %></option>
           <% } %>
-          </select></label><label class="field">Fill date <input name="fillDate" type="date" /></label><button class="button button--primary" type="submit">Add Filled Keg</button></form>
+          </select></label><label class="field">Fill date <input name="fillDate" type="date" value="<%= it.typed.fillDate ?? it.today %>" /></label>
+          <div class="form-actions"><button class="button button--primary" type="submit">Add Filled Keg</button><a class="button button--secondary" href="/admin/keg-room">Cancel</a></div></form>
       <% } %>
     </section>
   <% } %>

@@ -128,7 +128,7 @@ void test("the machine-key page's sample command is accepted and sends no keg le
     machineKey: "test-key",
     endpointUrl: `${CANONICAL_ORIGIN}/api/v1/telemetry/taps/1`,
   });
-  const command = /<pre><code>([\s\S]*?)<\/code><\/pre>/u.exec(html)?.[1];
+  const command = /<pre[^>]*><code>([\s\S]*?)<\/code><\/pre>/u.exec(html)?.[1];
   assert.ok(command);
   // The shell expands the command as it would for the operator; only curl is replaced.
   const body = execFileSync("sh", [

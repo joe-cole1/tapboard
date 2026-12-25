@@ -15,19 +15,20 @@
       actions: [{ label: "Add Filled Keg", href: "/admin/keg-room/fills/new", primary: true }],
     }) %>
   <% } else { %>
-    <form class="form" action="<%= it.tap.action %>" method="post"<% if (it.current) { %> data-confirm="Kick <%= it.current.label %>? This can't be undone."<% } %>>
+    <form class="form" action="<%= it.tap.action %>" method="post"<% if (it.current) { %> data-confirm="Kick <%= it.current.label %>?<% if (it.current.left) { %> It still has about <%= it.current.left %> left.<% } %> This can't be undone."<% } %>>
       <%~ include("/partials/hidden-fields", { fields: [
         { name: "_csrf", value: it.page.csrfToken },
         { name: "current", value: it.current ? it.current.id : "" },
       ] }) %>
       <% if (it.current) { %>
         <h2>Coming off</h2>
-        <p><strong><%= it.current.label %></strong> is empty and gets kicked.</p>
+        <p><strong><%= it.current.label %></strong> gets kicked: it counts as empty for good.</p>
+        <% if (it.current.left) { %><p class="warning"><strong>About <%= it.current.left %> is left.</strong> To keep this keg, <a href="<%= it.current.takeOffHref %>">take it off the Tap</a> instead.</p><% } %>
         <p class="muted">Its empty weight can be measured while it still stands on the scale. <a href="<%= it.current.weighHref %>">Weigh it first</a>.</p>
         <%~ include("/partials/kick-confirmation") %>
       <% } %>
       <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="lineCleaned" value="true" /> I cleaned the line</label>
-      <fieldset class="form">
+      <fieldset class="fieldset">
         <legend>Going on</legend>
         <% for (const fill of it.waiting) { %>
           <label class="choice"><input type="radio" name="next" value="<%= fill.id %>" required<% if (fill.chosen) { %> checked<% } %> /> <%= fill.label %><% if (fill.onDeck) { %> <span class="muted">· On Deck</span><% } %></label>

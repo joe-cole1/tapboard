@@ -116,6 +116,14 @@ export function measurementFromForm(
   return WHOLE.has(kind) ? Math.round(stored) : stored;
 }
 
+/** The units a form comes back in after it was refused: the ones its numbers were typed in. */
+export function refusedUnitSystem(
+  form: Readonly<Record<string, string>> | undefined,
+  current: UnitSystem,
+): UnitSystem {
+  return form?.units === "us" || form?.units === "metric" ? form.units : current;
+}
+
 /**
  * The unit system a form was drawn in, from its hidden `units` field. The setting can change
  * while a form is open, so the form says what its numbers mean.

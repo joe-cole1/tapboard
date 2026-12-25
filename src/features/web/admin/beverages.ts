@@ -15,6 +15,8 @@ import type { BeverageDetailResult } from "../../beverages/service.ts";
 import { SAFE_DISPLAY_COLOR } from "../../story/vessels.ts";
 import { MAX_BATCH_JSON_BODY_BYTES } from "../../../infrastructure/http/security/body.ts";
 import {
+  type AdminPageRequest,
+  type RefusedForm,
   registerAdminGet,
   registerAdminAction,
   autosaveFieldStrings,
@@ -56,6 +58,7 @@ import { nullable, optionalNumber, invalidForm } from "./forms.ts";
 import type {
   RegisterBeveragePagesDependencies,
   RegisterBeverageMutationsDependencies,
+  RenderAdminDependencies,
 } from "../contracts.ts";
 
 /** Rows in the import list; the newest come first. */
@@ -165,29 +168,7 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
   // Keep the static create path ahead of /:id so "new" can never be treated
   // as a beverage identifier by the small path router.
   registerAdminGet(dependencies, "/admin/beverages/new", (request, response, context) => {
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/beverage-new",
-      "Add beverage",
-      "/admin/beverages/new",
-      {
-        beverageTypes: BEVERAGE_TYPE_OPTIONS,
-        sensoryAxes: SENSORY_AXIS_OPTIONS,
-        fillGlassOptions: fillGlassOptions(),
-        // SRM and color start unset: a new beer's color matches its SRM.
-        colourPicker: displayColourPicker({
-          beverageType: "beer",
-          srm: null,
-          resolvedColor: SAFE_DISPLAY_COLOR,
-          colourOverridden: false,
-          linked: false,
-          srmOverridden: false,
-        }),
-      },
-    );
+    renderNewBeverage(dependencies, { request, response, context });
   });
 
   for (const tab of BEVERAGE_TABS) {
@@ -199,6 +180,39 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
       },
     );
   }
+}
+
+function renderNewBeverage(
+  dependencies: RenderAdminDependencies,
+  { request, response, context }: Omit<AdminPageRequest, "params">,
+  refused?: RefusedForm,
+): void {
+  const typed = refused?.form ?? {};
+  const srm = optionalNumber(withPickedSrm(typed).srm) ?? null;
+  renderAdmin(
+    dependencies,
+    response,
+    request,
+    context,
+    "/admin/beverage-new",
+    "Add beverage",
+    "/admin/beverages/new",
+    {
+      refused,
+      beverageTypes: BEVERAGE_TYPE_OPTIONS,
+      sensoryAxes: SENSORY_AXIS_OPTIONS,
+      fillGlassOptions: fillGlassOptions(),
+      // SRM and color start unset: a new beer's color matches its SRM.
+      colourPicker: displayColourPicker({
+        beverageType: "beer",
+        srm: Number.isFinite(srm) ? srm : null,
+        resolvedColor: typed.displayColor ?? SAFE_DISPLAY_COLOR,
+        colourOverridden: typed.displayColorCustom === "true",
+        linked: false,
+        srmOverridden: false,
+      }),
+    },
+  );
 }
 
 /**
@@ -336,6 +350,9 @@ export function registerBeverageMutations(
       return `/admin/beverages/${created.beverage.id}`;
     },
     "Beverage added.",
+    {},
+    undefined,
+    (page, refused) => renderNewBeverage(dependencies, page, refused),
   );
   registerAdminAction(
     dependencies,

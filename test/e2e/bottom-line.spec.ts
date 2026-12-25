@@ -171,3 +171,47 @@ for (const javaScriptEnabled of [true, false])
     await expect(page.getByRole("checkbox", { name: `Bitter ${suffix}` })).toBeChecked();
     await context.close();
   });
+
+test("a wall screen reads well: a long line moves without rushing the browser, and text ends in …", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("/");
+  // A long description and a value on a real card, as a live update would leave them.
+  const card = page.locator("a.tap-card").first();
+  await card.locator(".tap-metrics").evaluate((node) => {
+    node.innerHTML = "<div><dt>OG</dt><dd>1.050</dd></div>";
+    node.removeAttribute("hidden");
+  });
+  await card.locator(".description").evaluate((node) => {
+    node.textContent = "A long description of this beer. ".repeat(60);
+    node.removeAttribute("hidden");
+  });
+  await page.setViewportSize({ width: 1900, height: 1080 });
+  await expect(card.locator(".description")).toHaveAttribute("data-lines", /^\d+$/u);
+  const fit = await card.evaluate((node) => {
+    const text = node.querySelector(".description")!;
+    const badges = node.querySelector(".tap-badges")!;
+    return {
+      clamped: text.scrollHeight > text.clientHeight,
+      clear: text.getBoundingClientRect().bottom <= badges.getBoundingClientRect().top + 1,
+      metric: Number.parseFloat(getComputedStyle(node.querySelector(".tap-metrics dd")!).fontSize),
+    };
+  });
+  expect(fit).toMatchObject({ clamped: true, clear: true });
+  expect(fit.metric).toBeGreaterThanOrEqual(15);
+  // What is left is read after the link's name.
+  await expect(card).toHaveAccessibleDescription(/remaining|reading|servings/iu);
+
+  const moves = await page.locator("[data-on-deck-viewport]").evaluate(async (viewport) => {
+    const item = viewport.querySelector("li")!;
+    for (let index = 0; index < 30; index += 1) item.after(item.cloneNode(true));
+    window.dispatchEvent(new Event("resize"));
+    let count = 0;
+    viewport.addEventListener("scroll", () => (count += 1));
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    return count;
+  });
+  expect(moves).toBeGreaterThan(10);
+  expect(moves).toBeLessThan(45);
+});

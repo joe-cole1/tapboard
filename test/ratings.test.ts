@@ -77,7 +77,7 @@ void test("each tap on a button counts once, and blind ones are counted apart", 
   for (const rating of ["love_it", "love_it", "not_for_me"]) {
     const response = await rate(tap.id, `rating=${rating}`);
     assert.equal(response.status, 200);
-    assert.deepEqual(JSON.parse(response.body), { rated: true });
+    assert.equal((JSON.parse(response.body) as { rated: boolean }).rated, true);
   }
   assert.deepEqual(counts(ratings.forFill(fill.id)), [
     [1, 0],
@@ -140,11 +140,33 @@ void test("another site, another value and a Tap without a public keg are refuse
   assert.ok(ratings.forBeverage(beverage.id).every(({ count }) => count === 0));
 });
 
-void test("no public page or answer has a count", async (context) => {
+void test("guests see the likes, never the dislikes, and a mystery starts at zero", async (context) => {
+  const { rate, admin, taps, tap, fill } = await taproom(context);
+  const likes = async () =>
+    /data-rating-likes-text>([^<]*)</u.exec(
+      (await admin.request("GET", `/taps/${tap.id}/story`)).body,
+    )?.[1];
+  const press = async (rating: string) =>
+    (JSON.parse((await rate(tap.id, `rating=${rating}`)).body) as { likes: string }).likes;
+  assert.equal(await press("not_for_me"), "");
+  assert.equal(await likes(), "");
+  assert.equal(await press("good"), "1 like");
+  assert.equal(await press("love_it"), "2 likes");
+  assert.equal(await press("not_for_me"), "2 likes");
+  assert.equal(await likes(), "2 likes");
+
+  // The number seen beside the name must not tell which beer the mystery is.
+  taps.setFillMystery(fill.id, { mystery: true });
+  assert.equal(await likes(), "");
+  assert.equal(await press("good"), "1 like");
+  taps.setFillMystery(fill.id, { mystery: false });
+  assert.equal(await likes(), "3 likes");
+});
+
+void test("no public JSON or dashboard has a count, and Story shows no dislikes", async (context) => {
   const { rate, admin, tap } = await taproom(context);
   const paths = [
     "/",
-    `/taps/${tap.id}/story`,
     "/api/public/dashboard",
     `/api/public/dashboard/taps/${tap.id}`,
     `/api/public/taps/${tap.id}/story`,
@@ -159,8 +181,11 @@ void test("no public page or answer has a count", async (context) => {
       ),
     );
   const before = await read();
+  const story = async () => (await admin.request("GET", `/taps/${tap.id}/story`)).body;
   for (let index = 0; index < 3; index += 1) await rate(tap.id, "rating=love_it");
   assert.deepEqual(await read(), before);
+  for (let index = 0; index < 41; index += 1) await rate(tap.id, "rating=not_for_me");
+  assert.doesNotMatch(await story(), /\b4[14]\b (?:like|rating|guest)/u);
 });
 
 void test("the operator sees and clears the ratings of a keg", async (context) => {

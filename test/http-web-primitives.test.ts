@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { PassThrough } from "node:stream";
 import test, { type TestContext } from "node:test";
 
@@ -75,20 +76,45 @@ void test("static assets are explicit, typed, cached, and traversal-safe", async
     ],
   });
   const served = new Response();
-  await handler({} as never, served as never, { kind: "css", file: "tokens.css" });
+  await handler({ headers: {} } as never, served as never, { kind: "css", file: "tokens.css" });
   assert.equal(served.status, 200);
   assert.equal(served.headers["content-type"], "text/css; charset=utf-8");
   assert.equal(served.headers["cache-control"], "public, max-age=300");
   assert.equal(String(served.body), ":root{}");
+  assert.equal(served.headers["content-encoding"], undefined);
+
+  const css = { kind: "css", file: "tokens.css" };
+  const zipped = new Response();
+  await handler({ headers: { "accept-encoding": "br, gzip" } } as never, zipped as never, css);
+  assert.equal(zipped.headers["content-encoding"], "gzip");
+  assert.equal(zipped.headers.vary, "accept-encoding");
+  assert.equal(gunzipSync(zipped.body as Uint8Array).toString(), ":root{}");
+  assert.notEqual(zipped.headers.etag, served.headers.etag);
+
+  const refused = new Response();
+  await handler({ headers: { "accept-encoding": "gzip;q=0" } } as never, refused as never, css);
+  assert.equal(refused.headers["content-encoding"], undefined);
+
+  const unchanged = new Response();
+  await handler(
+    { headers: { "if-none-match": served.headers.etag } } as never,
+    unchanged as never,
+    css,
+  );
+  assert.equal(unchanged.status, 304);
+  assert.equal(unchanged.body, "");
 
   const font = new Response();
-  await handler({} as never, font as never, { kind: "font", file: "sample.woff2" });
+  await handler({ headers: {} } as never, font as never, { kind: "font", file: "sample.woff2" });
   assert.equal(font.status, 200);
   assert.equal(font.headers["content-type"], "font/woff2");
   assert.match(font.headers.etag ?? "", /^"[0-9a-f]{64}"$/u);
 
   const traversal = new Response();
-  await handler({} as never, traversal as never, { kind: "css", file: "../../package.json" });
+  await handler({ headers: {} } as never, traversal as never, {
+    kind: "css",
+    file: "../../package.json",
+  });
   assert.equal(traversal.status, 404);
   assert.equal(traversal.body, "");
 });

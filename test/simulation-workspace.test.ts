@@ -209,9 +209,18 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   assert.equal(stale.status, 403);
   for (const path of ["/admin/connections/new/webhook", "/admin//connections/new/brewfather/"]) {
     assert.equal((await h.request(path)).status, 409);
+    // A person gets the reason on the Connections page instead of JSON.
+    const person = await h.request(path, { headers: { Accept: "text/html" } });
+    assert.equal(person.status, 303);
+    assert.match(person.headers.get("location") ?? "", /^\/admin\/connections\?error=/u);
   }
+  // A keg that isn't empty is worth a warning before it is kicked.
+  const swap = await (await h.request(`/admin/taps/${sample.tapId}/swap`)).text();
+  assert.match(swap, /About \d+% is left\./u);
+  assert.doesNotMatch(swap, /is empty/u);
   const connections = await (await h.request("/admin/connections")).text();
   assert.match(connections, statusCell("Working"));
+  assert.doesNotMatch(connections, /connections\/new/u);
   const spareSensor = /href="(\/admin\/connections\/[^"]+)">Simulation spare sensor</u.exec(
     connections,
   )![1]!;

@@ -31,6 +31,24 @@ function invalidRequest(clientMessage: string, details?: SafeErrorDetails): neve
   });
 }
 
+/** What Admin calls the fields whose own name isn't a word. */
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  name: "Name",
+  style: "Style",
+  abv: "ABV",
+  ibu: "IBU",
+  og: "Original gravity",
+  fg: "Final gravity",
+  srm: "SRM",
+  displayColor: "Display color",
+  description: "Description",
+  manualDensityOverride: "Density",
+};
+
+function invalidField(field: string, reason: string): never {
+  invalidRequest(`${FIELD_LABELS[field] ?? field} ${reason}.`, { field, reason });
+}
+
 function assertPlainObject(
   value: unknown,
   message: string,
@@ -66,14 +84,14 @@ function assertKnownFields(
 
 function cleanString(value: unknown, maxBytes: number, fieldName: string): string {
   if (typeof value !== "string") {
-    invalidRequest(`${fieldName} must be a string.`);
+    invalidField(fieldName, "must be a string");
   }
   const trimmed = value.trim();
   if (trimmed.length === 0) {
-    invalidRequest(`${fieldName} must not be empty.`);
+    invalidField(fieldName, "must not be empty");
   }
   if (Buffer.byteLength(trimmed, "utf8") > maxBytes) {
-    invalidRequest(`${fieldName} exceeds maximum byte length of ${maxBytes}.`);
+    invalidField(fieldName, `is too long (more than ${maxBytes} bytes)`);
   }
   return trimmed;
 }
@@ -81,12 +99,12 @@ function cleanString(value: unknown, maxBytes: number, fieldName: string): strin
 function cleanOptionalString(value: unknown, maxBytes: number, fieldName: string): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "string") {
-    invalidRequest(`${fieldName} must be a string or null.`);
+    invalidField(fieldName, "must be a string or null");
   }
   const trimmed = value.trim();
   if (trimmed.length === 0) return null;
   if (Buffer.byteLength(trimmed, "utf8") > maxBytes) {
-    invalidRequest(`${fieldName} exceeds maximum byte length of ${maxBytes}.`);
+    invalidField(fieldName, `is too long (more than ${maxBytes} bytes)`);
   }
   return trimmed;
 }
@@ -99,10 +117,10 @@ function cleanOptionalNumber(
 ): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "number" || !Number.isFinite(value)) {
-    invalidRequest(`${fieldName} must be a valid finite number.`);
+    invalidField(fieldName, "must be a valid finite number");
   }
   if (value < min || value > max) {
-    invalidRequest(`${fieldName} must be between ${min} and ${max}.`);
+    invalidField(fieldName, `must be between ${min} and ${max}`);
   }
   return value;
 }

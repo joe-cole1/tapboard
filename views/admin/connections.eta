@@ -5,7 +5,11 @@
     title: "Connections",
     intro: "Everything that gives Tapboard data or gets it from Tapboard.",
   }) %>
-  <div class="cluster page-actions"><a class="button button--primary button--small" href="/admin/connections/new">Add connection</a></div>
+  <% if (it.page.workspace?.enabled) { %>
+    <p class="muted">These are samples. Connections can't be added or changed in Simulation.</p>
+  <% } else { %>
+    <div class="cluster page-actions"><a class="button button--primary button--small" href="/admin/connections/new">Add connection</a></div>
+  <% } %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <%~ include("/partials/filter-form", it.filter) %>
   <section aria-label="Connections">
