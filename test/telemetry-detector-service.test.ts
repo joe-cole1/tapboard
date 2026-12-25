@@ -140,7 +140,7 @@ function activityCount(h: ReturnType<typeof harness>, entityType: string, transi
     .prepare<[string, string], { readonly n: number }>(
       "SELECT count(*) AS n FROM activity_log WHERE entity_type=? AND details_json LIKE ?",
     )
-    .get(entityType, `%\"transition\":\"${transition}\"%`)!.n;
+    .get(entityType, `%"transition":"${transition}"%`)!.n;
 }
 
 void test("assignment snapshots provenance and only eligible stable telemetry establishes its baseline", () => {

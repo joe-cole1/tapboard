@@ -37,13 +37,13 @@ void test("all cleanup attempts preserve the first failure, detach owners, and r
   const logs: string[] = [];
   const firstFailure = new Error("PRIVATE_CLEANUP_SECRET");
   let armed = false;
-  /* eslint-disable @typescript-eslint/unbound-method -- Originals are explicitly invoked with .call(this) below. */
+  /* oxlint-disable typescript/unbound-method -- Originals are explicitly invoked with .call(this) below. */
   const systemStop = SystemService.prototype.stopMaintenance;
   const liveStop = LiveUpdateService.prototype.stop;
   const beverageDispose = BeverageService.prototype.dispose;
   const healthStop = HealthService.prototype.stopMaintenance;
   const detectorStop = DetectorService.prototype.stopMaintenance;
-  /* eslint-enable @typescript-eslint/unbound-method */
+  /* oxlint-enable typescript/unbound-method */
   context.mock.method(SystemService.prototype, "stopMaintenance", function (this: SystemService) {
     systemStop.call(this);
     if (armed) {
@@ -69,7 +69,7 @@ void test("all cleanup attempts preserve the first failure, detach owners, and r
     healthStop.call(this);
     if (armed) {
       events.push("health");
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise defensive cleanup of a non-Error failure.
+      // oxlint-disable-next-line typescript/only-throw-error -- Exercise defensive cleanup of a non-Error failure.
       throw "PRIVATE_HEALTH_SECRET";
     }
   });
@@ -80,7 +80,7 @@ void test("all cleanup attempts preserve the first failure, detach owners, and r
       detectorStop.call(this);
       if (armed) {
         events.push("detector");
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise defensive cleanup of a non-Error failure.
+        // oxlint-disable-next-line typescript/only-throw-error -- Exercise defensive cleanup of a non-Error failure.
         throw { url: "https://private.invalid/token" };
       }
     },
@@ -103,7 +103,7 @@ void test("all cleanup attempts preserve the first failure, detach owners, and r
       worker: { start: () => undefined, stop: () => undefined },
       stop() {
         events.push("outbound");
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise defensive cleanup of a non-Error failure.
+        // oxlint-disable-next-line typescript/only-throw-error -- Exercise defensive cleanup of a non-Error failure.
         throw "PRIVATE_OUTBOUND_TOKEN";
       },
     }),
@@ -350,7 +350,7 @@ void test("normal and saved Simulation cleanup both complete without replacing t
   const events: string[] = [];
   const first = new Error("normal workspace cleanup failed");
   const second = new Error("simulation cleanup failed");
-  // eslint-disable-next-line @typescript-eslint/unbound-method -- Original is explicitly invoked with .call(this) below.
+  // oxlint-disable-next-line typescript/unbound-method -- Original is explicitly invoked with .call(this) below.
   const dispose = BeverageService.prototype.dispose;
   let calls = 0;
   context.mock.method(BeverageService.prototype, "dispose", function (this: BeverageService) {

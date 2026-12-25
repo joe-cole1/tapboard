@@ -210,12 +210,17 @@ void test("late, future and repeated readings never replace the latest one", (co
 
   // The history names the Equipment and never a value.
   const history = connections.history(source.id);
-  assert.deepEqual(history.map((entry) => [entry.code, entry.equipment, entry.tapNumber]).sort(), [
-    ["readings_started", TANK, null],
-    ["telemetry.future_timestamp", TANK, null],
-    ["telemetry.out_of_order", TANK, null],
-    ["telemetry.stale_timestamp", TANK, null],
-  ]);
+  assert.deepEqual(
+    history
+      .map((entry) => [entry.code, entry.equipment, entry.tapNumber])
+      .sort((left, right) => String(left).localeCompare(String(right))),
+    [
+      ["readings_started", TANK, null],
+      ["telemetry.future_timestamp", TANK, null],
+      ["telemetry.out_of_order", TANK, null],
+      ["telemetry.stale_timestamp", TANK, null],
+    ],
+  );
   assert.doesNotMatch(JSON.stringify(history), /12\.6|8000|"5"/u);
 });
 

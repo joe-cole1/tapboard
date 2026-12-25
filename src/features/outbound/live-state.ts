@@ -341,7 +341,7 @@ export class LiveStateQueue {
     return {
       ...state,
       key,
-      message: { ...state.body, sent_at: new Date(nowMs).toISOString() } as StateMessage,
+      message: { ...state.body, sent_at: new Date(nowMs).toISOString() },
     };
   }
 

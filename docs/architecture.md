@@ -374,7 +374,7 @@ New workspaces seed four on-tap beers and two On Deck, and one beer without a ke
 
 ## Dependencies
 
-Production dependencies are `better-sqlite3` (synchronous SQLite), `eta` (server rendering) and `mqtt` (the MQTT client). Development dependencies are TypeScript, `@types/node`, `@types/better-sqlite3`, ESLint with `@eslint/js` and `typescript-eslint`, Prettier, and `@playwright/test`.
+Production dependencies are `better-sqlite3` (synchronous SQLite), `eta` (server rendering) and `mqtt` (the MQTT client). Development dependencies are TypeScript, `@types/node`, `@types/better-sqlite3`, oxlint with `oxlint-tsgolint` (its rules that need types), Prettier, and `@playwright/test`.
 
 ## Architecture enforcement
 

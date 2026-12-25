@@ -16,7 +16,7 @@ const CANONICAL_DECIMAL_PLACES = 6;
 const RFC3339_EXPLICIT_OFFSET_REGEX =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/;
 
-const CLIENT_SAMPLE_ID_REGEX = /^[A-Za-z0-9_.:\/-]{1,128}$/;
+const CLIENT_SAMPLE_ID_REGEX = /^[A-Za-z0-9_.:/-]{1,128}$/;
 
 export function roundCanonicalNumber(
   value: number,

@@ -219,7 +219,7 @@ void test("a batch deleted on Brewfather leaves the line, and its beverage stays
     h.brewing
       .getOverview()
       .brewing.map(({ name, absence }) => [name, absence])
-      .sort(),
+      .sort((left, right) => String(left).localeCompare(String(right))),
     [
       ["Beer ale", null],
       ["Beer lager", "deleted"],

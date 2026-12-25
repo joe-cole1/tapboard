@@ -13,6 +13,7 @@ void test("canonical JSON rejects unsupported and secret-bearing values", () => 
   cyclic.self = cyclic;
   assert.throws(() => canonicalizeJson(cyclic), /cyclic/i);
   assert.throws(() => canonicalizeJson({ api_key: "hidden" }), /secret/i);
+  // oxlint-disable-next-line no-sparse-arrays -- The hole is what is refused.
   assert.throws(() => canonicalizeJson([, 1]), /hole/i);
   assert.throws(() => canonicalizeJson({ nested: { value: 1 } }, { maxDepth: 0 }), /depth/i);
   assert.throws(() => canonicalizeJson({ value: "é" }, { maxBytes: 13 }), /byte/i);
