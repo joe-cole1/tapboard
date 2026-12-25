@@ -41,7 +41,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   const first = initial.sensors[0]!;
   const display = await context.newPage();
   await display.goto("/");
-  await expect(display.locator(".workspace-banner")).toContainText("SIMULATION");
+  await expect(display.locator(".workspace-banner")).toContainText("Simulation");
   await expect(display.locator("html")).toHaveAttribute("data-theme", "cyberpunk");
   // The latest reading may still be one from before Noise was turned off.
   await expect
@@ -268,7 +268,7 @@ for (const javaScriptEnabled of [true, false]) {
       ]) {
         await display.setViewportSize(viewport);
         await display.goto("/");
-        await expect(display.locator(".workspace-banner")).toContainText("SIMULATION");
+        await expect(display.locator(".workspace-banner")).toContainText("Simulation");
         await expect(display.locator(".tap-grid > .tap-card")).toHaveCount(6);
         const layout = await display.evaluate(() => {
           const bounds = (selector: string) => {

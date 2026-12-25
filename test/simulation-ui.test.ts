@@ -198,7 +198,7 @@ void test("Simulator requires Admin auth and projects only the public control fi
   assert.doesNotMatch(response.body, new RegExp(secret, "u"));
   const page = await f.request("/admin/simulator");
   assert.equal(page.status, 200);
-  assert.match(page.body, /SIMULATION/u);
+  assert.match(page.body, /<strong>Simulation<\/strong>/u);
   assert.match(page.body, /data-workspace-revision="1"/u);
   assert.match(page.body, /aria-current="page"[^>]*><span[^>]*>Simulation/u);
   // One switch is the only on/off control, and it turns simulation off from this page.

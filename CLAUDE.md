@@ -107,6 +107,9 @@ requirements.
   `docs/architecture.md`, `docs/operations.md`, `docs/development.md`, or `openapi/` in the same
   change. Docs describe the current state;
   history belongs in git and PR descriptions.
+- The operator keeps a private design system on claude.ai ("Tapboard"). When a PR changes a token,
+  a theme, or the look of a shared or public component, name what changed in the PR description
+  and offer to update the design system after the merge. The code stays the source of truth.
 - Every implementation PR description includes a `## MANUAL DEV TEST` section: short,
   issue-specific steps the operator runs against a rebuilt development container. Never add these
   steps to README or other docs.

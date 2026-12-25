@@ -174,7 +174,7 @@ test("the Tap Wars guest preview fits at 980 px, active and with a long publishe
     await admin.getByRole("button", { name: "Stop Tap War" }).click();
     await expect(admin.getByRole("heading", { name: "Published result" })).toBeVisible();
     await expect(admin.locator("[data-tap-wars-guest-preview] [data-tap-wars-status]")).toHaveText(
-      `TAP WARS WINNER — ${LONG_NAME}!`,
+      `Tap Wars winner — ${LONG_NAME}!`,
     );
     await expectBannerFits(admin);
   } finally {

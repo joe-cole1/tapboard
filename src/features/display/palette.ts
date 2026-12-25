@@ -12,7 +12,7 @@ import {
 export type DisplayStylesheetFont = DisplayFont | "all";
 // Bump whenever the generated CSS changes shape, so browsers never pair a cached
 // stylesheet with newer static CSS.
-export const DISPLAY_STYLESHEET_VERSION = "5" as const;
+export const DISPLAY_STYLESHEET_VERSION = "6" as const;
 
 type FontWeight = number | `${number} ${number}`;
 
@@ -46,8 +46,6 @@ export interface DisplayPalette {
   readonly danger: string;
   readonly warning: string;
   readonly success: string;
-  /** The health dot of a Tap whose health is unknown: 3:1 on the background and surface. */
-  readonly unknown: string;
   /** Corner radii for the sm, md, lg and xl steps. */
   readonly radius: readonly [string, string, string, string];
   /** Multiplier applied to every --space-* step. */
@@ -59,25 +57,21 @@ export interface DisplayPalette {
 }
 
 const STANDARD_RADIUS = [".5rem", ".75rem", "1rem", "1.5rem"] as const;
-const UNKNOWN_HEALTH = "#a855f7";
 const DARK_STATUS = {
   danger: "#ef4444",
   warning: "#f59e0b",
   success: "#22c55e",
-  unknown: UNKNOWN_HEALTH,
 } as const;
 const LIGHT_STATUS = {
   danger: "#bb303d",
   warning: "#8c5000",
   success: "#0f6b40",
-  unknown: UNKNOWN_HEALTH,
 } as const;
 /** Lighter status colours for dark themes whose grounds are not near-black. */
 const SOFT_STATUS = {
   danger: "#ff8a80",
   warning: "#f6c453",
   success: "#7ddba3",
-  unknown: UNKNOWN_HEALTH,
 } as const;
 /** The On Deck shadow on dark grounds; light themes tint it with their own ink. */
 const DARK_SHADOW_COLOR = "rgba(0,0,0,.22)";
@@ -199,7 +193,6 @@ const THEMES: Readonly<Record<NamedTheme, DisplayPalette>> = {
     danger: "#a8242f",
     warning: "#8a4d00",
     success: "#0f6b40",
-    unknown: UNKNOWN_HEALTH,
     radius: STANDARD_RADIUS,
     density: 1,
     headingFont: "bree_serif",
@@ -237,7 +230,6 @@ const THEMES: Readonly<Record<NamedTheme, DisplayPalette>> = {
     danger: "#f5f5f5",
     warning: "#bdbdbd",
     success: "#8f8f8f",
-    unknown: "#737373",
     radius: [".125rem", ".25rem", ".25rem", ".375rem"],
     density: 0.9,
     // The vote split reads as pure white against pure black, whatever the accent.
@@ -265,7 +257,6 @@ const ADMIN_PALETTES: Readonly<Record<"dark" | "light", DisplayPalette>> = {
     danger: "#f07178",
     warning: "#f6bd4b",
     success: "#65d49a",
-    unknown: UNKNOWN_HEALTH,
     radius: STANDARD_RADIUS,
     density: 1,
   },
@@ -539,7 +530,7 @@ function paletteDeclarations(
   headingFamily: string,
 ): string {
   const [radiusSm, radiusMd, radiusLg, radiusXl] = palette.radius;
-  return `--background:${palette.background};--surface:${palette.surface};--surface-raised:${palette.raised};--surface-accent:${roles.surfaceAccent};--text:${palette.text};--muted:${roles.muted};--border:${palette.border};--control-border:${roles.controlBorder};${accentDeclarations(roles)};--secondary:${palette.secondary};--tap-wars-side-1:${palette.tapWarsSides?.[0] ?? roles.accent};--tap-wars-side-2:${palette.tapWarsSides?.[1] ?? palette.secondary};--shadow:${palette.shadow};--shadow-color:${palette.shadowColor};--font-family:${family};--font-heading:${headingFamily};color-scheme:${palette.colorScheme};--danger:${palette.danger};--on-danger:${onFill(palette.danger)};--warning:${palette.warning};--success:${palette.success};--unknown:${palette.unknown};--radius-sm:${radiusSm};--radius-md:${radiusMd};--radius-lg:${radiusLg};--radius-xl:${radiusXl};--density:${palette.density}`;
+  return `--background:${palette.background};--surface:${palette.surface};--surface-raised:${palette.raised};--surface-accent:${roles.surfaceAccent};--text:${palette.text};--muted:${roles.muted};--border:${palette.border};--control-border:${roles.controlBorder};${accentDeclarations(roles)};--secondary:${palette.secondary};--tap-wars-side-1:${palette.tapWarsSides?.[0] ?? roles.accent};--tap-wars-side-2:${palette.tapWarsSides?.[1] ?? palette.secondary};--shadow:${palette.shadow};--shadow-color:${palette.shadowColor};--font-family:${family};--font-heading:${headingFamily};color-scheme:${palette.colorScheme};--danger:${palette.danger};--on-danger:${onFill(palette.danger)};--warning:${palette.warning};--success:${palette.success};--radius-sm:${radiusSm};--radius-md:${radiusMd};--radius-lg:${radiusLg};--radius-xl:${radiusXl};--density:${palette.density}`;
 }
 
 export function generateDisplayStylesheet(

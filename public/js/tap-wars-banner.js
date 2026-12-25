@@ -7,10 +7,10 @@ function setText(element, value) {
 }
 
 function headline(war) {
-  if (war.status === "active") return "TAP WARS! Vote below";
-  if (war.status === "paused") return "TAP WARS! Voting paused";
-  if (war.isTie) return "TAP WARS — IT'S A TIE!";
-  return `TAP WARS WINNER — ${war.winnerSide === 1 ? war.side1.title : war.side2.title}!`;
+  if (war.status === "active") return "Tap Wars! Vote below";
+  if (war.status === "paused") return "Tap Wars! Voting paused";
+  if (war.isTie) return "Tap Wars — it's a tie!";
+  return `Tap Wars winner — ${war.winnerSide === 1 ? war.side1.title : war.side2.title}!`;
 }
 
 function meterLabel(war) {

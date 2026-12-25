@@ -18,12 +18,12 @@ test("the Tap Wars guest preview shows View results as guests see it", async ({ 
     const admin = await colours(adminButton, ["--accent", "--on-accent"]);
     expect(admin.background).toBe(admin["--accent"]);
     expect(admin.color).toBe(admin["--on-accent"]);
-    // The preview opens the same results dialog, and its Close button matches the guests' too.
+    // The preview opens the same results dialog. Close isn't its main action, so it is neutral.
     await adminButton.click();
     const close = page.getByRole("dialog").getByRole("button", { name: "Close Tap Wars results" });
-    const closeLook = await colours(close, ["--accent", "--on-accent"]);
-    expect(closeLook.background).toBe(closeLook["--accent"]);
-    expect(closeLook.color).toBe(closeLook["--on-accent"]);
+    const closeLook = await colours(close, ["--surface-raised", "--text"]);
+    expect(closeLook.background).toBe(closeLook["--surface-raised"]);
+    expect(closeLook.color).toBe(closeLook["--text"]);
     await close.click();
 
     await page.goto("/");

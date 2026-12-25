@@ -292,7 +292,7 @@ void test("Tap Wars SSR augments cards in place with safe forms, a compact banne
   assert.ok(html.indexOf("data-tap-wars") < html.indexOf("data-tap-grid"));
   assert.equal((html.match(/data-tap-wars-participant=/gu) ?? []).length, 2);
   assert.equal((html.match(/data-tap-wars-vote(?:\s|>)/gu) ?? []).length, 2);
-  assert.match(html, /TAP WARS! Vote below/u);
+  assert.match(html, /Tap Wars! Vote below/u);
   assert.match(html, /Mystery Tap/u);
   assert.match(html, /Public Porter/u);
   assert.match(
@@ -325,7 +325,7 @@ void test("Tap Wars SSR augments cards in place with safe forms, a compact banne
   const completed = createRenderer().render("/public/dashboard", {
     ...dashboard(tapWar("completed")),
   });
-  assert.match(completed, /TAP WARS WINNER — Mystery Tap!/u);
+  assert.match(completed, /Tap Wars winner — Mystery Tap!/u);
   assert.doesNotMatch(completed, /data-tap-wars-participant=/u);
   assert.doesNotMatch(completed, /data-tap-wars-vote(?:\s|>)/u);
 });

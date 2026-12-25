@@ -156,7 +156,7 @@ test("Tap Wars previews the chosen matchup as the selects change", async ({ brow
   await expect(start).toBeDisabled();
   await choosePair(page);
   await expect(guest).toBeVisible();
-  await expect(guest.locator("[data-tap-wars-status]")).toHaveText("TAP WARS! Vote below");
+  await expect(guest.locator("[data-tap-wars-status]")).toHaveText("Tap Wars! Vote below");
   await expect(guest.locator('[data-tap-wars-side="1"]')).toHaveText("Tap Wars Amber");
   await expect(guest.locator('[data-tap-wars-side="2"]')).toHaveText("Tap Wars Lager");
   await expect(guest.locator("[data-tap-wars-message]")).toHaveText("No votes yet");

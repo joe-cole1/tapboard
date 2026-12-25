@@ -54,6 +54,9 @@
       height: 100%;
       min-height: 0;
     }
+    .tap-card[data-tap-wars-participant] .tap-copy {
+      container-type: size;
+    }
     .tap-grid {
       flex: 1;
       grid-template-rows: repeat(2, minmax(0, 1fr));
@@ -79,6 +82,9 @@
     main[data-dashboard] {
       height: 100%;
       min-height: 0;
+    }
+    .tap-card[data-tap-wars-participant] .tap-copy {
+      container-type: size;
     }
     .tap-grid {
       flex: 1;
@@ -225,8 +231,6 @@
     color: var(--muted);
     font-size: clamp(var(--text-caption), 0.75vw, 0.9rem);
     font-weight: var(--weight-bold);
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
   .health-dot {
     width: 0.55rem;
@@ -246,9 +250,7 @@
     border-radius: var(--radius-pill);
     font-size: clamp(var(--text-caption), 0.75vw, 0.9rem);
     font-weight: var(--weight-black);
-    letter-spacing: 0.04em;
     line-height: 1;
-    text-transform: uppercase;
   }
   .tap-badge--low {
     color: var(--warning);
@@ -639,8 +641,6 @@
   .tap-wars-banner__copy strong {
     color: var(--accent-readable);
     font-size: var(--text-small);
-    letter-spacing: 0.055em;
-    text-transform: uppercase;
   }
   .tap-wars-banner__copy span {
     color: var(--muted);
@@ -768,6 +768,18 @@
     min-height: 2rem;
     padding: var(--space-1-5) var(--space-2-5);
     font-size: var(--text-caption);
+  }
+  /* A card in a short window has no room for everything beside the vote button, which would cover
+     the labels under it. Only there does the card's text have a height to query. */
+  @container (max-height: 11.5rem) {
+    .tap-card[data-tap-wars-participant] :is(.description, .temperature) {
+      display: none;
+    }
+  }
+  @container (max-height: 8.25rem) {
+    .tap-card[data-tap-wars-participant] .tap-metrics {
+      display: none;
+    }
   }
   .tap-wars-vote-feedback {
     color: var(--success);

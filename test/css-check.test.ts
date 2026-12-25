@@ -339,6 +339,17 @@ void test("the repository's stylesheets and markup pass every CSS rule", () => {
   assert.deepEqual(checkCss(readCheckout(repositoryRoot)), []);
 });
 
+void test("text in the accent colour uses --accent-readable, not the 3:1 --accent-strong", () => {
+  const offenders = readCheckout(repositoryRoot).stylesheets.flatMap((sheet) =>
+    parseStylesheet(sheet.text).flatMap((rule) =>
+      rule.declarations
+        .filter(({ property, value }) => property === "color" && value.includes("--accent-strong"))
+        .map(({ line }) => `${sheet.path}:${line} ${rule.selector}`),
+    ),
+  );
+  assert.deepEqual(offenders, []);
+});
+
 void test("the command reports each violation and exits non-zero", () => {
   const root = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "tapboard-css-"));
   const write = (path: string, contents: string): void => {

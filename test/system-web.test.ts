@@ -601,7 +601,7 @@ void test("System in Simulation uses normal authentication policy and revokes no
   current = browserFromResponse(f, enabled);
   await assertSignedOut(f, prior);
   const simulationPage = await (await get(f, "/admin/system", current)).text();
-  assert.ok(simulationPage.includes("SIMULATION"));
+  assert.ok(simulationPage.includes("<strong>Simulation</strong>"));
   const saved = await post(
     f,
     "/admin/system/session-policy",

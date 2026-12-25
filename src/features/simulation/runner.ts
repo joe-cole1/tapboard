@@ -4,6 +4,7 @@ import { readSignalPoll } from "../signals/repository.ts";
 import type { AdminTapView } from "../taps/types.ts";
 import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validation.ts";
 import {
+  deleteReplacedSensorKeys,
   listSensors,
   readFillVolume,
   readSensor,
@@ -196,6 +197,7 @@ export class SimulationRunner {
     const { database, telemetryService, equipmentService } = this.#dependencies;
     this.#currentTime();
     this.#errors.clear();
+    deleteReplacedSensorKeys(database);
     const sources = new Map(telemetryService.listSources().map((source) => [source.id, source]));
     for (const sensor of listSensors(database)) {
       try {
