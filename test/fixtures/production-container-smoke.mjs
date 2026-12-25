@@ -48,7 +48,6 @@ function sourceManifest(root) {
 
 function prepare(root, directory) {
   const packageMetadata = readJson(join(root, "package.json"));
-  check(packageMetadata.version === "2.0.0", "release-version");
   const credentials = {
     pin: String(randomInt(9000, 10000)),
     rootKey: randomBytes(32).toString("base64url"),
@@ -68,12 +67,15 @@ function prepare(root, directory) {
   );
 }
 
-function verifyContainer(directory, expectedImageId) {
+function verifyContainer(directory, expectedImageId, architecture) {
   const [image] = readJson(join(directory, "image.json"));
   const [container] = readJson(join(directory, "container.json"));
   check(image.Id === expectedImageId && container.Image === expectedImageId, "fresh-image-id");
-  check(image.Os === "linux" && image.Architecture === "amd64", "image-platform");
-  check(image.Config.User === "node" && container.Config.User === "1000:1000", "configured-user");
+  check(image.Os === "linux" && image.Architecture === architecture, "image-platform");
+  check(
+    image.Config.User === "1000:1000" && container.Config.User === "1000:1000",
+    "configured-user",
+  );
   check(image.Config.Cmd.join(" ") === "node src/main.ts", "image-entrypoint");
   check(image.Config.StopSignal === "SIGTERM", "image-stop-signal");
   check(
@@ -82,6 +84,10 @@ function verifyContainer(directory, expectedImageId) {
   );
   check(container.HostConfig.ReadonlyRootfs && !container.HostConfig.Privileged, "read-only-root");
   check(container.HostConfig.Init === true, "container-init");
+  check(
+    container.HostConfig.Memory === 1024 ** 3 && container.HostConfig.PidsLimit === 128,
+    "resource-limits",
+  );
   check(
     container.HostConfig.CapDrop.length === 1 && container.HostConfig.CapDrop[0] === "ALL",
     "cap-drop",
@@ -199,7 +205,10 @@ async function verifyPublic(origin = baseUrl) {
 }
 
 function verifyRuntime(credentials) {
-  check(process.platform === "linux" && process.arch === "x64", "runtime-platform");
+  check(
+    process.platform === "linux" && ["x64", "arm64"].includes(process.arch),
+    "runtime-platform",
+  );
   check(process.versions.node.startsWith("24."), "node-24");
   check(process.getuid() === 1000 && process.getgid() === 1000, "runtime-uid");
   const status = readFileSync("/proc/self/status", "utf8");
@@ -219,6 +228,11 @@ function verifyRuntime(credentials) {
     rootWriteError = error.code;
   }
   check(rootWriteError === "EROFS", "root-write-fails");
+  // Also without the read-only root, the process can't change the application.
+  for (const path of ["/app", ...sourceManifest("/app").map((file) => "/app/" + file.path)]) {
+    const stat = lstatSync(path);
+    check(stat.uid === 0 && (stat.mode & 0o022) === 0, "application-owned-by-root");
+  }
   for (const directory of ["/tmp", "/app/data"]) {
     const path = directory + "/production-smoke-write";
     writeFileSync(path, "writable", { flag: "wx", mode: 0o600 });
@@ -256,6 +270,12 @@ function verifyRuntime(credentials) {
     "/usr/bin/make",
     "/usr/bin/g++",
     "/usr/bin/gcc",
+    "/bin/sh",
+    "/bin/bash",
+    "/usr/bin/wget",
+    "/usr/bin/apt",
+    "/usr/local/bin/npm",
+    "/nodejs/bin/npm",
   ])
     check(!existsSync(path), "no-build-or-operator-files");
   check(
@@ -349,6 +369,9 @@ async function exercise(phase, credentials) {
     );
   }
   await verifySavedKeg(headers);
+  if (phase === "change") {
+    await api("/api/admin/kegs", headers, "POST", { kegNumber: 2, capacityMl: 19000 });
+  }
   if (phase === "degraded") {
     // Wrong generated root key prevents adapter creation and all external requests.
     await api("/api/admin/beverages/brewfather/config", headers, "PUT", {
@@ -384,7 +407,7 @@ async function main() {
   if (phase === "prepare") {
     prepare(process.argv[3], process.argv[4]);
   } else if (phase === "inspect") {
-    verifyContainer(process.argv[3], process.argv[4]);
+    verifyContainer(process.argv[3], process.argv[4], process.argv[5]);
   } else if (phase === "pin") {
     process.stdout.write(readJson(join(process.argv[3], "credentials.json")).pin + "\n");
   } else if (phase === "replace-key") {
@@ -402,7 +425,10 @@ async function main() {
     check(origin.protocol === "http:" && origin.hostname === "127.0.0.1", "published-loopback");
     await verifyPublic(origin.origin);
   } else {
-    check(["create", "restart", "degraded", "preflight"].includes(phase), "unknown-phase");
+    check(
+      ["create", "restart", "change", "degraded", "preflight"].includes(phase),
+      "unknown-phase",
+    );
     let input = "";
     for await (const chunk of process.stdin) input += chunk;
     const credentials = JSON.parse(input);

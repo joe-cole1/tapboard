@@ -1,14 +1,11 @@
-# Build and run with: docker compose -f compose.production.example.yaml up --build -d
+# Start with: docker compose -p tapboard-prod -f compose.production.example.yaml up -d
 # Compose 2.24+ supports the optional, ignored operator environment file.
-# LAN and reverse-proxy exposure are documented in docs/operations.md.
+# Updates, LAN and reverse-proxy exposure are documented in docs/operations.md.
 
 services:
   tapboard:
-    image: ${TAPBOARD_IMAGE:-tapboard:local}
-    build:
-      context: .
-      dockerfile: Dockerfile
-    pull_policy: never
+    # The exact version, so an update happens only when you change it.
+    image: ${TAPBOARD_IMAGE:-ghcr.io/joe-cole1/tapboard:1.0.0}
     env_file:
       - path: ${TAPBOARD_ENV_FILE:-.env}
         required: false
@@ -30,6 +27,8 @@ services:
     security_opt:
       - no-new-privileges:true
     init: true
+    mem_limit: 1g
+    pids_limit: 128
     stop_signal: SIGTERM
     stop_grace_period: 15s
     restart: unless-stopped

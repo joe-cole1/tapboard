@@ -4,6 +4,8 @@ import {
   linkSync,
   mkdirSync,
   openSync,
+  readdirSync,
+  rmSync,
   statSync,
   unlinkSync,
 } from "node:fs";
@@ -28,6 +30,9 @@ const processError = process.stderr as unknown as OperatorOutput;
 
 const NAME_TAKEN = "a backup with this name already exists";
 const DISK_FULL = "the target filesystem is full";
+const NOT_PRUNED = "the backup is complete, but older ones could not be deleted";
+const USAGE = "usage is node src/operator/backup.ts [--keep count] [target-directory]";
+const BACKUP_NAME = /^tapboard-v2-\d{8}T\d{6}Z\.sqlite3$/u;
 const NOT_WRITABLE = "the target is not a writable directory";
 
 /** A failure whose reason is fixed text, so it is safe to print. */
@@ -48,12 +53,34 @@ function step<Result>(work: () => Result, reason: (code: string) => string): Res
   }
 }
 
-function targetArgument(argv: readonly string[]): string | undefined {
-  const target = argv[2];
-  if (argv.length > 3 || target?.length === 0 || target?.startsWith("-") === true) {
-    throw new BackupFailure("usage is npm run operator:backup [target-directory]");
+interface BackupArguments {
+  readonly target?: string;
+  readonly keep?: number;
+}
+
+function backupArguments(argv: readonly string[]): BackupArguments {
+  const values = argv.slice(2);
+  let keep: number | undefined;
+  if (values[0] === "--keep") {
+    if (!/^[1-9]\d{0,3}$/u.test(values[1] ?? "")) throw new BackupFailure(USAGE);
+    keep = Number(values[1]);
+    values.splice(0, 2);
   }
-  return target;
+  const [target] = values;
+  if (values.length > 1 || target?.length === 0 || target?.startsWith("-") === true) {
+    throw new BackupFailure(USAGE);
+  }
+  return { ...(target === undefined ? {} : { target }), ...(keep === undefined ? {} : { keep }) };
+}
+
+/** Keep the newest backups, each with its Simulation copy. Other files are never touched. */
+function deleteOlderBackups(directory: string, keep: number): void {
+  const names = readdirSync(directory).filter((name) => BACKUP_NAME.test(name));
+  for (const name of names.sort().reverse().slice(keep)) {
+    const path = join(directory, name);
+    rmSync(simulationDatabasePath(path), { force: true });
+    rmSync(path, { force: true });
+  }
 }
 
 /** Create only the final directory, so a mistyped parent fails instead of growing a tree. */
@@ -117,7 +144,7 @@ export function runBackup(options: BackupCommandOptions = {}): number {
   const stdout = options.stdout ?? processOutput;
   const stderr = options.stderr ?? processError;
   try {
-    const target = targetArgument(argv);
+    const { target, keep } = backupArguments(argv);
     // Copies keep credentials encrypted, so this command never needs or parses the root key.
     const config =
       options.config ??
@@ -151,6 +178,12 @@ export function runBackup(options: BackupCommandOptions = {}): number {
         options.snapshotDatabase ?? snapshotDatabase,
       );
       stdout.write(`${targetPath} (${size} bytes)\n`);
+    }
+    if (keep !== undefined) {
+      step(
+        () => deleteOlderBackups(directory, keep),
+        () => NOT_PRUNED,
+      );
     }
     return 0;
   } catch (error) {

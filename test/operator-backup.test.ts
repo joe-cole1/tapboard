@@ -410,7 +410,7 @@ void test("backup rejects invalid arguments, a missing database, and an unusable
   for (const extra of [["one", "two"], ["--help"], [""]]) {
     assert.deepEqual(
       backup(ws.databasePath, { argv: ["node", "backup.ts", ...extra] }),
-      failed("usage is npm run operator:backup [target-directory]"),
+      failed("usage is node src/operator/backup.ts [--keep count] [target-directory]"),
     );
   }
   assert.deepEqual(
@@ -427,4 +427,57 @@ void test("backup rejects invalid arguments, a missing database, and an unusable
   const existing = backup(ws.databasePath);
   assert.equal(existing.code, 0);
   if (checkModes) assert.equal(statSync(ws.backups).mode & 0o777, 0o755);
+});
+
+void test("--keep deletes only older backups with their Simulation copies", (context) => {
+  const ws = workspace(context);
+  openDatabase(ws.databasePath).close();
+  const day = (date: number) => ({ now: () => new Date(Date.UTC(2026, 9, date)) });
+  assert.equal(backup(ws.databasePath, day(1)).code, 0);
+  openDatabase(simulationDatabasePath(ws.databasePath)).close();
+  assert.equal(backup(ws.databasePath, day(2)).code, 0);
+  assert.equal(backup(ws.databasePath, day(3)).code, 0);
+  const others = [
+    "notes.txt",
+    "tapboard-v2-old.sqlite3",
+    "tapboard-v2-20200101T000000Z.sqlite3.bak",
+  ];
+  for (const name of others) closeSync(openSync(join(ws.backups, name), "w"));
+
+  const result = backup(ws.databasePath, {
+    ...day(4),
+    argv: ["node", "backup.ts", "--keep", "2"],
+  });
+
+  assert.equal(result.code, 0);
+  assert.deepEqual(
+    readdirSync(ws.backups).sort(),
+    [
+      ...others,
+      ...["20261003T000000Z", "20261004T000000Z"].flatMap((stamp) => [
+        `tapboard-v2-${stamp}.sqlite3`,
+        `tapboard-v2-${stamp}.sqlite3.simulation.sqlite3`,
+      ]),
+    ].sort(),
+  );
+});
+
+void test("--keep deletes nothing when the new backup fails or the count is invalid", (context) => {
+  const ws = workspace(context);
+  openDatabase(ws.databasePath).close();
+  const now = () => new Date(Date.UTC(2026, 9, 1));
+  assert.equal(backup(ws.databasePath, { now }).code, 0);
+  const before = readdirSync(ws.backups);
+  // The same second again: the name is taken, so there is no new backup.
+  assert.equal(
+    backup(ws.databasePath, { now, argv: ["node", "backup.ts", "--keep", "1"] }).code,
+    1,
+  );
+  for (const count of ["0", "-1", "1.5", "all", ""]) {
+    assert.deepEqual(
+      backup(ws.databasePath, { argv: ["node", "backup.ts", "--keep", count] }),
+      failed("usage is node src/operator/backup.ts [--keep count] [target-directory]"),
+    );
+  }
+  assert.deepEqual(readdirSync(ws.backups), before);
 });

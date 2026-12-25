@@ -20,11 +20,11 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":45}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":1}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
-For production, use the hardened Compose example described in [operations](docs/operations.md).
+For a server, use the ready-made image; you need only Docker. [Operations](docs/operations.md#deploy-with-compose) shows how to install, update and go back.
 
 ## Configuration
 
@@ -48,13 +48,16 @@ The Admin PIN is exactly four ASCII digits; there is no default PIN and no brows
 
 ## Operator commands
 
-Each command reads secrets only from stdin and prints only safe metadata. In a container, run it with `docker compose … exec -T tapboard`.
+Each command reads secrets only from stdin and prints only safe metadata. In a container, run it with `docker compose … exec -T tapboard`; restoring needs Tapboard stopped.
 
-| Command                                      | Purpose                                                                                                                       |
-| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `npm run operator:reset-pin`                 | Set or reset the Admin PIN from one stdin line; revokes every session                                                         |
-| `npm run operator:rotate-secret-key`         | Re-encrypt every stored credential, reading the old key and then the new key from stdin                                       |
-| `npm run operator:backup [target-directory]` | Write integrity-checked online copies of the database (and the saved Simulation) to `<database directory>/backups` by default |
+| Command                                                         | Purpose                                                                                                                                                    |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `node src/operator/reset-pin.ts`                                | Set or reset the Admin PIN from one stdin line; revokes every session                                                                                      |
+| `node src/operator/rotate-secret-key.ts`                        | Re-encrypt every stored credential, reading the old key and then the new key from stdin                                                                    |
+| `node src/operator/backup.ts [--keep count] [target-directory]` | Write integrity-checked online copies of the database (and the saved Simulation) to `<database directory>/backups` by default; `--keep` deletes older ones |
+| `node src/operator/restore.ts [--simulation]`                   | Replace the database with a backup from stdin, after checking it                                                                                           |
+
+In a checkout, `npm run operator:reset-pin` and the others do the same.
 
 [Operations](docs/operations.md) covers each in detail, including copying backups off the host and restoring.
 
@@ -108,3 +111,7 @@ Admin error messages carry a reference that matches one sanitized event in the s
 - [`docs/adr/`](docs/adr/) and [`docs/history/rebuild/`](docs/history/rebuild/): the decisions and records behind the v2 rebuild. They are background, not requirements.
 
 The code and its executable configuration are the source of truth. When a document disagrees with the code, trust the code and fix the document.
+
+## License
+
+[MIT](LICENSE). The fonts in `public/fonts/` have their own licenses, which are next to them.

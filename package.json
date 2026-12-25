@@ -1,8 +1,9 @@
 {
   "name": "tapboard",
-  "version": "2.0.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Tapboard v2 modular monolith",
+  "license": "MIT",
+  "description": "Self-hosted taproom display",
   "type": "module",
   "engines": {
     "node": ">=24 <25"
@@ -11,6 +12,7 @@
     "start": "node src/main.ts",
     "operator:backup": "node src/operator/backup.ts",
     "operator:reset-pin": "node src/operator/reset-pin.ts",
+    "operator:restore": "node src/operator/restore.ts",
     "operator:rotate-secret-key": "node src/operator/rotate-secret-key.ts",
     "format": "prettier --write --ignore-unknown .",
     "format:check": "prettier --check --ignore-unknown .",

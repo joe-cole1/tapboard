@@ -186,6 +186,25 @@ export function verifyDatabaseFile(path: string): void {
   }
 }
 
+/**
+ * Lock a database so that nothing can open it until `close`. Undefined when another process, such
+ * as a running Tapboard, has it open. A damaged database can't be locked and needs no lock.
+ */
+export function lockDatabaseFile(path: string): { close(): void } | undefined {
+  const database = new BetterSqlite3(path, { fileMustExist: true, timeout: 0 });
+  try {
+    // Leaving write-ahead logging works only without other connections, even idle ones.
+    database.pragma("journal_mode = DELETE");
+    database.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    if (error instanceof BetterSqlite3.SqliteError && error.code.startsWith("SQLITE_BUSY")) {
+      database.close();
+      return undefined;
+    }
+  }
+  return database;
+}
+
 export function openDatabase(path: string, options: OpenDatabaseOptions = {}): DatabaseConnection {
   let connection: ControlledDatabaseConnection | undefined;
 
