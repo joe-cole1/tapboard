@@ -41,6 +41,8 @@ const state = (id: string, percent = 50): StateMessage => ({
   level: { percent, volume_ml: 9000, capacity_ml: 18000, servings: 25 },
   temperature_c: 4,
   measured_at: "2026-12-25T18:00:00.000Z",
+  line_cleaned_at: null,
+  line_cleaning_due_at: null,
 });
 const removed = (id: string): StateMessage =>
   ({ ...state(id), status: "removed", beverage: null, level: null }) as StateMessage;

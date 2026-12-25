@@ -82,8 +82,12 @@ export interface SignalStatus {
   readonly unmapped?: true;
 }
 
+const KEPT_INPUTS = 20;
+
 interface RowState {
   last?: LastValue;
+  /** The newest numbers as the device sent them, oldest first, for checking a scale. */
+  recent: { readonly atMs: number; readonly value: number }[];
   notANumber: number;
   problem?: { readonly code: string; readonly since: string };
   rate?: FlowRateCounter;
@@ -99,6 +103,13 @@ interface LiveState {
   problem?: { readonly code: string; readonly since: string };
   rows: Map<number, RowState>;
   readonly notedAt: Map<string, number>;
+}
+
+/** Where a Tap's level comes from in a mapping. */
+export interface MappedLevel {
+  readonly position: number;
+  readonly revision: string;
+  readonly row: StoredMappingRow;
 }
 
 /** A job other connections do now, which this mapping also wants. */
@@ -130,6 +141,10 @@ export interface SignalServiceDependencies {
 
 function conflict(code: string, clientMessage: string): ApplicationError {
   return new ApplicationError({ category: "conflict", code, clientMessage });
+}
+
+function remember(state: RowState, atMs: number, value: number): void {
+  state.recent = [...state.recent.slice(1 - KEPT_INPUTS), { atMs, value }];
 }
 
 /** Sorts Taps by number, and Equipment after them. */
@@ -323,27 +338,82 @@ export class SignalService {
           )
         )
           this.#equipment.forgetReading(row.equipmentId, row.metric as EquipmentMetric);
-      appendActivity(
-        this.#database,
-        {
-          category: "domain",
-          action: "entity_changed",
-          actorType: options.actorType ?? "operator",
-          ...(options.actorId !== undefined ? { actorId: options.actorId } : {}),
-          ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
-          entityType: "telemetry_source",
-          entityId: id,
-          details: { change: "mapping_changed" },
-        },
-        { now: this.#clock },
-      );
+      this.#recordMappingChange(id, options);
     });
-    // What the rows received says nothing about the new ones.
+    this.#forgetValues(id);
+  }
+
+  /** The row that gives a Tap its weight or level, if this connection has a mapping. */
+  levelRow(id: string, tapId: string): MappedLevel | undefined {
+    const input = readSignalInput(this.#database, id);
+    const position = input?.rows.findIndex(
+      (row) => "tapId" in row && row.tapId === tapId && mappedRole(row.metric) === "level",
+    );
+    if (input === undefined || position === undefined || position < 0) return undefined;
+    return { position, revision: input.revision, row: input.rows[position]! };
+  }
+
+  /** The newest numbers a row of the mapping received, as the device sent them, oldest first. */
+  recentInputs(id: string, position: number): RowState["recent"] {
+    return this.#live.get(id)?.rows.get(position)?.recent ?? [];
+  }
+
+  /** Changes only how one row converts its number, and nothing about who does which job. */
+  correctLevel(
+    id: string,
+    tapId: string,
+    correction: { readonly scale: number; readonly offset: number; readonly revision: string },
+    options: TelemetryActorOptions = {},
+  ): void {
+    this.#database.withTransaction(() => {
+      const input = this.getInput(id);
+      const level = this.levelRow(id, tapId);
+      if (level === undefined || input.revision !== correction.revision)
+        throw conflict(
+          "signals.mapping_changed",
+          "This scale's mapping changed since you started. Start the check again.",
+        );
+      const at = new Date(Math.max(this.#clock().getTime(), Date.parse(input.revision) + 1));
+      const { scale, offset } = correction;
+      replaceMapping(
+        this.#database,
+        id,
+        input.timeField,
+        input.rows.map((row, position) =>
+          position === level.position ? { ...row, scale, offset } : row,
+        ),
+        at.toISOString(),
+      );
+      if (this.#telemetry.getTapAuthority(tapId).level?.sourceId === id)
+        this.#detector.onInputRemapped(this.#database, tapId, this.#clock().toISOString());
+      this.#recordMappingChange(id, options);
+    });
+    this.#forgetValues(id);
+  }
+
+  #recordMappingChange(id: string, options: TelemetryActorOptions): void {
+    appendActivity(
+      this.#database,
+      {
+        category: "domain",
+        action: "entity_changed",
+        actorType: options.actorType ?? "operator",
+        ...(options.actorId !== undefined ? { actorId: options.actorId } : {}),
+        ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+        entityType: "telemetry_source",
+        entityId: id,
+        details: { change: "mapping_changed" },
+      },
+      { now: this.#clock },
+    );
+  }
+
+  /** What the rows received says nothing about the new ones. */
+  #forgetValues(id: string): void {
     const live = this.#live.get(id);
-    if (live !== undefined) {
-      live.rows = new Map();
-      delete live.problem;
-    }
+    if (live === undefined) return;
+    live.rows = new Map();
+    delete live.problem;
   }
 
   /** The rows with the IDs they point at. Each reading of Equipment comes from one connection. */
@@ -459,12 +529,14 @@ export class SignalService {
       const row = input.rows[position]!;
       const { metric } = row;
       const target = "tapId" in row ? { tapNumber: row.tapNumber } : { equipment: row.equipment };
-      const state = live.rows.get(position) ?? { notANumber: 0 };
+      const state = live.rows.get(position) ?? { recent: [], notANumber: 0 };
       live.rows.set(position, state);
       if (result.state !== "ok") {
         skipped.push({ field: row.field, ...target, reason: result.state });
         if (result.state === "missing") continue;
         state.notANumber = result.state === "not_a_number" ? state.notANumber + 1 : 0;
+        // A scale whose zero is off can weigh less than nothing, which is when it needs a check.
+        if (result.state === "out_of_bounds") remember(state, now.getTime(), result.input);
         if (result.state === "not_a_number" && state.notANumber < BAD_VALUES_IN_A_ROW) continue;
         const code = `signal.${result.state}.${metric}`;
         if (state.problem?.code !== code) state.problem = { code, since: now.toISOString() };
@@ -474,6 +546,7 @@ export class SignalService {
       state.notANumber = 0;
       delete state.problem;
       state.last = { input: result.input, value: result.value, at: now.toISOString() };
+      remember(state, now.getTime(), result.input);
       const rate =
         metric === "flow_rate" ? addFlowRate(state.rate, result.value, measuredAtMs) : undefined;
       const reading = {

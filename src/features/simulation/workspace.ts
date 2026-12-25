@@ -17,6 +17,7 @@ import { seedSimulation } from "./seed.ts";
 import { SimulationRunner } from "./runner.ts";
 import { unitSystemOf } from "../web/admin/units.ts";
 import { registerSimulationRoutes } from "./routes.ts";
+import type { ScaleLoad } from "./types.ts";
 import type { SimulationController, SimulationStatus } from "./ui-types.ts";
 import { SimulationLiveState } from "./live-state.ts";
 import type { SimulationRuntimeServices, WorkspaceRuntimeHooks } from "./runtime-types.ts";
@@ -214,7 +215,8 @@ export class WorkspaceApplication implements Application, SimulationController {
           path === "/api/v1/telemetry/batch" ||
           path.startsWith("/api/v1/telemetry/taps/") ||
           path.startsWith("/api/v1/webhooks/") ||
-          path === "/api/v1/state";
+          path === "/api/v1/state" ||
+          path === "/api/v1/maintenance";
         if (this.#changing && !machine && path !== "/healthz")
           throw unavailable("The workspace is changing. Please try again.");
         const simulation = this.#enabled && !machine && path !== "/healthz";
@@ -367,6 +369,9 @@ export class WorkspaceApplication implements Application, SimulationController {
   }
   setNoise(tapId: string, enabled: boolean): void {
     this.#requireRunner().setNoise(tapId, enabled);
+  }
+  setLoad(tapId: string, load: ScaleLoad): void {
+    this.#requireRunner().setLoad(tapId, load);
   }
 
   #simulationPath(): string {

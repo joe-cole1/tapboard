@@ -83,6 +83,8 @@ test("a mapping file is picked, checked and loaded into the form", async ({ page
     }),
   );
   await page.getByText("Advanced: mapping as JSON").click();
+  // The page's script shows the picker once it is ready to read a file.
+  await expect(page.getByLabel("Mapping file")).toBeVisible();
   await page.getByLabel("Mapping file").setInputFiles(file);
   await expect(page.getByText("mapping.json is ready to import.")).toBeVisible();
   await page.getByRole("button", { name: "Load into the form" }).click();

@@ -154,7 +154,13 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   "signal.rate_limited": "Refused messages that came too fast",
   // Read keys
   "read.rate_limited": "Refused requests that came too fast",
+  // Maintenance keys
+  "maintenance.rate_limited": "Refused requests that came too fast",
 };
+
+/** A key the operator's own program uses, and nothing Tapboard could reach itself. */
+const isClientKey = ({ connectorId }: Pick<ConnectionSummary, "connectorId">): boolean =>
+  connectorId === "read-key" || connectorId === "maintenance-key";
 
 /** What a problem is about: a Tap, Equipment, or neither, such as Equipment that was removed. */
 export interface SentenceTarget {
@@ -229,6 +235,8 @@ export function historySentence(entry: ConnectionLogEntry, connectorId?: Connect
       return "Live state sent";
     case "read.answered":
       return "Answered with the current state";
+    case "maintenance.received":
+      return "Got a maintenance message";
     case "connected":
       return connectorId === "mqtt" ? "Connected to the broker" : "Connected to Home Assistant";
     case "tested":
@@ -299,7 +307,7 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
         : `${sentence} (since ${sinceLabel(since, now, timeZone)}).`;
     }
     case "waiting":
-      if (connection.connectorId === "read-key") return "Not used yet.";
+      if (isClientKey(connection)) return "Not used yet.";
       if (connection.connectorId === "brewfather") return "Not checked yet.";
       if (connection.connectorId === "json-webhook")
         return status.unmapped
@@ -327,7 +335,7 @@ export function statusSentence(connection: ConnectionSummary, now: Date, timeZon
       const at = status.lastWorkedAt;
       if (at === null || at === undefined) return "The last check worked.";
       const ago = relativeTimeLabel(at, now.toISOString(), timeZone);
-      if (connection.connectorId === "read-key") return `Last used ${ago}.`;
+      if (isClientKey(connection)) return `Last used ${ago}.`;
       if (isTelemetrySource(connection) || connection.readings[0]?.receivedAt === at)
         return `Last reading ${ago}.`;
       return connection.connectorId === "brewfather"

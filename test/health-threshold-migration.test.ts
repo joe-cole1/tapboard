@@ -158,6 +158,12 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
     // v42 adds what guests think of a keg.
     assert.deepEqual(after.fill_ratings, []);
     delete after.fill_ratings;
+    // v43 adds the scale check.
+    after.taps = after.taps!.map((row) => {
+      const { level_paused_at: pausedAt = null, ...rest } = row as Record<string, unknown>;
+      assert.equal(pausedAt, null);
+      return rest;
+    });
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);
 

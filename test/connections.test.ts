@@ -95,6 +95,7 @@ function taproom(context: TestContext) {
   const connect = (beverageService = beverages) =>
     new ConnectionService({
       readKeyService: { list: () => [] },
+      maintenanceKeyService: { list: () => [] },
       database,
       telemetryService: telemetry,
       signalService: signals,

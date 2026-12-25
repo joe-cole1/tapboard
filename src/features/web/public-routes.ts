@@ -129,6 +129,8 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         story,
         ratingButtons: RATING_BUTTONS,
         rated: requestUrl(request).searchParams.get("rated"),
+        // Only after scanning a tag, so a guest who browses sees no door to Admin here.
+        fromTag: requestUrl(request).searchParams.has("tag"),
         labels: storyLabels(story, timeZone),
         pourHistory: isAdmin ? storyPourHistory(story.history, timeZone) : null,
       }),

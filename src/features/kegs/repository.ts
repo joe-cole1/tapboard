@@ -323,6 +323,30 @@ export function countTareHistoryByKegId(database: DatabaseExecutor, kegId: strin
   return row?.count ?? 0;
 }
 
+/** Empty kegs in use whose last beer ended after they were last logged as cleaned. */
+export function listUncleanedKegs(
+  database: DatabaseExecutor,
+): { readonly kegId: string; readonly fillId: string; readonly since: string }[] {
+  return database
+    .prepare<[], { readonly kegId: string; readonly fillId: string; readonly since: string }>(
+      `SELECT k.id AS kegId, f.id AS fillId, f.ended_at AS since
+       FROM kegs k
+       JOIN fills f ON f.id = (
+         SELECT id FROM fills WHERE keg_id = k.id AND ended_at IS NOT NULL
+         ORDER BY ended_at DESC, id DESC LIMIT 1
+       )
+       WHERE k.is_active = 1
+         AND NOT EXISTS (SELECT 1 FROM fills WHERE keg_id = k.id AND ended_at IS NULL)
+         AND NOT EXISTS (
+           SELECT 1 FROM keg_maintenance_records m
+           WHERE m.keg_id = k.id AND lower(m.maintenance_type) = 'cleaned'
+             AND m.recorded_at >= f.ended_at
+         )
+       ORDER BY k.keg_number`,
+    )
+    .all();
+}
+
 export function insertMaintenanceRecord(
   database: DatabaseExecutor,
   record: KegMaintenanceRecord,

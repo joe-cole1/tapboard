@@ -137,7 +137,9 @@
           "beverage",
           "level",
           "temperature_c",
-          "measured_at"
+          "measured_at",
+          "line_cleaned_at",
+          "line_cleaning_due_at"
         ],
         "properties": {
           "type": {
@@ -220,6 +222,16 @@
             "type": ["string", "null"],
             "format": "date-time",
             "description": "When the level was measured. During a pour, the last steady one."
+          },
+          "line_cleaned_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When this Tap's line was last logged as cleaned."
+          },
+          "line_cleaning_due_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When its next cleaning is due. Null while its reminder is off, or before the first cleaning."
           }
         }
       },

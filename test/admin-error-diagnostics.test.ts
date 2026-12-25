@@ -104,6 +104,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   const connectionService = new ConnectionService({
     ...dependencies,
     readKeyService: { list: () => [] },
+    maintenanceKeyService: { list: () => [] },
     equipmentService: NO_EQUIPMENT,
     telemetryService: { listSources: () => [], listTapInputs: () => new Map() },
     tapService: { listTaps: () => [] },
@@ -265,7 +266,10 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   assert.match(await response.text(), /The integration is unavailable/);
   response = await fetch(base + "/admin/connections/default", { redirect: "manual" });
   assert.equal(response.status, 303);
-  assert.equal(response.headers.get("location"), "/admin/login");
+  assert.equal(
+    response.headers.get("location"),
+    "/admin/login?next=%2Fadmin%2Fconnections%2Fdefault",
+  );
   pageFails = false;
 
   disclosureFails = true;

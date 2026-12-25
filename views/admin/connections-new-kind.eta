@@ -8,7 +8,7 @@
   <% if (kind === "brewfather") { %>
     <%~ include("/admin/connection-brewfather-account", { page: it.page, credentialStorage: it.credentialStorage, configured: false }) %>
   <% } else { %>
-    <form class="form<% if (!["scale", "json-webhook", "json-polling", "read-key"].includes(kind)) { %> form--wide<% } %>" action="/admin/connections/new/<%= kind %>" method="post">
+    <form class="form<% if (!["scale", "json-webhook", "json-polling", "read-key", "maintenance-key"].includes(kind)) { %> form--wide<% } %>" action="/admin/connections/new/<%= kind %>" method="post">
       <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }] }) %>
       <% if (kind === "scale") { %>
         <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
@@ -21,6 +21,9 @@
         <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
         <%~ include("/partials/polling-fields", { polling: null, pollIntervals: it.pollIntervals }) %>
         <p class="muted">Tapboard then reads the address once, and you choose what each field means.</p>
+      <% } else if (kind === "maintenance-key") { %>
+        <label class="field">Name <input name="name" maxlength="120" required autocomplete="off" /></label>
+        <p class="muted">Tapboard then shows the address and the key once.</p>
       <% } else if (kind === "read-key") { %>
         <%~ include("/partials/read-key-fields", it.readKey) %>
         <p class="muted">Tapboard then shows the address and the key once.</p>

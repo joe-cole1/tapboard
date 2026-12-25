@@ -82,6 +82,7 @@ function fixture(
     isRetired: false,
     isOccupied: true,
     firstUsedAt: "2026-08-01T00:00:00.000Z",
+    levelPausedAt: null,
     retiredAt: null,
     gasType: null,
     servingPressureKpa: null,
@@ -343,6 +344,7 @@ function fixture(
     healthService: {
       servingTemperatureC: () => 4.5,
       readingFreshnessMs: () => 300_000,
+      getLineCleaning: () => ({ cleanedAt: null, dueAt: null }),
       staleReadingAgeMs: () => reading.staleMs,
       getAdminOverview: () => {
         healthOverviewReads += 1;

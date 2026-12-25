@@ -5,7 +5,7 @@
     <p><a class="story-back" href="/">← Back</a></p>
     <section aria-labelledby="story-not-found"><h1 id="story-not-found">Story unavailable</h1><p>This tap story is not available.</p></section>
   <% } else { const story = it.story; const presentation = story.presentation; const current = story.currentFill; %>
-    <nav class="story-navigation" aria-label="Story navigation"><a class="story-back" href="/">← Back</a><% if (story.recipes && (story.recipes.custom || story.recipes.sources.length > 0)) { %><a class="story-back" href="#story-recipes">View recipe</a><% } %></nav>
+    <nav class="story-navigation" aria-label="Story navigation"><a class="story-back" href="/">← Back</a><% if (story.recipes && (story.recipes.custom || story.recipes.sources.length > 0)) { %><a class="story-back" href="#story-recipes">View recipe</a><% } %><% if (it.fromTag) { %><a class="story-back" href="/admin/login?next=%2Ft%2F<%= story.tapNumber %>">Admin</a><% } %></nav>
     <header class="story-header">
       <h1>Tap <%= story.tapNumber %> · <%= story.title %></h1>
     </header>

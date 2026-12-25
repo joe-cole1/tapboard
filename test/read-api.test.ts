@@ -7,7 +7,7 @@ import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import type { StateMessage, TapStateMessage } from "../src/features/outbound/messages.ts";
-import { ReadKeyService, type ReadScope } from "../src/features/read-api/service.ts";
+import { ClientKeyService, type ReadScope } from "../src/features/read-api/service.ts";
 import { SignalService } from "../src/features/signals/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
@@ -67,7 +67,7 @@ async function taproom(context: TestContext) {
   const webhook = signals.createWebhook({ name: "Webhook", keyInAddress: false });
   const admin = await adminApp(context, database);
   // Stands beside the application's own, as another request does.
-  const keys = new ReadKeyService({ database, machineKeyService });
+  const keys = new ClientKeyService({ database, machineKeyService, kind: "read-key" });
   const get = async (bearer?: string, path = "/api/v1/state", method = "GET") => {
     const { status, body } = await admin.request(method, path, {
       headers: bearer === undefined ? {} : { authorization: `Bearer ${bearer}` },
@@ -151,6 +151,8 @@ void test("a program with a read key gets every Tap that is on, in the shape liv
     level: { percent: 63.2, volume_ml: 12_000, capacity_ml: 19_000, servings: 33 },
     temperature_c: null,
     measured_at: new Date().toISOString(),
+    line_cleaned_at: null,
+    line_cleaning_due_at: null,
     sent_at: new Date().toISOString(),
   });
   assert.deepEqual(
@@ -413,7 +415,7 @@ void test("a read key is added, changed, replaced and removed in Admin", async (
   assert.doesNotMatch(removed, /Replace key/u);
   const activity = await t.admin.get("/admin/logs");
   for (const sentence of [
-    "Bar display added as a read key",
+    "Bar display added as a key",
     "Bar display settings changed",
     "Bar display key replaced",
     "Bar display removed",

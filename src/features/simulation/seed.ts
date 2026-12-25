@@ -301,6 +301,33 @@ function seedRatings({ database, tapService }: SimulationDependencies): void {
   rate(3, { not_for_me: 2, good: 3, love_it: 1 });
 }
 
+/** Two lines cleaned lately; Tap 1 also has a reminder, so its next cleaning has a date. */
+function seedLineCleanings({ database, tapService }: SimulationDependencies, now: Date): void {
+  const actor = { actorType: "system" } as const;
+  const health = createHealthService(database);
+  const taps = tapService.listTaps();
+  for (const [tapNumber, days] of [
+    [1, 5],
+    [2, 9],
+  ] as const) {
+    const tap = taps.find((candidate) => candidate.tapNumber === tapNumber)!;
+    if (tapNumber === 1)
+      health.updateTapOverride(
+        tap.id,
+        { line_cleaning_due: { enabled: true, intervalDays: 14 } },
+        actor,
+      );
+    health.recordMaintenance(
+      tap.id,
+      {
+        maintenanceType: "line_cleaned",
+        performedAt: new Date(now.getTime() - days * DAY_MS).toISOString(),
+      },
+      actor,
+    );
+  }
+}
+
 /** A CO₂ tank on a scale that belongs to no Tap, with a warning before it runs out. */
 function seedTank({ equipmentService, signalService }: SimulationDependencies): void {
   const actor = { actorType: "system" } as const;
@@ -539,6 +566,7 @@ export function seedSimulation(
     seedQuietSensors(dependencies, now());
     seedRatings(dependencies);
     seedTank(dependencies);
+    seedLineCleanings(dependencies, now());
     setSeeded(database);
     return listSensors(database);
   });

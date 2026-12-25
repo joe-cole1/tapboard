@@ -156,7 +156,7 @@
           </select></label><label class="field">Keg <select name="kegId" required>
           <option value="">Choose a Keg</option>
           <% for (const keg of it.kegs) { %>
-            <option value="<%= keg.id %>">Keg <%= keg.kegNumber %><% if (keg.label) { %> — <%= keg.label %><% } %></option>
+            <option value="<%= keg.id %>"<% if (keg.id === it.chosenKegId) { %> selected<% } %>>Keg <%= keg.kegNumber %><% if (keg.label) { %> — <%= keg.label %><% } %></option>
           <% } %>
           </select></label><label class="field">Fill date <input name="fillDate" type="date" /></label><button class="button button--primary" type="submit">Add Filled Keg</button></form>
       <% } %>

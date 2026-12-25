@@ -105,10 +105,11 @@ test("mobile Settings reaches PIN, System and simulation controls from an empty 
     ).toBe(true);
 
     await settings.click();
-    await expect(page).toHaveURL(/\/admin\/login$/u);
+    // Settings opens System, so signing in leads there.
+    await expect(page).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Fsystem$/u);
     await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/admin\/overview$/u);
+    await expect(page).toHaveURL(/\/admin\/system$/u);
     await page
       .getByRole("navigation", { name: "Admin", exact: true })
       .getByRole("link", { name: "Simulation", exact: true })

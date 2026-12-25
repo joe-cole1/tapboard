@@ -179,7 +179,7 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
     await expect(page.getByRole("status")).toContainText("Session signed out.");
     await expect(page).toHaveURL(/\/admin\/logs\/sessions\?/u);
     await selectedPage.goto("/admin/logs/sessions");
-    await expect(selectedPage).toHaveURL(/\/admin\/login$/u);
+    await expect(selectedPage).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Flogs%2Fsessions$/u);
 
     await restoreSettings(page, original);
     restoreNeeded = false;
@@ -191,7 +191,7 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
     await currentArticle.getByRole("button", { name: "Sign out", exact: true }).click();
     await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
     await page.goto("/admin/system");
-    await expect(page).toHaveURL(/\/admin\/login$/u);
+    await expect(page).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Fsystem$/u);
   } finally {
     try {
       if (restoreNeeded && original !== undefined) await restoreSettings(page, original);

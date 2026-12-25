@@ -3,7 +3,7 @@ import type { Router } from "../../infrastructure/http/router.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import type { LiveStateReader } from "../outbound/live-state.ts";
 import { requireBearerToken } from "../telemetry/routes.ts";
-import { currentState, type ReadKeyService } from "./service.ts";
+import { currentState, type ClientKeyService } from "./service.ts";
 
 export const STATE_PATH = "/api/v1/state";
 
@@ -13,7 +13,7 @@ export const STATE_PATH = "/api/v1/state";
  */
 export function registerReadApiRoutes(dependencies: {
   readonly router: Router;
-  readonly readKeyService: ReadKeyService;
+  readonly readKeyService: ClientKeyService;
   readonly liveState: LiveStateReader;
 }): void {
   const { router, readKeyService, liveState } = dependencies;

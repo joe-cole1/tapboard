@@ -7,6 +7,7 @@ import {
   addBroker,
   addEquipment,
   addHomeAssistant,
+  addMaintenanceKey,
   addReadKey,
   addReceiver,
   addWebhook,
@@ -44,6 +45,9 @@ const HEADING_PAGES = [
   "/admin/connections/new/json-polling",
   "/admin/connections/new/mqtt",
   "/admin/connections/new/read-key",
+  "/admin/connections/new/maintenance-key",
+  "/t/1",
+  "/k/1",
   "/admin/display",
   "/admin/display/shared",
   "/admin/system",
@@ -83,6 +87,7 @@ async function mappedPages(page: Page): Promise<readonly string[]> {
     `${broker}/filter`,
     `${broker}/live-state`,
     readKey.path,
+    await addMaintenanceKey(page, `Maintenance key ${Date.now()}`),
   ];
 }
 

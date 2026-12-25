@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
-import { type AdminContext, pageMessage, adminContext } from "./context.ts";
+import { type AdminContext, adminContext, pageMessage, signInLocation } from "./context.ts";
 import { adminBreadcrumbs, adminNav } from "./layout.ts";
 import type {
   RenderAdminNotFoundDependencies,
@@ -49,7 +49,7 @@ export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDepende
 
     const context = adminContext(request, dependencies.authService);
     if (context === undefined) {
-      redirect(response, "/admin/login");
+      redirect(response, signInLocation(request.url));
       return;
     }
 

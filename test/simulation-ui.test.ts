@@ -63,6 +63,7 @@ async function fixture(context: TestContext) {
         pouring: false,
         status: "ready",
         error: null,
+        load: "keg" as const,
       },
     ] as SimulationSensorView[],
     messages: [
@@ -105,6 +106,9 @@ async function fixture(context: TestContext) {
     },
     setNoise(tapId, enabled) {
       calls.push(["noise", tapId, enabled]);
+    },
+    setLoad(tapId, load) {
+      calls.push(["load", tapId, load]);
     },
   };
   const logger = createLogger({ sink: (line) => logs.push(line) });
@@ -161,12 +165,13 @@ void test("Simulator requires Admin auth and projects only the public control fi
   assert.equal(unauthorized.status, 401);
   const pageUnauthorized = await f.request("/admin/simulator", undefined, { cookie: "" });
   assert.equal(pageUnauthorized.status, 303);
-  assert.equal(pageUnauthorized.headers.location, "/admin/login");
+  assert.equal(pageUnauthorized.headers.location, "/admin/login?next=%2Fadmin%2Fsimulator");
   const response = await f.request("/api/admin/simulation");
   assert.equal(response.status, 200);
   assert.equal(response.headers["cache-control"], "no-store");
-  const { temperatureC, ...sensor } = f.state.sensors[0]!;
+  const { temperatureC, load, ...sensor } = f.state.sensors[0]!;
   assert.equal(temperatureC, 4);
+  assert.equal(load, "keg");
   // The words and units are finished here, so the page and its script always agree.
   assert.deepEqual(JSON.parse(response.body), {
     enabled: true,
@@ -179,6 +184,12 @@ void test("Simulator requires Admin auth and projects only the public control fi
         temperatureLabel: "39.2 °F",
         statusLabel: "Ready",
         pourBlocked: false,
+        loads: [
+          { value: "keg", label: "Its keg, as usual", current: true },
+          { value: "nothing", label: "Nothing", current: false },
+          { value: "empty_keg", label: "An empty keg", current: false },
+          { value: "known_weight", label: "A 25 lb (11.3 kg) weight", current: false },
+        ],
       },
     ],
     messages: f.state.messages,

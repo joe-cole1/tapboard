@@ -1,0 +1,10 @@
+<% /*
+  What to write on an NFC tag, with a Copy button.
+  it.id: unique on the page; it.address; it.text: what a tap on the tag opens
+*/ %>
+<p class="muted"><%= it.text %> Write this address on an NFC tag with any tag app on your phone.</p>
+<div class="cluster" data-copy-group>
+  <code id="<%= it.id %>"><%= it.address %></code>
+  <button class="button button--secondary button--small" type="button" data-copy-target="<%= it.id %>" hidden>Copy</button>
+  <output data-copy-status aria-live="polite"></output>
+</div>

@@ -11,7 +11,8 @@ export type ConnectorId =
   | "home-assistant"
   | "webhook"
   | "mqtt"
-  | "read-key";
+  | "read-key"
+  | "maintenance-key";
 
 /** Whether a mapping says what its values mean: a device's own JSON, Home Assistant's sensors or a broker's
  * topics. */
@@ -24,7 +25,7 @@ export const worksBothWays = (connectorId: ConnectorId): boolean =>
 
 /** What produced a history entry. */
 export type ConnectionResultKind =
-  "reading" | "sync" | "connect" | "delivery" | "state" | "read" | "test";
+  "reading" | "sync" | "connect" | "delivery" | "state" | "read" | "maintenance" | "test";
 
 /**
  * One line of a connection's history. It holds codes only, so a payload, an address or a

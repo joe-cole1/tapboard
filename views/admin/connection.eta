@@ -44,6 +44,8 @@
     <%~ include("/admin/connection-polling", it) %>
   <% } else if (it.readKey) { %>
     <%~ include("/admin/connection-read-key", it) %>
+  <% } else if (it.maintenanceKey) { %>
+    <%~ include("/admin/connection-maintenance-key", it) %>
   <% } else if (it.brewfather) { %>
     <%~ include("/admin/connection-brewfather", it) %>
   <% } else { %>
@@ -77,7 +79,7 @@
         blockers: (source || it.sensors || { removeBlockers: [] }).removeBlockers,
         impact: it.polling
           ? "Tapboard stops reading it, and it can't be turned on again. Its history stays."
-          : source || it.readKey
+          : source || it.readKey || it.maintenanceKey
           ? "Its key stops working for good, and it can't be turned on again. Its history stays."
           : it.destination.config.broker
           ? "Tapboard stops reading its topics and deletes what it stored on the broker. If the broker can't be reached now, or the connection is off, those messages stay there. It can't be turned on again. Its history stays."

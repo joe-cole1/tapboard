@@ -788,6 +788,24 @@ export function readSourceTapReading(
     .get(sourceId, tapId, metric);
 }
 
+/** The newest total weights a source sent for a Tap, in grams, oldest first. */
+export function listRecentWeights(
+  database: DatabaseExecutor,
+  sourceId: string,
+  tapId: string,
+  limit: number,
+): readonly { readonly grams: number; readonly receivedAt: string }[] {
+  return database
+    .prepare<[string, string, number], { readonly grams: number; readonly receivedAt: string }>(
+      `SELECT total_mass_g AS grams, received_at AS receivedAt
+       FROM telemetry_measurements
+       WHERE tap_id = ? AND source_id = ? AND total_mass_g IS NOT NULL
+       ORDER BY measured_at_epoch_ms DESC LIMIT ?`,
+    )
+    .all(tapId, sourceId, limit)
+    .reverse();
+}
+
 /** The newest value of every metric a source has sent, for each Tap by number, newest first. */
 export function listLatestSourceReadings(
   database: DatabaseExecutor,

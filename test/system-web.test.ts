@@ -194,7 +194,7 @@ function activityTimes(html: string): string[] {
 async function assertSignedOut(f: Fixture, browser: AdminBrowser): Promise<void> {
   const response = await get(f, "/admin/system", browser);
   assert.equal(response.status, 303);
-  assert.equal(response.headers.get("location"), "/admin/login");
+  assert.equal(response.headers.get("location"), "/admin/login?next=%2Fadmin%2Fsystem");
   assert.equal(f.auth.validateSession(browser.token), undefined);
 }
 
@@ -208,7 +208,10 @@ void test("System and Logs are authenticated SSR with bounded Activity paginatio
   ]) {
     const anonymous = await get(f, page);
     assert.equal(anonymous.status, 303);
-    assert.equal(anonymous.headers.get("location"), "/admin/login");
+    assert.equal(
+      anonymous.headers.get("location"),
+      `/admin/login?next=${encodeURIComponent(page)}`,
+    );
   }
   const now = Date.now();
   for (let index = 0; index < 55; index += 1) {
@@ -320,6 +323,8 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     assertRejected(
       await post(f, "/admin/system/calculation", calculation, browser, options),
       /authorized/u,
+      // Nobody is signed in: the sign-in page says why, and leads back.
+      options.cookie === null ? "/admin/login" : "/admin/system",
     );
     assert.deepEqual(settings(f), baseline);
     assert.equal(activityCount(f), auditCount);

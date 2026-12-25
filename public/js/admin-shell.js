@@ -167,9 +167,8 @@ if (shell) {
     const submitPin = () => {
       if (pinSubmitting || pinInput.value.length !== 4) return;
       pinSubmitting = true;
-      pinForm.querySelectorAll("button, input").forEach((control) => {
-        if (control !== pinInput) control.disabled = true;
-      });
+      // Not the hidden field with the page to return to: a disabled field isn't sent.
+      for (const button of pinForm.querySelectorAll("button")) button.disabled = true;
       if (typeof pinForm.requestSubmit === "function") pinForm.requestSubmit();
       else pinForm.submit();
     };
@@ -212,9 +211,8 @@ if (shell) {
     pinForm.addEventListener("submit", () => {
       if (pinSubmitting) return;
       pinSubmitting = true;
-      pinForm.querySelectorAll("button, input").forEach((control) => {
-        if (control !== pinInput) control.disabled = true;
-      });
+      // Not the hidden field with the page to return to: a disabled field isn't sent.
+      for (const button of pinForm.querySelectorAll("button")) button.disabled = true;
     });
     keypad.addEventListener("click", (event) => {
       const button = event.target.closest("button");

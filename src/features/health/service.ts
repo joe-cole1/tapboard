@@ -58,6 +58,7 @@ import {
   listEquipmentIncidents,
   insertHealthIncidentTransition,
   insertHealthMaintenance,
+  isMaintainedSince,
   latestHealthLineCleaning,
   listHealthCheckStates,
   listHealthIncidentPage,
@@ -834,6 +835,27 @@ export class HealthService
       listOpenTelemetryEpochsForBeverage(database, event.beverageId).map((epoch) => epoch.tapId),
     );
     for (const tapId of tapIds) this.evaluateTapInTransaction(database, tapId, event.changedAt);
+  }
+
+  /** Whether this was logged for a Tap after `since`. */
+  wasMaintainedSince(tapId: string, maintenanceType: HealthMaintenanceType, since: Date): boolean {
+    return isMaintainedSince(this.#database, tapId, maintenanceType, since.toISOString());
+  }
+
+  /** When a Tap's line was last cleaned, and when it is due; null while its reminder is off. */
+  getLineCleaning(tapIdValue: unknown): {
+    readonly cleanedAt: string | null;
+    readonly dueAt: string | null;
+  } {
+    const tapId = this.#requireTapId(tapIdValue);
+    const cleaning = latestHealthLineCleaning(this.#database, tapId);
+    if (cleaning === undefined) return { cleanedAt: null, dueAt: null };
+    const { line_cleaning_due: config } = this.getEffectiveConfig(tapId).effective;
+    const { dueAtMs } = calculateLineCleaningDue(cleaning.performedAtMs, config);
+    return {
+      cleanedAt: iso(cleaning.performedAtMs),
+      dueAt: config.enabled && dueAtMs !== null ? iso(dueAtMs) : null,
+    };
   }
 
   recordMaintenance(

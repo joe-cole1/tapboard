@@ -68,12 +68,13 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
   const clock = () => new Date(now);
   const database = openDatabase(path, { migrations });
   // Today's services also note connections and choices. A database from before those tables gets stand-ins
-  // (and v37's and v40's column) that vanish when it closes, so the upgrade under test starts from the real old schema.
+  // (and v37's, v40's and v43's column) that vanish when it closes, so the upgrade under test starts from the real old schema.
   const older = migrations !== MIGRATIONS;
   if (older)
     database.execute(`
       ALTER TABLE telemetry_epoch_flow_state ADD COLUMN reading_interval_ms INTEGER;
       ALTER TABLE machine_api_keys ADD COLUMN permission TEXT NOT NULL DEFAULT 'write';
+      ALTER TABLE taps ADD COLUMN level_paused_at TEXT;
       CREATE TEMP TABLE connections (id TEXT PRIMARY KEY, adapter_id TEXT, created_at TEXT);
       CREATE TEMP TABLE connection_log (
         id INTEGER PRIMARY KEY, connection_id TEXT, kind TEXT, outcome TEXT, code TEXT,
@@ -186,7 +187,8 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
       if (older)
         database.execute(`
           ALTER TABLE telemetry_epoch_flow_state DROP COLUMN reading_interval_ms;
-          ALTER TABLE machine_api_keys DROP COLUMN permission;`);
+          ALTER TABLE machine_api_keys DROP COLUMN permission;
+          ALTER TABLE taps DROP COLUMN level_paused_at;`);
       database.close();
     },
   };

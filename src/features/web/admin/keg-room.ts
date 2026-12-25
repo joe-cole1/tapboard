@@ -1,3 +1,6 @@
+import { tagAddress } from "./tag-address.ts";
+import { calendarDate } from "../../../shared/time-zone.ts";
+import { KEG_PRESETS } from "../../scales/weighing.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import type { DashboardService } from "../../dashboard/service.ts";
 import type { PublicTapCardView } from "../../dashboard/types.ts";
@@ -53,7 +56,7 @@ import {
   type Measurement,
   type UnitSystem,
 } from "./units.ts";
-import { actor, type AdminContext } from "./context.ts";
+import { actor, requestUrl, type AdminContext } from "./context.ts";
 import { safeVesselForDisplay, boundedAdminString } from "./beverage-presentation.ts";
 import type {
   RegisterKegRoomPagesDependencies,
@@ -286,6 +289,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
     const fillsFor = (kegId: string) => dependencies.fillService.listFills({ kegId });
     const publicCards = safePublicTapCards(dependencies.dashboardService, dependencies.logger);
     const cornyKeg = getVesselDescriptor("corny_keg");
+    const uncleaned = dependencies.maintenanceService.uncleanedKegs();
     const kegs = page.items.map((keg) => {
       const detail = dependencies.kegService.getKeg(keg.id);
       const detailRecord = detail as unknown as {
@@ -333,6 +337,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
         isActive: keg.isActive,
         badge: kegStatusBadge(keg.isActive),
         updatedAt: keg.updatedAt,
+        uncleaned: uncleaned.get(keg.id)?.beverageName ?? null,
         currentFill: currentFill?.beverageName ?? null,
         currentFillId: currentFill?.id ?? null,
         currentFillRecord: currentFill,
@@ -414,6 +419,12 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
 
   // Static create path must be registered before /:id for the small path router.
   registerAdminGet(dependencies, "/admin/keg-room/kegs/new", (request, response, context) => {
+    const unitSystem = unitSystemOf(dependencies.displayService.getSettings());
+    const query = requestUrl(request).searchParams;
+    const type = query.get("type");
+    // From a keg's tag that has no keg yet.
+    const number = /^[1-9]\d{0,8}$/u.test(query.get("number") ?? "") ? query.get("number") : null;
+    const preset = KEG_PRESETS.find(({ id }) => id === type);
     renderAdmin(
       dependencies,
       response,
@@ -424,7 +435,21 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
       "/admin/keg-room/kegs/new",
       {
         breadcrumbParents: [PHYSICAL_KEGS_CRUMB],
-        units: kegFormUnits(unitSystemOf(dependencies.displayService.getSettings())),
+        kegNumber: number,
+        units: kegFormUnits(unitSystem),
+        presets: KEG_PRESETS.map(({ id, label }) => ({
+          label,
+          href: `/admin/keg-room/kegs/new?type=${id}${number === null ? "" : `&number=${number}`}`,
+          current: id === preset?.id,
+        })),
+        preset:
+          preset === undefined
+            ? null
+            : {
+                label: preset.label,
+                capacity: measurementInput("kegVolume", preset.capacityMl, unitSystem),
+                emptyWeight: measurementInput("weight", preset.tareG, unitSystem),
+              },
       },
     );
   });
@@ -475,6 +500,13 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
             ...physical,
             capacity: measurementInput("kegVolume", physical.capacityMl, unitSystem),
             emptyWeight: measurementInput("weight", physical.currentTareG, unitSystem),
+            emptyWeightLabel:
+              physical.currentTareG === 0
+                ? "Not known yet"
+                : measurementText("weight", physical.currentTareG, unitSystem),
+            emptyWeightIsEstimate:
+              tareHistory.length === 1 &&
+              KEG_PRESETS.some(({ tareG }) => Math.abs(tareG - physical.currentTareG) < 5),
             updatedAtLabel: timestampLabel(physical.updatedAt, timeZone),
             confirmationLabel: kegDeletionConfirmationLabel(physical),
             tareHistory: tareHistory.map((item) => ({
@@ -496,6 +528,9 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
             fillHistory,
             currentFill,
           },
+          uncleaned: dependencies.maintenanceService.uncleanedKegs().get(physical.id) ?? null,
+          today: calendarDate(new Date(), timeZone),
+          tagAddress: tagAddress(dependencies.canonicalOrigin, "keg", physical.kegNumber),
           breadcrumbParents: [PHYSICAL_KEGS_CRUMB],
           units: kegFormUnits(unitSystem),
           forms: {
@@ -533,6 +568,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
       {
         beverages,
         kegs,
+        chosenKegId: requestUrl(request).searchParams.get("keg"),
         missing: missingForFill(beverages.length === 0, kegs.length === 0),
       },
     );
@@ -723,9 +759,10 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
     "/admin/kegs/:id/maintenance",
     kegPagePath,
     (form, context, params) => {
-      dependencies.kegService.recordMaintenance(
+      dependencies.maintenanceService.logKeg(
         params.id!,
-        { maintenanceType: form.maintenanceType, notes: nullable(form.notes) },
+        form.maintenanceType ?? "",
+        { notes: nullable(form.notes) ?? null, day: form.performedOn },
         actor(context),
       );
     },

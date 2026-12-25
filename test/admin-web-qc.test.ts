@@ -524,6 +524,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       deleteBeverage: () => undefined,
       linkBrewfatherCandidate: () => linkedBeverageDetail,
     },
+    maintenanceService: { uncleanedKegs: () => new Map() },
     kegService: {
       listKegs: () => [keg],
       getKeg: () => ({
@@ -718,6 +719,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     connectionService: new ConnectionService({
       ...dependencies,
       readKeyService: { list: () => [] },
+      maintenanceKeyService: { list: () => [] },
       database: openDatabase(":memory:"),
       outboundService: { list: () => [] },
     }),

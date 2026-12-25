@@ -1,0 +1,21 @@
+<%/* What a maintenance key's page shows between Status and History. */%>
+<% const k = it.maintenanceKey; %>
+<% if (!it.connection.removed) { %>
+  <section aria-labelledby="connection-settings-heading">
+    <%~ include("/partials/section-heading", { id: "connection-settings-heading", title: "Address and key",
+      intro: "It can only log maintenance. It reads nothing and changes nothing else." }) %>
+    <p>Send the whole key as <code>Authorization: Bearer …</code>. The same cleaning sent again within 10 minutes counts once.</p>
+    <dl class="key-value-list">
+      <div><dt>Send here</dt><dd><code>POST <%= k.endpointUrl %></code></dd></div>
+      <div><dt>One line</dt><dd><code>{"type":"line_cleaned","tap":2}</code></dd></div>
+      <div><dt>All lines</dt><dd><code>{"type":"line_cleaned","tap":"all"}</code></dd></div>
+      <div><dt>A keg</dt><dd><code>{"type":"keg_cleaned","keg":3}</code></dd></div>
+      <div><dt>Key ID</dt><dd><code><%= k.keyPublicId %></code></dd></div>
+      <div><dt>Key issued</dt><dd><%~ include("/partials/timestamp", k.keyIssued) %></dd></div>
+      <div><dt>Added</dt><dd><%~ include("/partials/timestamp", k.added) %></dd></div>
+    </dl>
+    <%~ include("/partials/permanent-action", { id: "connection-key", blockers: [],
+      impact: "The key ID is not the key. A new key is shown once, and the current one stops working right away.",
+      action: `${it.base}/rotate`, hiddenFields: [{ name: "_csrf", value: it.page.csrfToken }], disclosure: "Replace key", buttonLabel: "Replace key" }) %>
+  </section>
+<% } %>

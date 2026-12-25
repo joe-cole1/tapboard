@@ -145,6 +145,7 @@ export interface StoryTapState {
   readonly measuredAt: string | null;
   /** How old a reading may get before it no longer counts as current. */
   readonly oldAfterMs: number;
+  readonly lineCleaning: { readonly cleanedAt: string | null; readonly dueAt: string | null };
 }
 
 type SafeSnapshotState = "linked_current" | "detached" | "superseded";
@@ -586,6 +587,7 @@ export class PublicStoryService {
       temperatureC: runtime.temperatureC,
       measuredAt: runtime.measuredAt,
       oldAfterMs: this.#dependencies.healthService.readingFreshnessMs(tapId),
+      lineCleaning: this.#dependencies.healthService.getLineCleaning(tapId),
     };
   }
 
@@ -745,7 +747,7 @@ export class PublicStoryService {
         daysRemaining: null,
         isNew: false,
         fillPercent: null,
-        health: this.#health(overview),
+        health: this.#health(context.tap, overview),
       };
     }
 
@@ -823,7 +825,7 @@ export class PublicStoryService {
       daysRemaining,
       isNew,
       fillPercent: clampedPercent(remainingVolumeMl, capacityMl),
-      health: this.#health(overview),
+      health: this.#health(context.tap, overview),
     };
   }
 
@@ -838,7 +840,11 @@ export class PublicStoryService {
     }
   }
 
-  #health(overview: HealthOverview | undefined): PublicTapCardView["health"] {
+  #health(
+    { levelPausedAt }: Pick<AdminTapView, "levelPausedAt">,
+    overview: HealthOverview | undefined,
+  ): PublicTapCardView["health"] {
+    if (levelPausedAt !== null) return "degraded";
     const aggregate = overview?.aggregate;
     if (aggregate?.state === "healthy") return "healthy";
     if (aggregate?.severity === "warning" || aggregate?.severity === "critical") return "degraded";
@@ -975,7 +981,7 @@ export class PublicStoryService {
         waitingForMeasurement: false,
         pouring: false,
         statusMessage: NOTHING_ON_TAP,
-        health: this.#health(overview),
+        health: this.#health(context.tap, overview),
         badges: [],
       };
     }

@@ -355,6 +355,8 @@ const SHARED_WRITERS: Readonly<
     (transition) => ["transition", "tap_war", transition] as const,
   ),
   "telemetry/detector-service.ts": [
+    ["transition", "telemetry_epoch", "level_paused"],
+    ["transition", "telemetry_epoch", "level_resumed"],
     ["configuration_changed", "detector_global_config"],
     ["configuration_changed", "tap_detector_override"],
     ["configuration_changed", "detector_arbitration_group"],
@@ -403,7 +405,7 @@ void test("every activity Tapboard writes has a sentence", () => {
     if (
       action === undefined ||
       (namesType && entityType === undefined) ||
-      /details: \{ transition \}|^\s+details,$/mu.test(body)
+      /details: \{ transition(?: \}|,)|^\s+details,$/mu.test(body)
     ) {
       assert.ok(shared, `${where} takes its action or record from a caller; list the values here`);
       for (const [sharedAction, sharedType, code, extra] of shared)

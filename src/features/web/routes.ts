@@ -9,6 +9,8 @@ import { registerEquipmentPages } from "./admin/equipment.ts";
 import { registerBeveragePages } from "./admin/beverages.ts";
 import { registerKegRoomPages } from "./admin/keg-room.ts";
 import { registerTapPages } from "./admin/taps.ts";
+import { registerScalePages } from "./admin/scales.ts";
+import { registerTagPages } from "./admin/tags.ts";
 import {
   registerTapWarsPages,
   registerAdminTapWarsApi,
@@ -35,6 +37,8 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerBeveragePages(dependencies);
   registerKegRoomPages(dependencies);
   registerTapPages(dependencies);
+  registerScalePages(dependencies);
+  registerTagPages(dependencies);
   registerEquipmentPages(dependencies);
   registerTapWarsPages(dependencies);
   registerDisplayPages(dependencies);

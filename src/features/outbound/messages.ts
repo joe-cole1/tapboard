@@ -67,6 +67,9 @@ export interface TapStateMessage {
   } | null;
   readonly temperature_c: number | null;
   readonly measured_at: string | null;
+  readonly line_cleaned_at: string | null;
+  /** Null while this Tap's cleaning reminder is off. */
+  readonly line_cleaning_due_at: string | null;
 }
 
 export interface EquipmentStateMessage {

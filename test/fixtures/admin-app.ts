@@ -112,7 +112,12 @@ export async function adminApp(
     ): Promise<{ status: number; body: string; location: string | undefined }> {
       const input = Object.assign(
         Readable.from(options.body === undefined ? [] : [Buffer.from(options.body)]),
-        { method, url: path, headers: options.headers ?? {} },
+        {
+          method,
+          url: path,
+          socket: { remoteAddress: "127.0.0.1" },
+          headers: options.headers ?? {},
+        },
       );
       const response = new CapturedResponse();
       await route.handle(input as IncomingMessage, response as unknown as ServerResponse);

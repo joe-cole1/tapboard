@@ -164,6 +164,7 @@ export class TapService {
         name: validated.name ?? null,
         enabled: validated.enabled ?? true,
         firstUsedAt: null,
+        levelPausedAt: null,
         retiredAt: null,
         gasType: validated.gasType ?? null,
         servingPressureKpa: validated.servingPressureKpa ?? null,
@@ -275,6 +276,7 @@ export class TapService {
         name: validated.name !== undefined ? validated.name : existing.name,
         enabled: validated.enabled !== undefined ? validated.enabled : existing.enabled,
         firstUsedAt: existing.firstUsedAt,
+        levelPausedAt: existing.levelPausedAt,
         retiredAt: existing.retiredAt,
         gasType: validated.gasType !== undefined ? validated.gasType : existing.gasType,
         servingPressureKpa:

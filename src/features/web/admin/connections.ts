@@ -9,6 +9,7 @@ import {
   validateHeaderSecretValue,
   validateHomeAssistantToken,
 } from "../../outbound/outbound-validation.ts";
+import type { MaintenanceKeyDetailDependencies } from "../contracts.ts";
 import type {
   CreateOutboundDestinationInput,
   OutboundDestination,
@@ -27,6 +28,7 @@ import {
 } from "../../beverages/beverage-validation.ts";
 import { validateCreateTelemetrySourceInput } from "../../telemetry/telemetry-validation.ts";
 import { POLL_INTERVALS, type PollingInput } from "../../signals/polling.ts";
+import { MAINTENANCE_PATH } from "../../maintenance/routes.ts";
 import { STATE_PATH } from "../../read-api/routes.ts";
 import { WEBHOOK_PATH } from "../../signals/routes.ts";
 import {
@@ -70,6 +72,7 @@ import {
   jobLabel,
   SIGNAL_NOUNS,
 } from "./connection-presentation.ts";
+import { originOf } from "./tag-address.ts";
 import { tapPagePath } from "./tap-detail.ts";
 import { unitSystemOf } from "./units.ts";
 import type {
@@ -128,6 +131,11 @@ const CONNECTION_KINDS = [
     label: "Read key",
     text: "Lets your own program or device ask for the current state.",
   },
+  {
+    key: "maintenance-key",
+    label: "Maintenance key",
+    text: "Lets a button or Home Assistant log that a line or a keg was cleaned.",
+  },
 ] as const;
 
 /** The kinds that are added as a destination, whatever else they can do. */
@@ -163,6 +171,8 @@ function kindLabel(connection: ConnectionSummary): string {
       return "MQTT broker";
     case "read-key":
       return "Read key";
+    case "maintenance-key":
+      return "Maintenance key";
   }
 }
 
@@ -171,6 +181,7 @@ function exchangeLabel(connection: ConnectionSummary): string {
   if (connection.connectorId === "brewfather") return "Gives beers";
   const gives = givesLabel(connection);
   if (isTelemetrySource(connection)) return gives;
+  if (connection.connectorId === "maintenance-key") return "Logs maintenance";
   if (connection.connectorId === "read-key")
     return `Reads the current state${onlyTapsLabel(connection)}`;
   // Home Assistant and a broker can do both, and one is enough.
@@ -445,6 +456,10 @@ export function registerConnectionPages(dependencies: RegisterConnectionPagesDep
                   originOf(dependencies.canonicalOrigin),
                   time,
                 )
+              : null,
+          maintenanceKey:
+            connection.connectorId === "maintenance-key"
+              ? maintenanceKeyDetail(dependencies, connection.id, time)
               : null,
           eventFields: EVENT_FIELDS,
           maxHeaderRows: MAX_HEADER_ROWS,
@@ -908,6 +923,8 @@ export function registerConnectionMutations(
         invalidForm("Remove the API key to stop Brewfather updates.");
       if (connectorId === "json-polling") dependencies.pollingService.remove(id, actor(context));
       else if (connectorId === "read-key") dependencies.readKeyService.remove(id, actor(context));
+      else if (connectorId === "maintenance-key")
+        dependencies.maintenanceKeyService.remove(id, actor(context));
       else if (isTelemetrySource({ connectorId }))
         dependencies.telemetryService.disableSource(id, actor(context));
       else requireOutboundService(dependencies).retire(id);
@@ -1127,6 +1144,19 @@ export function registerConnectionMutations(
       ),
     page: ({ client, token }, page) => showKey(page, "Read key added", client, token, "read"),
   });
+  registerAdminFormPage(dependencies, `${CONNECTIONS_PATH}/new/maintenance-key`, {
+    returnPath: () => `${CONNECTIONS_PATH}/new/maintenance-key`,
+    failure: "The maintenance key could not be added.",
+    done: {
+      path: () => CONNECTIONS_PATH,
+      message:
+        "Maintenance key added, but it could not be shown. Replace the key to get a new one.",
+    },
+    act: (form, context) =>
+      dependencies.maintenanceKeyService.create({ name: form.name }, actor(context)),
+    page: ({ client, token }, page) =>
+      showKey(page, "Maintenance key added", client, token, "maintenance"),
+  });
   registerAdminFormPage(dependencies, `${CONNECTIONS_PATH}/:id/rotate`, {
     returnPath: pathFromParams,
     failure: "The key could not be replaced.",
@@ -1140,6 +1170,10 @@ export function registerConnectionMutations(
       if (connection.connectorId === "read-key") {
         const token = dependencies.readKeyService.replaceKey(id, actor(context));
         return { source: connection, token, use: "read" as const };
+      }
+      if (connection.connectorId === "maintenance-key") {
+        const token = dependencies.maintenanceKeyService.replaceKey(id, actor(context));
+        return { source: connection, token, use: "maintenance" as const };
       }
       // Only a JSON webhook's form asks where the device puts the key.
       if (form.keyPlace === undefined) {
@@ -1178,8 +1212,19 @@ function keyInAddressFromForm(form: Readonly<Record<string, string>>): boolean {
   return form.keyPlace === "address";
 }
 
-const originOf = (canonicalOrigin: string | undefined): string =>
-  (canonicalOrigin ?? "http://localhost:3000").replace(/\/+$/u, "");
+function maintenanceKeyDetail(
+  dependencies: MaintenanceKeyDetailDependencies,
+  id: string,
+  time: (value: string) => { readonly datetime: string; readonly label: string },
+) {
+  const key = dependencies.maintenanceKeyService.get(id);
+  return {
+    endpointUrl: `${originOf(dependencies.canonicalOrigin)}${MAINTENANCE_PATH}`,
+    keyPublicId: key.keyPublicId,
+    keyIssued: time(key.keyCreatedAt),
+    added: time(key.createdAt),
+  };
+}
 
 function telemetryEndpointUrl(canonicalOrigin: string | undefined): string {
   return `${originOf(canonicalOrigin)}/api/v1/telemetry/taps/1`;
@@ -1481,8 +1526,8 @@ function headersFromForm(form: Readonly<Record<string, string>>): OutboundHeader
   };
 }
 
-/** What the page that shows a key explains: posting readings, posting JSON, or reading. */
-type KeyUse = "telemetry" | "read" | { readonly keyInAddress: boolean };
+/** What the page that shows a key explains. */
+type KeyUse = "telemetry" | "read" | "maintenance" | { readonly keyInAddress: boolean };
 
 function machineKeyPageData(
   dependencies: MachineKeyPageDataDependencies,
@@ -1513,16 +1558,19 @@ function machineKeyPageData(
     source: { name: source.name },
     machineKey,
     read: use === "read",
+    maintenance: use === "maintenance",
     webhook: typeof use === "string" ? null : use,
     endpointUrl:
       use === "read"
         ? `${originOf(dependencies.canonicalOrigin)}${STATE_PATH}`
-        : use === "telemetry"
-          ? telemetryEndpointUrl(dependencies.canonicalOrigin)
-          : webhookUrl(
-              dependencies.canonicalOrigin,
-              source.id,
-              use.keyInAddress ? machineKey : undefined,
-            ),
+        : use === "maintenance"
+          ? `${originOf(dependencies.canonicalOrigin)}${MAINTENANCE_PATH}`
+          : use === "telemetry"
+            ? telemetryEndpointUrl(dependencies.canonicalOrigin)
+            : webhookUrl(
+                dependencies.canonicalOrigin,
+                source.id,
+                use.keyInAddress ? machineKey : undefined,
+              ),
   };
 }

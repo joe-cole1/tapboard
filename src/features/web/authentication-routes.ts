@@ -12,7 +12,16 @@ import { requireMutationOrigin } from "../../infrastructure/http/security/origin
 import { ApplicationError } from "../../shared/errors.ts";
 import { reportFailure } from "../../shared/diagnostics.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../display/palette.ts";
-import { adminContext, pageMessage, cookieValue, messageLocation } from "./admin/context.ts";
+import {
+  adminContext,
+  afterSignIn,
+  cookieValue,
+  messageLocation,
+  pageMessage,
+  requestUrl,
+  safeReturnPath,
+  signInLocation,
+} from "./admin/context.ts";
 import type { RegisterAuthenticationRoutesDependencies } from "./contracts.ts";
 
 export function registerAuthenticationRoutes(
@@ -28,7 +37,7 @@ export function registerAuthenticationRoutes(
   });
   dependencies.router.get("/admin/login", (request, response) => {
     if (adminContext(request, dependencies.authService) !== undefined) {
-      redirect(response, "/admin/overview");
+      redirect(response, afterSignIn(requestUrl(request).searchParams.get("next")));
       return;
     }
     const display = dependencies.displayService.getSettings();
@@ -38,14 +47,17 @@ export function registerAuthenticationRoutes(
       siteName: display.tapboardName,
       themeColors: ADMIN_THEME_COLORS,
       displayStylesheetHref: displayStylesheetHref(display.theme, display.accent, display.font),
+      next: safeReturnPath(requestUrl(request).searchParams.get("next")),
       ...pageMessage(request),
     };
     sendHtml(response, 200, dependencies.renderer.render("/admin/login", { page }));
   });
   dependencies.router.post("/admin/login", async (request, response) => {
+    let next: string | undefined;
     try {
       requireMutationOrigin(request.headers.origin, dependencies.canonicalOrigin);
-      const form = await readFormBody(request, { maxFields: 4, maxBytes: 1_024 });
+      const form = await readFormBody(request, { maxFields: 4, maxBytes: 2_048 });
+      next = safeReturnPath(form.next);
       const result = await dependencies.authService.authenticate(form.pin, {
         address: clientAddress(request, dependencies.trustedProxies),
         browser: cookieValue(request, parseBrowserCookie),
@@ -61,7 +73,7 @@ export function registerAuthenticationRoutes(
         const message = result.throttled
           ? "Too many wrong PINs. Try again later."
           : "Sign-in failed.";
-        redirect(response, messageLocation("/admin/login", "error", message));
+        redirect(response, messageLocation(signInLocation(next), "error", message));
         return;
       }
       const secure = dependencies.canonicalOrigin?.startsWith("https://") === true;
@@ -70,14 +82,14 @@ export function registerAuthenticationRoutes(
         result.browserCookie,
         serializeCsrfCookie(result.csrfToken, result.absoluteExpiresAt, { secure }),
       ]);
-      redirect(response, "/admin/overview");
+      redirect(response, afterSignIn(next));
     } catch (error) {
       if (response.headersSent) throw error;
       reportFailure(error, {
         operation: "auth.login",
         ...(dependencies.logger ? { logger: dependencies.logger } : {}),
       });
-      redirect(response, messageLocation("/admin/login", "error", "Sign-in failed."));
+      redirect(response, messageLocation(signInLocation(next), "error", "Sign-in failed."));
     }
   });
   dependencies.router.post("/admin/logout", async (request, response) => {

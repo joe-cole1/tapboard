@@ -1,0 +1,45 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", {
+    title: `${it.page.title} · ${it.tap.label}`,
+    intro: it.current ? "Everything here happens together, or not at all." : null,
+  }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.tap.retired) { %>
+    <%~ include("/partials/empty-state", { text: "This Tap was retired.", actions: [{ label: "All Taps", href: "/admin/taps" }] }) %>
+  <% } else if (!it.current && it.waiting.length === 0) { %>
+    <%~ include("/partials/empty-state", {
+      title: "No keg is ready",
+      text: "Fill a keg first.",
+      actions: [{ label: "Add Filled Keg", href: "/admin/keg-room/fills/new", primary: true }],
+    }) %>
+  <% } else { %>
+    <form class="form" action="<%= it.tap.action %>" method="post"<% if (it.current) { %> data-confirm="Kick <%= it.current.label %>? This can't be undone."<% } %>>
+      <%~ include("/partials/hidden-fields", { fields: [
+        { name: "_csrf", value: it.page.csrfToken },
+        { name: "current", value: it.current ? it.current.id : "" },
+      ] }) %>
+      <% if (it.current) { %>
+        <h2>Coming off</h2>
+        <p><strong><%= it.current.label %></strong> is empty and gets kicked.</p>
+        <p class="muted">Its empty weight can be measured while it still stands on the scale. <a href="<%= it.current.weighHref %>">Weigh it first</a>.</p>
+        <%~ include("/partials/kick-confirmation") %>
+      <% } %>
+      <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="lineCleaned" value="true" /> I cleaned the line</label>
+      <fieldset class="form">
+        <legend>Going on</legend>
+        <% for (const fill of it.waiting) { %>
+          <label class="choice"><input type="radio" name="next" value="<%= fill.id %>" required<% if (fill.chosen) { %> checked<% } %> /> <%= fill.label %><% if (fill.onDeck) { %> <span class="muted">· On Deck</span><% } %></label>
+        <% } %>
+        <% if (it.current) { %>
+          <label class="choice"><input type="radio" name="next" value="none" required<% if (it.waiting.length === 0) { %> checked<% } %> /> Leave the Tap empty</label>
+        <% } %>
+      </fieldset>
+      <% if (it.waiting.length > 0) { %>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="mystery" value="true" /> Make it a Mystery Tap</label>
+      <% } %>
+      <div class="cluster"><button class="button button--primary" type="submit"><%= it.current ? "Swap" : "Put it on" %></button><a class="button button--secondary" href="<%= it.tap.back %>">Cancel</a></div>
+    </form>
+  <% } %>
+</main>

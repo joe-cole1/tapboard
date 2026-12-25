@@ -8,14 +8,15 @@
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <section aria-labelledby="new-keg-form">
     <%~ include("/partials/section-heading", { id: "new-keg-form", title: "Keg details" }) %>
+    <p class="cluster">Start with a typical keg: <% for (const preset of it.presets) { %><a class="button button--secondary button--small" href="<%= preset.href %>"<% if (preset.current) { %> aria-current="true"<% } %>><%= preset.label %></a><% } %></p>
     <form class="form" action="/admin/kegs/create" method="post"><input type="hidden" name="_csrf"
       value="<%= it.page.csrfToken %>" /><input type="hidden" name="units" value="<%= it.units.system %>"
-      /><label class="field">Keg number <input name="kegNumber" type="number" min="1"
+      /><label class="field">Keg number <input name="kegNumber" type="number" min="1" value="<%= it.kegNumber ?? "" %>"
       required /></label><label class="field">Label <input name="label" maxlength="120"
-      /></label><label class="field">Capacity (<%= it.units.capacity %>) <input name="capacityMl" type="number" min="0.01" step="any" required /></label>
-      <details class="disclosure">
+      /></label><label class="field">Capacity (<%= it.units.capacity %>) <input name="capacityMl" type="number" min="0.01" step="any" value="<%= it.preset?.capacity ?? "" %>" required /></label>
+      <details class="disclosure"<% if (it.preset) { %> open<% } %>>
         <summary>Advanced settings<small>The empty keg's weight.</small></summary>
-        <label class="field">Empty keg weight (<%= it.units.weight %>) <input name="currentTareG" type="number" min="0" step="any" /></label></details>
+        <label class="field">Empty keg weight (<%= it.units.weight %>) <input name="currentTareG" type="number" min="0" step="any" value="<%= it.preset?.emptyWeight ?? "" %>" /></label><% if (it.preset) { %><p class="muted">Typical for a <%= it.preset.label %>. Kegs differ by a pound or two, so weigh this one when it is empty.</p><% } %></details>
       <input type="hidden" name="isActive" value="true" />
       <div class="cluster"><button class="button button--primary" type="submit">Add Keg</button><a class="button button--secondary" href="/admin/keg-room/kegs">Cancel</a></div>
     </form>

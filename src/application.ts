@@ -56,8 +56,11 @@ import { LinkedReadings } from "./features/signals/linked-readings.ts";
 import { MqttSensors } from "./features/signals/mqtt.ts";
 import { PollingService } from "./features/signals/polling.ts";
 import { registerReadApiRoutes } from "./features/read-api/routes.ts";
-import { ReadKeyService } from "./features/read-api/service.ts";
+import { ClientKeyService } from "./features/read-api/service.ts";
 import { registerSignalRoutes } from "./features/signals/routes.ts";
+import { registerMaintenanceRoutes } from "./features/maintenance/routes.ts";
+import { MaintenanceService } from "./features/maintenance/service.ts";
+import { ScaleService } from "./features/scales/service.ts";
 import { SignalService } from "./features/signals/service.ts";
 import {
   createHealthService,
@@ -951,6 +954,10 @@ class FoundationApplication implements Application {
           if (typeof args[0] === "string")
             liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] });
         },
+        pauseLevel: (_result, args) =>
+          liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] as string }),
+        resumeLevel: (_result, args) =>
+          liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] as string }),
         setTapOverride: (_result, args) => {
           if (typeof args[0] === "string")
             liveUpdates.publish({ name: "telemetry.updated", tapId: args[0] });
@@ -976,6 +983,12 @@ class FoundationApplication implements Application {
         telemetryService: this.#workspaceHooks.simulation ? rawTelemetryService : telemetryService,
         detectorService,
         equipmentService,
+      });
+      const scaleService = new ScaleService({
+        tapService,
+        telemetryService,
+        signalService,
+        detectorService,
       });
       const pollingService = new PollingService({
         database: this.#database,
@@ -1021,7 +1034,16 @@ class FoundationApplication implements Application {
         ...(this.#mqttListenMs === undefined ? {} : { listenMs: this.#mqttListenMs }),
       });
       mqttSensorsRef.current = mqttSensors;
-      const readKeyService = new ReadKeyService({ database: this.#database, machineKeyService });
+      const readKeyService = new ClientKeyService({
+        database: this.#database,
+        machineKeyService,
+        kind: "read-key",
+      });
+      const maintenanceKeyService = new ClientKeyService({
+        database: this.#database,
+        machineKeyService,
+        kind: "maintenance-key",
+      });
       const forecastService = createForecastService(this.#database);
       const rawSystemService = new SystemService({
         database: this.#database,
@@ -1086,6 +1108,14 @@ class FoundationApplication implements Application {
         tapWarsService: publicTapWarsService,
         outboundService,
       });
+      const maintenanceService = new MaintenanceService({
+        database: this.#database,
+        displayService,
+        fillService,
+        healthService,
+        kegService,
+        tapService,
+      });
       const liveState = new LiveStateReader({
         tapIds: () =>
           rawTapService
@@ -1139,6 +1169,7 @@ class FoundationApplication implements Application {
         beverageService,
         outboundService,
         readKeyService,
+        maintenanceKeyService,
         ...(outboundWorker?.testDestination === undefined
           ? {}
           : { testDestination: (id: string) => outboundWorker.testDestination!(id) }),
@@ -1170,6 +1201,13 @@ class FoundationApplication implements Application {
       registerTelemetryRoutes({ router, telemetryService, detectorService, authService });
       registerSignalRoutes({ router, signalService });
       registerReadApiRoutes({ router, readKeyService, liveState });
+      registerMaintenanceRoutes({
+        router,
+        maintenanceKeyService,
+        maintenanceService,
+        tapService,
+        kegService,
+      });
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
         router,
@@ -1181,6 +1219,7 @@ class FoundationApplication implements Application {
         ...(this.#config.trustedProxies === undefined
           ? {}
           : { trustedProxies: this.#config.trustedProxies }),
+        database: this.#database,
         authService,
         dashboardService,
         storyService,
@@ -1193,11 +1232,14 @@ class FoundationApplication implements Application {
         tapService,
         telemetryService,
         equipmentService,
+        scaleService,
         signalService,
         pollingService,
         homeAssistantSensors,
         mqttSensors,
         readKeyService,
+        maintenanceKeyService,
+        maintenanceService,
         detectorService,
         healthService,
         liveUpdates,
@@ -1292,6 +1334,7 @@ class FoundationApplication implements Application {
           { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },
           { kind: "js", file: "admin-tap-wars.js", path: "js/admin-tap-wars.js" },
           { kind: "js", file: "simulator.js", path: "js/simulator.js" },
+          { kind: "js", file: "weigh.js", path: "js/weigh.js" },
           { kind: "js", file: "workspace.js", path: "js/workspace.js" },
           { kind: "font", file: "outfit-6c18d579.woff2", path: "fonts/outfit-6c18d579.woff2" },
           { kind: "font", file: "inter-3100e775.woff2", path: "fonts/inter-3100e775.woff2" },
