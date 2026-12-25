@@ -17,7 +17,7 @@ function readPage() {
       name: (link.textContent ?? "").replace(/[®™]/g, "").trim(),
       host: new URL(link.getAttribute("href")!).host,
     }))
-    .filter(({ name, host }) => name !== "" && !host.endsWith("clsfarms.com"));
+    .filter(({ name, host }) => name !== "" && !/^(?:.+\.)?clsfarms\.com$/u.test(host));
 }
 
 export const maker: MakerSource = {

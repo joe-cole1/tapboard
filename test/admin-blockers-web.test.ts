@@ -17,6 +17,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { withoutTags } from "./fixtures/without-tags.ts";
 
 function seed(database: DatabaseConnection) {
   const beverages = createBeverageService(database);
@@ -52,10 +53,7 @@ function blockers(html: string): { text: string; href: string }[] {
     const link = /<a href="([^"]+)">/u.exec(item!);
     assert.ok(link, `blocker without a link: ${item}`);
     return {
-      text: item!
-        .replace(/<[^>]+>/gu, "")
-        .replaceAll("&#39;", "'")
-        .trim(),
+      text: withoutTags(item!).replaceAll("&#39;", "'").trim(),
       href: link[1]!,
     };
   });

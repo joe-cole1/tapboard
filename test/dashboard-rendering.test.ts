@@ -13,6 +13,7 @@ import {
   type ThemeColor,
 } from "../src/features/display/palette.ts";
 import { adminBreadcrumbs, adminNav } from "../src/features/web/admin/layout.ts";
+import { withoutTags } from "./fixtures/without-tags.ts";
 
 const hostile = '<script>alert(1)</script>" onmouseover="alert(2)';
 
@@ -165,12 +166,10 @@ function cardText(
   });
   const card = /<a class="tap-card[ "][\s\S]*?<\/a>/u.exec(html)?.[0];
   assert.ok(card);
-  return card
-    .replace(/<svg[\s\S]*?<\/svg>/gu, "")
-    .replace(/<(\w+)\b[^>]*\shidden(?:="[^"]*")?>[\s\S]*?<\/\1>/gu, "")
-    .replace(/<[^>]*>/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
+  const shown = card
+    .replace(/<svg[\s\S]*?<\/svg>/gu, " ")
+    .replace(/<(\w+)\b[^>]*\shidden(?:="[^"]*")?>[\s\S]*?<\/\1>/gu, " ");
+  return withoutTags(shown, " ").replace(/\s+/gu, " ").trim();
 }
 
 void test("a card shows one status message instead of a forecast it cannot support", () => {
@@ -252,7 +251,7 @@ for (const [connectivity, connectivityLabel] of [
       assert.ok(header, "The public header is rendered without a tap or integration prerequisite.");
       const settings = header.match(/<a\b[^>]*href="\/admin\/system"[^>]*>[\s\S]*?<\/a>/gu);
       assert.equal(settings?.length, 1);
-      assert.equal(settings[0].replace(/<[^>]*>/gu, "").trim(), "Settings");
+      assert.equal(withoutTags(settings[0]).trim(), "Settings");
       // Integration status stays in Admin; the server renders no Offline state of its own.
       assert.doesNotMatch(header, new RegExp(`${connectivity}|${connectivityLabel}`, "u"));
       assert.match(header, /<span\b[^>]*role="status"[^>]*data-offline-status><\/span>/u);

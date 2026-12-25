@@ -57,7 +57,6 @@ function prepare(root, directory) {
     expectedFiles: sourceManifest(root),
   };
   writeFileSync(join(directory, "credentials.json"), JSON.stringify(credentials), { mode: 0o600 });
-  writeFileSync(join(directory, "interpolation.env"), "", { mode: 0o600 });
   writeFileSync(
     join(directory, "runtime.env"),
     "TAPBOARD_SECRET_KEY=" + credentials.rootKey + "\n",
