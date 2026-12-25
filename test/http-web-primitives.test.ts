@@ -88,7 +88,7 @@ void test("static assets are explicit, typed, cached, and traversal-safe", async
   await handler({ headers: { "accept-encoding": "br, gzip" } } as never, zipped as never, css);
   assert.equal(zipped.headers["content-encoding"], "gzip");
   assert.equal(zipped.headers.vary, "accept-encoding");
-  assert.equal(gunzipSync(zipped.body as Uint8Array).toString(), ":root{}");
+  assert.equal(gunzipSync(zipped.body).toString(), ":root{}");
   assert.notEqual(zipped.headers.etag, served.headers.etag);
 
   const refused = new Response();
