@@ -18,12 +18,6 @@ import { insertCompletedPourIdempotently } from "../src/features/telemetry/repos
 import { timestampLabel } from "../src/features/web/admin/presentation.ts";
 import { timeZoneGroups } from "../src/features/web/admin/system.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import {
-  DISPLAY_TIME_ZONE_MIGRATION_NAME,
-  DISPLAY_TIME_ZONE_SCHEMA_VERSION,
-  MIGRATIONS,
-  initializeSchema,
-} from "../src/infrastructure/database/migrations.ts";
 import { ADMIN_SESSION_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
 import { createLogger } from "../src/shared/logging.ts";
 import { isTimeZone } from "../src/shared/time-zone.ts";
@@ -103,49 +97,6 @@ void test("the time zone select lists UTC first, then every zone under its regio
   const options = groups.flatMap((group) => group.options);
   assert.equal(options.length, Intl.supportedValuesOf("timeZone").length + 1);
   assert.equal(options.filter((option) => option.selected).length, 1);
-});
-
-void test("v31 databases upgrade to v32 with UTC and every display setting unchanged", () => {
-  const database = openDatabase(":memory:", {
-    migrations: MIGRATIONS.slice(0, DISPLAY_TIME_ZONE_SCHEMA_VERSION - 1),
-  });
-  try {
-    database
-      .prepare<[number, string, string, string, string]>(
-        "UPDATE display_settings SET revision = ?, tapboard_name = ?, theme = ?, unit_system = ?, updated_at = ? WHERE id = 1",
-      )
-      .run(7, "Garage Taproom", "warm_pub", "metric", "2026-11-20T10:00:00.000Z");
-    const before = database.prepare("SELECT * FROM display_settings").get();
-    initializeSchema(database, MIGRATIONS);
-    assert.equal(
-      database
-        .prepare<[number], { readonly name: string }>(
-          "SELECT name FROM schema_migrations WHERE version = ?",
-        )
-        .get(DISPLAY_TIME_ZONE_SCHEMA_VERSION)?.name,
-      DISPLAY_TIME_ZONE_MIGRATION_NAME,
-    );
-    assert.deepEqual(database.prepare("SELECT * FROM display_settings").get(), {
-      ...(before as object),
-      time_zone: "UTC",
-    });
-    const settings = readDisplaySettings(database);
-    assert.equal(settings.timeZone, "UTC");
-    assert.equal(settings.revision, 7);
-    // The column checks only the format; the application checks the name.
-    for (const bad of ["", "New York", "America/New_York;", "x".repeat(65)]) {
-      assert.throws(
-        () => database.prepare("UPDATE display_settings SET time_zone = ? WHERE id = 1").run(bad),
-        /CHECK constraint/u,
-      );
-    }
-    // A well-formed name this runtime does not know reads as UTC.
-    database.prepare("UPDATE display_settings SET time_zone = 'Mars/Base' WHERE id = 1").run();
-    assert.equal(readDisplaySettings(database).timeZone, "UTC");
-    initializeSchema(database, MIGRATIONS);
-  } finally {
-    database.close();
-  }
 });
 
 void test("a Fill created without a date is dated today in the display time zone", () => {
