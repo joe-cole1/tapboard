@@ -184,7 +184,7 @@ void test("cleaning buttons count a second press once and can log every line", a
     f
       .lines()
       .map(({ tap }) => tap)
-      .sort(),
+      .sort((left, right) => left - right),
     [1, 2, 3],
   );
 });

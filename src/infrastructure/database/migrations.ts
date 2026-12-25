@@ -2233,7 +2233,7 @@ function incompatibleSchema(reason: string): Error {
 /** SQLite versions differ in how they store quotes and spaces of a renamed or altered object. */
 function normalizeSql(sql: string): string {
   return sql
-    .replaceAll(/[`\[\]"]/g, "")
+    .replaceAll(/[`[\]"]/g, "")
     .replaceAll(/\s+/g, "")
     .toLowerCase();
 }

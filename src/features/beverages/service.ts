@@ -336,7 +336,9 @@ export class BeverageService {
         )
         .slice(0, 12);
       const fingerprint = JSON.stringify(
-        unique.map((failure) => [failure.code, failure.providerStatus]).sort(),
+        unique
+          .map((failure) => [failure.code, failure.providerStatus])
+          .sort((left, right) => (String(left) < String(right) ? -1 : 1)),
       );
       if (unique.length === 0) {
         if (

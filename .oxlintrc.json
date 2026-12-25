@@ -1,0 +1,98 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "categories": {
+    "correctness": "error"
+  },
+  "options": {
+    "typeAware": true,
+    "denyWarnings": true,
+    "reportUnusedDisableDirectives": "error"
+  },
+  "ignorePatterns": ["data/", "backups/"],
+  "overrides": [
+    {
+      "files": ["**/*.ts"],
+      "rules": {
+        "no-unused-vars": [
+          "error",
+          {
+            "argsIgnorePattern": "^_",
+            "caughtErrorsIgnorePattern": "^_",
+            "varsIgnorePattern": "^_"
+          }
+        ],
+        "no-var": "error",
+        "prefer-const": "error",
+        "prefer-rest-params": "error",
+        "prefer-spread": "error",
+        "typescript/ban-ts-comment": "error",
+        "typescript/no-array-constructor": "error",
+        "typescript/no-empty-object-type": "error",
+        "typescript/no-explicit-any": "error",
+        "typescript/no-misused-promises": "error",
+        "typescript/no-namespace": "error",
+        "typescript/no-require-imports": "error",
+        "typescript/no-unnecessary-type-assertion": "error",
+        "typescript/no-unnecessary-type-constraint": "error",
+        "typescript/no-unsafe-argument": "error",
+        "typescript/no-unsafe-assignment": "error",
+        "typescript/no-unsafe-call": "error",
+        "typescript/no-unsafe-enum-comparison": "error",
+        "typescript/no-unsafe-function-type": "error",
+        "typescript/no-unsafe-member-access": "error",
+        "typescript/no-unsafe-return": "error",
+        "typescript/no-unused-expressions": "error",
+        "typescript/only-throw-error": "error",
+        "typescript/prefer-promise-reject-errors": "error",
+        "typescript/require-await": "error",
+        "typescript/restrict-plus-operands": "error",
+        "no-control-regex": "off"
+      }
+    },
+    {
+      "files": ["**/*.{js,mjs,cjs}"],
+      "rules": {
+        "no-case-declarations": "error",
+        "no-empty": "error",
+        "no-fallthrough": "error",
+        "no-prototype-builtins": "error",
+        "no-redeclare": "error",
+        "no-regex-spaces": "error",
+        "no-undef": "error",
+        "no-unexpected-multiline": "error",
+        "no-useless-assignment": "error",
+        "preserve-caught-error": "error",
+        "typescript/no-base-to-string": "off"
+      }
+    },
+    {
+      "files": ["public/**/*.js"],
+      "globals": {
+        "AbortController": "readonly",
+        "CSS": "readonly",
+        "CustomEvent": "readonly",
+        "DOMParser": "readonly",
+        "Event": "readonly",
+        "EventSource": "readonly",
+        "FormData": "readonly",
+        "HTMLFormElement": "readonly",
+        "HTMLElement": "readonly",
+        "HTMLInputElement": "readonly",
+        "HTMLLinkElement": "readonly",
+        "HTMLTextAreaElement": "readonly",
+        "Option": "readonly",
+        "StorageEvent": "readonly",
+        "TextDecoder": "readonly",
+        "URL": "readonly",
+        "URLSearchParams": "readonly",
+        "document": "readonly",
+        "fetch": "readonly",
+        "localStorage": "readonly",
+        "matchMedia": "readonly",
+        "navigator": "readonly",
+        "window": "readonly"
+      }
+    }
+  ]
+}

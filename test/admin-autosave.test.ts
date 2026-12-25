@@ -199,8 +199,9 @@ async function initializeBrowser(
       });
     });
   });
+  browserImport += 1;
   await import(
-    `${new URL("../public/js/admin-autosave.js", import.meta.url).href}?browser-test=${++browserImport}`
+    `${new URL("../public/js/admin-autosave.js", import.meta.url).href}?browser-test=${browserImport}`
   );
   return requests;
 }

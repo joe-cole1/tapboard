@@ -16,7 +16,7 @@
     "operator:rotate-secret-key": "node src/operator/rotate-secret-key.ts",
     "format": "prettier --write --ignore-unknown .",
     "format:check": "prettier --check --ignore-unknown .",
-    "lint": "eslint . --max-warnings=0",
+    "lint": "oxlint",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "test:e2e": "node test/e2e/run.ts",
@@ -30,13 +30,12 @@
     "mqtt": "5.18.1"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "@playwright/test": "1.66.1",
     "@types/better-sqlite3": "7.6.13",
     "@types/node": "24.19.5",
-    "eslint": "10.17.0",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
     "prettier": "3.10.3",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.77.0"
+    "typescript": "7.1.2"
   }
 }

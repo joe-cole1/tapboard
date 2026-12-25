@@ -29,7 +29,7 @@ The built-in [Simulation](operations.md#built-in-simulation) is the main way to 
 
 | Command                                      | What it does                                                                                                                      |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`                              | The full gate: Prettier check, ESLint, `tsc --noEmit`, the architecture and CSS rules, and the unit tests. CI runs the same gate. |
+| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, and the unit tests. CI runs the same gate. |
 | `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                               |
 | `node --test test/<name>.test.ts`            | One test file.                                                                                                                    |
 | `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                    |

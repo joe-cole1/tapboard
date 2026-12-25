@@ -201,7 +201,7 @@ function emitSaved(form, resource) {
   );
 }
 
-function applyResource(form, resource, onlyIfSentValues = undefined) {
+function applyResource(form, resource, onlyIfSentValues) {
   if (!resource || typeof resource !== "object") return;
   const appliedFields = [];
   for (const field of fieldNames(form)) {

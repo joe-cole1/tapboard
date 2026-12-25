@@ -72,7 +72,10 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
   let address = await application.start();
   let cookies = "";
   let csrf = "";
-  async function request(path: string, options: RequestInit = {}) {
+  async function request(
+    path: string,
+    options: Omit<RequestInit, "headers"> & { readonly headers?: Record<string, string> } = {},
+  ) {
     const response = await fetch(`http://127.0.0.1:${address.port}${path}`, {
       ...options,
       redirect: "manual",

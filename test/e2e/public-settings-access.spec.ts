@@ -32,6 +32,7 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
         });
         expect(updated.status()).toBe(200);
       };
+      const failures: unknown[] = [];
       try {
         await use({
           tapIds,
@@ -43,7 +44,6 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
           },
         });
       } finally {
-        const failures: unknown[] = [];
         for (const tapId of changed) {
           try {
             await update(tapId, true);
@@ -51,9 +51,9 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
             failures.push(error);
           }
         }
-        if (failures.length > 0)
-          throw new AggregateError(failures, "Could not restore fixture taps.");
       }
+      if (failures.length > 0)
+        throw new AggregateError(failures, "Could not restore fixture taps.");
     } finally {
       await context.close();
     }
