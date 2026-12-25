@@ -8,8 +8,10 @@ import {
 } from "../src/features/beverages/brewfather/sanitizer.ts";
 import {
   readBrewingInputs,
-  adaptLegacyBrewingInputs,
+  brewingInputsWithoutRecipe,
 } from "../src/features/beverages/brewing-inputs.ts";
+import { resolveFlavorProfile } from "../src/features/story/profile.ts";
+import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
 import { normalizeBrewfatherBrewingInputs } from "../src/features/beverages/brewfather/brewing.ts";
 import { extractProcessFacts } from "../src/features/beverages/brewfather/process.ts";
 const corpus = JSON.parse(
@@ -149,7 +151,7 @@ void test("role units normalize metric provider once and explicit custom masses 
   assert.equal(provider.ingredients.yeasts.items[0]!.grams, null);
   assert.equal(provider.ingredients.miscs.items[0]!.grams, null);
 });
-void test("missing empty rejected truncated and legacy collections cannot be confused", () => {
+void test("missing empty rejected and truncated collections cannot be confused", () => {
   const inputs = normalizeBrewfatherBrewingInputs({
     hops: [],
     yeasts: [null],
@@ -159,12 +161,44 @@ void test("missing empty rejected truncated and legacy collections cannot be con
   assert.equal(inputs.ingredients.hops.complete, true);
   assert.equal(inputs.ingredients.yeasts.complete, false);
   assert.equal(inputs.ingredients.miscs.truncated, true);
-  assert.equal(
-    adaptLegacyBrewingInputs({ ingredients: { hops: [] } }, { beverageType: "beer" }).ingredients
-      .hops.complete,
-    false,
-  );
   assert.equal(readBrewingInputs({ brewingInputs: { schemaVersion: 2 } }), null);
+});
+void test("a beverage without a recipe has its own numbers, and no ingredient can be ruled out", () => {
+  const inputs = brewingInputsWithoutRecipe({
+    beverageType: "beer",
+    style: "Hazy IPA",
+    og: 1.06,
+    fg: 1.012,
+    abv: 6.3,
+    ibu: 45,
+    srm: 5,
+  });
+  assert.equal(inputs.beverageType, "beer");
+  assert.equal(inputs.processComplete, false);
+  for (const collection of Object.values(inputs.ingredients)) {
+    assert.equal(collection.present, false);
+    assert.equal(collection.complete, false);
+  }
+  const { axes, diagnostics } = resolveFlavorProfile({ brewingInputs: inputs });
+  assert.deepEqual(flavorNotes(diagnostics), ["No recipe details"]);
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(axes).map(([key, { value }]) => [
+        key,
+        value === null ? null : Number(value.toFixed(3)),
+      ]),
+    ),
+    {
+      malt: null,
+      hops: null,
+      bitterness: 3.05,
+      sweetness: 1.152,
+      body: 1.964,
+      roast: null,
+      tartness: null,
+      alcohol: 1.65,
+    },
+  );
 });
 void test("process negatives do not create barrel facts and bounded text never persists", () => {
   for (const note of [

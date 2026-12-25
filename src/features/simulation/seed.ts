@@ -2,10 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { ApplicationError } from "../../shared/errors.ts";
 import { calendarDay, zonedInstant } from "../../shared/time-zone.ts";
-import { validateUpdateCustomBeverageInput } from "../beverages/beverage-validation.ts";
 import { saveBrewingStatus, saveBrewingVisibility } from "../beverages/repositories/brewing.ts";
-import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
-import type { EffectiveBeveragePresentation } from "../beverages/types.ts";
 import { DAY_MS } from "../forecasting/forecast.ts";
 import { createHealthService } from "../health/service.ts";
 import { createMachineKeyService } from "../machine-keys/service.ts";
@@ -18,7 +15,6 @@ import { mergeTelemetryRollup } from "../telemetry/repository.ts";
 import { TelemetryService } from "../telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validation.ts";
 import { HISTORY_BEERS } from "./history-beers.ts";
-import { LEGACY_BEERS, LEGACY_ON_DECK } from "./legacy-samples.ts";
 import { insertSensor, listSensors, readSettings, setFillVolume, setSeeded } from "./repository.ts";
 import {
   BACKUP_SENSOR_NAME,
@@ -60,88 +56,6 @@ const EVENING_MINUTE = 19 * 60;
 const HOUR_MS = 60 * 60_000;
 /** The flow meter's Tap pours the cider; the beer from the history stays without a keg. */
 const CIDER_TAP = FLOW_ONLY_TAP;
-const LEGACY_PROFILES = [
-  ...LEGACY_BEERS.map(({ fraction: _fraction, ...profile }) => ({
-    ...profile,
-    beverageType: "beer" as const,
-    fg: 1.012,
-    description: "Fictional sample beer for the built-in Simulation workspace.",
-  })),
-  LEGACY_ON_DECK,
-].map((profile): EffectiveBeveragePresentation => ({
-  og: null,
-  displayColor: null,
-  manualDensityOverride: null,
-  ...profile,
-}));
-
-/** Enrich only exact original profiles; operator edits and physical history are authoritative. */
-function upgradeLegacy(dependencies: SimulationDependencies): void {
-  const { beverageService, tapService, fillService } = dependencies;
-  const details = beverageService
-    .listBeverages()
-    .map(({ beverage }) => beverageService.getBeverage(beverage.id));
-  const matches = LEGACY_PROFILES.map((profile) => {
-    const candidates = details.filter(
-      (detail) =>
-        detail.beverage.ownershipType === "custom" &&
-        !detail.customRecipe &&
-        beverageService.getRecipeSnapshots(detail.beverage.id).length === 0 &&
-        !detail.brewfatherLink &&
-        !BEVERAGE_SENSORY_AXES.some((axis) => detail.sensoryOverrides?.[axis] != null) &&
-        Object.entries(profile).every(
-          ([key, value]) =>
-            detail.effectivePresentation[key as keyof EffectiveBeveragePresentation] === value,
-        ),
-    );
-    return candidates.length === 1 ? candidates[0] : undefined;
-  });
-  const taps = tapService.listTaps();
-  const fills = fillService.listFills();
-  const originalTaps = Array.from({ length: 6 }, (_, index) =>
-    taps.find((tap) => tap.tapNumber === index + 1),
-  );
-  const originalDeck = fills.filter(
-    (fill) => fill.beverageId === matches[6]?.beverage.id && fill.state === "on_deck",
-  );
-  const convertLayout =
-    matches.every(Boolean) &&
-    taps.length === 6 &&
-    fills.length === 7 &&
-    originalDeck.length === 1 &&
-    originalTaps.every(
-      (tap, index) =>
-        tap &&
-        tap.name === `Sample Tap ${index + 1}` &&
-        tap.enabled &&
-        !tap.isRetired &&
-        tap.activeAssignment?.beverageId === matches[index]?.beverage.id,
-    );
-  const actor = { actorType: "system" } as const;
-  for (const [index, match] of matches.entries()) {
-    if (!match) continue;
-    const beer = HISTORY_BEERS[index]!;
-    beverageService.updateCustomBeverage(
-      match.beverage.id,
-      match.beverage.updatedAt,
-      validateUpdateCustomBeverageInput(beer.profile),
-      actor,
-    );
-    beverageService.attachOfflineRecipeSnapshot(
-      match.beverage.id,
-      { sourceKey: beer.caseId, recipeJson: beer.snapshotJson },
-      actor,
-    );
-  }
-  if (convertLayout) {
-    const sixth = originalTaps[5]!;
-    const fillId = sixth.activeAssignment!.fillId;
-    tapService.unassign(sixth.id, actor);
-    fillService.markOnDeck(fillId, actor);
-    fillService.reorderOnDeck({ fillIds: [fillId, originalDeck[0]!.id] }, actor);
-    tapService.updateTap(sixth.id, { enabled: false }, actor);
-  }
-}
 
 /** Tap 7's scale reports every 10 seconds. */
 const QUIET_SAMPLE_MS = 10_000;
@@ -458,10 +372,7 @@ export function seedSimulation(
     displayService,
   } = dependencies;
   return database.withTransaction(() => {
-    if (readSettings(database).seeded) {
-      upgradeLegacy(dependencies);
-      return listSensors(database);
-    }
+    if (readSettings(database).seeded) return listSensors(database);
     if (
       tapService.listTaps().length ||
       kegService.listKegs().length ||

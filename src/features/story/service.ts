@@ -31,7 +31,7 @@ import { resolveFlavorProfile, publicFlavorGuidance } from "./profile.ts";
 import {
   readBrewingInputs,
   normalizeCustomBrewingInputs,
-  adaptLegacyBrewingInputs,
+  brewingInputsWithoutRecipe,
 } from "../beverages/brewing-inputs.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import {
@@ -316,7 +316,7 @@ function effectiveBrewingInputs(detail: BeverageDetailResult, recipe: unknown): 
   let inputs =
     detail.customRecipe != null
       ? normalizeCustomBrewingInputs(detail.customRecipe, presentation)
-      : (readBrewingInputs(recipe) ?? adaptLegacyBrewingInputs(recipe, presentation));
+      : (readBrewingInputs(recipe) ?? brewingInputsWithoutRecipe(presentation));
   const scalars = { ...inputs.scalars };
   const overrides = detail.presentationOverrides;
   const fields = [

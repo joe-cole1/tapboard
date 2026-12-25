@@ -12,14 +12,9 @@ export function readBrewingInputs(snapshot: unknown): BrewingInputs | null {
     input = object(value);
   if (
     input.schemaVersion !== 2 ||
-    ![
-      "brewfather-api-v2",
-      "brewfather-export-v3",
-      "beerjson",
-      "beerxml-1",
-      "custom",
-      "legacy",
-    ].includes(input.format as string) ||
+    !["brewfather-api-v2", "brewfather-export-v3", "beerjson", "beerxml-1", "custom"].includes(
+      input.format as string,
+    ) ||
     typeof input.beverageType !== "string" ||
     input.beverageType.length > 64
   )
@@ -49,7 +44,6 @@ export function readBrewingInputs(snapshot: unknown): BrewingInputs | null {
         "batch_calculated",
         "batch_estimate",
         "recipe_target",
-        "legacy",
         "unavailable",
       ].includes(row.provenance as string) ||
       !boundedText(row.sourcePath) ||
@@ -265,24 +259,17 @@ export function normalizeCustomBrewingInputs(
     diagnostics: [...result.diagnostics, "custom_recipe_roles_and_schedule_limited"],
   };
 }
-export function adaptLegacyBrewingInputs(snapshot: unknown, presentation: unknown): BrewingInputs {
-  const p = object(presentation),
-    r = object(snapshot),
-    ingredients = object(r.ingredients);
+/** What is known about a beverage without a recipe: its type and its own numbers. */
+export function brewingInputsWithoutRecipe(presentation: unknown): BrewingInputs {
+  const p = object(presentation);
   const result = normalizeBrewfatherBrewingInputs(
-    { ...r, ...ingredients, type: p.beverageType, og: p.og, fg: p.fg, abv: p.abv, ibu: p.ibu },
+    { type: p.beverageType, og: p.og, fg: p.fg, abv: p.abv, ibu: p.ibu },
     undefined,
-    { format: "legacy" },
+    { format: "none" },
   );
   return {
     ...result,
-    diagnostics: [...result.diagnostics, "legacy_snapshot_incomplete"],
-    ingredients: Object.fromEntries(
-      Object.entries(result.ingredients).map(([key, value]) => [
-        key,
-        { ...value, complete: false },
-      ]),
-    ) as BrewingInputs["ingredients"],
     processComplete: false,
+    diagnostics: [...result.diagnostics, "missing_normalized_inputs"],
   };
 }

@@ -17,7 +17,6 @@ import {
   readBeverageSettings,
   readBeverageUsage,
   readCandidate,
-  readCurrentRecipeSnapshot,
   readPresentationOverrides,
   readSourceProfile,
   saveRecipeSnapshot,
@@ -70,20 +69,6 @@ const ROUTINE_LINKS_PER_SYNC = 20;
 /** Requests a sync leaves unused each hour, so finishing a keg can still complete its batch. */
 const REQUESTS_LEFT_BY_SYNC = 5;
 
-/** The stored recipe predates the current snapshot format. A batch may also have no recipe. */
-function hasOutdatedRecipe(database: DatabaseExecutor, link: BrewfatherBeverageLink): boolean {
-  const snapshot = readCurrentRecipeSnapshot(database, link.beverageId);
-  if (!snapshot) return false;
-  try {
-    return (
-      (JSON.parse(snapshot.recipeJson) as { snapshotSchemaVersion?: unknown })
-        .snapshotSchemaVersion !== 2
-    );
-  } catch {
-    return true;
-  }
-}
-
 /**
  * Order this run's reads. `wanted` holds every link that should not wait for its turn, also the
  * ones that did not fit. Stored state decides the order, so a restart continues where it stopped.
@@ -105,7 +90,7 @@ function planLinkReads(database: DatabaseExecutor): {
       (link) =>
         !inKegs.has(link.beverageId) &&
         !brewing.has(link.beverageId) &&
-        (link.syncState !== "synced" || hasOutdatedRecipe(database, link)),
+        link.syncState !== "synced",
     ),
   ];
   const priority = new Set(wanted.slice(0, PRIORITY_LINKS_PER_SYNC));

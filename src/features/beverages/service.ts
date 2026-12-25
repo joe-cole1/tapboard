@@ -1248,8 +1248,7 @@ export class BeverageService {
       Array.isArray(envelope) ||
       (envelope as { snapshotSchemaVersion?: unknown }).snapshotSchemaVersion !== 2 ||
       inputs === null ||
-      inputs.format === "custom" ||
-      inputs.format === "legacy"
+      inputs.format === "custom"
     )
       throw invalid();
     const recipeFingerprint = createHash("sha256").update(input.recipeJson).digest("hex");
@@ -1364,16 +1363,6 @@ export class BeverageService {
     }
     const presentationOverrides = readPresentationOverrides(this.#database, id);
     const recipeSnapshot = readCurrentRecipeSnapshot(this.#database, id);
-    let brewingEnrichmentPending = true;
-    if (recipeSnapshot) {
-      try {
-        brewingEnrichmentPending =
-          (JSON.parse(recipeSnapshot.recipeJson) as { snapshotSchemaVersion?: unknown })
-            .snapshotSchemaVersion !== 2;
-      } catch {
-        /* Legacy malformed data stays pending until scheduled refresh. */
-      }
-    }
     const effectivePresentation = resolveLinkedPresentation(
       brewfatherSourceProfile,
       presentationOverrides,
@@ -1386,7 +1375,7 @@ export class BeverageService {
       density,
       ...(brewfatherLink ? { brewfatherLink } : {}),
       brewfatherSourceProfile,
-      brewingEnrichmentPending,
+      brewingEnrichmentPending: recipeSnapshot === undefined,
       ...(presentationOverrides ? { presentationOverrides } : {}),
       ...(recipeSnapshot ? { recipeSnapshot } : {}),
       ...(sensoryOverrides ? { sensoryOverrides } : {}),

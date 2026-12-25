@@ -344,7 +344,6 @@ const FLAVOR_PROVENANCE: Readonly<Record<string, string>> = {
   batch_calculated: "Worked out from the batch",
   batch_estimate: "Estimated for the batch",
   recipe_target: "Recipe target",
-  legacy: "Older copy of the recipe",
 };
 const FLAVOR_SUPPORT: Readonly<Record<string, string>> = {
   supported: "Good estimate",

@@ -1,5 +1,5 @@
 import {
-  adaptLegacyBrewingInputs,
+  brewingInputsWithoutRecipe,
   normalizeCustomBrewingInputs,
 } from "../beverages/brewing-inputs.ts";
 import type {
@@ -25,7 +25,7 @@ function inputFor(input: SensoryProfileInput | null | undefined): SensoryProfile
     Object.hasOwn(input.recipe, "ingredients") &&
     Array.isArray((input.recipe as Record<string, unknown>)["ingredients"])
       ? normalizeCustomBrewingInputs(input.recipe, input)
-      : adaptLegacyBrewingInputs(input.recipe ?? {}, input);
+      : brewingInputsWithoutRecipe(input);
   return { ...input, brewingInputs };
 }
 export function resolveFlavorProfile(

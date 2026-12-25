@@ -742,9 +742,7 @@ export function upsertSourceTapReading(
   reading: TelemetrySourceTapReadingRow,
 ): boolean {
   const result = database
-    .prepare<
-      [string, string, string, number, string | null, string | null, string, number, string]
-    >(
+    .prepare<[string, string, string, number, string, string | null, string, number, string]>(
       `INSERT INTO telemetry_source_tap_readings (
          source_id, tap_id, metric, value, measurement_id, captured_assignment_id, measured_at,
          measured_at_epoch_ms, received_at

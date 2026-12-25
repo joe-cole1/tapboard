@@ -348,7 +348,7 @@ export interface TelemetrySourceTapReadingRow {
   readonly tap_id: string;
   readonly metric: string;
   readonly value: number;
-  readonly measurement_id: string | null;
+  readonly measurement_id: string;
   /** The assignment the sample was attributed to; null when it had none. */
   readonly captured_assignment_id: string | null;
   readonly measured_at: string;

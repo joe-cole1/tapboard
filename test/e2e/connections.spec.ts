@@ -20,7 +20,10 @@ for (const width of [768, 1024]) {
     await page.getByRole("button", { name: "Test connection" }).click();
     await expect(page.getByRole("alert")).toContainText("private network or this server");
     const history = page.getByRole("region", { name: "History" });
-    await expect(history.getByRole("row").nth(1)).toContainText("Test failed:");
+    // The new connection's first event can be tried meanwhile, and lands above the test.
+    const result = history.getByRole("row").filter({ hasText: "Test failed:" });
+    await expect(result).toHaveCount(1);
+    await expect(result).toContainText("private network or this server");
     await expect(page.locator("main")).not.toContainText("webhook_dns_unsafe");
     const status = page.getByRole("region", { name: "Status" });
     await expect(status.getByText("Needs attention", { exact: true })).toBeVisible();

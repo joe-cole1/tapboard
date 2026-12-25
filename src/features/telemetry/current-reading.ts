@@ -10,8 +10,7 @@ import type {
 
 export interface CurrentTapReading {
   readonly value: number;
-  /** Null only for a reading backfilled after its raw measurement was pruned. */
-  readonly measurementId: string | null;
+  readonly measurementId: string;
   readonly measuredAtMs: number;
   readonly receivedAtMs: number;
 }
