@@ -59,6 +59,11 @@ const withoutAlerts = (database: DatabaseExecutor, table: string, order = "") =>
   rows(database, `SELECT * FROM ${table} ${order}`).flatMap((row) => {
     if (table === "outbound_destination_subscriptions")
       return row.event_type === "keg.empty_soon" ? [] : [row];
+    if (table === "brewfather_accounts") {
+      const { discovery_statuses_json: statuses, ...account } = row;
+      assert.equal(typeof statuses, "string");
+      return [account];
+    }
     if (table === "telemetry_settings") {
       const { receipt_retention_seconds: receipts, updated_at: _at, ...settings } = row;
       assert.ok(receipts === 86_400 || receipts === 21_600);
@@ -72,7 +77,8 @@ const withoutAlerts = (database: DatabaseExecutor, table: string, order = "") =>
 /**
  * The rows of a table. Version 40 gave keys a permission, and `write` to each older one; version 43
  * remembers a scale check, which no older Tap has. Version 44 has two new settings, tells who gets
- * low kegs about nearly empty ones too, and keeps receipts for six hours.
+ * low kegs about nearly empty ones too, and keeps receipts for six hours. Version 45 no longer
+ * offers batches that aren't fermenting yet.
  */
 const tableRows = (database: DatabaseExecutor, table: string, order = "") =>
   withoutAlerts(database, table, order).map((row) => {
@@ -438,7 +444,7 @@ const everything = (
   Object.fromEntries(
     rows(
       database,
-      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('schema_migrations', 'fill_notices') ORDER BY name",
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('schema_migrations', 'fill_notices', 'beverage_brewing', 'bottom_line_settings') ORDER BY name",
     )
       .filter(({ name }) => !except.includes(name as string))
       .map(({ name }) => [
@@ -457,7 +463,7 @@ void test("a version 38 database keeps every row, and takes event types it doesn
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'taps', 'machine_api_keys', 'fill_notices', 'beverage_brewing', 'bottom_line_settings', 'health_global_config', 'health_tap_overrides', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 38, (database) => {
     earlier = everything(database);
@@ -675,7 +681,7 @@ void test("a version 39 database keeps every row, and every key it has can only 
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'beverage_brewing', 'bottom_line_settings', 'health_global_config', 'health_tap_overrides', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 39, (database) => {
     earlier = everything(database);
@@ -778,7 +784,7 @@ void test("a version 40 database keeps every row, and has no wrong PINs or known
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'beverage_brewing', 'bottom_line_settings', 'health_global_config', 'health_tap_overrides', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 40, (database) => {
     // Somebody typed five wrong PINs just before the upgrade.
@@ -898,7 +904,7 @@ void test("a version 41 database keeps every row, and has no ratings yet", (cont
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      `SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('${RATINGS_TABLE}', 'taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides') AND name NOT LIKE 'sqlite_%' ORDER BY type, name`,
+      `SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('${RATINGS_TABLE}', 'taps', 'machine_api_keys', 'fill_notices', 'beverage_brewing', 'bottom_line_settings', 'health_global_config', 'health_tap_overrides') AND name NOT LIKE 'sqlite_%' ORDER BY type, name`,
     );
   const { path } = taproomAt(context, 41, (database) => {
     earlier = everything(database, [RATINGS_TABLE]);
@@ -935,7 +941,7 @@ void test("a version 41 database keeps every row, and has no ratings yet", (cont
   }
 });
 
-for (const version of [34, 35, 36, 37, 38, 39, 40, 41, 42, 43])
+for (const version of [34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);
@@ -970,7 +976,7 @@ void test("a version 42 database keeps every row, its keys keep their permission
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'beverage_brewing', 'bottom_line_settings', 'health_global_config', 'health_tap_overrides') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const permissions = (database: DatabaseExecutor) =>
     rows(database, "SELECT id, permission FROM machine_api_keys ORDER BY id");
@@ -1032,7 +1038,10 @@ void test("a version 43 database keeps every row, and nobody hears again about a
   for (const start of ["upgrade", "restart"]) {
     const database = openDatabase(path);
     try {
-      assert.equal(database.pragma<number>("user_version", { simple: true }), 44);
+      assert.equal(
+        database.pragma<number>("user_version", { simple: true }),
+        CURRENT_SCHEMA_VERSION,
+      );
       assert.deepEqual(everything(database, []), earlier, start);
       assert.deepEqual(database.pragma("foreign_key_check"), []);
       assert.deepEqual(rows(database, "SELECT fill_id, notice FROM fill_notices ORDER BY 2"), [
@@ -1078,4 +1087,83 @@ for (const [what, raw, receipts, after] of [
       rows(database, "SELECT receipt_retention_seconds AS s FROM telemetry_settings"),
       [{ s: after }],
     );
+  });
+
+/** The rows version 45 is about: batches, links and the statuses to import. */
+const brewingOf = (database: DatabaseExecutor) =>
+  rows(
+    database,
+    `SELECT link.source_batch_id AS batch, link.sync_state AS state, brewing.status, brewing.since,
+            brewing.steps_json AS steps, brewing.hidden, brewing.mystery
+     FROM brewfather_beverage_links link
+     LEFT JOIN beverage_brewing brewing ON brewing.beverage_id = link.beverage_id ORDER BY 1`,
+  );
+
+void test("a version 44 database keeps every row, reveals nothing new, and knows where its batches are", (context) => {
+  let earlier: Record<string, unknown> = {};
+  const withoutLinks = (database: DatabaseExecutor) => {
+    const { brewfather_beverage_links: links, ...others } = everything(database, []);
+    assert.equal((links as unknown[]).length, 5);
+    return others;
+  };
+  const { path } = taproomAt(context, 44, (database) => {
+    earlier = withoutLinks(database);
+  });
+  const quiet = { since: null, steps: null, hidden: 0, mystery: 0 };
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.deepEqual(withoutLinks(database), earlier, start);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+      assert.deepEqual(brewingOf(database), [
+        { batch: "fake-completed", state: "synced", status: "Completed", ...quiet },
+        { batch: "fake-conditioning", state: "pending", status: "Conditioning", ...quiet },
+        { batch: "fake-failed", state: "error", status: "Conditioning", ...quiet },
+        { batch: "fake-fermenting", state: "pending", status: "Fermenting", ...quiet },
+        { batch: "fake-planning", state: "synced", status: "Planning", ...quiet },
+      ]);
+      const [settings] = rows(database, "SELECT * FROM bottom_line_settings");
+      const { updated_at: _at, ...shown } = settings!;
+      assert.deepEqual(shown, {
+        id: 1,
+        revision: 1,
+        show_on_deck: 1,
+        show_conditioning: 0,
+        show_cold_crashing: 0,
+        show_fermenting: 0,
+      });
+      for (const change of [
+        "UPDATE beverage_brewing SET status = 'Bottled'",
+        "UPDATE beverage_brewing SET status = NULL, since = '2026-12-01T12:00:00.000Z'",
+        "UPDATE beverage_brewing SET hidden = 2",
+      ])
+        assert.throws(() => database.execute(change), /CHECK/u, change);
+    } finally {
+      database.close();
+    }
+  }
+});
+
+for (const [what, chosen, after] of [
+  [
+    "the old default",
+    ["Planning", "Brewing", "Fermenting", "Conditioning", "Completed"],
+    ["Fermenting", "Conditioning", "Completed"],
+  ],
+  ["another choice", ["Brewing", "Conditioning", "Archived"], ["Conditioning", "Archived"]],
+  ["only what is dropped", ["Planning"], ["Fermenting", "Conditioning", "Completed"]],
+] as const)
+  void test(`the upgrade to version 45 stops offering Planning and Brewing: ${what}`, (context) => {
+    const { path } = taproomAt(context, 44, (database) =>
+      database.execute(
+        `UPDATE brewfather_accounts SET discovery_statuses_json = '${JSON.stringify(chosen)}'`,
+      ),
+    );
+    const database = openDatabase(path);
+    context.after(() => database.close());
+    const [account] = rows(
+      database,
+      "SELECT discovery_statuses_json AS s FROM brewfather_accounts",
+    );
+    assert.deepEqual(JSON.parse(account!.s as string), after);
   });

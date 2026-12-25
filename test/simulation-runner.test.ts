@@ -5,6 +5,7 @@ import test from "node:test";
 
 import { listConnectionLog } from "../src/features/connectors/repository.ts";
 import { readBrewingInputs } from "../src/features/beverages/brewing-inputs.ts";
+import { BrewingService } from "../src/features/beverages/brewing-service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createDisplaySettingsService } from "../src/features/display/index.ts";
 import { createFillService } from "../src/features/fills/service.ts";
@@ -247,7 +248,21 @@ void test("simulation seeds five ordinary assignments, a quiet one and two On De
       [["Sample CO₂ tank", 1]],
     );
     assert.equal(count(h.database, "taps"), 7);
-    assert.equal(count(h.database, "beverages"), 9);
+    // Nine on Taps, On Deck or without a keg, and five being brewed.
+    assert.equal(count(h.database, "beverages"), 14);
+    const line = new BrewingService(h.database, {
+      beverageService: createBeverageService(h.database),
+      timeZone: () => "UTC",
+      now: () => new Date(h.time.now),
+    }).listPublic({ conditioning: true, cold_crashing: true, fermenting: true });
+    assert.deepEqual(
+      line.map(({ label, items }) => [label, items.map(({ name, days }) => `${name}, ${days}`)]),
+      [
+        ["Conditioning", ["Sample Vienna Lager, 41 days"]],
+        ["Cold crashing", ["Sample Porch Ale, 2 days left"]],
+        ["Fermenting", ["Mystery beer, 9 days left", "Sample Pear Cider, 3 days"]],
+      ],
+    );
     assert.equal(count(h.database, "pours"), 0);
     // Only the quiet Tap has readings yet, and it stopped five hours ago.
     const quiet = h.tapService.listTaps().find((tap) => tap.name === "Sample Quiet Tap")!;
@@ -788,7 +803,7 @@ void test("pause, stop and a real-file restart retain hardware state and never r
       [["Sample CO₂ tank", 1]],
     );
     assert.equal(count(h.database, "taps"), 7);
-    assert.equal(count(h.database, "beverages"), 9);
+    assert.equal(count(h.database, "beverages"), 14);
     assert.equal(readSensor(h.database, offline!.tapId)!.sequence, sequence);
     assert.equal(readSensor(h.database, offline!.tapId)!.noiseEnabled, true);
     assert.equal(readSensor(h.database, offline!.tapId)!.temperatureC, 8);
@@ -1208,6 +1223,12 @@ void test("history snapshots retain selected batch values and real brewing/barre
         ...HISTORY_BEERS.map((b) => b.profile.name),
         "Sample Orchard Cider",
         "Grandpa Ferdinand's Bourbon Barrel-Aged Russian Imperial Stout",
+        // Still being brewed.
+        "Sample Vienna Lager",
+        "Sample Porch Ale",
+        "Sample Festbier",
+        "Sample Pear Cider",
+        "Sample Test Batch",
       ]),
     );
     for (const beer of HISTORY_BEERS) {

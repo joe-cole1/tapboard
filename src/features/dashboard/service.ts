@@ -1,3 +1,4 @@
+import type { BrewingService } from "../beverages/brewing-service.ts";
 import type { BeverageService } from "../beverages/service.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
 import type { FillService } from "../fills/service.ts";
@@ -26,6 +27,7 @@ export interface DashboardServiceDependencies {
   readonly displayService: DisplaySettingsService;
   readonly tapService: TapService;
   readonly beverageService: BeverageService;
+  readonly brewingService: Pick<BrewingService, "listPublic">;
   readonly fillService: FillService;
   readonly detectorService: DetectorService;
   readonly forecastService: ForecastService;
@@ -128,12 +130,16 @@ export class DashboardService {
   }
 
   getOnDeck(): PublicOnDeckView {
+    const shown = this.#dependencies.displayService.getBottomLineSettings();
     return {
-      items: this.#dependencies.fillService.getPublicOnDeck().map((item) => ({
-        fillId: item.fillId,
-        name: item.name,
-        style: item.style,
-      })),
+      items: (shown.showOnDeck ? this.#dependencies.fillService.getPublicOnDeck() : []).map(
+        (item) => ({ fillId: item.fillId, name: item.name, style: item.style }),
+      ),
+      brewing: this.#dependencies.brewingService.listPublic({
+        conditioning: shown.showConditioning,
+        cold_crashing: shown.showColdCrashing,
+        fermenting: shown.showFermenting,
+      }),
     };
   }
 

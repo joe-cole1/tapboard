@@ -50,8 +50,6 @@ export type RecipeSnapshotState = "linked_current" | "detached" | "superseded";
 
 export const DEFAULT_BREWFATHER_ACCOUNT_ID = "default";
 export const DEFAULT_BREWFATHER_DISCOVERY_STATUSES = [
-  "Planning",
-  "Brewing",
   "Fermenting",
   "Conditioning",
   "Completed",
@@ -435,6 +433,8 @@ export interface UpdateCustomBeverageInput {
 export interface LinkBrewfatherCandidateInput {
   readonly id?: string;
   readonly sourceBatchId: string;
+  /** Guests see "Mystery beer", and each keg filled from it starts as a mystery. */
+  readonly mystery?: boolean;
   readonly overrides?: UpdatePresentationOverridesInput;
   readonly sensoryOverrides?: {
     readonly malt?: number | null;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
+import { clearBrewingStatus } from "./repositories/brewing.ts";
 import { appendDeletionAudit } from "../activity/deletion-audit.ts";
 import {
   DEFAULT_BREWFATHER_ACCOUNT_ID,
@@ -1513,6 +1514,19 @@ export function hasFailedBrewfatherLinks(database: DatabaseExecutor): boolean {
  * Queue a refreshed link again because its batch changed. `updated_at` stays the time of the last
  * attempt, which decides whose turn it is; a failed link is already queued.
  */
+/** The beverage that uses each recipe now, by the recipe's fingerprint. */
+export function listRecipeOwners(database: DatabaseExecutor): ReadonlyMap<string, string> {
+  return new Map(
+    database
+      .prepare<[], { readonly recipe_fingerprint: string; readonly beverage_id: string }>(
+        `SELECT recipe_fingerprint, beverage_id FROM beverage_source_recipe_snapshots
+         WHERE state IN ('linked_current', 'detached') ORDER BY created_at DESC, beverage_id`,
+      )
+      .all()
+      .map((row) => [row.recipe_fingerprint, row.beverage_id]),
+  );
+}
+
 export function markBeverageLinkChanged(database: DatabaseExecutor, beverageId: string): void {
   database
     .prepare<[string]>(
@@ -1943,7 +1957,10 @@ export function unlinkBeverageTransaction(
       .prepare<[string]>(`DELETE FROM brewfather_beverage_links WHERE beverage_id = ?`)
       .run(beverageId);
 
-    // 5. Append activity log
+    // 5. Forget where the batch was; hiding it and keeping it a mystery were the operator's choice
+    clearBrewingStatus(database, beverageId, now);
+
+    // 6. Append activity log
     appendActivity(database, {
       category: "domain",
       action: "transition",

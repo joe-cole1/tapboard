@@ -158,6 +158,8 @@ function beverageSentence(entry: Entry): string | null {
       return `${beverage} details changed`;
     case "sensory_overrides_updated":
       return `${beverage} taste scores changed`;
+    case "brewing_updated":
+      return `${beverage} brewing settings changed`;
     case "linked":
       return `${beverage} added from Brewfather`;
     case "overrides_updated":
@@ -334,6 +336,8 @@ function recordSentence(entry: Entry, unitSystem: string): string | null {
       return `Neighboring Taps group changed${facts.name === null ? "" : `: ${facts.name}`}`;
     case "display_settings":
       return "Display settings changed";
+    case "bottom_line_settings":
+      return "Bottom line settings changed";
     case "tap_card_display_settings":
       return "Tap card settings changed";
     case "health_global_config":

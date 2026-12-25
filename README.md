@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":44}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":45}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -78,7 +78,8 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **A second choice for every sensor.** Each of a Tap's jobs can have up to three sensors in order. When one goes quiet, the next takes over by itself, and the first returns after five steady minutes, without a false or double pour.
 - **Equipment.** A sensor that belongs to no Tap, such as a CO₂ tank's scale or a keezer thermometer, gets a name, its latest readings, and a low or high limit that warns in Admin and at your destinations.
 - **Recipe flavor guidance.** Brew Story shows eight axes (malt, hops, bitterness, sweetness, body, roast, tartness, alcohol). Each comes from a manual override, the recipe, a reviewed style baseline, or shows as unknown. It is a deterministic heuristic over a local catalog of producers' ingredient data, not a trained model, and needs no extra service. A linked Brewfather batch's description is its recipe `teaser`; batch and recipe notes are never shown. See [the flavor model](docs/flavor-model.md) and [catalog sources](docs/flavor-catalog-sources.md).
-- **Recipe file import.** A Custom beverage can take one recipe file: a Brewfather batch or recipe JSON export, BeerJSON, or BeerXML (BeerSmith, Brewer's Friend, Grainfather and others export it). It feeds the recipe sheet and flavor guidance with no Brewfather account; see [operations](docs/operations.md#import-a-recipe-file).
+- **Brewing.** The line under the Tap cards can show more than On Deck: batches that are conditioning, cold crashing or fermenting, with the days left or the days so far. Brewfather supplies the stage and the planned days, and a beverage without Brewfather takes a stage and a date by hand. Any batch can be hidden or kept a mystery. See [operations](docs/operations.md#show-what-is-brewing).
+- **Recipe file import.** **Add from a file** turns each recipe in a file into a beverage. A Custom beverage can also take one recipe file: a Brewfather batch or recipe JSON export, BeerJSON, or BeerXML (BeerSmith, Brewer's Friend, Grainfather and others export it). It feeds the recipe sheet and flavor guidance with no Brewfather account; see [operations](docs/operations.md#import-a-recipe-file).
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
 - **How long a keg lasts.** A card says "About 10 days" once a keg has been on for a week, from how much was poured lately, and "New!" before that. During a real pour it shows the beer running.
 - **Guest ratings.** Guests can press "Not for me", "Good" or "Love it" on a beer's Story, also for a mystery beer. Only Admin shows the counts, per keg and per beverage.

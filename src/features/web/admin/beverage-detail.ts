@@ -1,5 +1,7 @@
 import { ratingsTable } from "../rating-presentation.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { BREWING_STAGES, BREWING_STAGE_LABELS } from "../../beverages/brewing-stage.ts";
+import { MAX_RECIPE_FILE_BYTES } from "../../beverages/recipe-files/import.ts";
 import type { BeverageService, BeverageDetailResult } from "../../beverages/service.ts";
 import { beverageDisplayColor } from "../../story/vessels.ts";
 import { SENSORY_LABELS } from "../../story/index.ts";
@@ -197,6 +199,7 @@ export function renderBeverageDetail(
       recipeAmount: (row: Parameters<typeof recipeAmount>[0] & { readonly type: string | null }) =>
         recipeAmount(row, unitSystemOf(display), row.type ?? ""),
       axisLabels: SENSORY_LABELS,
+      maxFileBytes: MAX_RECIPE_FILE_BYTES,
       recipeImportHeading:
         beverage.recipeImport === "imported"
           ? {
@@ -208,10 +211,24 @@ export function renderBeverageDetail(
               title: "Brewfather recipe",
               intro: "Read-only recipe kept from the beverage's earlier Brewfather link.",
             },
+      ...(tab === "info" ? { brewing: brewingSection(dependencies, id) } : {}),
       ...(tab === "presentation" ? presentationTab(detail) : {}),
       ...(tab === "usage" ? usageTab(dependencies, service, id) : {}),
     },
   );
+}
+
+/** Info: where the beverage is before it is in a keg, and what guests see of it. */
+function brewingSection(dependencies: RegisterBeveragePagesDependencies, id: string) {
+  const { choices, revision, status, current } = dependencies.brewingService.get(id);
+  return {
+    ...choices,
+    revision,
+    stages: BREWING_STAGES.map((stage) => ({ value: stage, label: BREWING_STAGE_LABELS[stage] })),
+    status: current
+      ? [BREWING_STAGE_LABELS[current.stage], current.days].filter(Boolean).join(", ")
+      : (status ?? "Not brewing"),
+  };
 }
 
 /** Presentation: glass and description (or the Brewfather overrides), then the colour picker. */

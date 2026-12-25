@@ -83,6 +83,9 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
       );
       CREATE TEMP TABLE tap_telemetry_inputs (
         tap_id TEXT, role TEXT, position INTEGER, source_id TEXT, created_at TEXT
+      );
+      CREATE TEMP TABLE beverage_brewing (
+        beverage_id TEXT, status TEXT, since TEXT, steps_json TEXT, hidden INTEGER, mystery INTEGER
       );`);
   const detector = new DetectorService(database, { now: clock });
   const machineKeyService = createMachineKeyService(database, { now: clock });

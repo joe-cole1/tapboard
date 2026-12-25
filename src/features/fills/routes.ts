@@ -8,6 +8,8 @@ import { ApplicationError } from "../../shared/errors.ts";
 import type { FillService } from "./service.ts";
 
 export interface FillRouteDependencies {
+  /** Whether guests may see On Deck at all. */
+  readonly showOnDeck: () => boolean;
   readonly router: Router;
   readonly fillService: FillService;
   readonly authService: AuthService;
@@ -41,7 +43,7 @@ export function registerFillRoutes(dependencies: FillRouteDependencies): void {
 
   // GET /api/on-deck (Public projection)
   router.get("/api/on-deck", (_request: IncomingMessage, response: ServerResponse) => {
-    const onDeck = fillService.getPublicOnDeck();
+    const onDeck = dependencies.showOnDeck() ? fillService.getPublicOnDeck() : [];
     sendJson(response, 200, { onDeck });
   });
 

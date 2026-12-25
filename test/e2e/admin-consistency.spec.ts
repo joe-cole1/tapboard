@@ -35,6 +35,7 @@ const HEADING_PAGES = [
   "/admin/taps/new",
   "/admin/equipment/new",
   "/admin/beverages/new",
+  "/admin/beverages/from-file",
   "/admin/keg-room/kegs/new",
   "/admin/keg-room/fills/new",
   "/admin/tap-wars",

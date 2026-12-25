@@ -367,20 +367,20 @@ void test("new links beyond one sync wait quietly, and Admin counts them", async
     const result = await h.sync();
     assertNoFailure(result, label);
     assert.equal(result.requestLimitReached, true, label);
-    assert.equal(result.linkedWaiting, 70, label);
+    assert.equal(result.linkedWaiting, 67, label);
   }
   assert.equal(h.fake.requests, 0);
   const status = h.beverages.getBrewfatherStatus();
   assert.equal(status.connectionState, "healthy");
   assert.equal(status.hasFailedLinks, false);
   assert.deepEqual(status.links, {
-    refreshed: 80,
-    waiting: 70,
+    refreshed: 83,
+    waiting: 67,
     failed: 0,
     oldestRefreshAt: new Date(START + MINUTE).toISOString(),
   });
   const entry = readActivities(h.database).find((item) => item.details?.change === "synced");
-  assert.equal(entry?.details?.linked_waiting, 70);
+  assert.equal(entry?.details?.linked_waiting, 67);
   assert.equal(entry?.details?.request_limit_reached, true);
 
   h.clock.set(START + 2 * HOUR);

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { ApplicationError } from "../../shared/errors.ts";
 import { calendarDay, zonedInstant } from "../../shared/time-zone.ts";
 import { validateUpdateCustomBeverageInput } from "../beverages/beverage-validation.ts";
+import { saveBrewingStatus, saveBrewingVisibility } from "../beverages/repositories/brewing.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type { EffectiveBeveragePresentation } from "../beverages/types.ts";
 import { DAY_MS } from "../forecasting/forecast.ts";
@@ -394,6 +395,53 @@ function seedTank({ equipmentService, signalService }: SimulationDependencies): 
 /** The sample household's zone, so its Admin dates show a zone other than UTC. */
 export const SIMULATION_TIME_ZONE = "America/New_York";
 
+/**
+ * Batches in every group of the bottom line: with Brewfather's steps, set by hand, one a mystery
+ * and one that only Admin shows.
+ */
+function seedBrewing(dependencies: SimulationDependencies, now: Date): void {
+  const { beverageService, database, displayService } = dependencies;
+  const daysFromNow = (days: number) => new Date(now.getTime() + days * DAY_MS).toISOString();
+  const step = (temperatureC: number, from: number, to: number) => ({
+    name: "Primary",
+    temperatureC,
+    startsAt: daysFromNow(from),
+    endsAt: daysFromNow(to),
+  });
+  const batches = [
+    ["Sample Vienna Lager", "Vienna Lager", "Conditioning", 41, []],
+    ["Sample Porch Ale", "Blonde Ale", "Fermenting", 12, [step(19, -12, -2), step(2, -2, 2)]],
+    ["Sample Festbier", "Festbier", "Fermenting", 5, [step(11, -5, 9), step(1, 9, 14)]],
+    ["Sample Pear Cider", "Perry", "Fermenting", 3, []],
+    ["Sample Test Batch", "Experimental Beer", "Conditioning", 6, []],
+  ] as const;
+  for (const [name, style, status, days, steps] of batches) {
+    const { beverage } = beverageService.createCustomBeverage(
+      { name, style, beverageType: name.endsWith("Cider") ? "cider" : "beer" },
+      { actorType: "system" },
+    );
+    saveBrewingStatus(
+      database,
+      beverage.id,
+      { status, since: daysFromNow(-days), steps },
+      now.toISOString(),
+    );
+    saveBrewingVisibility(
+      database,
+      beverage.id,
+      { hidden: name === "Sample Test Batch", mystery: name === "Sample Festbier" },
+      now.toISOString(),
+    );
+  }
+  displayService.updateBottomLineSettings({
+    expectedRevision: displayService.getBottomLineSettings().revision,
+    showOnDeck: true,
+    showConditioning: true,
+    showColdCrashing: true,
+    showFermenting: true,
+  });
+}
+
 export function seedSimulation(
   dependencies: SimulationDependencies,
   now: () => Date = () => new Date(),
@@ -615,6 +663,7 @@ export function seedSimulation(
     seedRatings(dependencies);
     seedTank(dependencies);
     seedLineCleanings(dependencies, now());
+    seedBrewing(dependencies, now());
     setSeeded(database);
     return listSensors(database);
   });

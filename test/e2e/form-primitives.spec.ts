@@ -12,6 +12,7 @@ import { signIn } from "./helpers.ts";
 const PAGES = [
   "/admin/taps/new",
   "/admin/beverages/new",
+  "/admin/beverages/from-file",
   "/admin/keg-room/fills/new",
   "/admin/keg-room/kegs/new",
   "/admin/connections/default",

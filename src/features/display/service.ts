@@ -2,23 +2,27 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
 import {
+  readBottomLineSettings,
   readDisplaySettings,
   readTapCardDisplayOverride,
   readTapCardDisplaySettings,
   deleteTapCardDisplayOverride,
   resolveTapCardDisplaySettings,
+  updateBottomLineSettings,
   updateDisplaySettings,
   updateTapCardDisplaySettings,
   upsertTapCardDisplayOverride,
   type TapCardDisplayOverrideUpdateResult,
 } from "./repository.ts";
 import type {
+  BottomLineSettings,
   DisplaySettings,
   EffectiveTapCardDisplaySettings,
   TapCardDisplayOverride,
   TapCardDisplaySettings,
 } from "./types.ts";
 import {
+  validateBottomLineSettingsInput,
   validateTapCardDisplayOverridePatch,
   validateTapCardDisplaySettingsInput,
   validateTapCardId,
@@ -37,6 +41,9 @@ export interface DisplaySettingsService {
   updateSettings(input: unknown, actor?: DisplayActorOptions): DisplaySettings;
   getTapCardSettings(): TapCardDisplaySettings;
   updateTapCardSettings(input: unknown, actor?: DisplayActorOptions): TapCardDisplaySettings;
+  /** Which groups the line at the bottom of the display shows. */
+  getBottomLineSettings(): BottomLineSettings;
+  updateBottomLineSettings(input: unknown, actor?: DisplayActorOptions): BottomLineSettings;
   getTapCardOverride(tapId: unknown): TapCardDisplayOverride | undefined;
   setTapCardOverride(
     tapId: unknown,
@@ -193,6 +200,36 @@ export function createDisplaySettingsService(database: DatabaseExecutor): Displa
         if (!updateTapCardDisplaySettings(database, parsed, at)) conflict();
         const updated = readTapCardDisplaySettings(database);
         logTapCardActivity(database, "1", { revision: updated.revision }, actor, at);
+        return updated;
+      });
+    },
+    getBottomLineSettings: () => readBottomLineSettings(database),
+    updateBottomLineSettings(input, actor = {}) {
+      const parsed = validateBottomLineSettingsInput(input);
+      return database.withTransaction(() => {
+        const current = readBottomLineSettings(database);
+        if (current.revision !== parsed.expectedRevision) conflict();
+        if (
+          current.showOnDeck === parsed.showOnDeck &&
+          current.showConditioning === parsed.showConditioning &&
+          current.showColdCrashing === parsed.showColdCrashing &&
+          current.showFermenting === parsed.showFermenting
+        )
+          return current;
+        const at = timestamp(actor.now);
+        if (!updateBottomLineSettings(database, parsed, at)) conflict();
+        const updated = readBottomLineSettings(database);
+        appendActivity(database, {
+          category: "admin",
+          action: "configuration_changed",
+          actorType: "admin",
+          ...(actor.actorId === undefined ? {} : { actorId: actor.actorId }),
+          ...(actor.sessionId === undefined ? {} : { sessionId: actor.sessionId }),
+          entityType: "bottom_line_settings",
+          entityId: "1",
+          details: { revision: updated.revision },
+          occurredAt: at,
+        });
         return updated;
       });
     },

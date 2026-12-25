@@ -10,7 +10,8 @@ export interface XmlElement {
 export class XmlSyntaxError extends Error {}
 
 export const MAX_XML_DEPTH = 32;
-export const MAX_XML_ELEMENTS = 20_000;
+/** About 500 recipes of a usual size. */
+export const MAX_XML_ELEMENTS = 120_000;
 
 const NAME = /[A-Za-z_][-A-Za-z0-9_.:]*/y;
 const ENTITIES: Readonly<Record<string, string>> = {

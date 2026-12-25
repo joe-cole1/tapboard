@@ -25,9 +25,11 @@ import {
   upsertCandidate,
   upsertSourceProfile,
 } from "../repository.ts";
+import { listBrewingBatchIds, readBrewing, saveBrewingStatus } from "../repositories/brewing.ts";
 import { resolveBeverageDensity } from "../density.ts";
 import { resolveLinkedPresentation } from "../presentation.ts";
 import { BrewfatherAdapter, BrewfatherError } from "./adapter.ts";
+import { readBatchSchedule } from "./schedule.ts";
 import {
   STATUS_SET,
   sanitizeBatchSummary,
@@ -61,7 +63,7 @@ export interface SyncResult {
   readonly requestLimitReached?: boolean;
 }
 
-/** Beers in kegs, then new, changed and failed links. */
+/** Beers in kegs, then batches on their way there, then new, changed and failed links. */
 const PRIORITY_LINKS_PER_SYNC = 60;
 /** The links tried longest ago, so every link gets a turn whatever else is due. */
 const ROUTINE_LINKS_PER_SYNC = 20;
@@ -91,14 +93,18 @@ function planLinkReads(database: DatabaseExecutor): {
   readonly wanted: readonly BrewfatherBeverageLink[];
 } {
   const inKegs = listBeverageIdsInKegs(database);
+  // Changed fermentation steps don't show in the batch list, so these are read every time.
+  const brewing = listBrewingBatchIds(database);
   const oldestFirst = listBeverageLinks(database)
     .filter((link) => link.accountId === DEFAULT_BREWFATHER_ACCOUNT_ID)
     .sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
   const wanted = [
     ...oldestFirst.filter((link) => inKegs.has(link.beverageId)),
+    ...oldestFirst.filter((link) => !inKegs.has(link.beverageId) && brewing.has(link.beverageId)),
     ...oldestFirst.filter(
       (link) =>
         !inKegs.has(link.beverageId) &&
+        !brewing.has(link.beverageId) &&
         (link.syncState !== "synced" || hasOutdatedRecipe(database, link)),
     ),
   ];
@@ -521,6 +527,7 @@ export class BrewfatherSyncCoordinator {
 
         // Sanitize source profile outside transaction
         const sanitizedProfile = sanitizeBatchToSourceProfile(batchData);
+        const schedule = readBatchSchedule(batchData, new Date(nowIso));
 
         // Sanitize recipe snapshot outside transaction
         const recipeData = (batchData.recipe as Record<string, unknown> | undefined) ?? null;
@@ -599,6 +606,17 @@ export class BrewfatherSyncCoordinator {
             });
           }
 
+          if (schedule !== null) {
+            const previous = readBrewing(database, link.beverageId);
+            // A batch that doesn't say when keeps the moment Tapboard first saw the status.
+            const seen = previous?.status === schedule.status ? previous.since : null;
+            saveBrewingStatus(
+              database,
+              link.beverageId,
+              { ...schedule, since: schedule.since ?? seen ?? nowIso },
+              nowIso,
+            );
+          }
           updateBeverageLinkState(database, link.beverageId, "synced", null, nowIso);
           return true;
         });
@@ -620,7 +638,9 @@ export class BrewfatherSyncCoordinator {
         const errorMessage = captureFailure(error).message;
         const applied = database.withTransaction(() => {
           if (!currentLink(link)) return false;
-          updateBeverageLinkState(database, link.beverageId, "error", errorMessage, nowIso);
+          // A failed request doesn't bring back a batch that Brewfather said is gone.
+          const state = link.syncState === "stale" ? "stale" : "error";
+          updateBeverageLinkState(database, link.beverageId, state, errorMessage, nowIso);
           return true;
         });
         if (applied) linkedErrors += 1;

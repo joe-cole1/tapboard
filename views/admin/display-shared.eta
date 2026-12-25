@@ -75,6 +75,33 @@
           </form>
         </section>
       <% } %>
+      <section aria-labelledby="bottom-line-heading">
+        <%~ include("/partials/section-heading", { id: "bottom-line-heading", title: "Bottom line" }) %>
+        <p>What's next, in one line under the Tap cards. The line disappears when it has nothing to show.</p>
+        <form id="bottom-line-form" class="form display-settings-form" action="/admin/display/bottom-line" method="post"
+          data-autosave="blur" data-autosave-resource="bottom-line" data-autosave-revision="expectedRevision"
+          data-autosave-fields="showOnDeck,showConditioning,showColdCrashing,showFermenting">
+          <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
+          <input type="hidden" name="expectedRevision" value="<%= it.bottomLine.revision %>" />
+          <fieldset class="fieldset">
+            <legend>Groups shown</legend>
+            <div class="auto-grid auto-grid--xs">
+              <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="showOnDeck"
+                value="true"<% if (it.bottomLine.showOnDeck) { %> checked<% } %> />On Deck</label>
+              <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="showConditioning"
+                value="true"<% if (it.bottomLine.showConditioning) { %> checked<% } %> />Conditioning</label>
+              <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="showColdCrashing"
+                value="true"<% if (it.bottomLine.showColdCrashing) { %> checked<% } %> />Cold crashing</label>
+              <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="showFermenting"
+                value="true"<% if (it.bottomLine.showFermenting) { %> checked<% } %> />Fermenting</label>
+            </div>
+          </fieldset>
+          <p class="muted">Batches come from Brewfather, or from the stage you set on a <a href="/admin/beverages">beverage</a>.</p>
+          <div class="form-actions"><button class="button button--secondary" type="submit"
+            data-autosave-fallback>Save bottom line</button><output class="autosave-status" data-autosave-status
+            aria-live="polite"></output></div>
+        </form>
+      </section>
     </div>
   </div>
 </main>

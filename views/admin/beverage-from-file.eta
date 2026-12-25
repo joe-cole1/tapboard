@@ -1,0 +1,54 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", {
+    title: "Add from a file",
+    intro: "Turn the recipes in a file into beverages.",
+  }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.file) { %>
+    <section aria-labelledby="file-recipes-heading">
+      <%~ include("/partials/section-heading", {
+        id: "file-recipes-heading",
+        title: "Choose recipes",
+        intro: `${it.file.format} file with ${it.file.rows.length} recipe${it.file.rows.length === 1 ? "" : "s"}. Nothing is added until you press the button.`,
+      }) %>
+      <form class="form" action="/admin/beverages/from-file/add" method="post">
+        <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "file", value: it.file.id }] }) %>
+        <table class="table table--library">
+          <caption class="sr-only">Recipes in the file</caption>
+          <thead><tr><th scope="col">Recipe</th><th scope="col">Style</th><th scope="col">ABV</th><th scope="col">Note</th></tr></thead>
+          <tbody>
+            <% for (const recipe of it.file.rows) { %>
+              <tr>
+                <% if (recipe.problem) { %>
+                  <th scope="row"><%= recipe.name %></th>
+                  <td class="table__text" data-label="Style">—</td>
+                  <td data-label="ABV">—</td>
+                  <td class="table__text" data-label="Note"><%= recipe.problem %></td>
+                <% } else { %>
+                  <th scope="row"><label class="choice"><input type="checkbox" name="recipe<%= recipe.row %>" value="true"<% if (recipe.chosen) { %> checked<% } %> /> <span><%= recipe.name %></span></label></th>
+                  <td class="table__text" data-label="Style"><%= recipe.style || "—" %></td>
+                  <td data-label="ABV"><%= recipe.abv === null ? "—" : `${recipe.abv}%` %></td>
+                  <td class="table__text" data-label="Note"><% if (recipe.addedAs) { %>Already added as <a href="/admin/beverages/<%= recipe.addedAs.id %>"><%= recipe.addedAs.name %></a><% } else if (recipe.repeated) { %>Twice in this file<% } else { %>New<% } %></td>
+                <% } %>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
+        <div class="form-actions"><a class="button button--secondary" href="/admin/beverages/from-file">Another file</a><button class="button button--primary" type="submit">Add chosen recipes</button></div>
+      </form>
+    </section>
+  <% } else { %>
+    <% if (it.gone) { %><p role="status">That file is no longer waiting. Choose it again.</p><% } %>
+    <form class="form" action="/admin/beverages/from-file" method="post" data-file-import data-file-import-max="<%= it.maxFileBytes %>">
+      <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
+      <label class="field" hidden data-file-import-picker>Recipe file <input type="file" accept=".json,.xml,application/json,application/xml,text/xml" data-file-import-input /></label>
+      <label class="field">Recipe file contents <textarea name="recipeFile" rows="10" spellcheck="false" required></textarea></label>
+      <p class="muted" data-file-import-status aria-live="polite"></p>
+      <p class="muted">BeerXML, BeerJSON or a Brewfather JSON export, up to 5 MiB, with one or more recipes.
+        In BeerSmith: File → Export → BeerXML. Brewing notes and brewer names aren't kept.</p>
+      <div class="form-actions"><a class="button button--secondary" href="/admin/beverages">Cancel</a><button class="button button--primary" type="submit">Read file</button></div>
+    </form>
+  <% } %>
+</main>

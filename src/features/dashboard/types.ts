@@ -1,3 +1,4 @@
+import type { PublicBrewingGroup } from "../beverages/brewing-service.ts";
 import type {
   DisplayAccent,
   DisplayFont,
@@ -83,6 +84,8 @@ export interface PublicOnDeckItemView {
 
 export interface PublicOnDeckView {
   readonly items: readonly PublicOnDeckItemView[];
+  /** Batches that aren't in a keg yet, by stage; only what is switched on and not empty. */
+  readonly brewing: readonly PublicBrewingGroup[];
 }
 
 export interface PublicDashboardView {

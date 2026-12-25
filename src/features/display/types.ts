@@ -83,6 +83,20 @@ export type UpdateTapCardDisplaySettingsInput = Omit<
   readonly expectedRevision: number;
 };
 
+/** Which groups the line at the bottom of the display shows. */
+export interface BottomLineSettings {
+  readonly revision: number;
+  readonly showOnDeck: boolean;
+  readonly showConditioning: boolean;
+  readonly showColdCrashing: boolean;
+  readonly showFermenting: boolean;
+  readonly updatedAt: string;
+}
+
+export type UpdateBottomLineSettingsInput = Omit<BottomLineSettings, "revision" | "updatedAt"> & {
+  readonly expectedRevision: number;
+};
+
 export interface TapCardDisplayOverride {
   readonly tapId: string;
   readonly showAbv: boolean | null;

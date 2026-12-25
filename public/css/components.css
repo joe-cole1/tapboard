@@ -299,6 +299,10 @@
   .auto-grid > * {
     min-width: 0;
   }
+  /* Beside a field with a hint, a shorter one keeps its size and starts at the same height. */
+  .auto-grid > .field {
+    align-content: start;
+  }
   .auto-grid > .field > :is(input, select, textarea) {
     width: 100%;
     min-width: 0;

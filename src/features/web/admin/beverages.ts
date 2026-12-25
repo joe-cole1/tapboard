@@ -9,6 +9,8 @@ import {
   validateUpdateCustomBeverageInput,
   validateUpdatePresentationOverridesInput,
 } from "../../beverages/beverage-validation.ts";
+import { BREWING_STAGES } from "../../beverages/brewing-stage.ts";
+import type { BrewingView } from "../../beverages/brewing-service.ts";
 import type { BeverageDetailResult } from "../../beverages/service.ts";
 import { SAFE_DISPLAY_COLOR } from "../../story/vessels.ts";
 import { MAX_BATCH_JSON_BODY_BYTES } from "../../../infrastructure/http/security/body.ts";
@@ -24,6 +26,8 @@ import { filterForm, numberedPageNavigation } from "./presentation.ts";
 import {
   adminBeverageListItem,
   adminBrewfatherCandidate,
+  adminBrewingList,
+  adminRecipeChoice,
   BEVERAGE_TYPE_OPTIONS,
   colourPickerResource,
   displayColourPicker,
@@ -44,6 +48,7 @@ import {
 import { presentationOverridesFromForm } from "./presentation-overrides.ts";
 import {
   MAX_RECIPE_FILE_BYTES,
+  MAX_RECIPES_PER_FILE,
   RECIPE_FILE_FORMAT_NAMES,
 } from "../../beverages/recipe-files/import.ts";
 import { actor, requestUrl, type AdminContext } from "./context.ts";
@@ -52,6 +57,32 @@ import type {
   RegisterBeveragePagesDependencies,
   RegisterBeverageMutationsDependencies,
 } from "../contracts.ts";
+
+/** Rows in the import list; the newest come first. */
+const MAX_CANDIDATES_SHOWN = 500;
+/** Completed batches come back every year, so the list stays short. */
+const READY_TO_KEG_SHOWN = 10;
+
+/** What is on its way, above the list of all beverages: brewing, ready to keg, and to import. */
+function brewingSections(dependencies: RegisterBeveragePagesDependencies) {
+  const { brewing, readyToKeg } = dependencies.brewingService.getOverview();
+  const account = dependencies.beverageService.getBrewfatherStatus().account;
+  return {
+    brewing: adminBrewingList(brewing, dependencies.displayService.getBottomLineSettings()),
+    readyToKeg: readyToKeg.slice(0, READY_TO_KEG_SHOWN),
+    readyToKegMore: Math.max(0, readyToKeg.length - READY_TO_KEG_SHOWN),
+    brewfatherCandidates: dependencies.beverageService
+      .listAddableCandidates()
+      .slice(0, MAX_CANDIDATES_SHOWN)
+      .map(adminBrewfatherCandidate),
+    // Batches of these stages never appear in the import list.
+    notOffered: account?.enabled
+      ? (["Fermenting", "Conditioning"] as const).filter(
+          (status) => !account.discoveryStatuses.includes(status),
+        )
+      : [],
+  };
+}
 
 export function registerBeveragePages(dependencies: RegisterBeveragePagesDependencies): void {
   registerAdminGet(dependencies, "/admin/beverages", (request, response, context) => {
@@ -70,9 +101,7 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
       "/admin/beverages",
       {
         beverages: index.items.map(adminBeverageListItem),
-        brewfatherCandidates: dependencies.beverageService
-          .listCandidates()
-          .map(adminBrewfatherCandidate),
+        ...(index.query === "" && index.page === 1 ? brewingSections(dependencies) : {}),
         filter: filterForm({
           action: "/admin/beverages",
           label: "Search beverages",
@@ -101,6 +130,34 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
           previousHref: previousPage,
           nextHref: nextPage,
         },
+      },
+    );
+  });
+
+  // Like "new", ahead of /:id.
+  registerAdminGet(dependencies, "/admin/beverages/from-file", (request, response, context) => {
+    const id = requestUrl(request).searchParams.get("file");
+    const file =
+      id === null ? undefined : dependencies.recipeLibraryService.list(id, context.session.id);
+    renderAdmin(
+      dependencies,
+      response,
+      request,
+      context,
+      "/admin/beverage-from-file",
+      "Add from a file",
+      "/admin/beverages/from-file",
+      {
+        maxFileBytes: MAX_RECIPE_FILE_BYTES,
+        gone: id !== null && file === undefined,
+        file:
+          file === undefined
+            ? null
+            : {
+                id,
+                format: RECIPE_FILE_FORMAT_NAMES[file.format],
+                rows: file.choices.map(adminRecipeChoice),
+              },
       },
     );
   });
@@ -389,7 +446,45 @@ export function registerBeverageMutations(
     // JSON escaping grows the recipe text, so its live save takes the largest JSON body.
     beverageAutosave(["updatedAt", "recipeJson"], saveRecipe, MAX_BATCH_JSON_BODY_BYTES),
   );
-  // URL-encoding can triple the file text, so the body allows 3 × 1 MiB plus the CSRF field.
+  // URL-encoding can triple the file text, so the body allows that plus the CSRF field.
+  const recipeFileForm = { maxFields: 2, maxBytes: 3 * MAX_RECIPE_FILE_BYTES + 1_024 };
+  registerAdminAction(
+    dependencies,
+    "/admin/beverages/from-file",
+    "/admin/beverages/from-file",
+    (form, context) => {
+      const id = dependencies.recipeLibraryService.open(form.recipeFile ?? "", context.session.id);
+      return { path: `/admin/beverages/from-file?file=${id}`, notice: "File read." };
+    },
+    "File read.",
+    recipeFileForm,
+  );
+  registerAdminAction(
+    dependencies,
+    "/admin/beverages/from-file/add",
+    // A refused choice goes back to the same list.
+    (_params, form) =>
+      form.file === undefined
+        ? "/admin/beverages/from-file"
+        : `/admin/beverages/from-file?file=${encodeURIComponent(form.file)}`,
+    (form, context) => {
+      const rows = Object.keys(form).flatMap((field) => {
+        const row = /^recipe(\d{1,3})$/u.exec(field)?.[1];
+        return row === undefined ? [] : [Number(row)];
+      });
+      const added = dependencies.recipeLibraryService.add(
+        form.file ?? "",
+        context.session.id,
+        rows,
+        actor(context),
+      );
+      return added.length === 1
+        ? { path: beveragePagePath(added[0]!, "info"), notice: "Beverage added." }
+        : { path: "/admin/beverages", notice: `${added.length} beverages added.` };
+    },
+    "Beverages added.",
+    { maxFields: MAX_RECIPES_PER_FILE + 2 },
+  );
   registerAdminAction(
     dependencies,
     "/admin/beverages/:id/recipe-import",
@@ -403,7 +498,7 @@ export function registerBeverageMutations(
       return { notice: `Recipe imported (${RECIPE_FILE_FORMAT_NAMES[format]}).` };
     },
     "Recipe imported.",
-    { maxFields: 2, maxBytes: 3 * MAX_RECIPE_FILE_BYTES + 1_024 },
+    recipeFileForm,
   );
   registerAdminAction(
     dependencies,
@@ -419,11 +514,69 @@ export function registerBeverageMutations(
     "/admin/beverages/brewfather/link",
     "/admin/beverages",
     (form, context) => {
-      const input = validateLinkBrewfatherCandidateInput({ sourceBatchId: form.sourceBatchId });
-      const linked = dependencies.beverageService.linkBrewfatherCandidate(input, actor(context));
-      return `/admin/beverages/${linked.beverage.id}`;
+      // Each row of the list posts its batch and its Mystery tick under its own number.
+      const chosen = Object.entries(form).flatMap(([field, sourceBatchId]) => {
+        const row = /^batch(\d+)$/u.exec(field)?.[1];
+        return row === undefined
+          ? []
+          : [
+              {
+                ...validateLinkBrewfatherCandidateInput({ sourceBatchId }),
+                mystery: form[`mystery${row}`] === "true",
+              },
+            ];
+      });
+      const added = dependencies.beverageService.linkBrewfatherCandidates(chosen, actor(context));
+      return added.length === 1
+        ? { path: beveragePagePath(added[0]!.beverage.id, "info"), notice: "Batch added." }
+        : { notice: `${added.length} batches added.` };
     },
-    "Brewfather batch linked.",
+    "Batches added.",
+    { maxFields: 2 * MAX_CANDIDATES_SHOWN + 1, maxBytes: 512 * 1_024 },
+  );
+  const brewingFields = ["brewingRevision", "hidden", "mystery", "stage", "since"];
+  const saveBrewing = (form: BeverageForm, context: AdminContext, params: BeverageParams) => {
+    const stage = BREWING_STAGES.find((candidate) => candidate === form.stage) ?? null;
+    if (stage === null && ![undefined, "", "none"].includes(form.stage))
+      invalidForm("Choose a stage from the list.", "stage");
+    return dependencies.brewingService.save(
+      params.id!,
+      form.brewingRevision ?? "",
+      {
+        hidden: form.hidden === "true",
+        mystery: form.mystery === "true",
+        stage,
+        since: nullable(form.since) ?? null,
+      },
+      actor(context),
+    );
+  };
+  const brewingResource = ({ choices }: BrewingView) => ({
+    hidden: choices.hidden,
+    mystery: choices.mystery,
+    stage: choices.stage ?? "none",
+    since: choices.since ?? "",
+  });
+  registerAdminAction(
+    dependencies,
+    "/admin/beverages/:id/brewing",
+    tabPath("info"),
+    (form, context, params) => {
+      saveBrewing(form, context, params);
+    },
+    "Brewing saved.",
+    {},
+    {
+      handle: (body, context, params) => {
+        const saved = saveBrewing(autosaveFieldStrings(body, brewingFields), context, params);
+        return { resource: brewingResource(saved), revision: saved.revision };
+      },
+      current: (params) => {
+        const view = dependencies.brewingService.get(params.id!);
+        return { current: brewingResource(view), revision: view.revision };
+      },
+      validationFields: validationFieldsFor(brewingFields),
+    },
   );
 }
 

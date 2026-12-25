@@ -14,7 +14,7 @@
     <% } %>
     <div><dt>Batches you can add</dt><dd><%= b.candidates %></dd></div>
   </dl>
-  <p class="muted">Each hour, Tapboard refreshes beers in kegs and batches that are new, changed or failed. The others take turns, so a large library is spread over several hours.</p>
+  <p class="muted">Each hour, Tapboard refreshes beers in kegs, batches being brewed, and ones that are new, changed or failed. The others take turns, so a large library is spread over several hours.</p>
   <form action="/admin/connections/brewfather/sync" method="post">
     <%~ include("/partials/hidden-fields", { fields: csrf }) %>
     <button class="button button--secondary button--small" type="submit">Refresh Brewfather now</button></form>

@@ -572,7 +572,7 @@ function syncOnDeckAnimation() {
   if (toggle) {
     toggle.hidden = !canScroll || onDeckMotionQuery.matches;
     toggle.textContent = onDeckPaused ? "Resume" : "Pause";
-    toggle.setAttribute("aria-label", `${onDeckPaused ? "Resume" : "Pause"} On Deck scrolling`);
+    toggle.setAttribute("aria-label", `${onDeckPaused ? "Resume" : "Pause"} scrolling`);
     toggle.setAttribute("aria-pressed", String(onDeckPaused));
   }
   if (!viewport || !canScroll || onDeckShouldPause()) return;
@@ -633,39 +633,67 @@ function attachOnDeckListeners() {
   syncOnDeckAnimation();
 }
 
-function patchOnDeck(items) {
-  const list = document.querySelector("[data-on-deck-list]");
-  if (!list) return;
-  const values = Array.isArray(items) ? items : [];
-  const children =
-    values.length === 0
-      ? [
-          Object.assign(document.createElement("li"), {
-            className: "on-deck-empty",
-            textContent: "Nothing queued",
-          }),
-        ]
-      : values.map((item, index) => {
+/** A name with its style and days, as the server writes them in `on-deck.eta`. */
+function onDeckWords({ name, style, days }) {
+  const content = document.createElement("span");
+  const strong = document.createElement("strong");
+  text(strong, name);
+  content.append(strong);
+  if (style) {
+    const element = document.createElement("span");
+    text(element, style);
+    content.append(" — ", element);
+  }
+  if (days) content.append(`, ${days}`);
+  return content;
+}
+
+function onDeckGroup(label, kind, items) {
+  const group = document.createElement("section");
+  group.className = "on-deck-group";
+  const heading = document.createElement("h3");
+  text(heading, `${label}:`);
+  const list = document.createElement(kind);
+  list.append(...items);
+  group.append(heading, list);
+  return group;
+}
+
+function patchOnDeck({ items, brewing }) {
+  const { root } = onDeckElements();
+  const track = root?.querySelector("[data-on-deck-list]");
+  if (!track) return;
+  const groups = brewing.map((group) =>
+    onDeckGroup(
+      group.label,
+      "ul",
+      group.items.map((item) => {
+        const element = document.createElement("li");
+        element.append(onDeckWords(item));
+        return element;
+      }),
+    ),
+  );
+  if (items.length > 0)
+    groups.unshift(
+      onDeckGroup(
+        "On Deck",
+        "ol",
+        items.map((item, index) => {
           const element = document.createElement("li");
           element.dataset.fillId = String(item.fillId);
           const number = document.createElement("span");
           number.className = "on-deck-number";
           number.setAttribute("aria-hidden", "true");
           text(number, index + 1);
-          element.append(number);
-          const content = document.createElement("span");
-          const name = document.createElement("strong");
-          text(name, item.name);
-          content.append(name);
-          if (item.style) {
-            const style = document.createElement("span");
-            text(style, item.style);
-            content.append(" — ", style);
-          }
-          element.append(content);
+          element.append(number, onDeckWords(item));
           return element;
-        });
-  list.replaceChildren(...children);
+        }),
+      ),
+    );
+  // Without anything to show, the cards take the line's space.
+  root.hidden = groups.length === 0;
+  track.replaceChildren(...groups);
   attachOnDeckListeners();
   resetOnDeckAnimation();
 }
@@ -703,7 +731,7 @@ function reconcile(dashboard) {
   for (const tap of dashboard.taps) patchTap(tap);
   for (const card of grid.querySelectorAll("[data-tap-id]"))
     if (!present.has(card.dataset.tapId)) card.remove();
-  patchOnDeck(dashboard.onDeck.items);
+  patchOnDeck(dashboard.onDeck);
   patchTapWars(dashboard.tapWars ?? null);
   updateEmptyState();
   updateRotation();
@@ -734,7 +762,7 @@ async function refresh(target) {
       patch = () => patchHeader(header);
     } else if (target === "ondeck") {
       const onDeck = await json("/api/public/dashboard/on-deck");
-      patch = () => patchOnDeck(onDeck.items);
+      patch = () => patchOnDeck(onDeck);
     } else if (target === "display") {
       const shared = await json("/api/public/dashboard/display");
       patch = () => patchSharedDisplay(shared);

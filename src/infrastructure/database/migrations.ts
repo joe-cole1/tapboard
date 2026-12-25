@@ -88,7 +88,9 @@ export const KEGS_AND_TAGS_SCHEMA_VERSION = 43;
 export const KEGS_AND_TAGS_MIGRATION_NAME = "kegs-and-tags";
 export const ALERTS_SCHEMA_VERSION = 44;
 export const ALERTS_MIGRATION_NAME = "alerts";
-export const CURRENT_SCHEMA_VERSION = ALERTS_SCHEMA_VERSION;
+export const BREWING_SCHEMA_VERSION = 45;
+export const BREWING_MIGRATION_NAME = "brewing";
+export const CURRENT_SCHEMA_VERSION = BREWING_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4957,6 +4959,37 @@ ${alertSettingsTableSql("health_tap_overrides")}`;
 
 const ALERTS_SCHEMA_OBJECTS = [...FILL_RATINGS_SCHEMA_OBJECTS, ["table", "fill_notices"]] as const;
 
+/**
+ * Where a beverage is before it is in a keg, and what guests may see of it. The status is
+ * Brewfather's own, or one chosen by hand, which is the only way to get 'Cold crashing'.
+ */
+const BREWING_SCHEMA_SQL = `
+  CREATE TABLE beverage_brewing (
+    beverage_id TEXT PRIMARY KEY REFERENCES beverages(id) ON DELETE CASCADE,
+    status TEXT CHECK (status IS NULL OR status IN ('Planning', 'Brewing', 'Fermenting', 'Cold crashing', 'Conditioning', 'Completed', 'Archived')),
+    since TEXT CHECK (since IS NULL OR status IS NOT NULL),
+    steps_json TEXT CHECK (steps_json IS NULL OR (status IS NOT NULL AND length(CAST(steps_json AS BLOB)) <= 16384)),
+    hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
+    mystery INTEGER NOT NULL DEFAULT 0 CHECK (mystery IN (0, 1)),
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE bottom_line_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    show_on_deck INTEGER NOT NULL CHECK (show_on_deck IN (0, 1)),
+    show_conditioning INTEGER NOT NULL CHECK (show_conditioning IN (0, 1)),
+    show_cold_crashing INTEGER NOT NULL CHECK (show_cold_crashing IN (0, 1)),
+    show_fermenting INTEGER NOT NULL CHECK (show_fermenting IN (0, 1)),
+    updated_at TEXT NOT NULL
+  );
+`;
+
+const BREWING_SCHEMA_OBJECTS = [
+  ...ALERTS_SCHEMA_OBJECTS,
+  ["table", "beverage_brewing"],
+  ["table", "bottom_line_settings"],
+] as const;
+
 function validateHealthThresholdChecksSchema(
   database: DatabaseExecutor,
   version: number = HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION,
@@ -4973,28 +5006,31 @@ function validateHealthThresholdChecksSchema(
   const fillRatings = version >= FILL_RATINGS_SCHEMA_VERSION;
   const kegsAndTags = version >= KEGS_AND_TAGS_SCHEMA_VERSION;
   const alerts = version >= ALERTS_SCHEMA_VERSION;
+  const brewing = version >= BREWING_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    alerts
-      ? ALERTS_SCHEMA_OBJECTS
-      : fillRatings
-        ? FILL_RATINGS_SCHEMA_OBJECTS
-        : signInLimits
-          ? SIGN_IN_LIMITS_SCHEMA_OBJECTS
-          : readKeys
-            ? READ_KEYS_SCHEMA_OBJECTS
-            : equipment
-              ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
-              : signalPolling
-                ? SIGNAL_POLLING_SCHEMA_OBJECTS
-                : signalMappings
-                  ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
-                  : connections
-                    ? CONNECTIONS_SCHEMA_OBJECTS
-                    : fillMystery
-                      ? FILL_MYSTERY_SCHEMA_OBJECTS
-                      : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}${signInLimits ? `\n${SIGN_IN_LIMITS_SCHEMA_SQL}` : ""}${fillRatings ? `\n${FILL_RATINGS_SCHEMA_SQL}` : ""}${kegsAndTags ? `\n${KEGS_AND_TAGS_SCHEMA_SQL}` : ""}${alerts ? `\n${ALERTS_SCHEMA_SQL}` : ""}`,
+    brewing
+      ? BREWING_SCHEMA_OBJECTS
+      : alerts
+        ? ALERTS_SCHEMA_OBJECTS
+        : fillRatings
+          ? FILL_RATINGS_SCHEMA_OBJECTS
+          : signInLimits
+            ? SIGN_IN_LIMITS_SCHEMA_OBJECTS
+            : readKeys
+              ? READ_KEYS_SCHEMA_OBJECTS
+              : equipment
+                ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
+                : signalPolling
+                  ? SIGNAL_POLLING_SCHEMA_OBJECTS
+                  : signalMappings
+                    ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
+                    : connections
+                      ? CONNECTIONS_SCHEMA_OBJECTS
+                      : fillMystery
+                        ? FILL_MYSTERY_SCHEMA_OBJECTS
+                        : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}${signInLimits ? `\n${SIGN_IN_LIMITS_SCHEMA_SQL}` : ""}${fillRatings ? `\n${FILL_RATINGS_SCHEMA_SQL}` : ""}${kegsAndTags ? `\n${KEGS_AND_TAGS_SCHEMA_SQL}` : ""}${alerts ? `\n${ALERTS_SCHEMA_SQL}` : ""}${brewing ? `\n${BREWING_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -5456,6 +5492,39 @@ export const ALERTS_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v45 keeps where each batch is, and which groups the bottom line shows: only On Deck, as before.
+ * Added batches start with the status Tapboard already had; the ones on their way are read again
+ * soon, for their dates. Planning and Brewing are no longer offered for import.
+ */
+export const BREWING_MIGRATION: MigrationDefinition = {
+  version: BREWING_SCHEMA_VERSION,
+  name: BREWING_MIGRATION_NAME,
+  apply(database) {
+    const now = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+    database.execute(`
+      ${BREWING_SCHEMA_SQL}
+      INSERT INTO bottom_line_settings VALUES (1, 1, 1, 0, 0, 0, ${now});
+      INSERT INTO beverage_brewing (beverage_id, status, updated_at)
+        SELECT link.beverage_id, batch.status, ${now}
+        FROM brewfather_beverage_links link
+        JOIN brewfather_candidate_cache batch
+          ON batch.account_id = link.account_id AND batch.source_batch_id = link.source_batch_id
+        WHERE batch.status IN
+          ('Planning', 'Brewing', 'Fermenting', 'Conditioning', 'Completed', 'Archived');
+      UPDATE brewfather_beverage_links SET sync_state = 'pending'
+        WHERE sync_state = 'synced' AND beverage_id IN
+          (SELECT beverage_id FROM beverage_brewing WHERE status IN ('Fermenting', 'Conditioning'));
+      UPDATE brewfather_accounts SET discovery_statuses_json = (
+        SELECT CASE WHEN count(*) = 0 THEN '["Fermenting","Conditioning","Completed"]'
+                    ELSE json_group_array(value) END
+        FROM json_each(discovery_statuses_json) WHERE value NOT IN ('Planning', 'Brewing')
+      ) WHERE json_valid(discovery_statuses_json);
+    `);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -5502,6 +5571,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   FILL_RATINGS_MIGRATION,
   KEGS_AND_TAGS_MIGRATION,
   ALERTS_MIGRATION,
+  BREWING_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5559,7 +5629,8 @@ function applyMigration(
         migration.version === SIGN_IN_LIMITS_SCHEMA_VERSION ||
         migration.version === FILL_RATINGS_SCHEMA_VERSION ||
         migration.version === KEGS_AND_TAGS_SCHEMA_VERSION ||
-        migration.version === ALERTS_SCHEMA_VERSION)
+        migration.version === ALERTS_SCHEMA_VERSION ||
+        migration.version === BREWING_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5631,6 +5702,9 @@ function validateRequiredCanonicalState(database: DatabaseExecutor, version: num
   }
   if (version >= TELEMETRY_ROLLUPS_SCHEMA_VERSION) {
     expectRequiredRows(database, "telemetry_rollup_settings", "id = 1", 1);
+  }
+  if (version >= BREWING_SCHEMA_VERSION) {
+    expectRequiredRows(database, "bottom_line_settings", "id = 1", 1);
   }
 }
 
@@ -5712,7 +5786,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === SIGN_IN_LIMITS_SCHEMA_VERSION ||
     version === FILL_RATINGS_SCHEMA_VERSION ||
     version === KEGS_AND_TAGS_SCHEMA_VERSION ||
-    version === ALERTS_SCHEMA_VERSION
+    version === ALERTS_SCHEMA_VERSION ||
+    version === BREWING_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

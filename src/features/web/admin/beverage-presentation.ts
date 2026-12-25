@@ -1,3 +1,7 @@
+import { BREWING_STAGE_LABELS } from "../../beverages/brewing-stage.ts";
+import type { AdminBrewingItem, BrewingStageSwitches } from "../../beverages/brewing-service.ts";
+import type { RecipeChoice } from "../../beverages/recipe-files/library.ts";
+import type { BottomLineSettings } from "../../display/types.ts";
 import { deletionImpactSentence } from "./blockers.ts";
 import { SENSORY_LABELS, VESSEL_IDS } from "../../story/index.ts";
 import { OFFLINE_RECIPE_ACCOUNT_ID } from "../../beverages/recipe-files/import.ts";
@@ -570,10 +574,63 @@ export function adminBeverageListItem(item: BeverageListRecord): Record<string, 
   };
 }
 
+/** Why guests don't see a batch, or null when they do. */
+function brewingNote(item: AdminBrewingItem, shown: BrewingStageSwitches): string | null {
+  if (item.absence === "hidden") return "Hidden from guests";
+  if (item.absence === "deleted") return "Deleted on Brewfather";
+  return shown[item.stage]
+    ? null
+    : `${BREWING_STAGE_LABELS[item.stage]} is switched off on the display`;
+}
+
+/** The Beverages page's Brewing list: real names, and whether guests see each batch. */
+export function adminBrewingList(
+  items: readonly AdminBrewingItem[],
+  settings: BottomLineSettings,
+): readonly Record<string, unknown>[] {
+  const shown = {
+    conditioning: settings.showConditioning,
+    cold_crashing: settings.showColdCrashing,
+    fermenting: settings.showFermenting,
+  };
+  return items.map((item) => {
+    const note = brewingNote(item, shown);
+    return {
+      id: item.beverageId,
+      name: item.name,
+      style: item.style,
+      stage: BREWING_STAGE_LABELS[item.stage],
+      days: item.days ?? "Not known yet",
+      display: note ?? (item.mystery ? "Shown as Mystery beer" : "Shown"),
+    };
+  });
+}
+
+/** One recipe of a file: what it is, and why it is left unticked or can't be added. */
+export function adminRecipeChoice(choice: RecipeChoice): Record<string, unknown> {
+  if ("problem" in choice)
+    return {
+      row: choice.row,
+      name: choice.name ?? `Recipe ${choice.row + 1}`,
+      problem: choice.problem,
+    };
+  const { name, profile } = choice.recipe;
+  return {
+    row: choice.row,
+    name,
+    problem: null,
+    style: profile.style,
+    abv: profile.abv,
+    chosen: choice.addedAs === null && !choice.repeated,
+    addedAs: choice.addedAs,
+    repeated: choice.repeated,
+  };
+}
+
 export function adminBrewfatherCandidate(candidate: BrewfatherCandidate): Record<string, unknown> {
   return {
     sourceBatchId: boundedAdminString(candidate.sourceBatchId, 256) ?? "",
-    name: boundedAdminString(candidate.batchName ?? candidate.recipeName, 160) ?? "Unnamed batch",
+    name: boundedAdminString(candidate.recipeName ?? candidate.batchName, 160) ?? "Unnamed batch",
     number: boundedAdminString(candidate.batchNumber, 64),
     status: boundedAdminString(candidate.status, 32) ?? "Unknown",
     style: boundedAdminString(candidate.style, 120),

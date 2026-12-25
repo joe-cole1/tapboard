@@ -66,6 +66,14 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   ]);
   // The Spiced Lager is a mystery before it is assigned, so guests never see its name.
   expect(before.onDeck.items.map((fill) => fill.name)).toEqual(["Hefeweizen", "Mystery beer"]);
+  // The hidden batch is missing, and the mystery one has no name.
+  expect(
+    before.onDeck.brewing.map(({ label, items }) => [label, items.map(({ name }) => name)]),
+  ).toEqual([
+    ["Conditioning", ["Sample Vienna Lager"]],
+    ["Cold crashing", ["Sample Porch Ale"]],
+    ["Fermenting", ["Mystery beer", "Sample Pear Cider"]],
+  ]);
   const barrelStory = before.taps[4]!.storyPath;
   if (!barrelStory) throw new Error("Missing history sample Story.");
   const story = await context.newPage();

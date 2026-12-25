@@ -269,8 +269,9 @@ if (shell) {
     input.addEventListener("change", async () => {
       const file = input.files?.[0];
       if (!file) return;
-      if (file.size > 1_048_576) {
-        if (status) status.textContent = "That file is larger than 1 MiB.";
+      const limit = Number(form.dataset.fileImportMax) || 1_048_576;
+      if (file.size > limit) {
+        if (status) status.textContent = `That file is larger than ${limit / 1_048_576} MiB.`;
         input.value = "";
         return;
       }

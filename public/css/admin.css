@@ -322,6 +322,10 @@
   .page-header p {
     margin-block: 0;
   }
+  /* A long name without spaces wraps instead of widening the page. */
+  .page-header h1 {
+    overflow-wrap: anywhere;
+  }
   .page-header > p {
     max-width: 43rem;
   }

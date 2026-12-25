@@ -182,6 +182,7 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     [room.equipmentPath, "Keezer · Equipment", "Keezer"],
     ["/admin/beverages", "Beverages", "Beverages"],
     ["/admin/beverages/new", "Add beverage · Beverages", "Add beverage"],
+    ["/admin/beverages/from-file", "Add from a file · Beverages", "Add from a file"],
     [porter, "Porter · Info", "Porter"],
     [`${porter}/presentation`, "Porter · Presentation", "Porter"],
     [`${porter}/usage`, "Porter · Current usage", "Porter"],

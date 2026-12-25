@@ -6,11 +6,61 @@
     intro: "Every beer, cider, soda or other drink you can put in a keg.",
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.brewing && it.brewing.length > 0) { %>
+    <section aria-labelledby="brewing-heading">
+      <%~ include("/partials/section-heading", {
+        id: "brewing-heading",
+        title: "Brewing",
+        intro: "On their way to a keg. Choose what guests see on the",
+        introLink: { label: "bottom line", href: "/admin/display/shared#bottom-line-heading" },
+      }) %>
+      <table class="table table--library">
+        <caption class="sr-only">Beverages being brewed</caption>
+        <thead><tr><th scope="col">Beverage</th><th scope="col">Style</th><th scope="col">Stage</th><th scope="col">Time</th><th scope="col">On the display</th></tr></thead>
+        <tbody>
+          <% for (const batch of it.brewing) { %>
+            <tr data-row-href="/admin/beverages/<%= batch.id %>">
+              <th scope="row"><a href="/admin/beverages/<%= batch.id %>"><%= batch.name %></a></th>
+              <td class="table__text" data-label="Style"><%= batch.style || "—" %></td>
+              <td data-label="Stage"><%= batch.stage %></td>
+              <td data-label="Time"><%= batch.days %></td>
+              <td class="table__text" data-label="On the display"><%= batch.display %></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </section>
+  <% } %>
+  <% if (it.readyToKeg && it.readyToKeg.length > 0) { %>
+    <section aria-labelledby="ready-to-keg-heading">
+      <%~ include("/partials/section-heading", {
+        id: "ready-to-keg-heading",
+        title: "Ready to keg",
+        intro: "Completed on Brewfather, and not in a keg yet.",
+      }) %>
+      <table class="table table--library">
+        <caption class="sr-only">Beverages ready to keg</caption>
+        <thead><tr><th scope="col">Beverage</th><th scope="col">Next</th></tr></thead>
+        <tbody>
+          <% for (const batch of it.readyToKeg) { %>
+            <tr>
+              <th scope="row"><a href="/admin/beverages/<%= batch.beverageId %>"><%= batch.name %></a></th>
+              <td data-label="Next"><a class="button button--secondary button--small" href="/admin/beverages/<%= batch.beverageId %>/usage">Fill a keg</a></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+      <% if (it.readyToKegMore > 0) { %><p class="muted">And <%= it.readyToKegMore %> older.</p><% } %>
+    </section>
+  <% } %>
   <%~ include("/partials/section-heading", {
     id: "beverage-library-heading",
     title: "All beverages",
     intro: `${it.pagination.total} beverage${it.pagination.total === 1 ? "" : "s"}`,
-    actions: [{ label: "Add beverage", href: "/admin/beverages/new", primary: true }],
+    actions: [
+      { label: "Add from a file", href: "/admin/beverages/from-file" },
+      { label: "Add beverage", href: "/admin/beverages/new", primary: true },
+    ],
   }) %>
   <%~ include("/partials/filter-form", it.filter) %>
   <% if (it.beverages.length === 0) { %>
@@ -46,20 +96,29 @@
       <%~ include("/partials/section-heading", {
         id: "brewfather-candidates-heading",
         title: "Brewfather batches you can add",
-        intro: "Brewfather keeps an added batch up to date.",
+        intro: "Brewfather keeps an added batch up to date. A mystery's name stays hidden from guests, also in its kegs.",
       }) %>
-        <div class="auto-grid auto-grid--lg">
-          <% for (const candidate of it.brewfatherCandidates) { %>
-            <article class="card">
-              <h3><%= candidate.name %></h3>
-              <p class="muted"><% if (candidate.number) { %>Batch <%= candidate.number %> · <% } %><%= candidate.status %><% if (candidate.style) { %> · <%= candidate.style %><% } %></p>
-              <form action="/admin/beverages/brewfather/link" method="post"><input type="hidden" name="_csrf"
-                value="<%= it.page.csrfToken %>" /><input type="hidden" name="sourceBatchId"
-                value="<%= candidate.sourceBatchId %>" /><button class="button button--secondary"
-                type="submit">Add as beverage</button></form>
-            </article>
-          <% } %>
-        </div>
+      <form class="form" action="/admin/beverages/brewfather/link" method="post">
+        <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
+        <table class="table table--library">
+          <caption class="sr-only">Brewfather batches</caption>
+          <thead><tr><th scope="col">Batch</th><th scope="col">Style</th><th scope="col">Status</th><th scope="col">Mystery</th></tr></thead>
+          <tbody>
+            <% it.brewfatherCandidates.forEach((candidate, row) => { %>
+              <tr>
+                <th scope="row"><label class="choice"><input type="checkbox" name="batch<%= row %>" value="<%= candidate.sourceBatchId %>" /> <span><%= candidate.name %><% if (candidate.number) { %> <span class="muted">Batch <%= candidate.number %></span><% } %></span></label></th>
+                <td class="table__text" data-label="Style"><%= candidate.style || "—" %></td>
+                <td data-label="Status"><%= candidate.status %></td>
+                <td data-label="Mystery"><input type="checkbox" name="mystery<%= row %>" value="true" aria-label="Keep <%= candidate.name %> a mystery" /></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+        <div class="form-actions"><button class="button button--primary" type="submit">Add chosen batches</button></div>
+      </form>
     </section>
+  <% } %>
+  <% if (it.notOffered && it.notOffered.length > 0) { %>
+    <p class="muted"><%= it.notOffered.join(" and ") %> batches aren't offered here. Choose which to import in <a href="/admin/connections">Connections</a>.</p>
   <% } %>
 </main>

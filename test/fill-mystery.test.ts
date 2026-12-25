@@ -65,6 +65,10 @@ function services(database: DatabaseConnection) {
   return { taps, fills, fill };
 }
 
+/** What today's Fill service asks a beverage; empty, as before version 45. */
+const BREWING_TABLE =
+  "CREATE TABLE beverage_brewing (beverage_id, status, since, steps_json, hidden, mystery)";
+
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value)) as unknown;
 
 void test("a version 33 database keeps each Filled Keg's current Mystery setting", (context) => {
@@ -74,6 +78,7 @@ void test("a version 33 database keeps each Filled Keg's current Mystery setting
   });
   // Today's services read it; it goes again before the upgrade under test.
   old.execute("ALTER TABLE taps ADD COLUMN level_paused_at TEXT");
+  old.execute(BREWING_TABLE);
   const before = services(old);
   /** What version 33 stored: one row per assignment, copied on to the next assignment. */
   const mystery = (assignmentId: string, reveal: { abv: 0 | 1; recipe: 0 | 1 }, at: string) =>
@@ -119,6 +124,7 @@ void test("a version 33 database keeps each Filled Keg's current Mystery setting
   const never = before.fill("Open Pale Ale");
   before.taps.assignFill(tap5.id, { fillId: never.id });
   old.execute("ALTER TABLE taps DROP COLUMN level_paused_at");
+  old.execute("DROP TABLE beverage_brewing");
   old.close();
 
   // Opened twice: the upgrade, then a normal restart.
@@ -168,6 +174,7 @@ void test("a failed Mystery upgrade leaves the version 33 database as it was", (
   const old = openDatabase(path, { migrations: previous });
   // Today's services read it; it goes again before the upgrade under test.
   old.execute("ALTER TABLE taps ADD COLUMN level_paused_at TEXT");
+  old.execute(BREWING_TABLE);
   const before = services(old);
   const tap = before.taps.createTap({ tapNumber: 1 });
   const { assignment } = before.taps.assignFill(tap.id, { fillId: before.fill(SECRET).id });
@@ -177,6 +184,7 @@ void test("a failed Mystery upgrade leaves the version 33 database as it was", (
     )
     .run(assignment.id);
   old.execute("ALTER TABLE taps DROP COLUMN level_paused_at");
+  old.execute("DROP TABLE beverage_brewing");
   old.close();
 
   const migration = MIGRATIONS[FILL_MYSTERY_SCHEMA_VERSION - 1]!;

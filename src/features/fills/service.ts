@@ -18,9 +18,14 @@ import {
   readSourceProfile,
 } from "../beverages/repository.ts";
 import { resolveCustomPresentation, resolveLinkedPresentation } from "../beverages/presentation.ts";
+import { readBrewing } from "../beverages/repositories/brewing.ts";
 import type { BeverageService } from "../beverages/service.ts";
 import { findKegById } from "../kegs/repository.ts";
-import { findFillMysteryConfig } from "../taps/repository.ts";
+import {
+  DEFAULT_MYSTERY_CONFIG,
+  findFillMysteryConfig,
+  upsertFillMysteryConfig,
+} from "../taps/repository.ts";
 import {
   countActiveFillsByBeverageId,
   countFillsByBeverageId,
@@ -376,6 +381,14 @@ export class FillService {
       };
 
       insertFill(this.#database, fill);
+      // The beer was a mystery while it was brewing, so its keg starts as one.
+      if (readBrewing(this.#database, validated.beverageId)?.mystery === true)
+        upsertFillMysteryConfig(
+          this.#database,
+          id,
+          { ...DEFAULT_MYSTERY_CONFIG, enabled: true },
+          nowIso,
+        );
 
       appendActivity(this.#database, {
         category: "domain",

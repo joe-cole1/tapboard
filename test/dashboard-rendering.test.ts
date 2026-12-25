@@ -73,7 +73,10 @@ function dashboard(
     taps: [tap(6), tap(1), tap(4), tap(2), tap(5), tap(3)].sort(
       (left, right) => left.tapNumber - right.tapNumber,
     ),
-    onDeck: { items: [{ fillId: tap(9).id, name: hostile, style: "Porter" }] },
+    onDeck: {
+      items: [{ fillId: tap(9).id, name: hostile, style: "Porter" }],
+      brewing: [{ label: "Fermenting", items: [{ name: hostile, style: hostile, days: "1 day" }] }],
+    },
     tapWars,
     ssePath: "/api/public/events",
   };
@@ -139,6 +142,7 @@ void test("public SSR is complete, ordered, null-safe, and escapes hostile text"
   assert.match(html, /data-field="forecast-servings"/u);
   assert.match(html, /data-field="forecast-estimate"/u);
   assert.match(html, /On Deck:/u);
+  assert.match(html, /Fermenting:/u);
   assert.match(html, /data-on-deck-toggle/gu);
   assert.match(html, /<\/strong> — <span>Porter<\/span>/u);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/u);
