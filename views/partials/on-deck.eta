@@ -1,10 +1,11 @@
-<footer class="on-deck" data-on-deck>
-  <h2>On Deck:</h2>
-  <div class="on-deck-items" data-on-deck-viewport tabindex="0" aria-label="On Deck queue">
-    <ol class="on-deck-track" data-on-deck-list>
-      <% if (it.onDeck.items.length === 0) { %><li class="on-deck-empty">Nothing queued</li><% } %>
-      <% for (let index = 0; index < it.onDeck.items.length; index += 1) { const item = it.onDeck.items[index]; %><li data-fill-id="<%= item.fillId %>"><span class="on-deck-number" aria-hidden="true"><%= index + 1 %></span><span><strong><%= item.name %></strong><% if (item.style) { %> — <span><%= item.style %></span><% } %></span></li><% } %>
-    </ol>
+<% const { items, brewing } = it.onDeck; %>
+<footer class="on-deck" data-on-deck<% if (items.length === 0 && brewing.length === 0) { %> hidden<% } %>>
+  <h2 class="sr-only">Coming up</h2>
+  <div class="on-deck-items" data-on-deck-viewport tabindex="0" role="group" aria-label="Coming up">
+    <div class="on-deck-track" data-on-deck-list>
+      <% if (items.length > 0) { %><section class="on-deck-group"><h3>On Deck:</h3><ol><% for (let index = 0; index < items.length; index += 1) { const item = items[index]; %><li data-fill-id="<%= item.fillId %>"><span class="on-deck-number" aria-hidden="true"><%= index + 1 %></span><span><strong><%= item.name %></strong><% if (item.style) { %> — <span><%= item.style %></span><% } %></span></li><% } %></ol></section><% } %>
+      <% for (const group of brewing) { %><section class="on-deck-group"><h3><%= group.label %>:</h3><ul><% for (const item of group.items) { %><li><span><strong><%= item.name %></strong><% if (item.style) { %> — <span><%= item.style %></span><% } %><% if (item.days) { %>, <%= item.days %><% } %></span></li><% } %></ul></section><% } %>
+    </div>
   </div>
-  <button class="button on-deck-toggle" data-on-deck-toggle type="button" aria-label="Pause On Deck scrolling" aria-pressed="false" hidden>Pause</button>
+  <button class="button on-deck-toggle" data-on-deck-toggle type="button" aria-label="Pause scrolling" aria-pressed="false" hidden>Pause</button>
 </footer>

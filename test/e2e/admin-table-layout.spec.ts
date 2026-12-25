@@ -14,6 +14,7 @@ const listPages = [
   "/admin/keg-room/kegs",
   "/admin/taps/new",
   "/admin/beverages/new",
+  "/admin/beverages/from-file",
 ] as const;
 
 async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {

@@ -18,6 +18,7 @@ export const SYSTEM_ACTIVITY_ENTITY_TYPES = [
   "brewfather_account",
   "detector_arbitration_group",
   "detector_global_config",
+  "bottom_line_settings",
   "display_settings",
   "equipment",
   "fill",

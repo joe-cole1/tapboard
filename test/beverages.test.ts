@@ -1242,8 +1242,8 @@ void test("Brewfather sync coalescing merges concurrent sync invocations", async
 
   assert.strictEqual(res1, res2);
   assert.strictEqual(res2, res3);
-  // 1 coalesced sync across 5 default discovery statuses = 5 fetch calls
-  assert.equal(networkCalls, 5);
+  // 1 coalesced sync across 3 default discovery statuses = 3 fetch calls
+  assert.equal(networkCalls, 3);
 });
 
 void test("BeverageService periodic and startup sync manages timers cleanly", async () => {

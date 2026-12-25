@@ -68,7 +68,11 @@ export interface SanitizedRecipeSnapshot {
   readonly recipeFingerprint: string;
 }
 
-function cleanText(value: unknown, maxBytes: number, allowNumber: boolean = false): string | null {
+export function cleanText(
+  value: unknown,
+  maxBytes: number,
+  allowNumber: boolean = false,
+): string | null {
   if (allowNumber && (typeof value === "number" || typeof value === "bigint")) {
     value = String(value);
   }
@@ -87,7 +91,7 @@ function cleanText(value: unknown, maxBytes: number, allowNumber: boolean = fals
   return bytes.subarray(0, end).toString("utf8").trim() || null;
 }
 
-function finiteNumber(
+export function finiteNumber(
   value: unknown,
   min: number = -1_000_000,
   max: number = 1_000_000,

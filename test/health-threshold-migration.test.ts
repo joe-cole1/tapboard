@@ -174,6 +174,11 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
         assert.deepEqual([days, slowLeak], values);
         return rest;
       });
+    // v45 adds what is brewing, with nothing yet, and the bottom line's switches.
+    assert.deepEqual(after.beverage_brewing, []);
+    assert.equal(after.bottom_line_settings!.length, 1);
+    delete after.beverage_brewing;
+    delete after.bottom_line_settings;
     const [settingsBefore] = before.telemetry_settings as Record<string, unknown>[];
     after.telemetry_settings = after.telemetry_settings.map((row) => {
       const settings = row as Record<string, unknown>;

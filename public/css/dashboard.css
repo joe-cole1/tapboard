@@ -6,6 +6,10 @@
     padding: var(--space-4) clamp(0.75rem, 3vw, 3rem)
       calc(3.25rem + max(env(safe-area-inset-bottom), 0px));
   }
+  /* Nothing on the bottom line: the cards take its space. */
+  main[data-dashboard]:has(> .on-deck[hidden]) {
+    padding-bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  }
   main[data-dashboard] > section[aria-label="Current taps"] {
     display: flex;
     min-height: 0;
@@ -520,6 +524,8 @@
     bottom: max(0.5rem, env(safe-area-inset-bottom));
     left: clamp(0.75rem, 3vw, 3rem);
     display: flex;
+    /* The same with and without the Pause button of a long line. */
+    min-height: 2.625rem;
     min-width: 0;
     align-items: center;
     gap: var(--space-3);
@@ -529,7 +535,7 @@
     border-radius: var(--radius-md);
     box-shadow: 0 -0.4rem 1rem var(--shadow-color);
   }
-  .on-deck h2 {
+  .on-deck h3 {
     flex: 0 0 auto;
     margin: 0;
     color: var(--accent-readable);
@@ -549,9 +555,22 @@
     min-width: max-content;
     align-items: center;
     gap: var(--space-4);
+  }
+  .on-deck-group,
+  .on-deck-group > :is(ol, ul) {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .on-deck-group {
+    gap: var(--space-3);
+  }
+  .on-deck-group + .on-deck-group {
+    padding-left: var(--space-4);
+    border-left: 1px solid var(--border);
   }
   .on-deck-track li {
     display: inline-flex;
@@ -576,9 +595,6 @@
   }
   .on-deck-track strong {
     color: var(--text);
-  }
-  .on-deck-empty {
-    color: var(--muted);
   }
   .on-deck-toggle {
     flex: 0 0 auto;

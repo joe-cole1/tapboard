@@ -18,6 +18,7 @@ import { insertConnection, recordConnectionResult } from "../connectors/reposito
 import type { ConnectionTestResult } from "../connectors/types.ts";
 import type { SecretDescriptor, SecretsService } from "../secrets/service.ts";
 import { resolveBeverageDensity } from "./density.ts";
+import { saveBrewingStatus, saveBrewingVisibility } from "./repositories/brewing.ts";
 import { resolveCustomPresentation, resolveLinkedPresentation } from "./presentation.ts";
 import {
   calculateBeverageDeletionImpact,
@@ -27,6 +28,7 @@ import {
   hasFailedBrewfatherLinks,
   insertBeverage,
   insertBeverageLink,
+  listBeverageLinks,
   insertCustomProfile,
   listBeveragePage,
   listBeverages,
@@ -61,7 +63,11 @@ import {
   upsertSensoryOverrides,
   upsertSourceProfile,
 } from "./repository.ts";
-import { BREWFATHER_BATCH_STATUSES, sourceProfileFromCandidate } from "./brewfather/sanitizer.ts";
+import {
+  BREWFATHER_BATCH_STATUSES,
+  sourceProfileFromCandidate,
+  STATUS_SET,
+} from "./brewfather/sanitizer.ts";
 import { BrewfatherSyncCoordinator, type SyncOptions, type SyncResult } from "./brewfather/sync.ts";
 import { BrewfatherError } from "./brewfather/adapter.ts";
 import {
@@ -296,6 +302,15 @@ export class BeverageService {
     this.#periodicTimer = setInterval(() => {
       void this.#runPeriodicSync(this.#periodicGeneration);
     }, interval);
+  }
+
+  /** One extra run between the hourly ones, unless none run or one is about to start. */
+  #syncSoon(): void {
+    if (this.#periodicTimer === undefined || this.#startupTimer !== undefined) return;
+    this.#startupTimer = setTimeout(() => {
+      this.#startupTimer = undefined;
+      void this.#runPeriodicSync(this.#periodicGeneration);
+    }, 1_000);
   }
 
   async #runPeriodicSync(generation: number): Promise<void> {
@@ -783,6 +798,20 @@ export class BeverageService {
         updatedAt: now,
       };
       insertBeverageLink(this.#database, link);
+      // Enough for the bottom line until the first sync brings the dates.
+      saveBrewingVisibility(
+        this.#database,
+        id,
+        { hidden: false, mystery: input.mystery === true },
+        now,
+      );
+      if (STATUS_SET.has(candidate.status))
+        saveBrewingStatus(
+          this.#database,
+          id,
+          { status: candidate.status, since: null, steps: [] },
+          now,
+        );
 
       // 5. Populate initial source profile using the same mapping as batch sync
       const mapped = sourceProfileFromCandidate(candidate);
@@ -847,6 +876,24 @@ export class BeverageService {
         ...(sensoryOverrides ? { sensoryOverrides } : {}),
       };
     });
+  }
+
+  /** Adds several batches at once, all of them or none, and soon asks for their dates. */
+  linkBrewfatherCandidates(
+    batches: readonly Pick<LinkBrewfatherCandidateInput, "sourceBatchId" | "mystery">[],
+    actorOptions: BeverageActorOptions = {},
+  ): readonly BeverageDetailResult[] {
+    if (batches.length === 0)
+      throw new ApplicationError({
+        category: "validation",
+        code: "brewfather.nothing_chosen",
+        clientMessage: "Choose at least one batch to add.",
+      });
+    const added = this.#database.withTransaction(() =>
+      batches.map((batch) => this.linkBrewfatherCandidate(batch, actorOptions)),
+    );
+    this.#syncSoon();
+    return added;
   }
 
   /** Updates Brewfather presentation overrides with a parent revision CAS check. */
@@ -1689,6 +1736,17 @@ export class BeverageService {
 
   listCandidates(): readonly BrewfatherCandidate[] {
     return listCandidates(this.#database);
+  }
+
+  /** Batches that can still be added: chosen for import, and not a beverage yet. */
+  listAddableCandidates(): readonly BrewfatherCandidate[] {
+    const statuses = readBrewfatherAccount(this.#database)?.discoveryStatuses;
+    const added = new Set(listBeverageLinks(this.#database).map((link) => link.sourceBatchId));
+    return listCandidates(this.#database).filter(
+      (candidate) =>
+        !added.has(candidate.sourceBatchId) &&
+        (statuses === undefined || statuses.some((status) => status === candidate.status)),
+    );
   }
 
   async syncBrewfather(options: SyncOptions = {}): Promise<readonly SyncResult[]> {

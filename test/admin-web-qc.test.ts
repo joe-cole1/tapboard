@@ -476,6 +476,22 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
         layoutMode: "scroll",
         timeZone: "UTC",
       }),
+      getBottomLineSettings: () => ({
+        revision: 1,
+        showOnDeck: true,
+        showConditioning: false,
+        showColdCrashing: false,
+        showFermenting: false,
+      }),
+    },
+    brewingService: {
+      getOverview: () => ({ brewing: [], readyToKeg: [] }),
+      get: () => ({
+        choices: { hidden: false, mystery: false, stage: null, since: null },
+        revision: "shown.named.none.none",
+        status: null,
+        current: null,
+      }),
     },
     beverageService: {
       listBeverages: () => [linkedBeverageSummary, customBeverageSummary],
@@ -491,11 +507,15 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
         id === CUSTOM_BEVERAGE_ID ? customBeverageDetail : linkedBeverageDetail,
       getBeverageUsage: () => ({ current: 1, total: 2 }),
       getDeletionImpact: () => ({ impacts: [] }),
-      listCandidates: () => [],
+      listAddableCandidates: () => [],
       getBrewfatherStatus: () => ({
         configured: true,
         apiKeyConfigured: true,
-        account: { id: "default", enabled: true },
+        account: {
+          id: "default",
+          enabled: true,
+          discoveryStatuses: ["Fermenting", "Conditioning", "Completed"],
+        },
         totalLinkedBeverages: 1,
         links: { refreshed: 1, waiting: 0, failed: 0, oldestRefreshAt: "2026-08-03T00:00:00.000Z" },
         totalCandidates: 0,
@@ -522,7 +542,6 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       },
       unlinkBeverage: () => linkedBeverageDetail,
       deleteBeverage: () => undefined,
-      linkBrewfatherCandidate: () => linkedBeverageDetail,
     },
     maintenanceService: { uncleanedKegs: () => new Map() },
     kegService: {

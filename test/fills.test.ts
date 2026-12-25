@@ -1053,7 +1053,7 @@ void test("HTTP Admin API: fills and on deck full lifecycle smoke test with auth
   const csrfToken = loginResult.csrfToken!;
 
   const router = new Router(quietLogger);
-  registerFillRoutes({ router, fillService, authService });
+  registerFillRoutes({ router, fillService, authService, showOnDeck: () => true });
 
   const server = new HttpServer({
     router,

@@ -383,6 +383,11 @@ test("targeted updates preserve the graphic node and On Deck updates do not rebu
         document.querySelector("[data-tap-grid]"),
     ),
   ).toBe(true);
+  // The empty line is gone; the layout tests below need it back.
+  await expect(publicPage.locator("[data-on-deck]")).toBeHidden();
+  await admin.goto("/admin/keg-room");
+  await fillRow.getByRole("button", { name: "Put On Deck" }).click();
+  await expect(publicPage.locator("[data-on-deck]")).toContainText("E2E Pale Ale");
   await context.close();
 });
 

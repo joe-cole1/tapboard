@@ -13,6 +13,7 @@ const LIST_PAGES = [
   "/admin/taps",
   "/admin/beverages",
   "/admin/beverages/new",
+  "/admin/beverages/from-file",
   "/admin/keg-room",
   "/admin/keg-room/kegs",
   "/admin/keg-room/kegs/new",

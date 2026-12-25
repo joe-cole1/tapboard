@@ -54,6 +54,36 @@
       </dl>
     <% } %>
   </section>
+  <section aria-labelledby="beverage-brewing-heading">
+    <%~ include("/partials/section-heading", {
+      id: "beverage-brewing-heading",
+      title: "Brewing",
+      intro: "Before it is in a keg, this beverage can be on the display's bottom line.",
+    }) %>
+    <dl class="key-value-list"><div><dt>Stage</dt><dd><%= it.brewing.status %></dd></div></dl>
+    <form class="form" action="/admin/beverages/<%= bev.id %>/brewing" method="post" data-autosave="blur"
+      data-autosave-resource="brewing:<%= bev.id %>" data-autosave-revision="brewingRevision"
+      data-autosave-fields="<%= linked ? "hidden,mystery" : "stage,since,hidden,mystery" %>">
+      <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "brewingRevision", value: it.brewing.revision }] }) %>
+      <% if (!linked) { %>
+        <div class="auto-grid auto-grid--sm">
+          <label class="field">Stage <select name="stage">
+            <option value="none">Not brewing</option>
+            <% for (const stage of it.brewing.stages) { %><option value="<%= stage.value %>"<% if (it.brewing.stage === stage.value) { %> selected<% } %>><%= stage.label %></option><% } %>
+          </select></label>
+          <label class="field">Since <input name="since" type="date" value="<%= it.brewing.since || "" %>" /><small>Empty means today. A new stage starts today too.</small></label>
+        </div>
+      <% } %>
+      <div class="auto-grid auto-grid--sm">
+        <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="hidden" value="true"<% if (it.brewing.hidden) { %> checked<% } %> />Keep off the bottom line</label>
+        <label class="switch"><input class="switch__control" type="checkbox" role="switch" name="mystery" value="true"<% if (it.brewing.mystery) { %> checked<% } %> />Mystery</label>
+      </div>
+      <p class="muted">A mystery shows as "Mystery beer", and kegs filled from now on start as a mystery.</p>
+      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
+        data-autosave-fallback>Save brewing</button><output class="autosave-status" data-autosave-status
+        aria-live="polite"></output></div>
+    </form>
+  </section>
   <% if (linked) { %>
     <section aria-labelledby="brewfather-link-heading">
       <%~ include("/partials/section-heading", {
@@ -260,10 +290,10 @@
         id: "recipe-import-heading",
         title: "Import recipe file",
         intro: `A Brewfather batch or recipe JSON export, a BeerJSON file or a BeerXML file
-          (in BeerSmith: File → Export → BeerXML), up to about 1 MiB of text and one recipe per file.
+          (in BeerSmith: File → Export → BeerXML), up to 5 MiB and one recipe per file.
           Tapboard keeps a cleaned copy for the recipe sheet and flavor guidance. The import is permanent.`,
       }) %>
-      <form class="form" action="/admin/beverages/<%= bev.id %>/recipe-import" method="post" data-file-import>
+      <form class="form" action="/admin/beverages/<%= bev.id %>/recipe-import" method="post" data-file-import data-file-import-max="<%= it.maxFileBytes %>">
         <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
         <label class="field" hidden data-file-import-picker>Recipe file <input type="file" accept=".json,.xml,application/json,application/xml,text/xml" data-file-import-input /></label>
         <label class="field">Recipe file contents <textarea name="recipeFile" rows="10" spellcheck="false" required></textarea></label>

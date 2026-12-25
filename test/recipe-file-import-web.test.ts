@@ -243,8 +243,8 @@ void test("recipe import refuses a missing CSRF token, a foreign Origin, oversiz
       await postImport(f, browser, BEERXML, { origin: "https://evil.example" }),
       /could not be authorized/u,
     ],
-    [await postImport(f, browser, "{".repeat(1_100_000)), /too large/u],
-    [await postImport(f, browser, `${BEERXML}${" ".repeat(1_048_576)}`), /larger than 1 MiB/u],
+    [await postImport(f, browser, "{".repeat(5_400_000)), /too large/u],
+    [await postImport(f, browser, `${BEERXML}${" ".repeat(5_242_880)}`), /larger than 5 MiB/u],
     [await postImport(f, browser, "<RECIPES><RECIPE>"), /not well-formed XML/u],
   ] as const)
     assert.match(redirectMessage(response, "error"), message);

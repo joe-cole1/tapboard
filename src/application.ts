@@ -31,6 +31,8 @@ import { createSecretsService } from "./features/secrets/service.ts";
 import { createKegService } from "./features/kegs/service.ts";
 import { registerKegRoutes } from "./features/kegs/routes.ts";
 import { createBeverageService, type BeverageService } from "./features/beverages/service.ts";
+import { BrewingService } from "./features/beverages/brewing-service.ts";
+import { RecipeLibraryService } from "./features/beverages/recipe-files/library.ts";
 import { registerBeverageRoutes } from "./features/beverages/routes.ts";
 import { EquipmentService } from "./features/equipment/service.ts";
 import { createFillService } from "./features/fills/service.ts";
@@ -693,6 +695,8 @@ class FoundationApplication implements Application {
           },
         },
         onSyncCompleted: () => {
+          // Also without news: the days on the bottom line change by themselves.
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
           publishAllTaps("fill.updated");
           publishTapWars();
@@ -703,6 +707,13 @@ class FoundationApplication implements Application {
         createCustomBeverage: () => publishAllTaps("fill.updated"),
         linkBrewfatherCandidate: () => {
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
+          publishAllTaps("fill.updated");
+          publishTapWars();
+        },
+        linkBrewfatherCandidates: () => {
+          liveUpdates.publish({ name: "integration_status.updated", target: "header" });
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
           publishAllTaps("fill.updated");
           publishTapWars();
         },
@@ -722,6 +733,7 @@ class FoundationApplication implements Application {
             beverage.updatedAt === args[1]
           )
             return;
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
           publishAllTaps("fill.updated");
           publishTapWars();
         },
@@ -751,15 +763,18 @@ class FoundationApplication implements Application {
             beverage.updatedAt === args[1]
           )
             return;
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
           publishAllTaps("fill.updated");
           publishTapWars();
         },
         unlinkBeverage: () => {
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
           publishAllTaps("fill.updated");
           publishTapWars();
         },
         deleteBeverage: () => {
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" });
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
           publishAllTaps("fill.updated");
           rawTapWarsService.reconcileEligibility();
@@ -842,6 +857,13 @@ class FoundationApplication implements Application {
       });
       // Built before the Fill service, which dates an undated Fill in the display time zone.
       const rawDisplayService = createDisplaySettingsService(this.#database);
+      const brewingService = observeCommittedCalls(
+        new BrewingService(this.#database, {
+          beverageService: rawBeverageService,
+          timeZone: () => rawDisplayService.getSettings().timeZone,
+        }),
+        { save: () => liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" }) },
+      );
       const rawFillService = createFillService(this.#database, {
         beverageService,
         assignmentPort: rawTapService.asFillAssignmentPort(),
@@ -1074,6 +1096,8 @@ class FoundationApplication implements Application {
         updateSettings: () => liveUpdates.publish({ name: "display.updated", target: "display" }),
         updateTapCardSettings: () =>
           liveUpdates.publish({ name: "display.updated", target: "cards" }),
+        updateBottomLineSettings: () =>
+          liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" }),
         setTapCardOverride: (_result, args) => {
           if (typeof args[0] === "string")
             liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
@@ -1111,6 +1135,7 @@ class FoundationApplication implements Application {
         displayService,
         tapService,
         beverageService,
+        brewingService,
         fillService,
         detectorService,
         forecastService,
@@ -1207,7 +1232,12 @@ class FoundationApplication implements Application {
 
       registerKegRoutes({ router, kegService, authService });
       registerBeverageRoutes({ router, beverageService, authService, logger: this.#logger });
-      registerFillRoutes({ router, fillService, authService });
+      registerFillRoutes({
+        router,
+        fillService,
+        authService,
+        showOnDeck: () => displayService.getBottomLineSettings().showOnDeck,
+      });
       registerTapRoutes({ router, tapService, authService, storyService });
       registerHealthRoutes({ router, healthService, authService });
       registerTelemetryRoutes({ router, telemetryService, detectorService, authService });
@@ -1237,6 +1267,8 @@ class FoundationApplication implements Application {
         storyService,
         displayService,
         beverageService,
+        brewingService,
+        recipeLibraryService: new RecipeLibraryService(this.#database, { beverageService }),
         kegService,
         fillService,
         forecastService,

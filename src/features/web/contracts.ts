@@ -7,6 +7,8 @@ import type { ConnectionService } from "../connectors/service.ts";
 import type { DashboardService } from "../dashboard/service.ts";
 import type { PublicStoryService } from "../story/service.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
+import type { BrewingService } from "../beverages/brewing-service.ts";
+import type { RecipeLibraryService } from "../beverages/recipe-files/library.ts";
 import type { BeverageService } from "../beverages/service.ts";
 import type { EquipmentService } from "../equipment/service.ts";
 import type { KegService } from "../kegs/service.ts";
@@ -44,6 +46,8 @@ export interface WebRouteDependencies {
   readonly storyService: PublicStoryService;
   readonly displayService: DisplaySettingsService;
   readonly beverageService: BeverageService;
+  readonly brewingService: BrewingService;
+  readonly recipeLibraryService: RecipeLibraryService;
   readonly kegService: KegService;
   readonly fillService: FillService;
   readonly forecastService: ForecastService;
@@ -148,6 +152,8 @@ export type RegisterBeveragePagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
   | "beverageService"
+  | "brewingService"
+  | "recipeLibraryService"
   | "displayService"
   | "fillService"
   | "kegService"
@@ -272,7 +278,14 @@ export type RegisterDisplayMutationsDependencies = Pick<
 >;
 export type RegisterBeverageMutationsDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "beverageService" | "canonicalOrigin" | "fillService" | "logger" | "router"
+  | "authService"
+  | "beverageService"
+  | "brewingService"
+  | "recipeLibraryService"
+  | "canonicalOrigin"
+  | "fillService"
+  | "logger"
+  | "router"
 >;
 export type RegisterKegRoomMutationsDependencies = Pick<
   WebRouteDependencies,

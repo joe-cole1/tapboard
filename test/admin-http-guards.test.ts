@@ -114,7 +114,12 @@ void test("every Admin feature route rejects invalid cookies before feature work
     }),
   );
   registerFamily("fills", () =>
-    registerFillRoutes({ router, authService, fillService: blockedService("fills") }),
+    registerFillRoutes({
+      router,
+      authService,
+      fillService: blockedService("fills"),
+      showOnDeck: () => true,
+    }),
   );
   registerFamily("kegs", () =>
     registerKegRoutes({ router, authService, kegService: blockedService("kegs") }),
@@ -251,7 +256,7 @@ void test("all Admin guard families allow valid reads and mutations using Auth's
   });
   const router = new Router(logger);
   registerBeverageRoutes({ router, authService, beverageService });
-  registerFillRoutes({ router, authService, fillService });
+  registerFillRoutes({ router, authService, fillService, showOnDeck: () => true });
   registerKegRoutes({ router, authService, kegService });
   registerTapRoutes({ router, authService, tapService, storyService });
   registerTelemetryRoutes({ router, authService, telemetryService, detectorService });
@@ -388,7 +393,7 @@ void test("Admin mutation guard fails closed when Auth has no configured canonic
   const authService = createAuthService(database);
   const fillService = createFillService(database);
   const router = new Router(logger);
-  registerFillRoutes({ router, authService, fillService });
+  registerFillRoutes({ router, authService, fillService, showOnDeck: () => true });
   const server = new HttpServer({ router, logger, shutdownGraceMs: 250 });
   context.after(async () => {
     await server.stop();

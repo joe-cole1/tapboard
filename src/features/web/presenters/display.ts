@@ -1,6 +1,7 @@
 import type {
   DisplaySettings,
   TapCardDisplaySettings,
+  BottomLineSettings,
   EffectiveTapCardDisplaySettings,
 } from "../../display/types.ts";
 
@@ -43,6 +44,17 @@ export function safeTapCardResource(
     showFg: settings.showFg,
     showSrm: settings.showSrm,
     remainingMode: settings.remainingMode,
+  };
+}
+
+export function safeBottomLineResource(
+  settings: BottomLineSettings,
+): Omit<BottomLineSettings, "revision" | "updatedAt"> {
+  return {
+    showOnDeck: settings.showOnDeck,
+    showConditioning: settings.showConditioning,
+    showColdCrashing: settings.showColdCrashing,
+    showFermenting: settings.showFermenting,
   };
 }
 

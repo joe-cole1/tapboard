@@ -1,11 +1,13 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import type {
   DisplaySettings,
+  BottomLineSettings,
   EffectiveTapCardDisplaySettings,
   TapCardDisplayOverride,
   TapCardDisplayOverridePatch,
   TapCardDisplaySettings,
   UpdateDisplaySettingsInput,
+  UpdateBottomLineSettingsInput,
   UpdateTapCardDisplaySettingsInput,
 } from "./types.ts";
 import { DISPLAY_THEMES, isDisplayAccent } from "./types.ts";
@@ -178,6 +180,57 @@ export function updateTapCardDisplaySettings(
         input.showFg ? 1 : 0,
         input.showSrm ? 1 : 0,
         input.remainingMode,
+        updatedAt,
+        input.expectedRevision,
+      ).changes === 1
+  );
+}
+
+interface BottomLineRow {
+  readonly revision: number;
+  readonly show_on_deck: number;
+  readonly show_conditioning: number;
+  readonly show_cold_crashing: number;
+  readonly show_fermenting: number;
+  readonly updated_at: string;
+}
+
+export function readBottomLineSettings(database: DatabaseExecutor): BottomLineSettings {
+  const row = database
+    .prepare<[], BottomLineRow>(
+      `SELECT revision, show_on_deck, show_conditioning, show_cold_crashing, show_fermenting,
+              updated_at FROM bottom_line_settings WHERE id = 1`,
+    )
+    .get();
+  if (row === undefined) throw new Error("bottom_line_settings row 1 is missing");
+  return {
+    revision: row.revision,
+    showOnDeck: row.show_on_deck === 1,
+    showConditioning: row.show_conditioning === 1,
+    showColdCrashing: row.show_cold_crashing === 1,
+    showFermenting: row.show_fermenting === 1,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function updateBottomLineSettings(
+  database: DatabaseExecutor,
+  input: UpdateBottomLineSettingsInput,
+  updatedAt: string,
+): boolean {
+  return (
+    database
+      .prepare<[number, number, number, number, string, number]>(
+        `UPDATE bottom_line_settings
+         SET show_on_deck = ?, show_conditioning = ?, show_cold_crashing = ?, show_fermenting = ?,
+             revision = revision + 1, updated_at = ?
+         WHERE id = 1 AND revision = ?`,
+      )
+      .run(
+        input.showOnDeck ? 1 : 0,
+        input.showConditioning ? 1 : 0,
+        input.showColdCrashing ? 1 : 0,
+        input.showFermenting ? 1 : 0,
         updatedAt,
         input.expectedRevision,
       ).changes === 1

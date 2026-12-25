@@ -11,6 +11,7 @@ import {
   TAP_CARD_REMAINING_MODES,
   type TapCardDisplayOverridePatch,
   type TapCardRemainingMode,
+  type UpdateBottomLineSettingsInput,
   type UpdateTapCardDisplaySettingsInput,
   type DisplayAccent,
   type DisplayFont,
@@ -121,6 +122,33 @@ export function validateTapCardDisplaySettingsInput(
       "remainingMode",
       TAP_CARD_REMAINING_MODES,
     ),
+  };
+}
+
+const BOTTOM_LINE_SWITCHES = [
+  "showOnDeck",
+  "showConditioning",
+  "showColdCrashing",
+  "showFermenting",
+] as const;
+
+export function validateBottomLineSettingsInput(input: unknown): UpdateBottomLineSettingsInput {
+  const object = requirePlainObject(input, "body");
+  rejectUnknownKeys(object, ["expectedRevision", ...BOTTOM_LINE_SWITCHES], "body");
+  if (
+    typeof object.expectedRevision !== "number" ||
+    !Number.isSafeInteger(object.expectedRevision) ||
+    object.expectedRevision < 1
+  )
+    throw invalid("expectedRevision", "must be a positive integer");
+  for (const field of BOTTOM_LINE_SWITCHES)
+    if (typeof object[field] !== "boolean") throw invalid(field, "must be a boolean");
+  return {
+    expectedRevision: object.expectedRevision,
+    showOnDeck: object.showOnDeck as boolean,
+    showConditioning: object.showConditioning as boolean,
+    showColdCrashing: object.showColdCrashing as boolean,
+    showFermenting: object.showFermenting as boolean,
   };
 }
 

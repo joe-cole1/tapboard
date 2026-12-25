@@ -90,7 +90,7 @@ function dashboardSnapshot(name: string) {
     sharedDisplay: { revision: 1, tapboardName: name },
     header: { tapboardName: name, connectivityLabel: "Connected", connectivity: "connected" },
     taps: [],
-    onDeck: { items: [] },
+    onDeck: { items: [], brewing: [] },
     tapWars: null,
   };
 }

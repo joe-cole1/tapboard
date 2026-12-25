@@ -1,4 +1,4 @@
-import { invalidRecipeFile, oneRecipe } from "./problem.ts";
+import { invalidRecipeFile } from "./problem.ts";
 
 /** BeerJSON (versions 1 to 3 share these fields) → the recipe object the Brewfather normalizer
  * reads. Unit objects are converted to litres, minutes, days, °C, SG and SRM; ingredient masses
@@ -132,12 +132,16 @@ export function isBeerJson(document: unknown): boolean {
   return Object.hasOwn(object(document), "beerjson");
 }
 
-export function beerJsonRecipe(document: unknown): Row {
+export function beerJsonRecipes(document: unknown): readonly unknown[] {
   const root = object(object(document).beerjson);
   const version = finite(root.version);
   if (version === undefined || version < 1 || version >= 4)
     invalidRecipeFile("This BeerJSON version is not supported.");
-  const recipe = object(oneRecipe(array(root.recipes)));
+  return array(root.recipes);
+}
+
+export function beerJsonRecipe(source: unknown): Row {
+  const recipe = object(source);
   const ingredients = object(recipe.ingredients);
   const ibu = object(recipe.ibu_estimate).value;
   return {

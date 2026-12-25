@@ -14,6 +14,7 @@ const PAGES = [
   "/admin/taps/new",
   "/admin/beverages",
   "/admin/beverages/new",
+  "/admin/beverages/from-file",
   "/admin/keg-room",
   "/admin/keg-room/kegs",
   "/admin/keg-room/kegs/new",
@@ -114,7 +115,8 @@ async function tableReports(page: Page, cdp: CDPSession, where: string): Promise
       })),
   );
 
-  const tables = nodes.filter((node) => !node.ignored && role(node) === "table");
+  // In page order, like the DOM's; the list itself goes level by level.
+  const tables = descendants(nodes[0]!).filter((node) => role(node) === "table");
   expect(tables.length, `${where}: tables in the accessibility tree`).toBe(dom.length);
   return tables.map((table, index) => {
     const { headers, labels, stacked } = dom[index]!;

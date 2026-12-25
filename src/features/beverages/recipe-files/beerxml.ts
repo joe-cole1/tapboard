@@ -1,5 +1,5 @@
 import type { XmlElement } from "./xml.ts";
-import { invalidRecipeFile, oneRecipe } from "./problem.ts";
+import { invalidRecipeFile } from "./problem.ts";
 
 /** BeerXML 1.0 (BeerSmith, Brewer's Friend, Grainfather, BrewTarget and others) → the recipe
  * object the Brewfather normalizer reads. BeerXML units are fixed by the spec: kg, L, minutes,
@@ -76,24 +76,29 @@ function hop(element: XmlElement): Row {
 
 function fermentationSteps(recipe: XmlElement): Row[] {
   const count = number(recipe, "FERMENTATION_STAGES");
-  return (["PRIMARY", "SECONDARY", "TERTIARY"] as const).flatMap((stage, index) => {
-    const stepTime = number(recipe, `${stage}_AGE`);
-    const stepTemp = number(recipe, `${stage}_TEMP`);
+  return (["PRIMARY", "SECONDARY", "TERTIARY", "AGE"] as const).flatMap((stage, index) => {
+    // The fourth is aging in the bottle or keg, which no stage count includes.
+    const aging = stage === "AGE";
+    const stepTime = number(recipe, aging ? "AGE" : `${stage}_AGE`);
+    const stepTemp = number(recipe, aging ? "AGE_TEMP" : `${stage}_TEMP`);
     if (
-      (count !== undefined && index >= count) ||
+      (!aging && count !== undefined && index >= count) ||
       (stepTime === undefined && stepTemp === undefined)
     )
       return [];
-    const name = stage[0] + stage.slice(1).toLowerCase();
+    const name = aging ? "Aging" : stage[0] + stage.slice(1).toLowerCase();
     return [{ name, type: name, stepTemp, stepTime }];
   });
 }
 
-export function beerXmlRecipe(root: XmlElement): Row {
+export function beerXmlRecipes(root: XmlElement): readonly XmlElement[] {
   const rootName = root.name.toUpperCase();
   if (rootName !== "RECIPES" && rootName !== "RECIPE")
     invalidRecipeFile("This XML file is not a BeerXML recipe file.");
-  const recipe = oneRecipe(rootName === "RECIPE" ? [root] : children(root, "RECIPE"));
+  return rootName === "RECIPE" ? [root] : children(root, "RECIPE");
+}
+
+export function beerXmlRecipe(recipe: XmlElement): Row {
   const color = measure(recipe, "EST_COLOR");
   const style = children(recipe, "STYLE")[0];
   return {

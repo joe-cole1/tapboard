@@ -78,6 +78,13 @@ void test(TEST_NAME, async (context) => {
     getSettings: () => shared,
     updateSettings: () => shared,
     getTapCardSettings: () => tapCardSettings,
+    getBottomLineSettings: () => ({
+      revision: 1,
+      showOnDeck: true,
+      showConditioning: false,
+      showColdCrashing: false,
+      showFermenting: false,
+    }),
     updateTapCardSettings(input: unknown) {
       sharedCalls.push(input);
       const value = input as typeof tapCardSettings;

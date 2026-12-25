@@ -174,11 +174,11 @@ void test("BeerJSON converts unit objects to litres, minutes, days, °C, SG and 
   assert.ok(!parseRecipeFile(BEERJSON).recipeJson.includes("Private"));
 });
 
-void test("files up to 1 MiB are accepted; empty, oversized, malformed and unrecognised files are rejected", () => {
+void test("files up to 5 MiB are accepted; empty, oversized, malformed and unrecognised files are rejected", () => {
   const padded = BEERXML + " ".repeat(MAX_RECIPE_FILE_BYTES - Buffer.byteLength(BEERXML));
   assert.equal(parseRecipeFile(padded).format, "beerxml-1");
-  rejected(`${padded} `, /larger than 1 MiB/u, "one byte over");
-  rejected(`<!--${"é".repeat(MAX_RECIPE_FILE_BYTES / 2)}-->${BEERXML}`, /larger than 1 MiB/u);
+  rejected(`${padded} `, /larger than 5 MiB/u, "one byte over");
+  rejected(`<!--${"é".repeat(MAX_RECIPE_FILE_BYTES / 2)}-->${BEERXML}`, /larger than 5 MiB/u);
   rejected("", /Paste or choose/u);
   rejected(" \n\t", /Paste or choose/u);
   rejected(`{"${MARKER}": `, /not valid JSON/u);

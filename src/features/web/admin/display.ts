@@ -9,7 +9,11 @@ import {
   displayThemeOptions,
 } from "./display-options.ts";
 import type { PublicTapCardMetricSettings } from "../../story/service.ts";
-import { safeDisplayResource, safeTapCardResource } from "../presenters/display.ts";
+import {
+  safeBottomLineResource,
+  safeDisplayResource,
+  safeTapCardResource,
+} from "../presenters/display.ts";
 import {
   registerAdminGet,
   registerAdminAction,
@@ -85,6 +89,7 @@ export function registerDisplayPages(dependencies: RegisterDisplayPagesDependenc
             ["showSrm", "SRM"],
           ] as const
         ).map(([name, label]) => ({ name, label, checked: tapCardSettings?.[name] === true })),
+        bottomLine: dependencies.displayService.getBottomLineSettings(),
         previewTap,
         displayStylesheetHref: displayStylesheetHref(
           sharedDisplay.theme,
@@ -282,6 +287,47 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
         return { current: safeTapCardResource(current), revision: current.revision };
       },
       validationFields: validationFieldsFor(tapCardFields),
+    },
+  );
+  const bottomLineFields = [
+    "expectedRevision",
+    "showOnDeck",
+    "showConditioning",
+    "showColdCrashing",
+    "showFermenting",
+  ];
+  const saveBottomLine = (form: Readonly<Record<string, string>>, context: AdminContext) =>
+    dependencies.displayService.updateBottomLineSettings(
+      {
+        expectedRevision: Number(form.expectedRevision),
+        showOnDeck: form.showOnDeck === "true",
+        showConditioning: form.showConditioning === "true",
+        showColdCrashing: form.showColdCrashing === "true",
+        showFermenting: form.showFermenting === "true",
+      },
+      actor(context),
+    );
+  registerAdminAction(
+    dependencies,
+    "/admin/display/bottom-line",
+    "/admin/display/shared",
+    (form, context) => {
+      saveBottomLine(form, context);
+    },
+    "Bottom line saved.",
+    {},
+    {
+      handle: (body, context) => {
+        const fields = autosaveFieldStrings(body, bottomLineFields);
+        requiredAutosaveField(fields, "expectedRevision");
+        const updated = saveBottomLine(fields, context);
+        return { resource: safeBottomLineResource(updated), revision: updated.revision };
+      },
+      current: () => {
+        const current = dependencies.displayService.getBottomLineSettings();
+        return { current: safeBottomLineResource(current), revision: current.revision };
+      },
+      validationFields: validationFieldsFor(bottomLineFields),
     },
   );
 }
