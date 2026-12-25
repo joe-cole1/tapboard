@@ -1,0 +1,161 @@
+name: Release
+
+# Started by hand on `main`. Builds and tests the image for both platforms, waits for approval in
+# the "release" environment, and then publishes exactly the tested images, the tag and the release.
+# The version comes from package.json. docs/development.md describes a release step by step.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # the code, tags and releases
+      pull-requests: read # the pull request that made this commit
+      checks: read # that its checks passed
+      actions: read # that the "release" environment requires approval
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      tags: ${{ steps.plan.outputs.tags }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check the version, the commit and the approval step
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/release-plan.ts
+
+  build:
+    needs: prepare
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build the image
+        id: image
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="$(bash scripts/release-image.sh build "$VERSION" "$GITHUB_SHA")"
+          echo "name=$image" >>"$GITHUB_OUTPUT"
+      - name: Test the image
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: bash scripts/check-production-container.sh "$IMAGE"
+      - name: List known vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.image.outputs.name }}
+          fail-build: false
+          output-format: table
+      - name: Stop for high or critical vulnerabilities that have a fix
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.image.outputs.name }}
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+      - name: Keep the tested image for publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ runner.arch }}
+          path: ${{ runner.temp }}/release-registry
+          if-no-files-found: error
+          # An approval can wait this long.
+          retention-days: 30
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      packages: write # push the image
+      id-token: write # prove to the signing service which workflow this is
+      attestations: write # store the signed provenance
+    outputs:
+      digest: ${{ steps.join.outputs.digest }}
+    env:
+      IMAGE: ghcr.io/joe-cole1/tapboard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/release-registry
+          merge-multiple: true
+      - name: Join both platforms
+        id: join
+        run: |
+          set -euo pipefail
+          digest="$(bash scripts/release-image.sh join)"
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - name: Sign where the image comes from
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.join.outputs.digest }}
+      - name: Publish the image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.join.outputs.digest }}
+          TAGS: ${{ needs.prepare.outputs.tags }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io' EXIT
+          printf '%s' "$GITHUB_TOKEN" |
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          read -ra tags <<<"$TAGS"
+          bash scripts/release-image.sh push "$IMAGE" "$DIGEST" "${tags[@]}"
+
+  release:
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the tag and the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          gh release create "v$VERSION" compose.production.example.yaml \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Tapboard $VERSION" \
+            --prerelease="$PRERELEASE" --generate-notes \
+            --notes "Image: \`ghcr.io/joe-cole1/tapboard:$VERSION\` (\`$DIGEST\`)"

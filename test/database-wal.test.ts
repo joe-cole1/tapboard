@@ -180,15 +180,12 @@ void test("the documented restore replaces a crashed database and its leftover l
   const copy = join(backups, readdirSync(backups)[0]!);
 
   const guide = readFileSync(join(root, "docs/operations.md"), "utf8");
-  const command = /sh -c '(cat > \/app\/data\/restore\.partial[^']*)'/u.exec(guide)?.[1];
+  const command = / run --rm -T tapboard node src\/operator\/(restore)\.ts < /u.exec(guide)?.[1];
   assert.ok(command, "the restore command is documented");
 
   crashedDatabase(directory, path, [1, 2]);
   closeSync(openSync(`${path}-journal`, "w"));
-  const restore = spawnSync("sh", ["-c", command.replaceAll("/app/data", directory)], {
-    input: readFileSync(copy),
-    encoding: "utf8",
-  });
+  const restore = operator("restore", path, readFileSync(copy));
   assert.equal(restore.status, 0, restore.stderr);
   for (const suffix of ["-wal", "-shm", "-journal"]) assert.ok(!existsSync(path + suffix), suffix);
   assert.deepEqual(kegsIn(path), [77]);
@@ -199,9 +196,9 @@ const NEW_ROOT_KEY = Buffer.alloc(32, 8).toString("base64url");
 
 /** Runs one operator command as its own process, as `docker compose exec` does. */
 function operator(
-  name: "backup" | "reset-pin" | "rotate-secret-key",
+  name: "backup" | "reset-pin" | "restore" | "rotate-secret-key",
   databasePath: string,
-  input = "",
+  input: string | Uint8Array = "",
   args: readonly string[] = [],
 ) {
   return spawnSync(process.execPath, [join(root, `src/operator/${name}.ts`), ...args], {

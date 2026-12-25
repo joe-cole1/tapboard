@@ -1,0 +1,10 @@
+# Builds this checkout instead of using a published image:
+# docker compose -p tapboard-prod -f compose.production.example.yaml -f compose.build.yaml up -d --build
+
+services:
+  tapboard:
+    image: ${TAPBOARD_IMAGE:-tapboard:local}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: never

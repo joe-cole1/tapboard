@@ -37,7 +37,7 @@ The built-in [Simulation](operations.md#built-in-simulation) is the main way to 
 | `npm run format`                             | Rewrites files with Prettier.                                                                                                     |
 | `npm run test:e2e`                           | The Playwright browser suite against a fixture server on port 4176 (`TAPBOARD_E2E_PORT` changes it).                              |
 | `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                              |
-| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs a running Docker daemon.                         |
+| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.    |
 
 The browser suite needs Chromium. Install Playwright's build once:
 
@@ -51,7 +51,7 @@ To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHRO
 
 `scripts/check-production-container.sh` uses only its own uniquely named project, containers, and volume and removes only what it created; it never touches development or production data.
 
-CI (`.github/workflows/rebuild-guardrails.yml`) runs three jobs on every pull request: `check` (the gate plus a changed-line whitespace check), `e2e` (the browser suite; failed specs are rerun once and the first run's traces are uploaded as the `e2e-first-run` artifact), and `production-container`. A ruleset requires all three and requires the pull request to be up to date with `main`; a pull request that falls behind waits for `gh pr update-branch <number>` and a passing rerun.
+CI (`.github/workflows/rebuild-guardrails.yml`) runs these jobs on every pull request: `check` (the gate plus a changed-line whitespace check), `e2e` (the browser suite; failed specs are rerun once and the first run's traces are uploaded as the `e2e-first-run` artifact), `production-container`, and `production-container-arm64`, the same check on an ARM runner. A ruleset requires the first three and requires the pull request to be up to date with `main`; a pull request that falls behind waits for `gh pr update-branch <number>` and a passing rerun.
 
 Flavor tools: `node scripts/flavor-resolve.ts <fermentables|hops|yeasts|miscs> "<name>" [--maker M] [--code C] [--type T] [--form F] [--color SRM]` shows how one ingredient resolves, and `node scripts/report-flavor-corpus.ts [output-path]` regenerates the offline corpus report (default `docs/reports/flavor-corpus.json`). [The catalog sources](flavor-catalog-sources.md#adding-or-updating-an-ingredient) explain how to add an ingredient.
 
@@ -119,3 +119,18 @@ docker compose -f compose.dev.yaml up --build -d
 ## Pull requests
 
 Every implementation pull request description includes a `## MANUAL DEV TEST` section: short steps, specific to that change, that the operator runs against a rebuilt development container. These steps belong only in the pull request, never in README or the guides; the guides describe the current state.
+
+## Releases
+
+The version is in `package.json`. [Operations](operations.md#production-image) says what a major, minor and patch version promise; a migration needs at least a minor one. A pre-release looks like `1.3.0-beta.1` (`alpha`, `beta` or `rc`) and gets only its exact tag.
+
+1. In a pull request, run `npm version <version> --no-git-tag-version` and set the same version in `compose.production.example.yaml`. Merge it. Until the release is out, the example on `main` names an image that doesn't exist yet.
+2. On GitHub, open **Actions → Release → Run workflow** on `main`. It stops before building unless the commit is the unchanged result of a merged pull request whose required checks passed, and the version is higher than every published one.
+3. It builds each platform on its own kind of runner, runs the production container check on it, and scans it. A high or critical vulnerability that already has a fix stops the release; the log lists the others.
+4. Read the results, then choose **Review deployments → release → Approve**. The tested images are published, then the tag and the release. Rejecting leaves nothing behind.
+
+A published version never changes. If the last steps fail, choose **Re-run failed jobs**: that publishes the same images. A completely new run builds other images, so it refuses a version whose image is already out; raise the version instead.
+
+The workflow uses only GitHub's own token, and only the approved job may write packages. It needs the `release` environment with a required reviewer and `main` as its only branch, and refuses to start without them. Release immutability is on in the repository's settings.
+
+Dependabot proposes updates every week: one pull request each for npm packages, actions and base images, and major versions alone. `.github/workflows/dependabot-merge.yml` lets npm and base image updates merge by themselves once the required checks pass. Major versions and updates of actions wait for a person. A pull request that falls behind `main` waits until Dependabot rebases it, or for `gh pr update-branch <number>`. A new base image reaches servers only with the next release. The three pinned tools in `scripts/release-image.sh` are updated by hand.
