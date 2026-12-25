@@ -28,6 +28,7 @@ const EVENT_FIELDS = [
   "fill.ended",
   "pour.completed",
   "keg.low",
+  "keg.empty_soon",
   "health.transitioned",
   "integration.status_changed",
 ] as const;
@@ -68,6 +69,7 @@ function destination(): LooseRecord {
         filter: { tapIds: null, equipmentIds: null, minSeverity: null },
         showMysteryNames: false,
         liveState: null,
+        quietHours: null,
       },
     },
   };
@@ -120,6 +122,7 @@ function buildDependencies(): {
   const outboundService = {
     get: (id: string) => (id === DESTINATION_ID ? current : undefined),
     list: () => [current],
+    heldMessages: () => null,
     listDeliveries: () => [
       {
         id: DELIVERY_ID,
@@ -368,6 +371,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
     "subscription_fill_ended",
     "subscription_pour_completed",
     "subscription_keg_low",
+    "subscription_keg_empty_soon",
     "subscription_health_transitioned",
     "subscription_integration_status_changed",
   ])

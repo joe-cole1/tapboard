@@ -55,16 +55,30 @@ const targetRows = (database: DatabaseExecutor, sql: string) =>
     assert.equal(equipmentId, null);
     return row;
   });
+const withoutAlerts = (database: DatabaseExecutor, table: string, order = "") =>
+  rows(database, `SELECT * FROM ${table} ${order}`).flatMap((row) => {
+    if (table === "outbound_destination_subscriptions")
+      return row.event_type === "keg.empty_soon" ? [] : [row];
+    if (table === "telemetry_settings") {
+      const { receipt_retention_seconds: receipts, updated_at: _at, ...settings } = row;
+      assert.ok(receipts === 86_400 || receipts === 21_600);
+      return [settings];
+    }
+    if (table !== "health_global_config") return [row];
+    const { low_keg_empty_soon_days: days = 3, slow_leak_enabled: leaks = 1, ...config } = row;
+    assert.deepEqual([days, leaks], [3, 1]);
+    return [config];
+  });
 /**
  * The rows of a table. Version 40 gave keys a permission, and `write` to each older one; version 43
- * remembers a scale check, and no older Tap has one.
+ * remembers a scale check, which no older Tap has. Version 44 has two new settings, tells who gets
+ * low kegs about nearly empty ones too, and keeps receipts for six hours.
  */
 const tableRows = (database: DatabaseExecutor, table: string, order = "") =>
-  rows(database, `SELECT * FROM ${table} ${order}`).map((row) => {
+  withoutAlerts(database, table, order).map((row) => {
     if (table === "taps") {
       const { level_paused_at: pausedAt = null, ...tap } = row;
-      assert.equal(pausedAt, null);
-      return tap;
+      return pausedAt === null ? tap : row;
     }
     if (table !== "machine_api_keys") return row;
     const { permission = "write", ...key } = row;
@@ -424,7 +438,7 @@ const everything = (
   Object.fromEntries(
     rows(
       database,
-      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'schema_migrations' ORDER BY name",
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('schema_migrations', 'fill_notices') ORDER BY name",
     )
       .filter(({ name }) => !except.includes(name as string))
       .map(({ name }) => [
@@ -433,7 +447,7 @@ const everything = (
           ? tableRows(database, name as string)
           : name === "taps"
             ? tableRows(database, name)
-            : rows(database, `SELECT * FROM ${name as string}`),
+            : withoutAlerts(database, name as string),
       ]),
   ) as Record<string, unknown>;
 
@@ -443,7 +457,7 @@ void test("a version 38 database keeps every row, and takes event types it doesn
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'taps', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 38, (database) => {
     earlier = everything(database);
@@ -502,7 +516,7 @@ async function deliverQueued(path: string): Promise<readonly ReceivedMessage[]> 
     },
     logger: { ...console, error: () => undefined, info: () => undefined },
     fetchJson: () => Promise.resolve({ text: "{}" }),
-    createOutboundRuntime: ({ database, secrets, publicContextResolver, messageNamesResolver }) => {
+    createOutboundRuntime: ({ database, secrets, timeZone, messageNamesResolver }) => {
       const webhook = new WebhookTransport(receivers.transport);
       worker = new OutboundWorker({
         database,
@@ -515,8 +529,12 @@ async function deliverQueued(path: string): Promise<readonly ReceivedMessage[]> 
                 {
                   ...input,
                   endpoint: input.endpoint!,
-                  publicContextResolver,
                   namesResolver: messageNamesResolver,
+                  sentence: {
+                    eventTypes: input.destination.subscriptions,
+                    timeZone: timeZone(),
+                    now: new Date("2026-12-25T19:00:00.000Z"),
+                  },
                 },
                 input.envelope,
               );
@@ -537,6 +555,38 @@ async function deliverQueued(path: string): Promise<readonly ReceivedMessage[]> 
   for (let poll = 0; poll < 20; poll += 1) await worker!.pollOnce();
   await application.stop();
   return sent;
+}
+
+/** What Discord gets of the events that were queued long ago: each with its time. */
+const CHAT = [
+  "🍺 Tap 1: 10.5 fl oz (310 mL) of Fake beer poured. (Dec 24, 6:01 PM)",
+  "🍺 Tap 1: 10.8 fl oz (320 mL) of Fake beer poured. (Dec 24, 6:02 PM)",
+  "🟡 Fake tank: the weight is outside its limits. (Dec 24, 6:03 PM)",
+  "🍺 Tap 1: 17.2 fl oz (510 mL) of Fake beer poured. (10:01 AM)",
+  "🍺 Tap 1: 17.6 fl oz (520 mL) of Fake beer poured. (10:02 AM)",
+];
+const contentOf = (body: string): string => (JSON.parse(body) as { content: string }).content;
+
+/** What the version 39 and 40 code sent, to the byte; Discord has had whole sentences since. */
+function assertDelivered(sent: readonly ReceivedMessage[], version: string): void {
+  const isChat = ({ to }: ReceivedMessage) => to.startsWith("chat.");
+  assert.equal(
+    createHash("sha256")
+      .update(
+        sent
+          .filter((message) => !isChat(message))
+          .map(({ to, body }) => `${to} ${body}`)
+          .sort()
+          .join("\n"),
+      )
+      .digest("hex"),
+    "55f662d33b6fabe7e3191441ebcd13fbd2aceef80fe780a97fe9900b6b840c23",
+    version,
+  );
+  assert.deepEqual(
+    sent.filter(isChat).map(({ body }) => contentOf(body)),
+    CHAT,
+  );
 }
 
 void test("after upgrading version 38 keys and secrets work, and each queued event arrives once with the body it had", async (context) => {
@@ -574,18 +624,13 @@ void test("after upgrading version 38 keys and secrets work, and each queued eve
     [...queued.values()].map(({ length }) => length),
     [4, 4, 3],
   );
-  // As version 38 wrote them. The first was queued before the address changed.
-  const pour = (ml: number) =>
-    `{"allowed_mentions":{"parse":[]},"content":"Pour completed: ${ml} mL poured","embeds":[{"description":"Empty Tap · Tap 1\\n${ml} mL poured","title":"Pour completed"}]}`;
+  // The first was queued before the address changed.
   assert.deepEqual(
-    earlier.filter(({ to }) => to.startsWith("chat")).map(({ to, body }) => [to, body]),
+    earlier.filter(({ to }) => to.startsWith("chat")).map(({ to, body }) => [to, contentOf(body)]),
     [
-      ["chat.example.test/FAKE_CHAT", pour(310)],
-      ["chat.example.test/FAKE_CHAT_2", pour(320)],
-      [
-        "chat.example.test/FAKE_CHAT_2",
-        '{"allowed_mentions":{"parse":[]},"content":"Fake tank: weight outside its limits","embeds":[{"description":"Fake tank\\nweight outside its limits","title":"Health transitioned"}]}',
-      ],
+      ["chat.example.test/FAKE_CHAT", CHAT[0]],
+      ["chat.example.test/FAKE_CHAT_2", CHAT[1]],
+      ["chat.example.test/FAKE_CHAT_2", CHAT[2]],
     ],
   );
   assert.equal(earlier.length, 14);
@@ -630,7 +675,7 @@ void test("a version 39 database keeps every row, and every key it has can only 
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 39, (database) => {
     earlier = everything(database);
@@ -696,18 +741,7 @@ void test("after upgrading version 39 keys, secrets and sensors work, and each q
     "names.example.test/FAKE_NAMES": 2,
     "own.example.test/FAKE_OWN": 2,
   });
-  // Every message to the byte, as the version 39 code sent them.
-  assert.equal(
-    createHash("sha256")
-      .update(
-        sent
-          .map(({ to, body }) => `${to} ${body}`)
-          .sort()
-          .join("\n"),
-      )
-      .digest("hex"),
-    "9c2f47d5616fb8963dea81a17709e55632a8cc1b13248a2b1601beaec8426ada",
-  );
+  assertDelivered(sent, "39");
   for (const [to, value] of [
     ["own", "FAKE_OWN_HEADER"],
     ["names", "FAKE_NAMES_HEADER"],
@@ -744,7 +778,7 @@ void test("a version 40 database keeps every row, and has no wrong PINs or known
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 40, (database) => {
     // Somebody typed five wrong PINs just before the upgrade.
@@ -787,18 +821,7 @@ void test("a version 40 database keeps every row, and has no wrong PINs or known
 void test("after upgrading version 40 the PIN, keys, secrets, broker and queued events all work as before", async (context) => {
   const { path } = taproomAt(context, 40);
   const sent = (await deliverQueued(path)).filter(({ body }) => !/293ec117|Tap 2/u.test(body));
-  // Every message to the byte, as the version 40 code sent them.
-  assert.equal(
-    createHash("sha256")
-      .update(
-        sent
-          .map(({ to, body }) => `${to} ${body}`)
-          .sort()
-          .join("\n"),
-      )
-      .digest("hex"),
-    "9c2f47d5616fb8963dea81a17709e55632a8cc1b13248a2b1601beaec8426ada",
-  );
+  assertDelivered(sent, "40");
 
   const database = openDatabase(path);
   try {
@@ -875,7 +898,7 @@ void test("a version 41 database keeps every row, and has no ratings yet", (cont
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      `SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('${RATINGS_TABLE}', 'taps', 'machine_api_keys') AND name NOT LIKE 'sqlite_%' ORDER BY type, name`,
+      `SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('${RATINGS_TABLE}', 'taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides') AND name NOT LIKE 'sqlite_%' ORDER BY type, name`,
     );
   const { path } = taproomAt(context, 41, (database) => {
     earlier = everything(database, [RATINGS_TABLE]);
@@ -912,7 +935,7 @@ void test("a version 41 database keeps every row, and has no ratings yet", (cont
   }
 });
 
-for (const version of [34, 35, 36, 37, 38, 39, 40, 41, 42])
+for (const version of [34, 35, 36, 37, 38, 39, 40, 41, 42, 43])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);
@@ -947,7 +970,7 @@ void test("a version 42 database keeps every row, its keys keep their permission
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'fill_notices', 'health_global_config', 'health_tap_overrides') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const permissions = (database: DatabaseExecutor) =>
     rows(database, "SELECT id, permission FROM machine_api_keys ORDER BY id");
@@ -967,7 +990,10 @@ void test("a version 42 database keeps every row, its keys keep their permission
   for (const start of ["upgrade", "restart"]) {
     const database = openDatabase(path);
     try {
-      assert.equal(database.pragma<number>("user_version", { simple: true }), 43);
+      assert.equal(
+        database.pragma<number>("user_version", { simple: true }),
+        CURRENT_SCHEMA_VERSION,
+      );
       assert.deepEqual(everything(database, []), earlier, start);
       assert.deepEqual(schemaOf(database), schema, start);
       assert.deepEqual(permissions(database), keys, start);
@@ -984,3 +1010,72 @@ void test("a version 42 database keeps every row, its keys keep their permission
     }
   }
 });
+
+void test("a version 43 database keeps every row, and nobody hears again about a keg that is already low", (context) => {
+  let earlier: Record<string, unknown> = {};
+  const { path } = taproomAt(context, 43, (database) => {
+    earlier = everything(database, []);
+  });
+  // Tap 2's keg is almost empty, and Tap 3's scale is being checked.
+  assert.ok(
+    (earlier.health_check_state as { severity: string }[]).some(
+      (row) => row.severity === "critical",
+    ),
+  );
+  const subscribers = (database: DatabaseExecutor, eventType: string) =>
+    rows(
+      database,
+      `SELECT s.destination_id FROM outbound_destination_subscriptions s
+       JOIN outbound_destination_profiles p ON p.current_version_id = s.version_id
+       WHERE s.event_type = '${eventType}' ORDER BY 1`,
+    );
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.equal(database.pragma<number>("user_version", { simple: true }), 44);
+      assert.deepEqual(everything(database, []), earlier, start);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+      assert.deepEqual(rows(database, "SELECT fill_id, notice FROM fill_notices ORDER BY 2"), [
+        { fill_id: "410af2d3-fb2e-4081-bdd5-5103e178ee7c", notice: "critical" },
+        { fill_id: "410af2d3-fb2e-4081-bdd5-5103e178ee7c", notice: "low" },
+      ]);
+      const low = subscribers(database, "keg.low");
+      assert.ok(low.length > 0 && low.length < subscribers(database, "pour.completed").length);
+      assert.deepEqual(subscribers(database, "keg.empty_soon"), low);
+      assert.deepEqual(
+        rows(
+          database,
+          "SELECT low_keg_empty_soon_days AS days, slow_leak_enabled AS leaks FROM health_global_config",
+        ),
+        [{ days: 3, leaks: 1 }],
+      );
+      for (const days of [-1, 31, 2.5])
+        assert.throws(
+          () =>
+            database.execute(`UPDATE health_global_config SET low_keg_empty_soon_days = ${days}`),
+          /CHECK/u,
+        );
+    } finally {
+      database.close();
+    }
+  }
+});
+
+for (const [what, raw, receipts, after] of [
+  ["the old default", 21_600, 86_400, 21_600],
+  ["another choice", 21_600, 172_800, 172_800],
+  ["readings kept for longer", 43_200, 86_400, 86_400],
+] as const)
+  void test(`the upgrade to version 44 changes how long receipts are kept: ${what}`, (context) => {
+    const { path } = taproomAt(context, 43, (database) =>
+      database.execute(
+        `UPDATE telemetry_settings SET raw_retention_seconds = ${raw}, receipt_retention_seconds = ${receipts}`,
+      ),
+    );
+    const database = openDatabase(path);
+    context.after(() => database.close());
+    assert.deepEqual(
+      rows(database, "SELECT receipt_retention_seconds AS s FROM telemetry_settings"),
+      [{ s: after }],
+    );
+  });

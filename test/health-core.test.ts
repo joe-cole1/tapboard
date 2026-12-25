@@ -76,6 +76,7 @@ void test("health identifiers, states, severities, and exact defaults are stable
     "suspected_leak",
     "serving_temperature",
     "line_cleaning_due",
+    "slow_leak",
     "serving_pressure",
   ]);
   assert.deepEqual(DEFAULT_HEALTH_CONFIG.serving_pressure, {
@@ -92,7 +93,9 @@ void test("health identifiers, states, severities, and exact defaults are stable
     criticalPercent: 5,
     fixedThresholdMl: 0,
     settlingMs: 30_000,
+    emptySoonDays: 3,
   });
+  assert.deepEqual(DEFAULT_HEALTH_CONFIG.slow_leak, { enabled: true });
   assert.equal(DEFAULT_HEALTH_CONFIG.suspected_leak.lossThresholdMl, 236.5882365);
   assert.equal(DEFAULT_HEALTH_CONFIG.suspected_leak.resetMovementMl, 946.352946);
   assert.deepEqual(DEFAULT_HEALTH_CONFIG.serving_temperature, {
@@ -310,6 +313,36 @@ void test("temperature is canonical Celsius and continuity resets on invalid, st
     ).state,
     "degraded",
   );
+});
+
+void test("a temperature warning stays while its sensor is silent, and ends with a good reading", () => {
+  const enabled = config("serving_temperature");
+  const previous = {
+    state: "active",
+    severity: "warning",
+    timers: { temperatureOutsideSinceMs: NOW - 7_200_000, temperatureLastMeasuredAtMs: NOW },
+  } as const;
+  const later = NOW + 7_200_000;
+  const at = (measuredAtMs: number, tempC: number) =>
+    evaluateServingTemperature(
+      input({
+        nowMs: later,
+        latestTemperatureMeasurement: measurement({
+          measuredAtMs,
+          receivedAtMs: measuredAtMs,
+          tempC,
+        }),
+        previous,
+      }),
+      enabled,
+    );
+  const silent = at(NOW, 8);
+  assert.deepEqual(
+    [silent.state, silent.severity, silent.reason],
+    ["active", "warning", "temperature_stale"],
+  );
+  assert.equal(at(later, 8).state, "active", "still too warm: the same warning");
+  assert.equal(at(later, 4).state, "healthy");
 });
 
 void test("leak detector suppresses pours, resets epoch/movement, caps samples, and requires a full window", () => {

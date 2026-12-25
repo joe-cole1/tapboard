@@ -158,6 +158,32 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
     // v42 adds what guests think of a keg.
     assert.deepEqual(after.fill_ratings, []);
     delete after.fill_ratings;
+    // v44 adds what was said about a keg and two settings, and shortens the old default for receipts.
+    assert.deepEqual(after.fill_notices, []);
+    delete after.fill_notices;
+    for (const [table, values] of [
+      ["health_global_config", [3, 1]],
+      ["health_tap_overrides", [null, null]],
+    ] as const)
+      after[table] = after[table]!.map((row) => {
+        const {
+          low_keg_empty_soon_days: days,
+          slow_leak_enabled: slowLeak,
+          ...rest
+        } = row as Record<string, unknown>;
+        assert.deepEqual([days, slowLeak], values);
+        return rest;
+      });
+    const [settingsBefore] = before.telemetry_settings as Record<string, unknown>[];
+    after.telemetry_settings = after.telemetry_settings.map((row) => {
+      const settings = row as Record<string, unknown>;
+      assert.equal(settings.receipt_retention_seconds, 21_600);
+      return {
+        ...settings,
+        receipt_retention_seconds: 86_400,
+        updated_at: settingsBefore!.updated_at,
+      };
+    });
     // v43 adds the scale check.
     after.taps = after.taps!.map((row) => {
       const { level_paused_at: pausedAt = null, ...rest } = row as Record<string, unknown>;

@@ -146,17 +146,6 @@ export interface AdminHealthMaintenancePageProjection {
   readonly nextCursor: { readonly performedAt: string; readonly id: string } | null;
 }
 
-/** #76 seam: bounded summaries only, with no raw evidence, source IDs, or notes. */
-export interface HealthTargetedUpdate {
-  readonly tapId: string;
-  readonly changedCheckIds: readonly HealthCheckId[];
-  readonly checks: readonly HealthCheckSummary[];
-  readonly aggregate: HealthAggregateSummary;
-  readonly activeIncidentCount: number;
-  readonly lineCleaning: HealthLineCleaningSummary;
-  readonly evaluatedAtMs: number | null;
-}
-
 function safeEvidence(evidence: HealthEvidence): HealthSafeEvidence {
   const safe: Record<string, string | number | boolean | null> = {};
   for (const key of HEALTH_EVIDENCE_KEYS) {
@@ -365,24 +354,4 @@ export function toAdminHealthMaintenanceDetail(
   record: HealthMaintenanceRecordWithSession,
 ): HealthMaintenanceDetailProjection {
   return { ...maintenanceSummary(record), notes: record.notes };
-}
-
-export function toHealthTargetedUpdate(
-  context: HealthProjectionContext,
-  changedCheckIds: readonly HealthCheckId[],
-): HealthTargetedUpdate {
-  const overview = baseOverview(context);
-  const changed = new Set(changedCheckIds);
-  const checks = overview.checks
-    .filter((check) => changed.has(check.checkId))
-    .map(({ evidence: _evidence, ...check }) => check);
-  return {
-    tapId: context.tap.id,
-    changedCheckIds: [...changedCheckIds],
-    checks,
-    aggregate: overview.aggregate,
-    activeIncidentCount: overview.activeIncidentCount,
-    lineCleaning: overview.lineCleaning,
-    evaluatedAtMs: overview.aggregate.lastEvaluatedAtMs,
-  };
 }

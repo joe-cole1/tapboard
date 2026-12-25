@@ -10,6 +10,7 @@ import {
   type LowKegHealthConfig,
   type ScaleAvailabilityHealthConfig,
   type ServingTemperatureHealthConfig,
+  type SlowLeakHealthConfig,
   type SuspectedLeakHealthConfig,
   type ThresholdHealthCheckId,
   type ThresholdHealthConfig,
@@ -21,6 +22,7 @@ export const LOW_KEG_CONFIG_FIELDS = [
   "criticalPercent",
   "fixedThresholdMl",
   "settlingMs",
+  "emptySoonDays",
 ] as const satisfies readonly (keyof LowKegHealthConfig)[];
 
 export const SCALE_AVAILABILITY_CONFIG_FIELDS = [
@@ -53,6 +55,10 @@ export const LINE_CLEANING_DUE_CONFIG_FIELDS = [
   "intervalDays",
   "criticalGraceDays",
 ] as const satisfies readonly (keyof LineCleaningDueHealthConfig)[];
+
+export const SLOW_LEAK_CONFIG_FIELDS = [
+  "enabled",
+] as const satisfies readonly (keyof SlowLeakHealthConfig)[];
 
 export const THRESHOLD_CONFIG_FIELDS = [
   "enabled",
@@ -95,6 +101,7 @@ export const HEALTH_CONFIG_FIELDS: {
   suspected_leak: SUSPECTED_LEAK_CONFIG_FIELDS,
   serving_temperature: SERVING_TEMPERATURE_CONFIG_FIELDS,
   line_cleaning_due: LINE_CLEANING_DUE_CONFIG_FIELDS,
+  slow_leak: SLOW_LEAK_CONFIG_FIELDS,
   serving_pressure: THRESHOLD_CONFIG_FIELDS,
 };
 
@@ -110,6 +117,7 @@ export const DEFAULT_HEALTH_CONFIG: HealthConfig = {
     criticalPercent: 5,
     fixedThresholdMl: 0,
     settlingMs: 30_000,
+    emptySoonDays: 3,
   },
   scale_availability: {
     enabled: true,
@@ -138,6 +146,7 @@ export const DEFAULT_HEALTH_CONFIG: HealthConfig = {
     intervalDays: 14,
     criticalGraceDays: 7,
   },
+  slow_leak: { enabled: true },
   serving_pressure: THRESHOLD_HEALTH_CHECKS.serving_pressure.defaults,
 };
 

@@ -1,8 +1,9 @@
 import { redirect } from "../../../infrastructure/http/html.ts";
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
+import { clockTime } from "../../../shared/time-zone.ts";
 import type { ConnectionSummary } from "../../connectors/types.ts";
 import { NO_FILTER, type DestinationFilter } from "../../outbound/filter.ts";
-import { homeAssistantYaml } from "../../outbound/home-assistant-yaml.ts";
+import { homeAssistantYaml, PHONE_AUTOMATION_YAML } from "../../outbound/home-assistant-yaml.ts";
 import { stateTopic, statusTopic } from "../../outbound/mqtt-topics.ts";
 import { shownMetrics } from "../../outbound/state-sensors.ts";
 import {
@@ -10,6 +11,7 @@ import {
   LIVE_STATE_LIMITS,
   validatePayloadFormat,
 } from "../../outbound/outbound-validation.ts";
+import { SUGGESTED_QUIET_HOURS, type QuietHours } from "../../outbound/quiet-hours.ts";
 import { sampleFor, type SampleName } from "../../outbound/samples.ts";
 import {
   MAX_TEMPLATE_BYTES,
@@ -67,6 +69,8 @@ const EVENT_SAMPLES = [
   { value: "assigned", label: eventLabel("fill.assigned") },
   { value: "ended", label: eventLabel("fill.ended") },
   { value: "low", label: eventLabel("keg.low") },
+  { value: "emptySoon", label: eventLabel("keg.empty_soon") },
+  { value: "slowLeak", label: "Health warning for a slow leak" },
   { value: "health", label: "Health warning for Equipment" },
   { value: "connection", label: eventLabel("integration.status_changed") },
 ] as const satisfies readonly { readonly value: SampleName; readonly label: string }[];
@@ -116,6 +120,22 @@ function filterSummary(
   return only === "" ? "Everything" : `${only[0]!.toUpperCase()}${only.slice(1)}`;
 }
 
+/** Minutes after midnight, as a time field has them. */
+const timeInput = (minute: number): string =>
+  `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+
+function minuteFromForm(value: string | undefined, what: string): number {
+  const [, hour, minute] = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(value ?? "") ?? [];
+  if (hour === undefined || minute === undefined) return invalid(`Choose when quiet hours ${what}`);
+  return Number(hour) * 60 + Number(minute);
+}
+
+function quietSummary(quiet: QuietHours | null): string {
+  if (quiet === null) return "Off";
+  const hours = `${clockTime(quiet.from)} to ${clockTime(quiet.until)}`;
+  return quiet.urgent ? `${hours}, but real problems are sent anyway` : `${hours}, for everything`;
+}
+
 function liveStateSummary(
   config: OutboundConfig,
   connection: ConnectionSummary,
@@ -152,6 +172,15 @@ export function outputRows(
       value: filterSummary(config.filter, targets(dependencies)),
       href: `${base}/filter`,
     },
+    ...(config.transport === "mqtt"
+      ? []
+      : [
+          {
+            label: "Quiet hours",
+            value: quietSummary(config.quietHours),
+            href: `${base}/filter#quiet-hours`,
+          },
+        ]),
     ...(config.transport === "webhook"
       ? [
           {
@@ -166,6 +195,15 @@ export function outputRows(
       value: `${liveStateSummary(config, connection, now, timeZone)}${config.transport === "webhook" ? "" : names}`,
       href: `${base}/live-state`,
     },
+    ...(config.transport === "home_assistant"
+      ? [
+          {
+            label: "Messages on your phone",
+            value: "An automation to copy",
+            href: `${base}/live-state#phone-messages`,
+          },
+        ]
+      : []),
   ];
 }
 
@@ -290,8 +328,10 @@ export function registerConnectionOutputs(
       ...targetBoxes(dependencies),
       severities: SEVERITIES,
       events: transport !== "mqtt",
+      timeZone: dependencies.displayService.getSettings().timeZone,
     }),
-    saved: ({ filter: { tapIds, equipmentIds, minSeverity } }) => ({
+    saved: ({ filter: { tapIds, equipmentIds, minSeverity }, quietHours }) => ({
+      ...quietFields(quietHours),
       taps: tapIds === null ? "all" : "chosen",
       ...ticks("tap", tapIds ?? []),
       equipment: equipmentIds === null ? "all" : "chosen",
@@ -315,6 +355,14 @@ export function registerConnectionOutputs(
           equipmentIds: chosen("equipment") ? ticked(form, "equipment", equipment) : null,
           minSeverity: (severity ?? invalid("Choose which warnings it gets.")).value || null,
         },
+        quietHours:
+          form.quiet === "on"
+            ? {
+                from: minuteFromForm(form.quietFrom, "start"),
+                until: minuteFromForm(form.quietUntil, "end"),
+                urgent: form.quietUrgent === "on",
+              }
+            : null,
       };
     },
   });
@@ -390,6 +438,7 @@ export function registerConnectionOutputs(
           config.transport === "mqtt"
             ? { topics: config.liveState === null ? [] : topicsOf(dependencies, config) }
             : null,
+        automation: PHONE_AUTOMATION_YAML,
         yaml: homeAssistant && config.liveState !== null ? yamlFor(dependencies, config) : null,
       };
     },
@@ -473,6 +522,17 @@ export function registerConnectionOutputs(
       };
     },
   });
+}
+
+/** While they are off, the form suggests a night. */
+function quietFields(quiet: QuietHours | null): Form {
+  const { from, until, urgent } = quiet ?? SUGGESTED_QUIET_HOURS;
+  return {
+    ...(quiet === null ? {} : { quiet: "on" }),
+    quietFrom: timeInput(from),
+    quietUntil: timeInput(until),
+    ...(urgent ? { quietUrgent: "on" } : {}),
+  };
 }
 
 /** Where a broker gets each state. */
@@ -561,13 +621,10 @@ function formatData(
               templates,
               showMystery,
               namesResolver: () => sample.names,
-              contextResolver: () => {
-                const { tap, beverage, equipment } = sample.names;
-                const title = equipment?.name ?? beverage?.name;
-                return {
-                  ...(tap === null ? {} : { tapNumber: tap.number }),
-                  ...(title === undefined ? {} : { title }),
-                };
+              sentence: {
+                eventTypes: [],
+                timeZone: "UTC",
+                now: new Date(sample.envelope.occurred_at),
               },
             });
       return JSON.stringify(JSON.parse(body), null, 2);

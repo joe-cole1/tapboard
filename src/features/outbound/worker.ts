@@ -7,8 +7,10 @@ import {
   applyDeliveryResult,
   claimDue,
   dismissClaim,
+  holdDeliveries,
   listDestinations,
   listLiveStateDestinations,
+  listQuietHours,
   markTokenMissing,
   readClaimConfiguration,
   readDestination,
@@ -22,6 +24,7 @@ import {
   type DeliveryClaim,
   type OutboundSecretDescriptorLike,
 } from "./repository.ts";
+import { quietUntil } from "./quiet-hours.ts";
 import { LiveStateQueue, type LiveStateItem, type LiveStateReader } from "./live-state.ts";
 import type {
   OutboundDestination,
@@ -154,6 +157,7 @@ export class OutboundWorker {
   readonly #inFlightDestinations = new Map<string, number>();
   readonly #testing = new Set<string>();
   readonly #liveState: LiveStateReader | undefined;
+  readonly #timeZone: () => string;
   /** By destination, for as long as its settings and credentials stay the same. */
   readonly #stateQueues = new Map<
     string,
@@ -178,6 +182,7 @@ export class OutboundWorker {
     this.#onError = options.onError;
     this.#onStatusChanged = options.onStatusChanged;
     this.#liveState = options.liveState;
+    this.#timeZone = options.timeZone ?? (() => "UTC");
     if (!Number.isSafeInteger(this.#leaseTtlMs) || this.#leaseTtlMs < 1_000)
       throw new TypeError("Invalid outbound lease TTL");
     if (!Number.isSafeInteger(this.#concurrency) || this.#concurrency < 1 || this.#concurrency > 32)
@@ -372,11 +377,28 @@ export class OutboundWorker {
 
   // --- Events ---
 
+  /** Before anything is claimed, because a claim counts as a try: first sends and retries alike. */
+  #holdForQuietHours(): void {
+    const at = now(this.#clock);
+    for (const { destinationId, quietHours } of listQuietHours(this.#database)) {
+      const until = quietUntil(quietHours, at, this.#timeZone());
+      if (until === null) continue;
+      holdDeliveries(
+        this.#database,
+        destinationId,
+        until.toISOString(),
+        quietHours.urgent,
+        at.toISOString(),
+      );
+    }
+  }
+
   /** Claim what is due for idle destinations and start sending it; each resolves to whether it arrived. */
   #sendDue(generation: number): readonly Promise<boolean>[] {
     if (!this.#isCurrent(generation)) return [];
     const availableCapacity = this.#concurrency - this.#inFlightDestinations.size;
     if (availableCapacity < 1) return [];
+    this.#holdForQuietHours();
     const timestamp = now(this.#clock).toISOString();
     const claims = claimDue(
       this.#database,

@@ -4,6 +4,7 @@ import {
   calculateLineCleaningDue,
   mergeHealthConfig,
 } from "./config.ts";
+import { isLeakingSlowly } from "./slow-leak.ts";
 import { validateHealthConfigOverride, validateHealthEvidence } from "./health-validation.ts";
 import {
   HEALTH_CHECK_IDS,
@@ -240,7 +241,10 @@ export function evaluateLowKeg(
       false,
     );
   }
+  // Beer that flows, a scale that is silent or a keg that is moved doesn't fill a keg up again.
+  const held = holdLowKeg(input, epoch, config, timers);
   if (phaseIs(epoch.phase, "warning") || epochDiagnosticCode(epoch) !== "ok") {
+    if (held !== null) return held;
     return result(
       id,
       "degraded",
@@ -262,6 +266,20 @@ export function evaluateLowKeg(
     phaseIs(epoch.phase, "pouring") ||
     phaseIs(epoch.phase, "cooldown")
   ) {
+    if (held !== null) return held;
+    if (input.previous?.state === "healthy") {
+      return result(
+        id,
+        "healthy",
+        "none",
+        "detector_activity",
+        input.nowMs,
+        { phase: epoch.phase, reason: "detector_activity" },
+        { ...timers, lowKegBelowSinceMs: null },
+        samplesFor(input),
+        false,
+      );
+    }
     return result(
       id,
       "degraded",
@@ -303,6 +321,7 @@ export function evaluateLowKeg(
   }
   const ageMs = input.nowMs - atMs;
   if (ageMs < 0 || ageMs >= readingFreshnessMs(config)) {
+    if (held !== null) return held;
     return result(
       id,
       "degraded",
@@ -317,10 +336,7 @@ export function evaluateLowKeg(
   }
   const volume = epochVolume(epoch)!;
   const capacity = epoch.capacityMl!;
-  const thresholdMl = Math.max(
-    config.low_keg.fixedThresholdMl,
-    (capacity * config.low_keg.thresholdPercent) / 100,
-  );
+  const thresholdMl = lowKegThresholdMl(capacity, config);
   const currentPercent = (volume / capacity) * 100;
   if (volume >= thresholdMl) {
     return result(
@@ -346,15 +362,7 @@ export function evaluateLowKeg(
       ? timers.lowKegBelowSinceMs
       : input.nowMs;
   const elapsed = input.nowMs - since;
-  const evidence = {
-    currentVolumeMl: volume,
-    capacityMl: capacity,
-    currentPercent,
-    thresholdMl,
-    thresholdPercent: config.low_keg.thresholdPercent,
-    criticalPercent: config.low_keg.criticalPercent,
-    durationMs: elapsed,
-  };
+  const evidence = lowKegEvidence(volume, capacity, config, elapsed);
   if (elapsed < config.low_keg.settlingMs) {
     return result(
       id,
@@ -378,6 +386,51 @@ export function evaluateLowKeg(
     input.nowMs,
     evidence,
     { ...timers, lowKegBelowSinceMs: since },
+    samplesFor(input),
+  );
+}
+
+function lowKegThresholdMl(capacityMl: number, { low_keg: low }: HealthConfig): number {
+  return Math.max(low.fixedThresholdMl, (capacityMl * low.thresholdPercent) / 100);
+}
+
+function lowKegEvidence(
+  volumeMl: number,
+  capacityMl: number,
+  config: HealthConfig,
+  durationMs: number,
+): HealthEvidence {
+  return {
+    currentVolumeMl: volumeMl,
+    capacityMl,
+    currentPercent: (volumeMl / capacityMl) * 100,
+    thresholdMl: lowKegThresholdMl(capacityMl, config),
+    thresholdPercent: config.low_keg.thresholdPercent,
+    criticalPercent: config.low_keg.criticalPercent,
+    durationMs,
+  };
+}
+
+/** The low keg warning as it was, from the last steady level, or null when there was none. */
+function holdLowKeg(
+  input: HealthEvaluationInput,
+  epoch: HealthCurrentEpochEvidence,
+  config: HealthConfig,
+  timers: HealthEvaluationTimers,
+): HealthEvaluation | null {
+  const since = timers.lowKegBelowSinceMs;
+  const volume = epochVolume(epoch);
+  const { capacityMl: capacity } = epoch;
+  if (input.previous?.state !== "active" || since === null) return null;
+  if (volume === null || capacity === null || !(capacity > 0)) return null;
+  return result(
+    "low_keg",
+    "active",
+    input.previous.severity === "critical" ? "critical" : "warning",
+    "below_threshold",
+    input.nowMs,
+    lowKegEvidence(volume, capacity, config, Math.max(0, input.nowMs - since)),
+    timers,
     samplesFor(input),
   );
 }
@@ -654,7 +707,25 @@ function evaluateRange(
       false,
     );
   }
+  // A silent sensor ends no warning: only a value that is back inside does.
+  const { state: before, severity } = input.previous ?? {};
+  const held = (last: number | null, reason: HealthReason): HealthEvaluation | null =>
+    before !== "active"
+      ? null
+      : result(
+          id,
+          "active",
+          severity === "critical" ? "critical" : "warning",
+          reason,
+          input.nowMs,
+          { reason },
+          withTimers(timers[naming.sinceTimer], last ?? timers[naming.lastTimer]),
+          samplesFor(input),
+        );
   if (!measurementIsUsable(measurement) || reading.value === null) {
+    // Without any reading it is another sensor, which has yet to say something.
+    const warning = measurement === null ? null : held(null, naming.reasons.invalid);
+    if (warning !== null) return warning;
     return result(
       id,
       "degraded",
@@ -670,6 +741,8 @@ function evaluateRange(
   const measuredAtMs = measurement!.measuredAtMs;
   const ageMs = input.nowMs - measuredAtMs;
   if (!temperatureIsFresh(measuredAtMs, input.nowMs, config)) {
+    const warning = held(measuredAtMs, naming.reasons.stale);
+    if (warning !== null) return warning;
     return result(
       id,
       "degraded",
@@ -707,7 +780,7 @@ function evaluateRange(
     outOfRangeDurationMs,
     durationMs: range.durationMs,
   };
-  if (outOfRangeDurationMs < range.durationMs) {
+  if (outOfRangeDurationMs < range.durationMs && before !== "active") {
     const reason = gap ? naming.reasons.continuityReset : naming.reasons.outOfRange;
     return result(
       id,
@@ -1217,6 +1290,47 @@ export function evaluateLineCleaningDue(
   );
 }
 
+/** Beer that disappears at night, too slowly for `evaluateSuspectedLeak`. */
+export function evaluateSlowLeak(
+  input: HealthEvaluationInput,
+  suppliedConfig: HealthConfig | HealthConfigOverride = DEFAULT_HEALTH_CONFIG,
+): HealthEvaluation {
+  const id = "slow_leak" as const;
+  if (isRetired(input)) return retiredResult(id, input);
+  if (!validConfig(suppliedConfig).slow_leak.enabled) return disabledResult(id, input);
+  const answer = (
+    state: HealthState,
+    severity: HealthSeverity,
+    reason: HealthReason,
+    evidence: HealthEvidence = {},
+  ) =>
+    result(
+      id,
+      state,
+      severity,
+      reason,
+      input.nowMs,
+      { reason, ...evidence },
+      timersFor(input),
+      samplesFor(input),
+      state === "active",
+    );
+  const nights = input.nightLosses ?? null;
+  if (nights === null) return answer("not_configured", "none", "no_authority");
+  if ((input.currentEpoch ?? null) === null)
+    return answer("not_configured", "none", "no_active_epoch");
+  const leaking = isLeakingSlowly(nights, input.previous?.state === "active");
+  const [last] = nights;
+  const evidence = last === undefined ? {} : { lossMl: Math.max(0, last.lossMl) };
+  if (leaking) return answer("active", "warning", "overnight_loss", evidence);
+  return answer(
+    "healthy",
+    "none",
+    last === undefined ? "overnight_waiting" : "overnight_steady",
+    evidence,
+  );
+}
+
 export function evaluateHealthCheck(
   id: HealthCheckId,
   input: HealthEvaluationInput,
@@ -1233,6 +1347,8 @@ export function evaluateHealthCheck(
       return evaluateServingTemperature(input, suppliedConfig);
     case "line_cleaning_due":
       return evaluateLineCleaningDue(input, suppliedConfig);
+    case "slow_leak":
+      return evaluateSlowLeak(input, suppliedConfig);
     default:
       return evaluateThresholdCheck(id, input, suppliedConfig);
   }

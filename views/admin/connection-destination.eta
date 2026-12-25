@@ -42,6 +42,7 @@
 <% } else { %>
   <section aria-labelledby="connection-gets-heading">
     <%~ include("/partials/section-heading", { id: "connection-gets-heading", title: broker ? "Name and network" : "Name and what it gets" }) %>
+    <% if (d.held) { %><p><%= d.held.count %> <%= d.held.count === 1 ? "message waits" : "messages wait" %> until <%= d.held.until %>, when quiet hours end.</p><% } %>
     <% if (d.waiting > 0) { %><p><%= d.waiting %> <%= d.waiting === 1 ? "event is" : "events are" %> waiting to be sent.</p><% } %>
     <form class="form form--wide" <%~ include("/partials/autosave-attributes", d.forms.settings) %>>
       <%~ include("/partials/hidden-fields", { fields: [...csrf, ...revision] }) %>

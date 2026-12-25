@@ -21,7 +21,10 @@ import type {
   TapAssignmentExtensionPort,
 } from "../taps/types.ts";
 import { currentTapReading, readCurrentTapReading } from "../telemetry/current-reading.ts";
+import type { TelemetryEpoch } from "../telemetry/epoch-types.ts";
+import { interpretTelemetry } from "../telemetry/interpretation.ts";
 import {
+  listTelemetryRollups,
   readSourceTapReading,
   readSourceTapStatus,
   readTapTelemetryAuthority,
@@ -35,6 +38,8 @@ import type {
 import {
   listOpenTelemetryEpochsForBeverage,
   listOpenTelemetryEpochsForKeg,
+  hasPourBetween,
+  listTelemetryEpochStatesForFill,
   readLatestCompletedPourForEpoch,
   readOpenTelemetryEpochForTap,
   readTelemetryEpochState,
@@ -51,6 +56,7 @@ import {
 } from "./config.ts";
 import { evaluateHealthCheck, readingFreshnessMs, temperatureIsFresh } from "./engine.ts";
 import { validateHealthConfig } from "./health-validation.ts";
+import { lastNight, nightLoss, NIGHT_GLASS_ML, nightWindows, type NightLoss } from "./slow-leak.ts";
 import {
   acknowledgeHealthIncident,
   deleteHealthTapOverride,
@@ -94,13 +100,11 @@ import {
   toAdminHealthIncidentPage,
   toAdminHealthMaintenancePage,
   toAdminHealthOverview,
-  toHealthTargetedUpdate,
   type AdminHealthDetailProjection,
   type AdminHealthIncidentPageProjection,
   type AdminHealthMaintenancePageProjection,
   type AdminHealthOverviewProjection,
   type HealthProjectionContext,
-  type HealthTargetedUpdate,
 } from "./projections.ts";
 import {
   HEALTH_CHECK_IDS,
@@ -131,6 +135,12 @@ export interface HealthActorOptions {
   readonly now?: () => Date;
 }
 
+/** A Tap whose health changed, for whoever shows it. */
+export interface HealthTargetedUpdate {
+  readonly tapId: string;
+  readonly changedCheckIds: readonly HealthCheckId[];
+}
+
 export interface HealthServiceOptions {
   readonly now?: () => Date;
   readonly idFactory?: () => string;
@@ -140,6 +150,8 @@ export interface HealthServiceOptions {
     db: DatabaseExecutor,
     record: HealthMaintenanceRecordWithSession,
   ) => void;
+  /** The household's time zone, which says when it is night. */
+  readonly timeZone?: () => string;
   /** The regular check of everything else that can go quiet, in the sweep's transaction. */
   readonly onSweep?: (nowMs: number) => void;
   readonly onTargetedUpdate?: (update: HealthTargetedUpdate) => void;
@@ -371,6 +383,12 @@ export class HealthService
   readonly #onTargetedUpdate?: HealthServiceOptions["onTargetedUpdate"];
   readonly #onHealthTransition?: HealthServiceOptions["onHealthTransition"];
   readonly #onSweep?: HealthServiceOptions["onSweep"];
+  readonly #timeZone: () => string;
+  /** The nights of each Tap's keg. They change once a day, and a Tap is looked at every sample. */
+  readonly #nights = new Map<
+    string,
+    { readonly key: string; readonly losses: readonly NightLoss[] }
+  >();
   #timer: NodeJS.Timeout | undefined;
   #sweepRunning = false;
   #sweepCursor: string | undefined;
@@ -390,6 +408,7 @@ export class HealthService
     this.#onTargetedUpdate = options.onTargetedUpdate;
     this.#onHealthTransition = options.onHealthTransition;
     this.#onSweep = options.onSweep;
+    this.#timeZone = options.timeZone ?? (() => "UTC");
   }
 
   getGlobalConfig(): HealthGlobalConfig {
@@ -671,6 +690,12 @@ export class HealthService
         ? null
         : calculateLineCleaningDue(latestCleaning.performedAtMs, effective.line_cleaning_due)
             .dueAtMs;
+    const nightLosses =
+      authority === undefined
+        ? null
+        : epoch === undefined || !effective.slow_leak.enabled
+          ? []
+          : this.#nightLosses(database, epoch, evaluatedAtMs);
     const storedSamples = listHealthLeakSampleRecords(database, tap.id);
     const checks: HealthEvaluation[] = [];
     const changedCheckIds: HealthCheckId[] = [];
@@ -705,6 +730,7 @@ export class HealthService
         latestCompletedPourAtMs: latestPourAtMs,
         lineCleanedAtMs: latestCleaning?.performedAtMs ?? null,
         lineCleaningDueAtMs: currentLineDueAtMs,
+        nightLosses,
         previous:
           previous === undefined
             ? null
@@ -792,6 +818,59 @@ export class HealthService
       );
     }
     return { tapId: tap.id, checks, changedCheckIds };
+  }
+
+  /** What the Tap's keg lost in each night that counts, newest first. */
+  #nightLosses(
+    database: DatabaseExecutor,
+    { id: epochId, tapId, fillId }: TelemetryEpoch,
+    nowMs: number,
+  ): readonly NightLoss[] {
+    const timeZone = this.#timeZone();
+    const lastDay = lastNight(nowMs, timeZone);
+    const key = `${epochId} ${lastDay} ${timeZone}`;
+    const known = this.#nights.get(tapId);
+    if (known?.key === key) return known.losses;
+    const windows = nightWindows(lastDay, timeZone);
+    const epochs = listTelemetryEpochStatesForFill(
+      database,
+      tapId,
+      fillId,
+      windows.at(-1)?.startMs ?? nowMs,
+    );
+    const losses = windows.flatMap((night) => {
+      // One period of measuring must span the night. While a scale is being checked its period
+      // goes on without readings, so the last one must have come after the night.
+      const measured = epochs.find(
+        ({ epoch, state }) =>
+          epoch.startedAtEpochMs <= night.startMs &&
+          (epoch.endedAtEpochMs ?? Infinity) >= night.endMs &&
+          (state.lastMeasuredAtMs ?? 0) >= night.endMs,
+      );
+      const kind = measured?.state.lastPrimaryKind ?? null;
+      if (measured === undefined || kind === null) return [];
+      if (hasPourBetween(database, fillId, iso(night.startMs), iso(night.endMs), NIGHT_GLASS_ML))
+        return [];
+      const levelAt = (hourMs: number): number | null => {
+        const [hour] = listTelemetryRollups(database, "hourly", {
+          tapId,
+          metric: kind,
+          fromEpochMs: hourMs,
+          toEpochMs: hourMs + 1,
+          limit: 1,
+        });
+        if (hour === undefined) return null;
+        const value = hour.sum_value / hour.sample_count;
+        return interpretTelemetry(measured.epoch, { kind, value }).interpretedVolumeMl;
+      };
+      const early = levelAt(night.earlyMs);
+      const late = levelAt(night.lateMs);
+      return early === null || late === null ? [] : [nightLoss(night, early, late)];
+    });
+    // Until a reading from after the night is in, more of the night can still arrive.
+    if (epochs.some(({ state }) => (state.lastMeasuredAtMs ?? 0) >= (windows[0]?.endMs ?? nowMs)))
+      this.#nights.set(tapId, { key, losses });
+    return losses;
   }
 
   onAcceptedSample(database: DatabaseExecutor, event: AcceptedSampleEvent): void {
@@ -1649,9 +1728,7 @@ export class HealthService
   #emitTargeted(tapId: string, changedCheckIds: readonly HealthCheckId[]): void {
     if (this.#onTargetedUpdate === undefined) return;
     try {
-      this.#onTargetedUpdate(
-        toHealthTargetedUpdate(this.#projectionContext(tapId), changedCheckIds),
-      );
+      this.#onTargetedUpdate({ tapId, changedCheckIds });
     } catch (error) {
       this.#onError(error);
     }

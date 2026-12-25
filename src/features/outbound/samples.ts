@@ -61,13 +61,36 @@ export const SAMPLES = {
   },
   ended: { envelope: event("fill.ended", { reason: "kicked" }), names: tapNames },
   low: {
-    envelope: event("keg.low", { remaining_percent: 9.5, threshold_percent: 10 }),
+    envelope: event("keg.low", {
+      remaining_percent: 18.9,
+      threshold_percent: 20,
+      severity: "warning",
+    }),
+    names: tapNames,
+  },
+  emptySoon: {
+    envelope: event("keg.empty_soon", { days_remaining: 2.8, threshold_days: 3 }),
+    names: tapNames,
+  },
+  slowLeak: {
+    envelope: event("health.transitioned", {
+      check_id: "slow_leak",
+      state: "active",
+      severity: "warning",
+      previous_state: "healthy",
+      lost_ml: 150,
+    }),
     names: tapNames,
   },
   health: {
     envelope: event(
       "health.transitioned",
-      { check_id: "equipment_weight", state: "active", severity: "warning" },
+      {
+        check_id: "equipment_weight",
+        state: "active",
+        severity: "warning",
+        previous_state: "healthy",
+      },
       { equipment_id: sampleId(6) },
     ),
     names: { tap: null, beverage: null, equipment: EQUIPMENT, hideIds: false },

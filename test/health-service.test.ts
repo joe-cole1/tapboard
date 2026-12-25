@@ -315,20 +315,7 @@ void test("targeted and page projections omit evidence, source identifiers, and 
     assert.equal(overviewJson.includes("admin-only note"), false);
     assert.equal(detailJson.includes("admin-only note"), false);
 
-    const targeted = updates.at(-1) as
-      | {
-          readonly checks?: readonly Record<string, unknown>[];
-        }
-      | undefined;
-    assert.ok(targeted);
-    const targetedJson = JSON.stringify(targeted);
-    assert.equal(targetedJson.includes("admin-only note"), false);
-    assert.equal(targetedJson.includes("measurementId"), false);
-    assert.equal(targetedJson.includes("sourceId"), false);
-    assert.equal(
-      targeted.checks?.some((check) => Object.hasOwn(check, "evidence")),
-      false,
-    );
+    assert.deepEqual(updates.at(-1), { tapId: tap.id, changedCheckIds: ["line_cleaning_due"] });
     assert.equal(
       toAdminHealthMaintenanceDetail(health.getMaintenanceRecord(tap.id, record.id)).notes,
       "admin-only note",

@@ -11,6 +11,7 @@ import {
   type DnsLookupAll,
 } from "../../../shared/network-address.ts";
 import type { MessageNamesResolver, StateMessage } from "../messages.ts";
+import { DEFAULT_SENTENCE_SETTINGS, type SentenceSettings } from "../sentences.ts";
 import { NO_TEMPLATES, type MessageTemplates } from "../template.ts";
 import { PAYLOAD_FORMATS, type PayloadFormat } from "../types.ts";
 import { formatEvent, formatState, formatTestEvent } from "./formatters.ts";
@@ -19,7 +20,6 @@ import {
   failureResult,
   successResult,
   type EventEnvelopeInput,
-  type PublicEventContextResolver,
   type TransportAttemptResult,
 } from "../transport-types.ts";
 
@@ -70,9 +70,9 @@ export interface WebhookDestination {
   readonly showMysteryNames?: boolean;
   /** Also dial private-network addresses (see `isPrivateNetworkAddress`). */
   readonly allowPrivateNetwork?: boolean;
-  readonly publicContextResolver?: PublicEventContextResolver;
-  readonly resolver?: PublicEventContextResolver;
   readonly namesResolver?: MessageNamesResolver;
+  /** What a sentence needs to know; without it, times are in UTC. */
+  readonly sentence?: SentenceSettings;
 }
 
 export interface WebhookTransportOptions {
@@ -87,7 +87,6 @@ export interface WebhookTransportOptions {
   readonly responseTimeoutMs?: number;
   readonly maxResponseBytes?: number;
   readonly userAgent?: string;
-  readonly publicContextResolver?: PublicEventContextResolver;
 }
 
 function boundedDuration(value: number | undefined, fallback: number): number {
@@ -161,7 +160,6 @@ export class WebhookTransport {
   readonly #responseTimeoutMs: number;
   readonly #maxResponseBytes: number;
   readonly #userAgent: string;
-  readonly #publicContextResolver: PublicEventContextResolver | undefined;
   readonly #active = new Set<ActiveRequest>();
   #stopped = false;
 
@@ -188,7 +186,6 @@ export class WebhookTransport {
       throw new TypeError("Webhook user agent is invalid");
     }
     this.#userAgent = userAgent;
-    this.#publicContextResolver = options.publicContextResolver;
   }
 
   async sendEvent(
@@ -200,9 +197,8 @@ export class WebhookTransport {
         payloadFormat,
         templates,
         showMystery: destination.showMysteryNames === true,
-        contextResolver:
-          destination.publicContextResolver ?? destination.resolver ?? this.#publicContextResolver,
         namesResolver: destination.namesResolver,
+        sentence: destination.sentence ?? DEFAULT_SENTENCE_SETTINGS(),
       }),
     );
   }

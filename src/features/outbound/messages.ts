@@ -138,7 +138,7 @@ function nameValues({ tap, beverage, equipment }: Omit<MessageNames, "hideIds">)
 export function eventValues(
   envelope: EventEnvelope,
   names: MessageNames,
-  summary: string,
+  { summary, message }: { readonly summary: string; readonly message: string | null },
 ): TemplateValues {
   const data = envelope.data as unknown as Readonly<Record<string, FieldValue | undefined>>;
   const { tap_id: tapId, equipment_id: equipmentId } = envelope.identifiers;
@@ -146,6 +146,7 @@ export function eventValues(
     ...nameValues(names),
     "tap.id": tapId ?? null,
     "equipment.id": equipmentId ?? null,
+    "event.message": message,
     "event.summary": summary,
     "event.type": envelope.event_type,
     "event.id": envelope.event_id,
@@ -155,6 +156,8 @@ export function eventValues(
     "event.volume_us_fl_oz": converted(data.volume_ml, ML_PER_US_FL_OZ, 1),
     "event.remaining_percent": data.remaining_percent ?? null,
     "event.threshold_percent": data.threshold_percent ?? null,
+    "event.days_remaining": converted(data.days_remaining, 1, 1),
+    "event.lost_ml": converted(data.lost_ml, 1, 0),
     "event.reason": data.reason ?? null,
     "event.check": data.check_id ?? null,
     "event.state": data.state ?? null,

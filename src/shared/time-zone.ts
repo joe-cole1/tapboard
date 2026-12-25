@@ -87,6 +87,35 @@ export function calendarDay(instant: Date, timeZone: string): number {
   return Date.UTC(year, month - 1, day) / DAY_MS;
 }
 
+/** Minutes after midnight on the wall clock in the zone. */
+export function minuteOfDay(instant: Date, timeZone: string): number {
+  const { hour12, minute, dayPeriod } = zonedParts(instant, timeZone);
+  return ((hour12 % 12) + (dayPeriod === "PM" ? 12 : 0)) * 60 + minute;
+}
+
+/** Minutes after midnight as a clock shows them, such as "8:00 AM". */
+export function clockTime(minute: number): string {
+  const hour = Math.floor(minute / 60);
+  return `${hour % 12 || 12}:${String(minute % 60).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+/**
+ * When the wall clock in the zone shows `minute` on a day from `calendarDay`. A time that comes
+ * twice, when the clock goes back, is the first one; a time the clock skips is moved past the gap.
+ */
+export function zonedInstant(day: number, minute: number, timeZone: string): Date {
+  const wall = day * DAY_MS + minute * 60_000;
+  const offset = (at: number): number => {
+    const shown = new Date(at);
+    return calendarDay(shown, timeZone) * DAY_MS + minuteOfDay(shown, timeZone) * 60_000 - at;
+  };
+  // Zones change at most once in this time, so one of the two offsets is the right one.
+  const [before, after] = [wall - offset(wall - DAY_MS), wall - offset(wall + DAY_MS)];
+  return new Date(
+    after + offset(after) === wall && before + offset(before) !== wall ? after : before,
+  );
+}
+
 /** The instant's calendar date in the zone, as YYYY-MM-DD. */
 export function calendarDate(instant: Date, timeZone: string): string {
   const { year, month, day } = zonedParts(instant, timeZone);

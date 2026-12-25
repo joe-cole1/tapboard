@@ -32,6 +32,7 @@ const format = (payloadFormat: PayloadFormat, event: string | null = null, omitE
   templates: { event, state: null, omitEmpty },
   showMystery: false,
   namesResolver: () => names,
+  sentence: { eventTypes: [], timeZone: "UTC", now: new Date(envelope.occurred_at) },
 });
 
 void test("the envelope with names is the standard one plus names", () => {
@@ -77,6 +78,7 @@ void test("a template fills in numbers, text and nothing else", () => {
   const template = parseTemplate(
     JSON.stringify({
       text: "{{event.summary}} on Tap {{ tap.number }}",
+      message: "{{event.message}}",
       number: "{{tap.number}}",
       abv: "{{beverage.abv}}",
       mystery: "{{beverage.mystery}}",
@@ -89,6 +91,7 @@ void test("a template fills in numbers, text and nothing else", () => {
   );
   assert.deepEqual(JSON.parse(formatEvent(envelope, format("template", template))), {
     text: "Pour completed: 473 mL poured on Tap 99",
+    message: "🍺 Tap 99: 16 fl oz (473 mL) of Sample Pale Ale poured.",
     number: 99,
     abv: 5.4,
     mystery: false,
@@ -164,7 +167,7 @@ void test("a template with anything but listed fields is refused", () => {
 
 void test("every field has a value in the message it belongs to", () => {
   const kinds = {
-    event: Object.keys(eventValues(envelope, names, "")),
+    event: Object.keys(eventValues(envelope, names, { summary: "", message: null })),
     state: [
       ...Object.keys(stateValues(SAMPLES.tap.state)),
       ...Object.keys(stateValues(SAMPLES.equipment.state)),

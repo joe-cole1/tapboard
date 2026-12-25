@@ -98,7 +98,7 @@ void test("destination defaults, immutable versions, safe projections, and paylo
     });
     assert.equal(created.enabled, true);
     assert.equal(created.required, false);
-    assert.equal(created.subscriptions.length, 6);
+    assert.equal(created.subscriptions.length, 7);
     assert.equal(created.currentVersion?.versionNumber, 1);
     assert.equal(created.currentVersion?.config.transport, "webhook");
     assert.equal(
@@ -119,7 +119,7 @@ void test("destination defaults, immutable versions, safe projections, and paylo
     );
     assert.equal(rowCount(database, "outbound_destination_versions"), 2);
     assert.equal(rowCount(database, "outbound_destination_configs"), 2);
-    assert.equal(rowCount(database, "outbound_destination_subscriptions"), 12);
+    assert.equal(rowCount(database, "outbound_destination_subscriptions"), 14);
 
     const replacedEndpoint = "https://replacement.example.test/new-hook?token=rotated";
     const replaced = service.changeEndpoint(DESTINATION, { url: replacedEndpoint });
@@ -843,7 +843,7 @@ void test("secret header slots follow logical names and removal pauses historica
   }
 });
 
-void test("producer admission methods preserve fill-end semantics and low-keg evidence", () => {
+void test("producer admission methods preserve fill-end semantics", () => {
   const { database, service } = harness();
   try {
     service.create({
@@ -865,19 +865,14 @@ void test("producer admission methods preserve fill-end semantics and low-keg ev
     assert.equal(
       service.healthTransitioned(database, {
         tapId: TAP,
-        checkId: "low_keg",
+        checkId: "scale_availability",
         previousState: "healthy",
         previousSeverity: "none",
-        current: {
-          state: "degraded",
-          severity: "warning",
-          evidence: { remaining_percent: 12, threshold_percent: 20 },
-        },
+        current: { state: "active", severity: "warning", evidence: { ageMs: 1 } },
         occurredAt: NOW,
       }).status,
       "queued",
     );
-    assert.equal(rowCount(database, "outbound_events"), 3);
     const eventRows = database
       .prepare<[], { readonly event_type: string }>(
         "SELECT event_type FROM outbound_events ORDER BY created_at, id",
@@ -886,7 +881,6 @@ void test("producer admission methods preserve fill-end semantics and low-keg ev
     assert.deepEqual(eventRows.map((row) => row.event_type).sort(), [
       "fill.ended",
       "health.transitioned",
-      "keg.low",
     ]);
     assert.equal(
       service.integrationStatusChanged(database, {
@@ -897,7 +891,7 @@ void test("producer admission methods preserve fill-end semantics and low-keg ev
       }).status,
       "queued",
     );
-    assert.equal(rowCount(database, "outbound_events"), 4);
+    assert.equal(rowCount(database, "outbound_events"), 3);
   } finally {
     database.close();
   }

@@ -1,4 +1,4 @@
-import type { EventData, EventEnvelope, EventIdentifiers } from "../events/types.ts";
+import type { EventEnvelope } from "../events/types.ts";
 
 /** The only outcomes a delivery adapter may expose to the outbox worker. */
 export type TransportOutcome = "success" | "retryable_failure" | "permanent_failure";
@@ -25,22 +25,6 @@ export interface ConnectionStateEvent {
 }
 
 export type ConnectionStateListener = (event: ConnectionStateEvent) => void;
-
-export interface PublicEventContext {
-  readonly tapNumber?: number;
-  readonly title?: string;
-}
-
-/**
- * Formatter context is intentionally a function over public projections.  A
- * formatter must never receive TapService, AdminTapView, or persistence rows.
- */
-export type PublicEventContextResolver = (
-  identifiers: EventIdentifiers,
-  data: EventData,
-  /** Only for a destination where the operator allowed the names a Mystery Tap hides. */
-  showMystery?: boolean,
-) => PublicEventContext | undefined;
 
 export type EventEnvelopeInput = EventEnvelope | string;
 export const MAX_TRANSPORT_ERROR_STATUS = 599;
