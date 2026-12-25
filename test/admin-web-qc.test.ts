@@ -1224,7 +1224,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(deleteHtml, /name="confirmationName"/);
   for (const detailHtml of [infoHtml, presentationHtml, deleteHtml]) {
     assert.match(detailHtml, /&lt;script&gt;/);
-    assert.doesNotMatch(detailHtml, /<script>/);
+    assert.equal(detailHtml.toLowerCase().includes("<script>"), false);
     for (const secret of [rawSourceSecret, recipeSecret, sensorySecret, "secret-fill-glass"])
       assert.doesNotMatch(detailHtml, new RegExp(secret));
   }

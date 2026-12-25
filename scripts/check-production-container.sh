@@ -38,14 +38,14 @@ qc_compose_files=(--file "$qc_repository/compose.production.example.yaml")
 [[ -n "$qc_given_image" ]] || qc_compose_files+=(--file "$qc_repository/compose.build.yaml")
 
 compose() {
-  # Explicit private interpolation/runtime files prevent reading the operator's .env.
+  # An explicit private file prevents reading the operator's .env.
   TAPBOARD_IMAGE="$qc_image" \
     TAPBOARD_ENV_FILE="$qc_private/runtime.env" \
     TAPBOARD_PUBLISH_ADDRESS=127.0.0.1 \
     TAPBOARD_PUBLISH_PORT=0 \
     TAPBOARD_EXTERNAL_ORIGIN=http://127.0.0.1:3005 \
     docker compose \
-      --env-file "$qc_private/interpolation.env" \
+      --env-file "$qc_private/runtime.env" \
       --project-name "$qc_project" \
       "${qc_compose_files[@]}" \
       "$@"

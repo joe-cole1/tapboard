@@ -21,6 +21,7 @@ import {
 } from "../src/features/web/admin/activity-sentences.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { withoutTags } from "./fixtures/without-tags.ts";
 
 const NO_FACTS: SystemActivityFacts = {
   change: null,
@@ -468,7 +469,7 @@ void test("Logs and Tap History name the records, and links only lead to records
     [...html.matchAll(/<td[^>]* data-label="What happened">([\s\S]*?)<\/td>/gu)].map(
       (match) => match[1]!,
     );
-  const text = (row: string): string => row.replace(/<[^>]*>/gu, "").trim();
+  const text = (row: string): string => withoutTags(row).trim();
   const logs = rows(await admin.get("/admin/logs"));
   for (const expected of [
     "Keg 6 label changed",

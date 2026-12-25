@@ -21,7 +21,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000 and sign in at http://127.0.0.1:3000/admin. `curl -fsS http://127.0.0.1:3000/healthz` returns readiness. Without `TAPBOARD_SECRET_KEY`, integration credentials can't be stored; everything else works. The [README](../README.md#configuration) lists every setting.
+Open http://127.0.0.1:3000 and sign in at http://127.0.0.1:3000/admin. `curl -fsS http://127.0.0.1:3000/healthz` returns readiness. Without `TAPBOARD_SECRET_KEY`, integration credentials can't be stored; everything else works. The [README](../README.md#configuration) lists every setting. The README's operator commands also exist as `npm run operator:reset-pin`, `operator:backup`, `operator:restore` and `operator:rotate-secret-key`.
 
 The built-in [Simulation](operations.md#built-in-simulation) is the main way to exercise Tapboard without hardware. When a change adds or alters data Tapboard accepts or shows, update `src/features/simulation/` (seed, sensors, runner) in the same change so the sample workspace produces it.
 
@@ -82,7 +82,7 @@ This needs Docker Engine with the Compose v2 plugin and an ignored `.env` holdin
 test ! -e .env && (umask 077; printf 'TAPBOARD_SECRET_KEY=' > .env; openssl rand -base64 32 | tr '+/' '-_' | tr -d '\n=' >> .env; printf '\n' >> .env)
 ```
 
-`.env.example` lists the other settings. Build, start, and control the service:
+The README lists the [other settings](../README.md#configuration). Build, start, and control the service:
 
 ```sh
 docker compose -f compose.dev.yaml up --build -d
@@ -125,9 +125,23 @@ Every implementation pull request description includes a `## MANUAL DEV TEST` se
 The version is in `package.json`. [Operations](operations.md#production-image) says what a major, minor and patch version promise; a migration needs at least a minor one. A pre-release looks like `1.3.0-beta.1` (`alpha`, `beta` or `rc`) and gets only its exact tag.
 
 1. In a pull request, run `npm version <version> --no-git-tag-version` and set the same version in `compose.production.example.yaml`. Merge it. Until the release is out, the example on `main` names an image that doesn't exist yet.
-2. On GitHub, open **Actions → Release → Run workflow** on `main`. It stops before building unless the commit is the unchanged result of a merged pull request whose required checks passed, and the version is higher than every published one.
-3. It builds each platform on its own kind of runner, runs the production container check on it, and scans it. A high or critical vulnerability that already has a fix stops the release; the log lists the others.
-4. Read the results, then choose **Review deployments → release → Approve**. The tested images are published, then the tag and the release. Rejecting leaves nothing behind.
+2. Run `node scripts/release-notes.ts` to see what the release would say (`git fetch --tags` first).
+3. On GitHub, open **Actions → Release → Run workflow** on `main`. It stops before building unless the commit is the unchanged result of a merged pull request whose required checks passed, and the version is higher than every published one.
+4. It builds each platform on its own kind of runner, runs the production container check on it, and scans it. A high or critical vulnerability that already has a fix stops the release; the log lists the others.
+5. Read the results and the notes in the run's summary, then choose **Review deployments → release → Approve**. The tested images are published, then the tag and the release. Rejecting leaves nothing behind.
+
+The notes come from the titles of the commits on `main` since the last release, which are the pull request titles:
+
+| Title starts with                     | Goes under                                          |
+| ------------------------------------- | --------------------------------------------------- |
+| `feat!:`, `fix!:` or another `!`      | Before you update: the operator has to do something |
+| `feat:`                               | New                                                 |
+| `fix:`                                | Fixed                                               |
+| `perf:`                               | Faster                                              |
+| `security:` or `fix(security):`       | Security                                            |
+| Anything else, and dependency updates | Under the hood, folded shut                         |
+
+So a title says what changes for the person who runs Tapboard, and a scope names the area: `feat(kegs): weigh kegs and check scales`. The notes of a release can still be edited on GitHub; its tag and file can't.
 
 A published version never changes. If the last steps fail, choose **Re-run failed jobs**: that publishes the same images. A completely new run builds other images, so it refuses a version whose image is already out; raise the version instead.
 

@@ -12,15 +12,14 @@ import { beverageTypeLabel } from "../src/features/web/admin/beverage-presentati
 import { filterForm, timestampLabel } from "../src/features/web/admin/presentation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { withoutTags } from "./fixtures/without-tags.ts";
 
 const ISO_TIMESTAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/u;
 
 /** The text a reader sees: markup and attribute values (such as `datetime`) removed. */
 function visibleText(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gu, " ")
-    .replace(/<[^>]*>/gu, " ")
-    .replace(/\s+/gu, " ");
+  const withoutScripts = html.replace(/<script\b[\s\S]*?<\/script\b[^>]*>/giu, " ");
+  return withoutTags(withoutScripts, " ").replace(/\s+/gu, " ");
 }
 
 void test("Overview, the Connections list and a connection's page use the same status word", async (context) => {

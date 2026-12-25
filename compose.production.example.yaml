@@ -1,21 +1,39 @@
-# Start with: docker compose -p tapboard-prod -f compose.production.example.yaml up -d
-# Compose 2.24+ supports the optional, ignored operator environment file.
-# Updates, LAN and reverse-proxy exposure are documented in docs/operations.md.
+# Save this as compose.yaml in its own folder and put your settings in a file named .env next to it.
+# The README's quick start creates that file. Then start with: docker compose up -d
+# Needs Compose 2.24 or later. docs/operations.md explains updates, backups and reverse proxies.
+
+# Another project name means another, empty data volume.
+name: tapboard
 
 services:
   tapboard:
     # The exact version, so an update happens only when you change it.
-    image: ${TAPBOARD_IMAGE:-ghcr.io/joe-cole1/tapboard:1.0.0}
+    image: ${TAPBOARD_IMAGE:-ghcr.io/joe-cole1/tapboard:1.0.1}
+    # Passes on every other setting in .env, such as the session limits in the README.
     env_file:
       - path: ${TAPBOARD_ENV_FILE:-.env}
         required: false
     environment:
+      # Required. Encrypts the passwords and tokens of your connections. Keep a copy: without it
+      # you have to enter them again. Create one with:
+      #   openssl rand -base64 32 | tr '+/' '-_' | tr -d '\n='
+      TAPBOARD_SECRET_KEY: ${TAPBOARD_SECRET_KEY:?Set TAPBOARD_SECRET_KEY in the .env file}
+
+      # Recommended. The exact address you open in the browser; Admin sign-in works only there.
+      # The default works on this computer only. For example http://192.168.1.50:3005
+      TAPBOARD_EXTERNAL_ORIGIN: ${TAPBOARD_EXTERNAL_ORIGIN:-http://127.0.0.1:3005}
+
+      # Only behind a reverse proxy: the exact address the proxy connects from.
+      # TAPBOARD_TRUSTED_PROXIES: 172.18.0.1
+
+      # Leave these as they are.
       NODE_ENV: production
       TAPBOARD_HOST: 0.0.0.0
       TAPBOARD_PORT: "3005"
       TAPBOARD_DATABASE_PATH: /app/data/tapboard-v2.sqlite3
-      TAPBOARD_EXTERNAL_ORIGIN: ${TAPBOARD_EXTERNAL_ORIGIN:-http://127.0.0.1:3005}
       TAPBOARD_SHUTDOWN_GRACE_MS: "5000"
+    # Recommended. Set TAPBOARD_PUBLISH_ADDRESS to this computer's own network address, such as
+    # 192.168.1.50, to open Tapboard from other devices. The default allows this computer only.
     ports:
       - "${TAPBOARD_PUBLISH_ADDRESS:-127.0.0.1}:${TAPBOARD_PUBLISH_PORT:-3005}:3005"
     user: "1000:1000"

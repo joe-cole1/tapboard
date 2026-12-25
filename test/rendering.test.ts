@@ -33,7 +33,7 @@ void test("file rendering uses a layout and partial while escaping hostile value
   assert.match(html, /<!doctype html>/);
   assert.match(html, /<title>&lt;script/);
   assert.match(html, /<main><p>&lt;script/);
-  assert.doesNotMatch(html, /<script>/);
+  assert.equal(html.toLowerCase().includes("<script>"), false);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /&amp;/);
   assert.match(html, /&quot;x&quot;/);

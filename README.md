@@ -4,27 +4,47 @@ Tapboard is a self-hosted taproom display for one homebrewing household. It show
 
 ## Quick start
 
-Install Node 24 and the locked dependencies (`better-sqlite3` may need a C/C++ toolchain to build):
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose 2.24 or later. In a terminal (bash):
 
-```sh
-npm ci
+1. Make a folder and download the Compose file of the newest release:
+
+   ```bash
+   mkdir tapboard && cd tapboard
+   curl -fL -o compose.yaml https://github.com/joe-cole1/tapboard/releases/latest/download/compose.production.example.yaml
+   ```
+
+2. Create the key that encrypts the passwords of your connections. Keep a copy of `.env` somewhere safe:
+
+   ```bash
+   (umask 077 && set -C && printf 'TAPBOARD_SECRET_KEY=%s\n' "$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '\n=')" > .env)
+   ```
+
+3. Start Tapboard:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+4. Choose the four-digit Admin PIN. Type it and press Enter; it stays hidden:
+
+   ```bash
+   IFS= read -r -s TAPBOARD_NEW_PIN; printf '\n'
+   printf '%s\n' "$TAPBOARD_NEW_PIN" | docker compose exec -T tapboard node src/operator/reset-pin.ts
+   unset TAPBOARD_NEW_PIN
+   ```
+
+Open http://127.0.0.1:3005 on the same computer, and sign in at http://127.0.0.1:3005/admin.
+
+**To open it from your phone or a tablet**, add the computer's own network address to `.env` and run `docker compose up -d` again. Then use exactly that address everywhere, or Admin sign-in fails:
+
+```dotenv
+TAPBOARD_PUBLISH_ADDRESS=192.168.1.50
+TAPBOARD_EXTERNAL_ORIGIN=http://192.168.1.50:3005
 ```
-
-Set the four-digit Admin PIN over stdin, then start the server. `TAPBOARD_EXTERNAL_ORIGIN` must be the address you open in the browser, or Admin sign-in fails:
-
-```bash
-export TAPBOARD_EXTERNAL_ORIGIN=http://127.0.0.1:3000
-IFS= read -r -s TAPBOARD_NEW_PIN; printf '\n'
-printf '%s\n' "$TAPBOARD_NEW_PIN" | npm run operator:reset-pin
-unset TAPBOARD_NEW_PIN
-npm start
-```
-
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":1}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
-For a server, use the ready-made image; you need only Docker. [Operations](docs/operations.md#deploy-with-compose) shows how to install, update and go back.
+[Operations](docs/operations.md#deploy-with-compose) shows how to update, back up, go back, and use HTTPS. To run Tapboard from its source code instead, see [Development](docs/development.md).
 
 ## Configuration
 
@@ -42,13 +62,13 @@ Tapboard reads environment variables only:
 | `TAPBOARD_SESSION_ABSOLUTE_MS`   | `31536000000` (365 days)                                | Admin session absolute limit, until a policy is saved in System                                                                          |
 | `TAPBOARD_SHUTDOWN_GRACE_MS`     | `5000`                                                  | How long shutdown waits for open requests                                                                                                |
 
-`.env.example` is a template for the Compose `.env` file. The production Compose file adds its own deployment variables and accepts a few legacy names; [operations](docs/operations.md) lists them.
+With Compose, put them in `.env`; [`.env.example`](.env.example) shows which are required, recommended and optional. The Compose file sets the listen address, port and database path itself, requires `TAPBOARD_SECRET_KEY`, and adds `TAPBOARD_PUBLISH_ADDRESS` and `TAPBOARD_PUBLISH_PORT` for the address and port on your computer. [Operations](docs/operations.md) also lists a few older names it accepts.
 
 The Admin PIN is exactly four ASCII digits; there is no default PIN and no browser reset. `TAPBOARD_SECRET_KEY` is independent of the PIN. Without it, or with the wrong key, stored integration credentials are unavailable but Tapboard keeps working and keeps the encrypted rows. Never put the PIN or key in a command argument, log, or browser field.
 
 ## Operator commands
 
-Each command reads secrets only from stdin and prints only safe metadata. In a container, run it with `docker compose … exec -T tapboard`; restoring needs Tapboard stopped.
+Each command reads secrets only from stdin and prints only safe metadata. In a container, run it with `docker compose exec -T tapboard`; restoring needs Tapboard stopped.
 
 | Command                                                         | Purpose                                                                                                                                                    |
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -57,19 +77,7 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 | `node src/operator/backup.ts [--keep count] [target-directory]` | Write integrity-checked online copies of the database (and the saved Simulation) to `<database directory>/backups` by default; `--keep` deletes older ones |
 | `node src/operator/restore.ts [--simulation]`                   | Replace the database with a backup from stdin, after checking it                                                                                           |
 
-In a checkout, `npm run operator:reset-pin` and the others do the same.
-
 [Operations](docs/operations.md) covers each in detail, including copying backups off the host and restoring.
-
-## Development checks
-
-| Command             | Purpose                                                                                                                                                                                                                                     |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`     | The full gate CI runs: format, lint, types, architecture and CSS rules, and the unit tests                                                                                                                                                  |
-| `npm run check:css` | The stylesheet rules only: no inline CSS, no undefined or unused classes, no duplicate selectors, every rule in a cascade layer, no colour literals outside the palettes, no `!important`, buttons only through `.button` and its modifiers |
-| `npm run test:e2e`  | The Playwright browser suite against a throwaway fixture server                                                                                                                                                                             |
-
-[Development](docs/development.md) lists every command.
 
 ## Features
 

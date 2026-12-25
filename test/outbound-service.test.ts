@@ -107,7 +107,6 @@ void test("destination defaults, immutable versions, safe projections, and paylo
       "discord",
     );
     assert.equal(JSON.stringify(created).includes("private-hook"), false);
-    assert.equal(JSON.stringify(created).includes("https://example.test/private-hook"), false);
     assert.equal(JSON.stringify(secrets.list()).includes("private-hook"), false);
 
     const edited = service.updateSettings(DESTINATION, { payloadFormat: "standard" });

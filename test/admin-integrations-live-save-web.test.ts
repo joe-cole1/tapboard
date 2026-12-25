@@ -33,7 +33,7 @@ void test("Outbound destination: settings and switches save live, endpoint and h
     .get()!;
   const base = `/admin/connections/${id}`;
   const page = await admin.get(base);
-  assert.equal(page.includes(ENDPOINT), false);
+  assert.equal(page.includes("private-path-sentinel"), false);
 
   const settingsForm = form(page, `${base}/settings`);
   assert.match(settingsForm, /data-autosave="blur"/u);

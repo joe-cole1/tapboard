@@ -25,10 +25,12 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
       tags: ${{ steps.plan.outputs.tags }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # the notes need every commit since the last release
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -38,6 +40,14 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/release-plan.ts
+      - name: Write the release notes
+        id: notes
+        run: |
+          set -euo pipefail
+          notes="$(node scripts/release-notes.ts)"
+          printf '%s\n' "$notes" >>"$GITHUB_STEP_SUMMARY"
+          end="$(openssl rand -hex 16)"
+          printf 'notes<<%s\n%s\n%s\n' "$end" "$notes" "$end" >>"$GITHUB_OUTPUT"
 
   build:
     needs: prepare
@@ -153,9 +163,10 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           DIGEST: ${{ needs.publish.outputs.digest }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
         run: |
           set -euo pipefail
           gh release create "v$VERSION" compose.production.example.yaml \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Tapboard $VERSION" \
-            --prerelease="$PRERELEASE" --generate-notes \
-            --notes "Image: \`ghcr.io/joe-cole1/tapboard:$VERSION\` (\`$DIGEST\`)"
+            --prerelease="$PRERELEASE" \
+            --notes "$NOTES"$'\n\n'"Image: \`ghcr.io/joe-cole1/tapboard:$VERSION\` (\`$DIGEST\`)"

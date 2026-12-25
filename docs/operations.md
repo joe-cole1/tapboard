@@ -28,13 +28,13 @@ The image is [distroless](https://github.com/GoogleContainerTools/distroless): N
 This proves that the image was built from this repository's `main` by its release workflow. It needs the [GitHub CLI](https://cli.github.com/), signed in:
 
 ```sh
-gh attestation verify oci://ghcr.io/joe-cole1/tapboard:1.0.0 --repo joe-cole1/tapboard --signer-workflow joe-cole1/tapboard/.github/workflows/release.yml --source-ref refs/heads/main
+gh attestation verify oci://ghcr.io/joe-cole1/tapboard:1.0.1 --repo joe-cole1/tapboard --signer-workflow joe-cole1/tapboard/.github/workflows/release.yml --source-ref refs/heads/main
 ```
 
 The image also holds a list of everything in it:
 
 ```sh
-docker buildx imagetools inspect ghcr.io/joe-cole1/tapboard:1.0.0 --format '{{ json (index .SBOM "linux/amd64") }}'
+docker buildx imagetools inspect ghcr.io/joe-cole1/tapboard:1.0.1 --format '{{ json (index .SBOM "linux/amd64") }}'
 ```
 
 ### Build it yourself
@@ -61,10 +61,10 @@ Canonical settings always win and keep their validation, even when invalid or em
 
 ## Deploy with Compose
 
-Use Docker Compose 2.24.0 or later. In an empty folder, download the example of the newest release:
+Use Docker Compose 2.24.0 or later. In an empty folder named `tapboard`, download the example of the newest release as `compose.yaml`. Run every command in this guide in that folder:
 
 ```sh
-curl -fLO https://github.com/joe-cole1/tapboard/releases/latest/download/compose.production.example.yaml
+curl -fL -o compose.yaml https://github.com/joe-cole1/tapboard/releases/latest/download/compose.production.example.yaml
 ```
 
 Put the encryption key and your settings in a file named `.env` next to it. Only its owner may read it (mode 0600):
@@ -76,24 +76,21 @@ Put the encryption key and your settings in a file named `.env` next to it. Only
 It refuses to replace an existing `.env`, because a new key can't read what the old one encrypted. Then start Tapboard and [set the PIN](#initialize-and-update):
 
 ```sh
-docker compose -p tapboard-prod -f compose.production.example.yaml up -d
-docker compose -p tapboard-prod -f compose.production.example.yaml ps
+docker compose up -d
+docker compose ps
 curl -fsS http://127.0.0.1:3005/healthz
 ```
 
-Keep a stable, separate project name such as `tapboard-prod`; changing it creates another named data volume. The example publishes `127.0.0.1:3005` by default, and enforces UID/GID 1000, a read-only root, a restricted 16 MiB `/tmp`, dropped capabilities, no-new-privileges, init, at most 1 GiB of memory and 128 processes and threads, SIGTERM with a 15-second grace, and one writable named data volume. Docker restarts Tapboard if it goes over the memory limit; the most measured was 400 MiB, with Simulation on and many pages loading at once. Only `/app/data` persists. A fresh named volume takes the image's directory ownership; an existing bind mount must already let UID/GID 1000 write. Do not run Tapboard as root to work around permissions.
+The file names its Compose project `tapboard` (the first release leaves that to the folder's name). Keep that name: another one starts with a new, empty data volume. If you started Tapboard with another name, such as `-p tapboard-prod`, keep using it on every command. The example publishes `127.0.0.1:3005` by default, and enforces UID/GID 1000, a read-only root, a restricted 16 MiB `/tmp`, dropped capabilities, no-new-privileges, init, at most 1 GiB of memory and 128 processes and threads, SIGTERM with a 15-second grace, and one writable named data volume. Docker restarts Tapboard if it goes over the memory limit; the most measured was 400 MiB, with Simulation on and many pages loading at once. Only `/app/data` persists. A fresh named volume takes the image's directory ownership; an existing bind mount must already let UID/GID 1000 write. Do not run Tapboard as root to work around permissions.
 
-`.env` is optional and loaded when present. It never enters an image or Git. Besides its owner and root, anyone who may use Docker on this computer can read the key, because Docker shows a container's settings.
+`.env` holds your settings; [`.env.example`](../.env.example) shows the required, recommended and optional ones. Without `TAPBOARD_SECRET_KEY`, Compose stops and says so. The file never enters an image or Git. Besides its owner and root, anyone who may use Docker on this computer can read the key, because Docker shows a container's settings.
 
-For an external file, export `TAPBOARD_ENV_FILE` and also pass it with `--env-file` on every Compose command, including `up`, `ps`, `exec`, and recreate. `TAPBOARD_ENV_FILE` supplies the container's runtime variables; `--env-file` supplies interpolation for the image, published address and port, and external origin. Without both, the loopback default can override the file's origin. Shell variables take precedence over the interpolation file. Never commit a real key or put it in a build argument, and avoid printing the interpolated Compose configuration, which can contain secrets. The container's host, port, and database path are fixed by the Compose file.
+To keep it elsewhere, export its absolute path in two variables before every Compose command. `TAPBOARD_ENV_FILE` supplies the container's runtime variables; `COMPOSE_ENV_FILES` supplies the key, image, published address and port, and external origin. With only the first, Compose stops because it can't find the key. Shell variables take precedence over the file. Never commit a real key or put it in a build argument, and avoid printing the interpolated Compose configuration, which can contain secrets. The container's host, port, and database path are fixed by the Compose file.
 
 ```sh
-export TAPBOARD_ENV_FILE=/absolute/path/to/tapboard.env
-docker compose --env-file "$TAPBOARD_ENV_FILE" -p tapboard-prod -f compose.production.example.yaml up -d
-docker compose --env-file "$TAPBOARD_ENV_FILE" -p tapboard-prod -f compose.production.example.yaml ps
+export TAPBOARD_ENV_FILE=/absolute/path/to/tapboard.env COMPOSE_ENV_FILES=/absolute/path/to/tapboard.env
+docker compose up -d
 ```
-
-The remaining commands use `--env-file "${TAPBOARD_ENV_FILE:-.env}"`, so create the selected file before running them.
 
 Set one exact browser-visible origin in `TAPBOARD_EXTERNAL_ORIGIN`. Admin sign-in and every Admin change are accepted only from that origin, so open Tapboard at exactly that address. For direct LAN HTTP, publish on the host's LAN address and set its exact origin, including the port; the container still listens on 3005:
 
@@ -149,7 +146,7 @@ networks:
     name: tapboard-proxy
 ```
 
-Pass both files in order: `docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml -f <operator-proxy-override> up -d`. The proxy forwards to `tapboard:3005`, and only the proxy publishes browser-facing ports. `TAPBOARD_TRUSTED_PROXIES` is still the proxy's exact observed address. Optional integrations need outbound network access, so do not make Tapboard's only network internal without another egress path.
+Pass both files in order: `docker compose -f compose.yaml -f <operator-proxy-override> up -d`. The proxy forwards to `tapboard:3005`, and only the proxy publishes browser-facing ports. `TAPBOARD_TRUSTED_PROXIES` is still the proxy's exact observed address. Optional integrations need outbound network access, so do not make Tapboard's only network internal without another egress path.
 
 ## Initialize and update
 
@@ -157,7 +154,7 @@ A clean volume starts an empty database with no PIN. Set the PIN over stdin with
 
 ```bash
 IFS= read -r -s TAPBOARD_NEW_PIN; printf '\n'
-printf '%s\n' "$TAPBOARD_NEW_PIN" | docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml exec -T tapboard node src/operator/reset-pin.ts
+printf '%s\n' "$TAPBOARD_NEW_PIN" | docker compose exec -T tapboard node src/operator/reset-pin.ts
 unset TAPBOARD_NEW_PIN
 ```
 
@@ -168,9 +165,9 @@ The same command recovers a forgotten PIN; it also revokes every session and cle
 Read the release notes, [take a backup](#back-up-and-restore) and copy it off the server. Then change the version in the `image:` line and start again. The project and its data volume stay:
 
 ```sh
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml pull
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml up -d
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml ps
+docker compose pull
+docker compose up -d
+docker compose ps
 curl -fsS http://127.0.0.1:3005/healthz
 ```
 
@@ -203,14 +200,14 @@ To rotate the key, pipe the old and new keys over stdin. The command verifies th
 ```bash
 IFS= read -r -s TAPBOARD_OLD_KEY; printf '\n'
 IFS= read -r -s TAPBOARD_NEW_KEY; printf '\n'
-printf '%s\n%s\n' "$TAPBOARD_OLD_KEY" "$TAPBOARD_NEW_KEY" | docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml exec -T tapboard node src/operator/rotate-secret-key.ts
+printf '%s\n%s\n' "$TAPBOARD_OLD_KEY" "$TAPBOARD_NEW_KEY" | docker compose exec -T tapboard node src/operator/rotate-secret-key.ts
 ```
 
 After it succeeds, replace only `TAPBOARD_SECRET_KEY` in the environment file (`TAPBOARD_ENV_FILE`, default `.env`), recreate the service, and clear the variables. You can do that in an editor. Or let this do it, which needs Node on the host:
 
 ```sh
 export TAPBOARD_NEW_KEY
-node --input-type=module <<'NODE' && docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml up -d --force-recreate
+node --input-type=module <<'NODE' && docker compose up -d --force-recreate
 import { readFileSync, writeFileSync, renameSync, lstatSync } from "node:fs";
 const path = process.env.TAPBOARD_ENV_FILE ?? ".env";
 if (!lstatSync(path).isFile() || lstatSync(path).isSymbolicLink()) throw new Error("Expected a regular env file");
@@ -230,7 +227,7 @@ unset TAPBOARD_OLD_KEY TAPBOARD_NEW_KEY
 `node src/operator/backup.ts [--keep count] [target-directory]` takes an online snapshot while Tapboard keeps running. The database uses SQLite's write-ahead log: the newest changes live in `tapboard-v2.sqlite3-wal` until SQLite folds them into the main file, so copying the main file alone can miss them. The command instead runs SQLite's `VACUUM INTO` on a read-only connection: it copies one committed state, including the log, into one complete file, and never migrates or modifies the source. Tapboard keeps recording while the snapshot reads. Each copy must pass SQLite's `quick_check` and foreign-key check before it gets its final name; otherwise the command exits nonzero. The saved Simulation database is copied too when it exists. The default target is `<database directory>/backups`, which in the production container is `/app/data/backups` on the persistent volume, because the root filesystem is read-only. An existing `/app/backups` mount can be the target when it's writable by UID 1000 and its filesystem supports hard links, which publish each finished copy without replacing anything. The command reads no stdin and never reads `TAPBOARD_SECRET_KEY`.
 
 ```sh
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml exec -T tapboard node src/operator/backup.ts
+docker compose exec -T tapboard node src/operator/backup.ts
 ```
 
 The command prints only each copy's path and size, such as `/app/data/backups/tapboard-v2-20261017T031500Z.sqlite3 (1048576 bytes)`; a Simulation copy has the same name plus `.simulation.sqlite3`. Names carry a UTC timestamp, and an existing file is never overwritten. If any copy fails, the command exits 1 and removes that copy, so every file under a backup name passed the check; a killed run can leave `*.partial` and `*.partial-journal` files to delete. A failure prints one stderr line with a fixed reason, such as `Operator command failed: the database stayed locked for 5 seconds.`, `… a backup with this name already exists.`, or `… the copy of the Simulation database failed its integrity check.`, so cron mail tells lock contention, a full disk, and corruption apart. Reasons never include error text, paths, or secrets; an unexpected error prints only `Operator command failed.` The copies contain the Admin PIN verifier and encrypted integration credentials, so each is created with mode 0600. A missing target directory is created with mode 0700; its parent must already exist.
@@ -238,7 +235,7 @@ The command prints only each copy's path and size, such as `/app/data/backups/ta
 Copy a backup out of the container, then move it off the host with your own tooling. `docker compose cp` keeps the 0600 mode:
 
 ```sh
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml cp tapboard:/app/data/backups/tapboard-v2-20261017T031500Z.sqlite3 /secure/tapboard-backups/
+docker compose cp tapboard:/app/data/backups/tapboard-v2-20261017T031500Z.sqlite3 /secure/tapboard-backups/
 ```
 
 Tapboard has no backup scheduler; use the server's own cron. This script, run from a crontab entry such as `15 3 * * * /usr/local/bin/tapboard-backup`, takes a backup. `--keep 7` then deletes all but the newest seven and their Simulation copies. It deletes nothing when the new backup fails, and never touches a file with another name. Copy new backups off the host in the same script if you rely on them for disaster recovery.
@@ -247,8 +244,8 @@ Tapboard has no backup scheduler; use the server's own cron. This script, run fr
 #!/bin/sh
 set -eu
 cd /path/to/tapboard
-export TAPBOARD_ENV_FILE=.env # or the absolute path of an external file; cron has no shell variables
-docker compose --env-file "$TAPBOARD_ENV_FILE" -p tapboard-prod -f compose.production.example.yaml exec -T tapboard node src/operator/backup.ts --keep 7
+# With a file outside this folder, export TAPBOARD_ENV_FILE and COMPOSE_ENV_FILES here: cron has no shell variables.
+docker compose exec -T tapboard node src/operator/backup.ts --keep 7
 ```
 
 Backups never contain `TAPBOARD_SECRET_KEY`. Store the key separately from them, for example in a password manager: anyone holding both a backup and its key can decrypt the stored credentials, and a restored database without the matching key keeps its encrypted credentials but cannot use them until that key is configured. Root-key rotation re-encrypts only the live database, so keep each key for as long as you keep backups made under it.
@@ -256,9 +253,9 @@ Backups never contain `TAPBOARD_SECRET_KEY`. Store the key separately from them,
 To restore, stop Tapboard, run the restore command, and start it again. Take a backup first if the current database might still be needed: restoring replaces it.
 
 ```sh
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml stop tapboard
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml run --rm -T tapboard node src/operator/restore.ts < /secure/tapboard-backups/tapboard-v2-20261017T031500Z.sqlite3
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml up -d
+docker compose stop tapboard
+docker compose run --rm -T tapboard node src/operator/restore.ts < /secure/tapboard-backups/tapboard-v2-20261017T031500Z.sqlite3
+docker compose up -d
 curl -fsS http://127.0.0.1:3005/healthz
 ```
 
@@ -412,5 +409,5 @@ The public display keeps rendering when part of a Tap card or Story fails, falli
 Follow the production logs with the same environment file and project:
 
 ```sh
-docker compose --env-file "${TAPBOARD_ENV_FILE:-.env}" -p tapboard-prod -f compose.production.example.yaml logs -f --tail=200 tapboard
+docker compose logs -f --tail=200 tapboard
 ```
