@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto";
+
 import { ApplicationError } from "../../shared/errors.ts";
 import { validateUpdateCustomBeverageInput } from "../beverages/beverage-validation.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type { EffectiveBeveragePresentation } from "../beverages/types.ts";
+import { DAY_MS } from "../forecasting/forecast.ts";
 import { createHealthService } from "../health/service.ts";
 import { createMachineKeyService } from "../machine-keys/service.ts";
+import { RatingsService } from "../ratings/service.ts";
+import type { Rating } from "../ratings/types.ts";
 import { createTapService } from "../taps/service.ts";
 import { DetectorService } from "../telemetry/detector-service.ts";
+import { insertCompletedPourIdempotently } from "../telemetry/repositories/detector.ts";
 import { TelemetryService } from "../telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validation.ts";
 import { HISTORY_BEERS } from "./history-beers.ts";
@@ -40,6 +46,10 @@ const SAMPLE_POLLING_SETTINGS = {
 };
 // A flow-only Tap reads its Fill as full until pours are recorded, so Tap 4's keg starts full.
 const FRACTIONS = [0.93, 0.78, 0.6, 1, 0.27, 1, 1] as const;
+/** Kegs that have been on their Tap for so many days show an estimate; the others are new. */
+const DAYS_ON_TAP: Readonly<Record<number, number>> = { 2: 12, 3: 20, 5: 13 };
+/** The flow meter's Tap pours the cider; the beer from the history stays without a keg. */
+const CIDER_TAP = FLOW_ONLY_TAP;
 const LEGACY_PROFILES = [
   ...LEGACY_BEERS.map(({ fraction: _fraction, ...profile }) => ({
     ...profile,
@@ -236,6 +246,61 @@ function seedQuietSensors(dependencies: SimulationDependencies, startedAt: Date)
   });
 }
 
+/** Puts a keg on its Tap some days ago and pours a few glasses from it every evening since. */
+function assignDaysAgo(
+  { database }: SimulationDependencies,
+  tapId: string,
+  fillId: string,
+  { days, pouredMl, now }: { days: number; pouredMl: number; now: Date },
+): void {
+  const assignedAt = now.getTime() - days * DAY_MS;
+  const clock = () => new Date(assignedAt);
+  const detector = new DetectorService(database, { now: clock });
+  const { assignment } = createTapService(database, {
+    extensionPort: detector,
+    now: clock,
+  }).assignFill(tapId, { fillId }, { actorType: "system" });
+  const epochId = detector.diagnostics(tapId).epoch!.id;
+  const glasses = Math.max(1, Math.round(pouredMl / days / (12 * SIMULATION_OUNCE_ML)));
+  for (let glass = 0; glass < days * glasses; glass += 1) {
+    const evening = assignedAt + Math.floor(glass / glasses) * DAY_MS + 6 * 60 * 60_000;
+    const startedAt = evening + (glass % glasses) * 30 * 60_000;
+    const completedAt = new Date(startedAt + 20_000).toISOString();
+    const id = randomUUID();
+    insertCompletedPourIdempotently(database, {
+      id,
+      effectKey: id,
+      fillId,
+      tapId,
+      assignmentId: assignment.id,
+      epochId,
+      detectorSessionId: id,
+      canonicalVolumeMl: pouredMl / (days * glasses),
+      startedAt: new Date(startedAt).toISOString(),
+      completedAt,
+      createdAt: completedAt,
+    });
+  }
+}
+
+/** Ratings for two kegs; the second was a mystery during its first ones. */
+function seedRatings({ database, tapService }: SimulationDependencies): void {
+  const actor = { actorType: "system" } as const;
+  const ratings = new RatingsService({ database, tapService });
+  const tap = (tapNumber: number) =>
+    tapService.listTaps().find((candidate) => candidate.tapNumber === tapNumber)!;
+  const rate = (tapNumber: number, given: Readonly<Record<Rating, number>>) => {
+    for (const [rating, count] of Object.entries(given))
+      for (let index = 0; index < count; index += 1) ratings.rate(tap(tapNumber).id, rating);
+  };
+  rate(2, { not_for_me: 1, good: 4, love_it: 7 });
+  const { fillId } = tap(3).activeAssignment!;
+  tapService.setFillMystery(fillId, { mystery: true }, actor);
+  rate(3, { not_for_me: 0, good: 2, love_it: 3 });
+  tapService.setFillMystery(fillId, { mystery: false }, actor);
+  rate(3, { not_for_me: 2, good: 3, love_it: 1 });
+}
+
 /** A CO₂ tank on a scale that belongs to no Tap, with a warning before it runs out. */
 function seedTank({ equipmentService, signalService }: SimulationDependencies): void {
   const actor = { actorType: "system" } as const;
@@ -311,6 +376,32 @@ export function seedSimulation(
       layoutMode: display.layoutMode,
       timeZone: SIMULATION_TIME_ZONE,
     });
+    // A cider with its own recipe and tasting overrides, for the Beverage page's tabs. Somebody
+    // filled in an IBU, which guests don't see for a cider.
+    const cider = beverageService.createCustomBeverage(
+      {
+        name: "Sample Orchard Cider",
+        beverageType: "cider",
+        abv: 6.2,
+        ibu: 4,
+        og: 1.05,
+        fg: 1.003,
+        displayColor: "#E3B04B",
+        fillGlass: "stange",
+        description: "Fictional sample cider for the built-in Simulation workspace.",
+        recipe: {
+          notes: "Pressed dessert apples, fermented cool and dry.",
+          ingredients: [
+            { name: "Apple juice", amount: 20, unit: "L" },
+            { name: "Cider yeast", amount: 1, unit: "packet" },
+            { name: "Cinnamon stick", amount: 1, unit: "items" },
+          ],
+          steps: [{ name: "Ferment", temperatureC: 16, timeMinutes: 20_160 }],
+        },
+        sensoryOverrides: { sweetness: 3, tartness: 6, body: 2 },
+      },
+      actor,
+    );
     for (const [index, beer] of HISTORY_BEERS.entries()) {
       const number = index + 1;
       const beverage = beverageService.createCustomBeverage(beer.profile, actor);
@@ -328,8 +419,18 @@ export function seedSimulation(
         },
         actor,
       );
+      const filled = number === CIDER_TAP ? cider : beverage;
+      const daysOnTap = DAYS_ON_TAP[number] ?? 0;
       const fill = fillService.createFill(
-        { beverageId: beverage.beverage.id, kegId: keg.id },
+        {
+          beverageId: filled.beverage.id,
+          kegId: keg.id,
+          ...(daysOnTap === 0
+            ? {}
+            : {
+                fillDate: new Date(now().getTime() - daysOnTap * DAY_MS).toISOString().slice(0, 10),
+              }),
+        },
         actor,
       );
       const remainingMl = keg.capacityMl * FRACTIONS[index]!;
@@ -379,7 +480,13 @@ export function seedSimulation(
           actor,
         );
       }
-      tapService.assignFill(tap.id, { fillId: fill.id }, actor);
+      if (daysOnTap === 0) tapService.assignFill(tap.id, { fillId: fill.id }, actor);
+      else
+        assignDaysAgo(dependencies, tap.id, fill.id, {
+          days: daysOnTap,
+          pouredMl: keg.capacityMl - remainingMl,
+          now: now(),
+        });
       if (number === 1) {
         // Take the first keg off once and put it back (a line clean), so the Tap page's History
         // tab has an ended Fill to show beside the one on tap.
@@ -396,30 +503,7 @@ export function seedSimulation(
         sequence: 0,
       });
     }
-    // A cider nobody pours yet, with its own recipe and tasting overrides, and an empty keg to
-    // fill it into: the Beverage page's Recipe, Sensory and Current usage tabs, a non-beer
-    // display colour, and a Physical Keg without a Fill.
-    const cider = beverageService.createCustomBeverage(
-      {
-        name: "Sample Orchard Cider",
-        beverageType: "cider",
-        abv: 6.2,
-        og: 1.05,
-        fg: 1.003,
-        description: "Fictional sample cider for the built-in Simulation workspace.",
-        recipe: {
-          notes: "Pressed dessert apples, fermented cool and dry.",
-          ingredients: [
-            { name: "Apple juice", amount: 20, unit: "L" },
-            { name: "Cider yeast", amount: 1, unit: "packet" },
-            { name: "Cinnamon stick", amount: 1, unit: "items" },
-          ],
-          steps: [{ name: "Ferment", temperatureC: 16, timeMinutes: 20_160 }],
-        },
-        sensoryOverrides: { sweetness: 3, tartness: 6, body: 2 },
-      },
-      actor,
-    );
+    // An empty keg to fill: a Physical Keg without a Fill.
     kegService.createKeg(
       {
         kegNumber: HISTORY_BEERS.length + 1,
@@ -453,6 +537,7 @@ export function seedSimulation(
       throw new Error("The sample kicked keg could not be ended.");
     }
     seedQuietSensors(dependencies, now());
+    seedRatings(dependencies);
     seedTank(dependencies);
     setSeeded(database);
     return listSensors(database);

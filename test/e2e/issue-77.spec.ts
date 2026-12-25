@@ -212,8 +212,8 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
   await page.mouse.down();
   await page.waitForTimeout(700);
   await expect(card).toHaveClass(/is-pour-preview/u);
-  await expect(card.locator("[data-pour-preview-status]")).toHaveText("Now pouring");
-  await expect(card.locator("[data-pour-preview-status]")).toBeVisible();
+  await expect(card.locator("[data-pour-status]")).toHaveText("Now pouring");
+  await expect(card.locator("[data-pour-status]")).toBeVisible();
   await page.mouse.up();
 
   await expect(page).toHaveURL(/\/$/u);
@@ -235,11 +235,8 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
   await page.mouse.down();
   await page.waitForTimeout(700);
   await expect(nonStoryCard).toHaveClass(/is-pour-preview/u);
-  await expect(nonStoryCard.locator("[data-pour-preview-status]")).toHaveAttribute(
-    "aria-live",
-    "polite",
-  );
-  await expect(nonStoryCard.locator("[data-pour-preview-status]")).toBeVisible();
+  await expect(nonStoryCard.locator("[data-pour-status]")).toHaveAttribute("aria-live", "polite");
+  await expect(nonStoryCard.locator("[data-pour-status]")).toBeVisible();
   await page.mouse.up();
   expect(await nonStoryCard.getAttribute("data-fill-percent")).toBe(nonStoryInitialFill);
   await expect(nonStoryCard).not.toHaveClass(/is-pour-preview/u, { timeout: 4_000 });
@@ -266,10 +263,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   await expect(article).toHaveAttribute("data-admin-pour-preview", "true");
   await expect(article).toHaveAttribute("tabindex", "0");
   await expect(article).toHaveAttribute("aria-keyshortcuts", "Shift+Space");
-  await expect(article.locator("[data-pour-preview-status]")).toHaveAttribute(
-    "aria-live",
-    "polite",
-  );
+  await expect(article.locator("[data-pour-status]")).toHaveAttribute("aria-live", "polite");
 
   await admin.goto("/admin/taps");
   const adminRow = admin.locator(`tr[data-tap-id="${tapId}"]`);
@@ -290,10 +284,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   await expect(article).toHaveAttribute("data-admin-pour-preview", "true");
   await expect(article).toHaveAttribute("tabindex", "0");
   await expect(article).toHaveAttribute("aria-keyshortcuts", "Shift+Space");
-  await expect(article.locator("[data-pour-preview-status]")).toHaveAttribute(
-    "aria-live",
-    "polite",
-  );
+  await expect(article.locator("[data-pour-status]")).toHaveAttribute("aria-live", "polite");
 
   let publicPostCount = 0;
   page.on("request", (request) => {
@@ -302,7 +293,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   await article.focus();
   await page.keyboard.press("Shift+Space");
   await expect(article).toHaveClass(/is-pour-preview/u);
-  await expect(article.locator("[data-pour-preview-status]")).toBeVisible();
+  await expect(article.locator("[data-pour-status]")).toBeVisible();
   expect(await article.getAttribute("data-fill-percent")).toBe(initialFill);
 
   const graphic = article.locator(".tap-graphic");

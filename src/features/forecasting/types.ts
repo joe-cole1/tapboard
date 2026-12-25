@@ -15,17 +15,7 @@ export type ForecastReason =
   | "invalid_pour_timestamp"
   | "invalid_pour_observation"
   | "stale_current_volume"
-  | "no_consumption_samples"
   | "invalid_observation_range";
-
-export type ForecastConfidenceLevel = "high" | "medium" | "low";
-export type ForecastMethodId = "circular_moving_block_bootstrap_7d" | "fallback_24oz_per_4d";
-
-export interface ForecastConfidence {
-  readonly level: ForecastConfidenceLevel;
-  readonly status: ForecastStatus;
-  readonly reason: ForecastReason;
-}
 
 export interface BeveragePourSetting {
   readonly beverageId: string;
@@ -40,20 +30,16 @@ export interface EffectiveServingSize {
   readonly source: "beverage" | "global";
 }
 
-export interface ForecastMethod {
-  readonly id: ForecastMethodId;
-  readonly bootstrapSamples: number;
-  readonly validBootstrapSamples: number;
-  readonly fallback: boolean;
+/** One stay on a Tap; still there when `to` is null. */
+export interface OnTapPeriod {
+  readonly from: string;
+  readonly to: string | null;
 }
-
-export type PublicForecastMethod = Pick<ForecastMethod, "id" | "fallback">;
 
 export interface ForecastFillInput {
   readonly id: string;
   readonly endedAt: string | null;
-  /** The first observation after this Fill became assigned; null means none exists. */
-  readonly observationStart: string | null;
+  readonly onTap: readonly OnTapPeriod[];
 }
 
 export interface ForecastPourInput {
@@ -117,26 +103,15 @@ export interface ForecastInput {
   readonly now: string | Date | number;
 }
 
-export interface ForecastRange {
-  readonly earliestDays: number;
-  readonly medianDays: number;
-  readonly latestDays: number;
-  readonly p10Days: number;
-  readonly p50Days: number;
-  readonly p90Days: number;
-  readonly earliestDepletionAt: string;
-  readonly medianDepletionAt: string;
-  readonly latestDepletionAt: string;
-}
-
 export interface PublicForecastProjection {
   readonly status: ForecastStatus;
   readonly reason: ForecastReason;
-  readonly days: ForecastRange | null;
+  /** Null until there is enough to go by. */
+  readonly daysRemaining: number | null;
+  /** Too short on Tap for a first estimate. */
+  readonly isNew: boolean;
   readonly servingsRemaining: number | null;
   readonly servingSizeMl: number;
-  readonly confidence: ForecastConfidence;
-  readonly method: PublicForecastMethod | null;
 }
 
 export interface ForecastAnomalyCounts {
@@ -148,10 +123,6 @@ export interface ForecastAnomalyCounts {
 }
 
 export interface AdminForecastProjection extends PublicForecastProjection {
-  readonly method: ForecastMethod | null;
-  readonly observationStart: string | null;
-  readonly observationEnd: string | null;
-  readonly dailyConsumptionMl: readonly number[];
   readonly qualifyingPours: number;
   readonly anomalies: ForecastAnomalyCounts;
   readonly totalVolumeMl: number | null;

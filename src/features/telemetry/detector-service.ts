@@ -118,12 +118,12 @@ export interface DetectorServiceOptions {
   /** Transaction-local notification for each newly persisted completed pour. */
   readonly onPourCompleted?: (database: DatabaseExecutor, pour: CompletedPourEventContext) => void;
   /**
-   * Runs after a `processDue` run that recorded pours commits, with the Taps those pours belong
-   * to. A pour that closes on maintenance has no ingest to refresh the display or health, so
-   * this is where the composition root does it. `processDue` opens its own top-level
-   * transaction, so never call it inside another one.
+   * Runs after a `processDue` run that ended pours commits, with the Taps those pours belong to,
+   * recorded or too small to be. A pour that ends on maintenance has no ingest to refresh the
+   * display or health, so this is where the composition root does it. `processDue` opens its own
+   * top-level transaction, so never call it inside another one.
    */
-  readonly onPoursCommitted?: (tapIds: readonly string[], at: Date) => void;
+  readonly onPoursEnded?: (tapIds: readonly string[], at: Date) => void;
 }
 
 export interface DetectorMaintenanceOptions {
@@ -149,6 +149,8 @@ export interface ScaleDetection {
 
 export interface DetectorDiagnostics {
   readonly tapId: string;
+  /** Whether beer is known to be flowing, for the display: a scale gone silent can't say so. */
+  readonly pouring: boolean;
   readonly epoch: null | {
     readonly id: string;
     readonly sourceId: string | null;
@@ -192,6 +194,9 @@ export interface DetectorDiagnostics {
     readonly diagnosticCode: TelemetryEpochState["lastDiagnosticCode"];
   };
 }
+
+/** A scale quiet for this long, and for three of its usual intervals, no longer shows its pour. */
+const SHORTEST_SILENCE_MS = 15_000;
 
 const INTEGER_CONFIG_FIELDS = new Set<keyof DetectorConfig>([
   "candidateSamples",
@@ -305,9 +310,9 @@ export class DetectorService
   readonly #ids: () => string;
   readonly #now: () => Date;
   readonly #onPourCompleted?: DetectorServiceOptions["onPourCompleted"];
-  readonly #onPoursCommitted?: DetectorServiceOptions["onPoursCommitted"];
-  /** The Taps whose pours the running `processDue` has recorded; undefined outside it. */
-  #pouredTapIds: Set<string> | undefined;
+  readonly #onPoursEnded?: DetectorServiceOptions["onPoursEnded"];
+  /** The Taps whose pours the running `processDue` has ended; undefined outside it. */
+  #endedTapIds: Set<string> | undefined;
   #maintenanceTimer: NodeJS.Timeout | undefined;
 
   constructor(database: DatabaseExecutor, options: DetectorServiceOptions = {}) {
@@ -315,7 +320,7 @@ export class DetectorService
     this.#ids = options.idFactory ?? randomUUID;
     this.#now = options.now ?? (() => new Date());
     this.#onPourCompleted = options.onPourCompleted;
-    this.#onPoursCommitted = options.onPoursCommitted;
+    this.#onPoursEnded = options.onPoursEnded;
   }
 
   onAssignmentOpened(database: DatabaseExecutor, context: AssignmentOpenedContext): void {
@@ -533,20 +538,20 @@ export class DetectorService
 
   /**
    * Closes due flow pours and advances due detector states. Returns the Taps whose pours this
-   * run recorded, after reporting them to `onPoursCommitted` once the transaction commits.
+   * run ended, after reporting them to `onPoursEnded` once the transaction commits.
    */
   processDue(now: Date = this.#currentTime()): readonly string[] {
     const nowMs = now.getTime();
     if (Number.isNaN(nowMs)) throw new TypeError("Invalid detector clock");
-    const pouredTapIds = new Set<string>();
-    this.#pouredTapIds = pouredTapIds;
+    const endedTapIds = new Set<string>();
+    this.#endedTapIds = endedTapIds;
     try {
       this.#database.withTransaction(() => this.#processDueInTransaction(nowMs));
     } finally {
-      this.#pouredTapIds = undefined;
+      this.#endedTapIds = undefined;
     }
-    const tapIds = [...pouredTapIds].sort();
-    if (tapIds.length > 0) this.#onPoursCommitted?.(tapIds, now);
+    const tapIds = [...endedTapIds].sort();
+    if (tapIds.length > 0) this.#onPoursEnded?.(tapIds, now);
     return tapIds;
   }
 
@@ -791,11 +796,13 @@ export class DetectorService
   diagnostics(tapId: string): DetectorDiagnostics {
     this.#requireTap(tapId);
     const epoch = readOpenTelemetryEpochForTap(this.#database, tapId);
-    if (epoch === undefined) return { tapId, epoch: null, detector: null, measurement: null };
+    if (epoch === undefined)
+      return { tapId, pouring: false, epoch: null, detector: null, measurement: null };
     const state = readTelemetryEpochState(this.#database, epoch.id);
     if (state === undefined) throw new Error("Telemetry epoch runtime state is missing");
     return {
       tapId,
+      pouring: this.#isPouring(epoch, state),
       epoch: {
         id: epoch.id,
         sourceId: epoch.sourceId,
@@ -846,6 +853,17 @@ export class DetectorService
               diagnosticCode: state.lastDiagnosticCode,
             },
     };
+  }
+
+  #isPouring(epoch: TelemetryEpoch, state: TelemetryEpochState): boolean {
+    if (readTelemetryEpochFlowState(this.#database, epoch.id)?.pour != null) return true;
+    if (state.phase !== "pouring") return false;
+    // Counted on the server's clock: the scale's own may be wrong.
+    const { intervalMs } = measureScale(this.#history(this.#database, epoch.id)) ?? {
+      intervalMs: 0,
+    };
+    const silentMs = this.#currentTime().getTime() - asEpochMs(state.updatedAt);
+    return silentMs <= Math.max(SHORTEST_SILENCE_MS, 3 * intervalMs);
   }
 
   /** The measured scale and the detector settings in use on a Tap, for its Sensors tab. */
@@ -1077,6 +1095,7 @@ export class DetectorService
     const next = { ...flow, ...transition.state, updatedAt };
     if (!updateTelemetryEpochFlowState(database, next))
       throw new Error("Telemetry epoch flow state is missing");
+    if (flow.pour !== null && next.pour === null) this.#endedTapIds?.add(epoch.tapId);
     for (const effect of transition.effects) {
       if (effect.type === "flow_pour_completed") this.#recordPour(database, epoch, effect);
     }
@@ -1183,6 +1202,8 @@ export class DetectorService
     for (let iteration = 0; iteration < 4; iteration += 1) {
       const transition = advanceDetector(state, history, config, now);
       if (transition.effects.length === 0 && transition.state.phase === state.phase) return;
+      if (state.phase === "pouring" && transition.state.phase !== "pouring")
+        this.#endedTapIds?.add(epoch.tapId);
       this.#persist(
         database,
         epoch,
@@ -1312,7 +1333,6 @@ export class DetectorService
       createdAt: iso(effect.completedAtMs),
     });
     if (!result.created) return;
-    this.#pouredTapIds?.add(epoch.tapId);
     appendActivity(
       database,
       {

@@ -82,7 +82,9 @@ export const READ_KEYS_SCHEMA_VERSION = 40;
 export const READ_KEYS_MIGRATION_NAME = "read-keys";
 export const SIGN_IN_LIMITS_SCHEMA_VERSION = 41;
 export const SIGN_IN_LIMITS_MIGRATION_NAME = "sign-in-limits";
-export const CURRENT_SCHEMA_VERSION = SIGN_IN_LIMITS_SCHEMA_VERSION;
+export const FILL_RATINGS_SCHEMA_VERSION = 42;
+export const FILL_RATINGS_MIGRATION_NAME = "fill-ratings";
+export const CURRENT_SCHEMA_VERSION = FILL_RATINGS_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4886,6 +4888,22 @@ const SIGN_IN_LIMITS_SCHEMA_OBJECTS = [
   ["table", "sign_in_failures"],
 ] as const;
 
+/** Counts only: nothing says who gave a rating, or when. */
+const FILL_RATINGS_SCHEMA_SQL = `
+  CREATE TABLE fill_ratings (
+    fill_id TEXT NOT NULL REFERENCES fills(id) ON DELETE CASCADE,
+    blind INTEGER NOT NULL CHECK (blind IN (0, 1)),
+    rating TEXT NOT NULL CHECK (rating IN ('not_for_me', 'good', 'love_it')),
+    count INTEGER NOT NULL CHECK (count > 0),
+    PRIMARY KEY (fill_id, blind, rating)
+  );
+`;
+
+const FILL_RATINGS_SCHEMA_OBJECTS = [
+  ...SIGN_IN_LIMITS_SCHEMA_OBJECTS,
+  ["table", "fill_ratings"],
+] as const;
+
 function validateHealthThresholdChecksSchema(
   database: DatabaseExecutor,
   version: number = HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION,
@@ -4899,24 +4917,27 @@ function validateHealthThresholdChecksSchema(
   const eventSubscriptions = version >= EVENT_SUBSCRIPTIONS_SCHEMA_VERSION;
   const readKeys = version >= READ_KEYS_SCHEMA_VERSION;
   const signInLimits = version >= SIGN_IN_LIMITS_SCHEMA_VERSION;
+  const fillRatings = version >= FILL_RATINGS_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    signInLimits
-      ? SIGN_IN_LIMITS_SCHEMA_OBJECTS
-      : readKeys
-        ? READ_KEYS_SCHEMA_OBJECTS
-        : equipment
-          ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
-          : signalPolling
-            ? SIGNAL_POLLING_SCHEMA_OBJECTS
-            : signalMappings
-              ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
-              : connections
-                ? CONNECTIONS_SCHEMA_OBJECTS
-                : fillMystery
-                  ? FILL_MYSTERY_SCHEMA_OBJECTS
-                  : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}${signInLimits ? `\n${SIGN_IN_LIMITS_SCHEMA_SQL}` : ""}`,
+    fillRatings
+      ? FILL_RATINGS_SCHEMA_OBJECTS
+      : signInLimits
+        ? SIGN_IN_LIMITS_SCHEMA_OBJECTS
+        : readKeys
+          ? READ_KEYS_SCHEMA_OBJECTS
+          : equipment
+            ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
+            : signalPolling
+              ? SIGNAL_POLLING_SCHEMA_OBJECTS
+              : signalMappings
+                ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
+                : connections
+                  ? CONNECTIONS_SCHEMA_OBJECTS
+                  : fillMystery
+                    ? FILL_MYSTERY_SCHEMA_OBJECTS
+                    : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}${signInLimits ? `\n${SIGN_IN_LIMITS_SCHEMA_SQL}` : ""}${fillRatings ? `\n${FILL_RATINGS_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -5307,6 +5328,16 @@ export const SIGN_IN_LIMITS_MIGRATION: MigrationDefinition = {
   },
 };
 
+/** v42 counts what guests think of each keg, apart for those who rated it as a mystery. */
+export const FILL_RATINGS_MIGRATION: MigrationDefinition = {
+  version: FILL_RATINGS_SCHEMA_VERSION,
+  name: FILL_RATINGS_MIGRATION_NAME,
+  apply(database) {
+    database.execute(FILL_RATINGS_SCHEMA_SQL);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -5350,6 +5381,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   EVENT_SUBSCRIPTIONS_MIGRATION,
   READ_KEYS_MIGRATION,
   SIGN_IN_LIMITS_MIGRATION,
+  FILL_RATINGS_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5404,7 +5436,8 @@ function applyMigration(
         migration.version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION ||
         migration.version === EVENT_SUBSCRIPTIONS_SCHEMA_VERSION ||
         migration.version === READ_KEYS_SCHEMA_VERSION ||
-        migration.version === SIGN_IN_LIMITS_SCHEMA_VERSION)
+        migration.version === SIGN_IN_LIMITS_SCHEMA_VERSION ||
+        migration.version === FILL_RATINGS_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5554,7 +5587,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === EQUIPMENT_AND_FALLBACK_SCHEMA_VERSION ||
     version === EVENT_SUBSCRIPTIONS_SCHEMA_VERSION ||
     version === READ_KEYS_SCHEMA_VERSION ||
-    version === SIGN_IN_LIMITS_SCHEMA_VERSION
+    version === SIGN_IN_LIMITS_SCHEMA_VERSION ||
+    version === FILL_RATINGS_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

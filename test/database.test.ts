@@ -222,6 +222,7 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         { type: "table", name: "equipment_readings" },
         { type: "table", name: "fill_display_preferences" },
         { type: "table", name: "fill_mystery" },
+        { type: "table", name: "fill_ratings" },
         { type: "table", name: "fill_settings" },
         { type: "table", name: "fills" },
         { type: "table", name: "forecast_settings" },
@@ -393,7 +394,7 @@ void test("an in-memory database bootstraps the same canonical schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      196,
+      197,
     );
     assert.equal(
       database
@@ -1053,6 +1054,7 @@ void test("an exact v1 database upgrades to v22 with all ledger entries", (conte
         { version: 39, name: "event-subscriptions" },
         { version: 40, name: "read-keys" },
         { version: 41, name: "sign-in-limits" },
+        { version: 42, name: "fill-ratings" },
       ],
     );
   } finally {
@@ -1583,7 +1585,7 @@ void test("a clean version 0 database upgrades through the canonical v22 schema"
 
   withFixture(path, (database) => {
     assert.equal(readUserVersion(database), CURRENT_SCHEMA_VERSION);
-    assert.equal(readSchemaObjects(database).length, 196);
+    assert.equal(readSchemaObjects(database).length, 197);
   });
 });
 

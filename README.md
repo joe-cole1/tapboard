@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":41}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":42}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -80,6 +80,8 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **Recipe flavor guidance.** Brew Story shows eight axes (malt, hops, bitterness, sweetness, body, roast, tartness, alcohol). Each comes from a manual override, the recipe, a reviewed style baseline, or shows as unknown. It is a deterministic heuristic over a local catalog of producers' ingredient data, not a trained model, and needs no extra service. A linked Brewfather batch's description is its recipe `teaser`; batch and recipe notes are never shown. See [the flavor model](docs/flavor-model.md) and [catalog sources](docs/flavor-catalog-sources.md).
 - **Recipe file import.** A Custom beverage can take one recipe file: a Brewfather batch or recipe JSON export, BeerJSON, or BeerXML (BeerSmith, Brewer's Friend, Grainfather and others export it). It feeds the recipe sheet and flavor guidance with no Brewfather account; see [operations](docs/operations.md#import-a-recipe-file).
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
+- **How long a keg lasts.** A card says "About 10 days" once a keg has been on for a week, from how much was poured lately, and "New!" before that. During a real pour it shows the beer running.
+- **Guest ratings.** Guests can press "Not for me", "Good" or "Love it" on a beer's Story, also for a mystery beer. Only Admin shows the counts, per keg and per beverage.
 - **Connections.** One list shows every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook and read key connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
 - **Outbound events.** Pours, keg changes, low kegs, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
 - **Live state.** Home Assistant, a webhook or an MQTT broker can also get what is on each Tap and how much is left, when it changes and on a schedule, for example to show your Taps on a Home Assistant dashboard or in Brewfather's Custom Stream. Over MQTT, Home Assistant can add the Taps as devices by itself.

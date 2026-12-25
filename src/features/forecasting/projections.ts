@@ -7,13 +7,9 @@ export function toPublicForecastProjection(
   return {
     status: forecast.status,
     reason: forecast.reason,
-    days: forecast.days,
+    daysRemaining: forecast.daysRemaining,
+    isNew: forecast.isNew,
     servingsRemaining: forecast.servingsRemaining,
     servingSizeMl: forecast.servingSizeMl,
-    confidence: forecast.confidence,
-    method:
-      forecast.method === null
-        ? null
-        : { id: forecast.method.id, fallback: forecast.method.fallback },
   };
 }

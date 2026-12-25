@@ -339,53 +339,6 @@ void test("an open dashboard asks for every card each minute, so an old reading 
   ]);
 });
 
-const { watchUtcDayChanges } = (await import(
-  new URL("../public/js/utc-day-refresh.js", import.meta.url).href
-)) as {
-  watchUtcDayChanges: (
-    refresh: () => void,
-    clock: {
-      now: () => number;
-      setTimer: (callback: () => void, delay: number) => number;
-      clearTimer: (timer: number | undefined) => void;
-    },
-  ) => { check: () => void; stop: () => void };
-};
-
-void test("badge day refresh handles midnight, sleeping displays, and resume without duplicate timers", () => {
-  let now = Date.parse("2026-08-17T23:59:59.000Z");
-  let refreshed = 0;
-  let nextId = 0;
-  const timers = new Map<number, { callback: () => void; delay: number }>();
-  const watcher = watchUtcDayChanges(() => refreshed++, {
-    now: () => now,
-    setTimer(callback, delay) {
-      timers.set(++nextId, { callback, delay });
-      return nextId;
-    },
-    clearTimer(timer) {
-      if (timer !== undefined) timers.delete(timer);
-    },
-  });
-  assert.equal(refreshed, 0);
-  assert.equal(timers.get(nextId)?.delay, 1_000);
-  now += 1_000;
-  timers.get(nextId)!.callback();
-  assert.equal(refreshed, 1);
-  assert.equal(timers.size, 1);
-  assert.equal(timers.get(nextId)?.delay, 86_400_000);
-  watcher.check();
-  assert.equal(refreshed, 1);
-  assert.equal(timers.size, 1);
-  watcher.stop();
-  assert.equal(timers.size, 0);
-  now += 3 * 86_400_000 + 5_000;
-  watcher.check();
-  assert.equal(refreshed, 2);
-  assert.equal(timers.get(nextId)?.delay, 86_395_000);
-  watcher.stop();
-});
-
 class CapturedResponse extends EventEmitter {
   status = 200;
   headers: Record<string, string> = {};

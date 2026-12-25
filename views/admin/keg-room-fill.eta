@@ -49,6 +49,23 @@
         <%~ include("/partials/pagination", pours.navigation) %>
       <% } %>
     </section>
+    <section id="guest-ratings" aria-labelledby="filled-keg-ratings">
+      <%~ include("/partials/section-heading", {
+        id: "filled-keg-ratings",
+        title: "Guest ratings",
+        intro: "Every tap on a rating button on the Story page counts. Ratings given while the beer was a mystery are listed as blind.",
+      }) %>
+      <%~ include("/partials/ratings-table", { caption: "Ratings of this Filled Keg", table: it.ratings }) %>
+      <% if (it.ratings !== null) { %>
+        <details class="disclosure">
+          <summary><span><strong>Clear ratings…</strong><small>Starts this Filled Keg over at zero.</small></span></summary>
+          <form class="form" action="/admin/fills/<%= it.fill.id %>/ratings/clear" method="post" data-confirm="Clear every rating of this Filled Keg? This can't be undone.">
+            <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
+            <button class="button button--danger button--small" type="submit">Clear ratings</button>
+          </form>
+        </details>
+      <% } %>
+    </section>
     <% if (it.fill.state !== "ended") { %><section aria-labelledby="filled-keg-featured">
     <%~ include("/partials/section-heading", {
       id: "filled-keg-featured",
@@ -111,7 +128,7 @@
       <%~ include("/partials/section-heading", {
         id: "delete-filled-keg",
         title: "Delete Filled Keg",
-        intro: "This removes the Filled Keg and its pour history.",
+        intro: "This removes the Filled Keg, its pour history and its ratings.",
       }) %>
       <%~ include("/partials/permanent-action", { id: `fill-delete-${it.fill.id}`, blockers: it.deletion.blockers,
         impact: it.deletion.impact, action: `/admin/fills/${it.fill.id}/delete`,

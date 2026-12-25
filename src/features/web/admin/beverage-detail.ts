@@ -1,3 +1,4 @@
+import { ratingsTable } from "../rating-presentation.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { BeverageService, BeverageDetailResult } from "../../beverages/service.ts";
 import { beverageDisplayColor } from "../../story/vessels.ts";
@@ -262,5 +263,6 @@ function usageTab(
       badge: { label: fillStateLabel(fill.state), tone: fill.state },
     })),
     availableKegs,
+    ratings: ratingsTable(dependencies.ratingsService.forBeverage(id)),
   };
 }

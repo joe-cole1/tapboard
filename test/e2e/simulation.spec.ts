@@ -60,7 +60,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     "Oktoberfest",
     "Saison",
     "Porter",
-    "IPA",
+    "Sample Orchard Cider",
     "Bourbon Barrel Stout",
     "Grandpa Ferdinand's Bourbon Barrel-Aged Russian Imperial Stout",
   ]);

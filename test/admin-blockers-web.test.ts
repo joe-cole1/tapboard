@@ -126,7 +126,7 @@ void test("blocker lines put the permanent reason first and always name the way 
       ],
       "beverages",
     ),
-    "This also deletes 2 Filled Kegs and their pours and 1 custom recipe.",
+    "This also deletes 2 Filled Kegs with their pours and ratings and 1 custom recipe.",
   );
   assert.equal(
     deletionImpactSentence(
@@ -138,7 +138,7 @@ void test("blocker lines put the permanent reason first and always name the way 
       ],
       "kegs",
     ),
-    "This also deletes 1 weight correction, 3 maintenance records and 1 Filled Keg and its pours.",
+    "This also deletes 1 weight correction, 3 maintenance records and 1 Filled Keg with its pours and ratings.",
   );
   assert.equal(
     deletionImpactSentence([{ code: "kegs", count: 1 }], "kegs"),
@@ -228,7 +228,7 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
 
   const beverageHtml = await admin.get(`/admin/beverages/${active.beverageId}/delete`);
   const beverageDelete = section(beverageHtml, "delete-heading");
-  assert.match(beverageDelete, /This also deletes 1 Filled Keg and its pours\./u);
+  assert.match(beverageDelete, /This also deletes 1 Filled Keg with its pours and ratings\./u);
   assert.doesNotMatch(beverageDelete, /fills: 1|beverages: 1/u);
   assert.match(beverageDelete, /class="confirm-prompt__value">Sentence Stout</u);
   assert.match(beverageDelete, /name="confirmationName"/u);
@@ -265,7 +265,7 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
     "delete-keg",
   );
   assert.deepEqual(blockers(endedKegDelete), []);
-  assert.match(endedKegDelete, /This also deletes .*1 Filled Keg and its pours\./u);
+  assert.match(endedKegDelete, /This also deletes .*1 Filled Keg with its pours and ratings\./u);
   assert.doesNotMatch(endedKegDelete, /keg_tare_history/u);
 });
 

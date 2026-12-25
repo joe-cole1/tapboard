@@ -7,7 +7,7 @@ import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
 import { waitingDetectorState } from "../src/features/telemetry/detector.ts";
 import * as detector from "../src/features/telemetry/repositories/detector.ts";
-import { findFirstAssignmentByFillId } from "../src/features/taps/repository.ts";
+import { listAssignmentsByFillId } from "../src/features/taps/repository.ts";
 import * as settings from "../src/features/forecasting/repository.ts";
 import {
   decodeForecastHistoryCursor,
@@ -333,7 +333,10 @@ void test("first assignment survives moves and the current Fill state exposes in
       iso,
       iso,
     );
-    assert.equal(findFirstAssignmentByFillId(f.db, ids.fill)?.id, ids.assignment);
+    assert.deepEqual(
+      listAssignmentsByFillId(f.db, ids.fill).map(({ id }) => id),
+      [ids.assignment, "00000000-0000-4000-8000-000000000012"],
+    );
     const epoch = insertEpoch(f.db);
     const state = {
       ...waitingDetectorState(),

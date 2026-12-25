@@ -109,14 +109,18 @@ export async function adminApp(
       method: string,
       path: string,
       options: { headers?: Record<string, string>; body?: string } = {},
-    ): Promise<{ status: number; body: string }> {
+    ): Promise<{ status: number; body: string; location: string | undefined }> {
       const input = Object.assign(
         Readable.from(options.body === undefined ? [] : [Buffer.from(options.body)]),
         { method, url: path, headers: options.headers ?? {} },
       );
       const response = new CapturedResponse();
       await route.handle(input as IncomingMessage, response as unknown as ServerResponse);
-      return { status: response.status, body: response.chunks.join("") };
+      return {
+        status: response.status,
+        body: response.chunks.join(""),
+        location: response.headers.location,
+      };
     },
     /** An Admin JSON API call, signed in. */
     async api(method: string, path: string, body?: unknown) {

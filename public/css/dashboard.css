@@ -250,11 +250,6 @@
     border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
     background: color-mix(in srgb, var(--warning) 12%, transparent);
   }
-  .tap-badge--new {
-    color: var(--success);
-    border-color: color-mix(in srgb, var(--success) 55%, var(--border));
-    background: color-mix(in srgb, var(--success) 12%, transparent);
-  }
   .tap-badge--featured,
   .tap-badge--tap-wars {
     color: var(--accent-readable);
@@ -329,25 +324,30 @@
     height: auto;
     max-height: min(30vh, 16rem);
   }
-  .remaining-readout,
-  .forecast {
+  /* One line for the level and two under it, always: the glass must not move when they change. */
+  .tap-readings {
+    flex: none;
+    min-height: calc(4.5em + 0.65rem);
+    min-height: calc(3lh + 0.65rem);
     color: var(--muted);
     font-size: clamp(0.8rem, 1vw, 1rem);
     font-weight: var(--weight-strong);
   }
-  .remaining-readout {
+  .tap-readings > .remaining-readout {
     margin-top: 0.15rem;
   }
-  .forecast {
+  .tap-readings > .forecast {
     margin-top: 0;
   }
   .forecast > span {
     display: block;
     text-wrap: balance;
-    min-height: 1.05em;
   }
-  .forecast > span[hidden] {
+  .forecast:has(> .pour-status:not([hidden])) > :not(.pour-status) {
     display: none;
+  }
+  .pour-status {
+    color: var(--accent-readable);
   }
   /* Fill geometry is synchronized in vessel-fill.js; no independent CSS tween. */
   .glass,
@@ -476,20 +476,12 @@
     opacity: 0;
     transition: opacity var(--duration-base) ease;
   }
-  .tap-card.is-pour-preview .beer-pour-stream {
+  .tap-card:is(.is-pouring, .is-pour-preview) .beer-pour-stream {
     opacity: 0.78;
     animation: pour-stream-pulse 700ms ease-in-out infinite alternate;
   }
-  .tap-card.is-pour-preview .beer-bubble {
+  .tap-card:is(.is-pouring, .is-pour-preview) .beer-bubble {
     animation-duration: 2.8s;
-  }
-  .pour-preview-status {
-    min-height: 1.1em;
-    color: var(--accent-readable);
-    font-size: var(--text-caption);
-    font-weight: var(--weight-heavy);
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
   }
   @keyframes pour-stream-pulse {
     from {
@@ -1068,6 +1060,14 @@
       gap: var(--space-1-5);
     }
   }
+  .story-rating .button {
+    min-height: 3rem;
+    padding-inline: var(--space-5);
+  }
+  .story-rating__answer {
+    color: var(--muted);
+    font-weight: var(--weight-strong);
+  }
   .story-operations {
     margin-top: var(--space-8);
   }
@@ -1144,6 +1144,8 @@
     .story-page:has(> .story-overview) {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      /* The flavor chart moves up beside the overview, past the full-width rating row. */
+      grid-auto-flow: dense;
       column-gap: var(--space-5);
       align-items: start;
     }
@@ -1164,9 +1166,11 @@
       transform: none;
       opacity: 0.6;
     }
-    .beer-pour-stream,
-    .tap-card.is-pour-preview .beer-pour-stream {
+    .tap-card:is(.is-pouring, .is-pour-preview) .beer-pour-stream {
       animation: none;
+      opacity: 0;
+    }
+    .beer-pour-stream {
       transition: none;
     }
   }

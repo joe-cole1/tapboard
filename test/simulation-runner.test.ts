@@ -26,6 +26,9 @@ import {
   TANK_SCALE_NAME,
 } from "../src/features/simulation/runner.ts";
 import { seedSimulation } from "../src/features/simulation/seed.ts";
+import { estimateWords } from "../src/features/forecasting/forecast.ts";
+import { createForecastService } from "../src/features/forecasting/service.ts";
+import { RatingsService } from "../src/features/ratings/service.ts";
 import { HISTORY_BEERS } from "../src/features/simulation/history-beers.ts";
 import { LEGACY_BEERS } from "../src/features/simulation/legacy-samples.ts";
 import type { SimulationDependencies, SimulationSensor } from "../src/features/simulation/types.ts";
@@ -140,6 +143,16 @@ function harness(
   };
 }
 
+/** The sample data starts with pours in its history; tests look at the ones they make. */
+function newPours(database: DatabaseConnection, tapId?: string) {
+  return database
+    .prepare<[string], { tap_id: string; started_at: string; canonical_volume_ml: number }>(
+      "SELECT tap_id, started_at, canonical_volume_ml FROM pours WHERE started_at >= ?",
+    )
+    .all(new Date(ORIGIN).toISOString())
+    .filter((pour) => tapId === undefined || pour.tap_id === tapId);
+}
+
 function count(
   database: DatabaseConnection,
   table:
@@ -154,11 +167,7 @@ function count(
     | "simulation_fill_volumes",
   tapId?: string,
 ): number {
-  // The sample data starts with a pour in its history; tests count the ones they make.
-  if (table === "pours" && tapId === undefined)
-    return database
-      .prepare<[string], { n: number }>("SELECT count(*) AS n FROM pours WHERE started_at >= ?")
-      .get(new Date(ORIGIN).toISOString())!.n;
+  if (table === "pours") return newPours(database, tapId).length;
   return tapId === undefined
     ? database.prepare<[], { n: number }>(`SELECT count(*) AS n FROM ${table}`).get()!.n
     : database
@@ -293,11 +302,7 @@ void test("sample Taps send pressure, and Taps 3 and 4 pour through a flow meter
     h.advance(30_000);
     assert.equal(h.errors.length, 0);
     for (const sensor of [scaleAndFlow, flowOnly]) {
-      const pours = h.database
-        .prepare<[string], { canonical_volume_ml: number }>(
-          "SELECT canonical_volume_ml FROM pours WHERE tap_id = ?",
-        )
-        .all(sensor.tapId);
+      const pours = newPours(h.database, sensor.tapId);
       assert.equal(pours.length, 1);
       assert.ok(Math.abs(pours[0]!.canonical_volume_ml - 12 * SIMULATION_OUNCE_ML) < 1e-6);
       const publicVolumeMl = h.detectorService.diagnostics(sensor.tapId).measurement!
@@ -461,11 +466,7 @@ void test("a pour while Tap 5 is offline is found from the readings it sends lat
     h.advance(1_000);
     assert.equal(count(h.database, "telemetry_measurements", sensor.tapId), sent + 13);
     h.advance(10_000);
-    const pours = h.database
-      .prepare<[string], { started_at: string; canonical_volume_ml: number }>(
-        "SELECT started_at, canonical_volume_ml FROM pours WHERE tap_id = ?",
-      )
-      .all(sensor.tapId);
+    const pours = newPours(h.database, sensor.tapId);
     assert.equal(pours.length, 1);
     assert.ok(Math.abs(pours[0]!.canonical_volume_ml - 32 * SIMULATION_OUNCE_ML) < 40);
     assert.ok(Date.parse(pours[0]!.started_at) < droppedAt + 30_000, "when it was poured");
@@ -499,12 +500,11 @@ void test("the sample data starts with a long pour and a dropout", () => {
   try {
     const quiet = h.seed().find((sensor) => !sensor.online)!;
     const pours = h.database
-      .prepare<[], { tap_id: string; started_at: string; completed_at: string; volume: number }>(
-        "SELECT tap_id, started_at, completed_at, canonical_volume_ml AS volume FROM pours",
+      .prepare<[string], { started_at: string; completed_at: string; volume: number }>(
+        "SELECT started_at, completed_at, canonical_volume_ml AS volume FROM pours WHERE tap_id = ?",
       )
-      .all();
+      .all(quiet.tapId);
     assert.equal(pours.length, 1);
-    assert.equal(pours[0]!.tap_id, quiet.tapId);
     assert.ok(Date.parse(pours[0]!.completed_at) - Date.parse(pours[0]!.started_at) > 25_000);
     assert.ok(Math.abs(pours[0]!.volume - 64 * SIMULATION_OUNCE_ML) < 60);
     assert.ok(
@@ -512,6 +512,44 @@ void test("the sample data starts with a long pour and a dropout", () => {
         (entry) => entry.code === "readings_resumed",
       ),
     );
+  } finally {
+    h.close();
+  }
+});
+
+void test("the sample data shows estimates, new kegs, a cider and ratings", () => {
+  const h = harness();
+  try {
+    warm(h);
+    const forecasts = createForecastService(h.database, { now: () => new Date(h.time.now) });
+    const ratings = new RatingsService(h);
+    const onTap = new Map(
+      h.tapService
+        .listTaps()
+        .filter((tap) => tap.activeAssignment !== null)
+        .map((tap) => [tap.tapNumber, tap.activeAssignment!]),
+    );
+    const shown = (tapNumber: number) => {
+      const { daysRemaining, isNew } = forecasts.getForecast(onTap.get(tapNumber)!.fillId);
+      return isNew ? "New!" : daysRemaining === null ? null : estimateWords(daysRemaining);
+    };
+    assert.deepEqual([1, 2, 3, 4, 5].map(shown), [
+      "New!",
+      "About 6 weeks",
+      "About 4 weeks",
+      "New!",
+      "About 5 days",
+    ]);
+    const cider = h.beverageService.getBeverage(onTap.get(4)!.beverageId).effectivePresentation;
+    assert.equal(cider.beverageType, "cider");
+    assert.notEqual(cider.ibu, null);
+    const given = (tapNumber: number) =>
+      ratings
+        .forFill(onTap.get(tapNumber)!.fillId)
+        .reduce((sum, { count, blind }) => [sum[0]! + count, sum[1]! + blind], [0, 0]);
+    assert.deepEqual(given(2), [12, 0]);
+    assert.deepEqual(given(3), [11, 5]);
+    assert.equal(h.tapService.getFillMystery(onTap.get(3)!.fillId).enabled, false);
   } finally {
     h.close();
   }
@@ -1131,7 +1169,7 @@ void test("history snapshots retain selected batch values and real brewing/barre
       .map(({ beverage }) => h.beverageService.getBeverage(beverage.id));
     assert.deepEqual(
       new Set(details.map((d) => d.effectivePresentation.name)),
-      // Plus the cider nobody pours yet, which has a custom recipe instead of a snapshot, and the
+      // Plus the cider on Tap 4, which has a custom recipe instead of a snapshot, and the
       // quiet Tap's long-named stout, which has no recipe.
       new Set([
         ...HISTORY_BEERS.map((b) => b.profile.name),

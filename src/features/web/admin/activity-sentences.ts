@@ -118,6 +118,8 @@ function fillSentence(entry: Entry): string | null {
       return `${fill} taken off On Deck`;
     case "kicked":
       return `${fill} kicked`;
+    case "ratings_cleared":
+      return `${fill} guest ratings cleared`;
     default:
       return null;
   }

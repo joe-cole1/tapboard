@@ -1,0 +1,220 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+
+import { createBeverageService } from "../src/features/beverages/service.ts";
+import { createFillService, fillDeletionConfirmationLabel } from "../src/features/fills/service.ts";
+import { createKegService } from "../src/features/kegs/service.ts";
+import { RatingsService } from "../src/features/ratings/service.ts";
+import { createTapService } from "../src/features/taps/service.ts";
+import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { adminApp } from "./fixtures/admin-app.ts";
+
+const ORIGIN = "http://127.0.0.1:3000";
+
+/** A running application: Tap 1 with beer, Tap 2 a Mystery, 3 empty, 4 hidden and 5 retired. */
+async function taproom(context: TestContext) {
+  const database = openDatabase(":memory:");
+  const beverages = createBeverageService(database);
+  const kegs = createKegService(database);
+  const taps = createTapService(database);
+  const fills = createFillService(database, {
+    beverageService: beverages,
+    assignmentPort: taps.asFillAssignmentPort(),
+  });
+  const { beverage } = beverages.createCustomBeverage({ name: "Pale Ale", beverageType: "beer" });
+  const newFill = (kegNumber: number) =>
+    fills.createFill({
+      beverageId: beverage.id,
+      kegId: kegs.createKeg({ kegNumber, capacityMl: 19_000 }).id,
+    });
+  const [tap, mysteryTap, empty, hidden, retired] = [1, 2, 3, 4, 5].map((tapNumber) =>
+    taps.createTap({ tapNumber }),
+  );
+  const fill = newFill(1);
+  taps.assignFill(tap!.id, { fillId: fill.id });
+  const mystery = newFill(2);
+  taps.assignFill(mysteryTap!.id, { fillId: mystery.id });
+  taps.setFillMystery(mystery.id, { mystery: true });
+  taps.assignFill(hidden!.id, { fillId: newFill(3).id });
+  taps.updateTap(hidden!.id, { enabled: false });
+  taps.retireTap(retired!.id);
+  const ratings = new RatingsService({ database, tapService: taps });
+  const admin = await adminApp(context, database);
+  const rate = (
+    tapId: string,
+    body: string,
+    headers: Record<string, string> = { accept: "application/json" },
+  ) =>
+    admin.request("POST", `/api/public/taps/${tapId}/ratings`, {
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: ORIGIN,
+        ...headers,
+      },
+      body,
+    });
+  return {
+    database,
+    admin,
+    taps,
+    fills,
+    ratings,
+    rate,
+    beverage,
+    fill,
+    mystery,
+    tap: tap!,
+    mysteryTap: mysteryTap!,
+    noKeg: [empty!, hidden!, retired!],
+  };
+}
+
+const counts = (rows: ReturnType<RatingsService["forFill"]>) =>
+  rows.map(({ count, blind }) => [count, blind]);
+
+void test("each tap on a button counts once, and blind ones are counted apart", async (context) => {
+  const { rate, ratings, taps, tap, mysteryTap, fill, mystery, beverage } = await taproom(context);
+  for (const rating of ["love_it", "love_it", "not_for_me"]) {
+    const response = await rate(tap.id, `rating=${rating}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(response.body), { rated: true });
+  }
+  assert.deepEqual(counts(ratings.forFill(fill.id)), [
+    [1, 0],
+    [0, 0],
+    [2, 0],
+  ]);
+
+  await rate(mysteryTap.id, "rating=good");
+  taps.setFillMystery(mystery.id, { mystery: false });
+  await rate(mysteryTap.id, "rating=good");
+  assert.deepEqual(counts(ratings.forFill(mystery.id)), [
+    [0, 0],
+    [2, 1],
+    [0, 0],
+  ]);
+  // Both kegs held the same beverage.
+  assert.deepEqual(counts(ratings.forBeverage(beverage.id)), [
+    [1, 0],
+    [2, 1],
+    [2, 0],
+  ]);
+});
+
+void test("ratings work without JavaScript", async (context) => {
+  const { rate, admin, tap } = await taproom(context);
+  const response = await rate(tap.id, "rating=good", { accept: "text/html" });
+  assert.equal(response.status, 303);
+  assert.equal(response.location, `/taps/${tap.id}/story?rated=yes#story-rating`);
+  assert.match((await admin.request("GET", `/taps/${tap.id}/story?rated=yes`)).body, /Thanks!/u);
+  assert.doesNotMatch((await admin.request("GET", `/taps/${tap.id}/story`)).body, /Thanks!/u);
+  const refused = await rate(tap.id, "rating=awful", { accept: "text/html" });
+  assert.equal(refused.location, `/taps/${tap.id}/story?rated=no#story-rating`);
+});
+
+void test("another site, another value and a Tap without a public keg are refused", async (context) => {
+  const { rate, ratings, tap, noKeg, beverage } = await taproom(context);
+  const json = { accept: "application/json" };
+  assert.equal(
+    (await rate(tap.id, "rating=good", { ...json, origin: "https://elsewhere.example" })).status,
+    400,
+  );
+  for (const body of [
+    "",
+    "rating=",
+    "rating=GOOD",
+    "vote=good",
+    "rating=good&x=1",
+    "rating=good&rating=good",
+  ])
+    assert.equal((await rate(tap.id, body)).status, 400, body);
+  assert.equal((await rate(tap.id, `rating=good${" ".repeat(400)}`)).status, 413);
+  const answers = new Set<string>();
+  for (const id of [...noKeg.map((item) => item.id), crypto.randomUUID(), "not-an-id"]) {
+    const { status, body } = await rate(id, "rating=good");
+    assert.equal(status, 404, id);
+    answers.add(body);
+  }
+  // Nobody can tell a hidden Tap from one that doesn't exist.
+  assert.equal(answers.size, 1);
+  assert.ok(ratings.forBeverage(beverage.id).every(({ count }) => count === 0));
+});
+
+void test("no public page or answer has a count", async (context) => {
+  const { rate, admin, tap } = await taproom(context);
+  const paths = [
+    "/",
+    `/taps/${tap.id}/story`,
+    "/api/public/dashboard",
+    `/api/public/dashboard/taps/${tap.id}`,
+    `/api/public/taps/${tap.id}/story`,
+  ];
+  const read = async () =>
+    Promise.all(
+      paths.map(async (path) =>
+        (await admin.request("GET", path)).body
+          // Every page has its own SVG ids and place in the live updates.
+          .replaceAll(/[0-9a-f]{8}-[0-9a-f-]{27}/gu, "id")
+          .replaceAll(/data-live-position="[^"]*"/gu, ""),
+      ),
+    );
+  const before = await read();
+  for (let index = 0; index < 3; index += 1) await rate(tap.id, "rating=love_it");
+  assert.deepEqual(await read(), before);
+});
+
+void test("the operator sees and clears the ratings of a keg", async (context) => {
+  const { rate, admin, ratings, tap, mysteryTap, fill, mystery, beverage } = await taproom(context);
+  const page = `/admin/keg-room/fills/${fill.id}`;
+  const cells = (html: string) =>
+    [
+      ...html.matchAll(
+        /<th scope="row">([^<]+)<\/th>\s*<td data-label="Guests">(\d+)<\/td>(?:\s*<td data-label="Rated blind">(\d+)<\/td>)?/gu,
+      ),
+    ].map(([, ...cell]) => cell.filter((value) => value !== undefined));
+  assert.match(await admin.get(page), /No ratings yet/u);
+  await rate(tap.id, "rating=love_it");
+  await rate(tap.id, "rating=love_it");
+  await rate(mysteryTap.id, "rating=good");
+  assert.deepEqual(cells(await admin.get(page)), [
+    ["Not for me", "0"],
+    ["Good", "0"],
+    ["Love it", "2"],
+  ]);
+  assert.deepEqual(cells(await admin.get(`/admin/beverages/${beverage.id}/usage`)), [
+    ["Not for me", "0", "0"],
+    ["Good", "0", "1"],
+    ["Love it", "2", "0"],
+  ]);
+
+  const clear = `/admin/fills/${fill.id}/ratings/clear`;
+  const signedOut = await admin.request("POST", clear, {
+    headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
+    body: "",
+  });
+  assert.equal(signedOut.status, 303);
+  assert.equal(ratings.forFill(fill.id)[2]!.count, 2);
+  await admin.post(clear, {});
+  assert.match(await admin.get(page), /No ratings yet/u);
+  assert.equal(ratings.forFill(mystery.id)[1]!.count, 1);
+  assert.match(await admin.get("/admin/logs"), /Pale Ale \(Keg 1\) guest ratings cleared/u);
+});
+
+void test("deleting a Filled Keg names its ratings and deletes them", async (context) => {
+  const { rate, admin, fills, database, tap, fill, mystery, mysteryTap } = await taproom(context);
+  await rate(tap.id, "rating=good");
+  await rate(tap.id, "rating=love_it");
+  await rate(mysteryTap.id, "rating=love_it");
+  await fills.kickFill(fill.id, {});
+  assert.match(
+    await admin.get(`/admin/keg-room/fills/${fill.id}`),
+    /This also deletes 2 guest ratings\./u,
+  );
+  fills.deleteFill(fill.id, {
+    confirmation: fillDeletionConfirmationLabel(fills.getFill(fill.id)),
+  });
+  assert.deepEqual(
+    database.prepare<[], { fill_id: string }>("SELECT fill_id FROM fill_ratings").all(),
+    [{ fill_id: mystery.id }],
+  );
+});

@@ -54,8 +54,12 @@ export interface PublicTapCardView {
   readonly capacityMl: number | null;
   readonly servingsRemaining: number | null;
   readonly daysRemaining: number | null;
+  /** The words for `daysRemaining`, "New!" while it is too early to tell, or nothing. */
+  readonly estimate: string | null;
   readonly temperatureC: number | null;
   readonly waitingForMeasurement: boolean;
+  /** Beer is flowing right now. */
+  readonly pouring: boolean;
   /** The one thing a guest should know instead of a current reading, or null. */
   readonly statusMessage: string | null;
   readonly health: "healthy" | "degraded" | "unknown";

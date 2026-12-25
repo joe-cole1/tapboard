@@ -49,6 +49,7 @@ import { TelemetryService, registerTelemetryRoutes } from "./features/telemetry/
 import { STANDBY_CODE } from "./features/telemetry/service.ts";
 import type { BatchIngestResult, SingleIngestResult } from "./features/telemetry/types.ts";
 import { DetectorService } from "./features/telemetry/detector-service.ts";
+import { RatingsService } from "./features/ratings/service.ts";
 import type { FetchJson } from "./features/signals/fetch-json.ts";
 import { HomeAssistantSensors, type HomeAssistantLink } from "./features/signals/home-assistant.ts";
 import { LinkedReadings } from "./features/signals/linked-readings.ts";
@@ -538,7 +539,7 @@ class FoundationApplication implements Application {
         // telemetry.updated already carries the new badges; a health failure still refreshes
         // the display. Runs only after maintenance or the Simulation starts, once
         // healthService exists.
-        onPoursCommitted: (tapIds, at) => {
+        onPoursEnded: (tapIds, at) => {
           for (const tapId of tapIds) {
             try {
               healthService.evaluateTap(tapId, at);
@@ -1059,6 +1060,7 @@ class FoundationApplication implements Application {
         logger: this.#logger,
       });
       storyServiceRef.current = storyService;
+      const ratingsService = new RatingsService({ database: this.#database, tapService });
       const publicTapWarsService: PublicTapWarsService = createPublicTapWarsService({
         tapWarsService: rawTapWarsService,
         tapService,
@@ -1187,6 +1189,7 @@ class FoundationApplication implements Application {
         kegService,
         fillService,
         forecastService,
+        ratingsService,
         tapService,
         telemetryService,
         equipmentService,
@@ -1276,7 +1279,6 @@ class FoundationApplication implements Application {
           { kind: "js", file: "preference-bootstrap.js", path: "js/preference-bootstrap.js" },
           { kind: "js", file: "display-preferences.js", path: "js/display-preferences.js" },
           { kind: "js", file: "dirty-targets.js", path: "js/dirty-targets.js" },
-          { kind: "js", file: "utc-day-refresh.js", path: "js/utc-day-refresh.js" },
           { kind: "js", file: "sse.js", path: "js/sse.js" },
           { kind: "js", file: "dashboard.js", path: "js/dashboard.js" },
           { kind: "js", file: "tap-wars-banner.js", path: "js/tap-wars-banner.js" },

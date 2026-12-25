@@ -3,7 +3,8 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
 import { readBeverage } from "../beverages/repository.ts";
 import { findFillById } from "../fills/repository.ts";
-import { findActiveAssignmentByFillId, findFirstAssignmentByFillId } from "../taps/repository.ts";
+import { listAssignmentsByFillId } from "../taps/repository.ts";
+import type { TapAssignmentLifecycle } from "../taps/types.ts";
 import {
   listCompletedPourHistoryPageForFill,
   listCompletedPoursForFill,
@@ -153,20 +154,11 @@ export function createForecastService(
   };
   const currentVolume = (
     fillId: string,
+    assignments: readonly TapAssignmentLifecycle[],
     asOf: string,
-  ): { observationStart: string | null; current: CurrentVolumeInput } => {
-    const first = findFirstAssignmentByFillId(database, fillId);
-    if (!first)
-      return {
-        observationStart: null,
-        current: { kind: "unavailable", reason: "no_assignment_history" },
-      };
-    const active = findActiveAssignmentByFillId(database, fillId);
-    if (!active)
-      return {
-        observationStart: first.assignedAt,
-        current: { kind: "unavailable", reason: "no_active_assignment" },
-      };
+  ): CurrentVolumeInput => {
+    const active = assignments.find((assignment) => assignment.endedAt === null);
+    if (!active) return { kind: "unavailable", reason: "no_active_assignment" };
     const record = readOpenTelemetryEpochStateForFill(database, fillId);
     if (
       !record ||
@@ -174,10 +166,7 @@ export function createForecastService(
       record.epoch.tapId !== active.tapId ||
       record.epoch.fillId !== fillId
     )
-      return {
-        observationStart: first.assignedAt,
-        current: { kind: "unavailable", reason: "current_volume_unavailable" },
-      };
+      return { kind: "unavailable", reason: "current_volume_unavailable" };
     const { epoch, state } = record;
     const measuredAt = state.lastMeasuredAtMs;
     const volume = state.lastStabilizedVolumeMl;
@@ -205,20 +194,11 @@ export function createForecastService(
       };
     };
     if (state.phase === "warning" || state.phase === "closed")
-      return {
-        observationStart: first.assignedAt,
-        current: { kind: "anomaly", reason: "invalid_current_volume", ...evidence() },
-      };
+      return { kind: "anomaly", reason: "invalid_current_volume", ...evidence() };
     if (state.phase === "waiting_for_measurement" || measuredAt === null || volume === null)
-      return {
-        observationStart: first.assignedAt,
-        current: { kind: "unavailable", reason: "waiting_for_measurement" },
-      };
+      return { kind: "unavailable", reason: "waiting_for_measurement" };
     if (state.lastDiagnosticCode === "above_capacity")
-      return {
-        observationStart: first.assignedAt,
-        current: { kind: "anomaly", reason: "capacity_inconsistency", ...evidence() },
-      };
+      return { kind: "anomaly", reason: "capacity_inconsistency", ...evidence() };
     if (
       state.lastDiagnosticCode !== "ok" ||
       !Number.isFinite(volume) ||
@@ -226,41 +206,36 @@ export function createForecastService(
       !Number.isFinite(measuredAt) ||
       !Number.isFinite(new Date(measuredAt).getTime())
     )
-      return {
-        observationStart: first.assignedAt,
-        current: { kind: "anomaly", reason: "invalid_current_volume", ...evidence() },
-      };
+      return { kind: "anomaly", reason: "invalid_current_volume", ...evidence() };
     if (!Number.isFinite(epoch.capacityMl) || epoch.capacityMl <= 0 || volume > epoch.capacityMl)
-      return {
-        observationStart: first.assignedAt,
-        current: { kind: "anomaly", reason: "capacity_inconsistency", ...evidence() },
-      };
+      return { kind: "anomaly", reason: "capacity_inconsistency", ...evidence() };
     return {
-      observationStart: first.assignedAt,
-      current: {
-        kind: "available",
-        volumeMl: volume,
-        capacityMl: epoch.capacityMl,
-        diagnosticCode: "ok",
-        provenance: {
-          identifier: "telemetry_epoch_stabilized",
-          epochId: epoch.id,
-          tapId: epoch.tapId,
-          assignmentId: epoch.assignmentId,
-          measuredAt: new Date(measuredAt).toISOString(),
-          asOf,
-        },
+      kind: "available",
+      volumeMl: volume,
+      capacityMl: epoch.capacityMl,
+      diagnosticCode: "ok",
+      provenance: {
+        identifier: "telemetry_epoch_stabilized",
+        epochId: epoch.id,
+        tapId: epoch.tapId,
+        assignmentId: epoch.assignmentId,
+        measuredAt: new Date(measuredAt).toISOString(),
+        asOf,
       },
     };
   };
   const getForecast = (fillIdValue: unknown): AdminForecastProjection => {
     const { fillId, fill } = requireFill(fillIdValue);
     const asOf = nowIso(options.now);
-    const context = currentVolume(fillId, asOf);
+    const assignments = listAssignmentsByFillId(database, fillId);
     return forecastFill({
-      fill: { id: fillId, endedAt: fill.endedAt, observationStart: context.observationStart },
+      fill: {
+        id: fillId,
+        endedAt: fill.endedAt,
+        onTap: assignments.map(({ assignedAt, endedAt }) => ({ from: assignedAt, to: endedAt })),
+      },
       pours: listCompletedPoursForFill(database, fillId).map(forecastPour),
-      currentVolume: context.current,
+      currentVolume: currentVolume(fillId, assignments, asOf),
       servingSizeMl: readEffectiveServingSizeForBeverage(database, fill.beverageId).servingSizeMl,
       now: asOf,
     });

@@ -5,7 +5,6 @@ import {
 } from "/assets/js/display-preferences.js";
 import { connect } from "/assets/js/sse.js";
 import { patchTapWarsBanner } from "/assets/js/tap-wars-banner.js";
-import { watchUtcDayChanges } from "/assets/js/utc-day-refresh.js";
 import { applyGraphic, createGraphic } from "/assets/js/vessel-renderer.js";
 import { previewVesselPour, stopVesselPour } from "/assets/js/vessel-fill.js";
 
@@ -148,23 +147,23 @@ function createCard(tap) {
   );
   const visual = document.createElement("div");
   visual.className = "tap-visual";
-  const pourStatus = createTextElement("span", "pour-preview-status", "pour-preview-status");
-  pourStatus.setAttribute("data-pour-preview-status", "");
+  const pourStatus = document.createElement("span");
+  pourStatus.className = "pour-status";
+  pourStatus.dataset.pourStatus = "";
   pourStatus.setAttribute("aria-live", "polite");
   pourStatus.hidden = true;
   text(pourStatus, "Now pouring");
-  visual.append(
-    createGraphic(tap),
-    pourStatus,
-    createTextElement("p", "remaining-readout", "remaining-readout"),
-  );
   const forecast = createTextElement("p", "forecast", "forecast");
   forecast.append(
+    pourStatus,
     createTextElement("span", "forecast-servings"),
-    createTextElement("span", "forecast-days"),
+    createTextElement("span", "forecast-estimate"),
     createTextElement("span", "forecast-status"),
   );
-  visual.append(forecast);
+  const readings = document.createElement("div");
+  readings.className = "tap-readings";
+  readings.append(createTextElement("p", "remaining-readout", "remaining-readout"), forecast);
+  visual.append(createGraphic(tap), readings);
   const badges = document.createElement("div");
   badges.className = "tap-badges";
   badges.dataset.field = "badges";
@@ -241,7 +240,7 @@ function patchBadges(card, tap) {
     marker.append(dot, "Needs attention");
     footer.append(marker);
   }
-  const labels = { low: "Low", new: "New", featured: "Featured" };
+  const labels = { low: "Low", featured: "Featured" };
   for (const badge of Array.isArray(tap.badges) ? tap.badges : []) {
     if (!Object.hasOwn(labels, badge)) continue;
     const element = document.createElement("span");
@@ -274,24 +273,32 @@ function patchForecast(card, tap) {
   const forecast = card.querySelector('[data-field="forecast"]');
   if (!forecast) return;
   const status = tap.statusMessage ?? "";
-  const wholeDays = Math.round(tap.daysRemaining);
+  const current = status === "" && tap.pouring !== true;
   const servings =
-    status === "" && typeof tap.servingsRemaining === "number"
+    current && typeof tap.servingsRemaining === "number"
       ? plural(Math.max(0, Math.floor(tap.servingsRemaining)), "serving")
-      : "";
-  const days =
-    status === "" && typeof tap.daysRemaining === "number"
-      ? wholeDays < 1
-        ? "Under 1 day"
-        : plural(wholeDays, "day")
       : "";
   const values = [
     ["forecast-servings", servings],
-    ["forecast-days", days],
-    ["forecast-status", status === NOTHING_ON_TAP ? "" : status],
+    ["forecast-estimate", current ? tap.estimate : ""],
+    ["forecast-status", status === NOTHING_ON_TAP || tap.pouring === true ? "" : status],
   ];
   for (const [field, value] of values)
     optionalText(forecast.querySelector(`[data-field="${field}"]`), value);
+}
+
+/** A real pour and an Admin's preview share the words. */
+function patchPourStatus(card) {
+  const status = card.querySelector("[data-pour-status]");
+  if (status) status.hidden = !card.matches(".is-pouring, .is-pour-preview");
+}
+
+/** Nothing answers, so nobody knows whether beer still flows. */
+function stopPours() {
+  for (const card of grid.querySelectorAll(".is-pouring")) {
+    card.classList.remove("is-pouring");
+    patchPourStatus(card);
+  }
 }
 
 function patchTap(tap) {
@@ -366,7 +373,9 @@ function patchTap(tap) {
   patchMetrics(card, tap.metrics);
   patchBadges(card, tap);
   optionalText(card.querySelector('[data-field="description"]'), tap.description);
+  card.classList.toggle("is-pouring", tap.pouring === true);
   patchForecast(card, tap);
+  patchPourStatus(card);
   const svg = card.querySelector(".tap-graphic");
   if (svg) {
     const graphicLabel = `${publicTapLabel(tap)} fill level`;
@@ -409,15 +418,14 @@ function activatePourPreview(card) {
   card.classList.add("is-pour-preview");
   const graphic = card.querySelector(".tap-graphic");
   if (graphic) previewVesselPour(graphic);
-  const status = card.querySelector("[data-pour-preview-status]");
-  if (status) status.hidden = false;
+  patchPourStatus(card);
   pourSuppressClick.set(card, true);
   pourTimers.set(
     card,
     window.setTimeout(() => {
       card.classList.remove("is-pour-preview");
       if (graphic) stopVesselPour(graphic);
-      if (status) status.hidden = true;
+      patchPourStatus(card);
       pourSuppressClick.delete(card);
     }, 3500),
   );
@@ -780,6 +788,7 @@ async function reconnectRefresh() {
             continue;
           }
         } catch {
+          stopPours();
           // The subscribed stream stays open while authoritative reconciliation retries.
         }
         await new Promise((resolve) => window.setTimeout(resolve, RECONNECT_RETRY_MS));
@@ -1024,11 +1033,12 @@ connect(
   root.dataset.livePosition,
 );
 
-const badgeDayRefresh = watchUtcDayChanges(refreshCards);
 // A reading grows old without any event: nothing arrives when a sensor stops reporting.
 window.setInterval(refreshCards, 60_000);
-window.addEventListener("pagehide", badgeDayRefresh.stop);
-window.addEventListener("pageshow", badgeDayRefresh.check);
+// Nor does a scale that stops in the middle of a pour.
+window.setInterval(() => {
+  for (const card of grid.querySelectorAll(".is-pouring")) queueDirty(card.dataset.tapId);
+}, 10_000);
 
 document.addEventListener("tapboard:display-preferences", () => {
   for (const card of grid.querySelectorAll("[data-tap-id]")) patchUnits(card);
@@ -1036,10 +1046,7 @@ document.addEventListener("tapboard:display-preferences", () => {
 });
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) window.clearInterval(rotationTimer);
-  else {
-    badgeDayRefresh.check();
-    updateRotation();
-  }
+  else updateRotation();
 });
 document.addEventListener("focusin", () => window.clearInterval(rotationTimer));
 document.addEventListener("focusout", updateRotation);

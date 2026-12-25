@@ -1,6 +1,6 @@
 <% layout("/layouts/public", { recordTitle: it.story?.title, sharedDisplay: it.sharedDisplay, header: it.header, themeColors: it.themeColors, displayStylesheetHref: it.displayStylesheetHref }) %>
 <%~ include("/partials/public-header", { header: it.header, brandHeading: false }) %>
-<main id="main-content" class="story-page">
+<main id="main-content" class="story-page"<% if (!it.isAdmin) { %> data-returns-to-dashboard<% } %>>
   <% if (!it.story) { %>
     <p><a class="story-back" href="/">← Back</a></p>
     <section aria-labelledby="story-not-found"><h1 id="story-not-found">Story unavailable</h1><p>This tap story is not available.</p></section>
@@ -23,6 +23,13 @@
         </dl>
         <% if (presentation.description) { %><p><%= presentation.description %></p><% } %>
       </div>
+    </section>
+    <section aria-labelledby="story-rating">
+      <h2 id="story-rating">What do you think?</h2>
+      <form class="cluster story-rating" action="/api/public/taps/<%= encodeURIComponent(it.tapId) %>/ratings" method="post" data-story-rating>
+        <% for (const { value, label } of it.ratingButtons) { %><button class="button button--secondary" type="submit" name="rating" value="<%= value %>"><%= label %></button><% } %>
+        <span class="story-rating__answer" role="status" data-rating-status><%= it.rated === "yes" ? "Thanks!" : it.rated === "no" ? "That could not be counted." : "" %></span>
+      </form>
     </section>
     <section aria-labelledby="story-sensory">
       <h2 id="story-sensory">Flavor profile</h2>
@@ -67,7 +74,7 @@
             <% if (current.fillPercent !== null) { %><dt>Remaining</dt><dd><%= current.fillPercent %>%</dd><% } %>
             <% if (current.remainingVolumeMl !== null && current.capacityMl !== null) { %><dt>Volume</dt><dd data-field="volume"><span data-unit="metric"><%= it.volume(current.remainingVolumeMl, "metric") %> / <%= it.volume(current.capacityMl, "metric") %></span><span data-unit="us"><%= it.volume(current.remainingVolumeMl, "us") %> / <%= it.volume(current.capacityMl, "us") %></span></dd><% } %>
             <% if (it.labels.servings) { %><dt>Servings</dt><dd><%= it.labels.servings %></dd><% } %>
-            <% if (it.labels.days) { %><dt>Forecast</dt><dd><%= it.labels.days %></dd><% } %>
+            <% if (it.labels.estimate) { %><dt>Forecast</dt><dd><%= it.labels.estimate %></dd><% } %>
             <% if (current.temperatureC !== null) { %><dt>Serving temperature</dt><dd class="temperature" data-field="temperature"><span data-unit="metric"><%= it.temperature(current.temperatureC, "metric") %></span><span data-unit="us"><%= it.temperature(current.temperatureC, "us") %></span></dd><% } %>
           </dl>
           <%~ include("/partials/fill-graphic", { tap: { id: it.tapId, tapNumber: story.tapNumber, title: story.title, accessibleLabel: story.accessibleLabel, graphic: story.vessel.graphic, displayColor: story.vessel.displayColor, fillPercent: current.fillPercent } }) %>
@@ -79,4 +86,4 @@
     <div data-story data-tap-id="<%= it.tapId %>" data-sse-path="<%= it.ssePath %>" data-live-position="<%= it.livePosition %>"></div>
   <% } %>
 </main>
-<% if (it.story) { %><script type="module" src="/assets/js/story.js"></script><% } %>
+<script type="module" src="/assets/js/story.js"></script>

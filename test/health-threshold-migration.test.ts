@@ -155,6 +155,9 @@ void test("v30 databases upgrade to v31 with health history unchanged", (context
       assert.deepEqual(after[table], []);
       delete after[table];
     }
+    // v42 adds what guests think of a keg.
+    assert.deepEqual(after.fill_ratings, []);
+    delete after.fill_ratings;
     assert.deepEqual(after, before);
     assert.deepEqual(all(upgraded, "PRAGMA foreign_key_check"), []);
 

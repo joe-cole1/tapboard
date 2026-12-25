@@ -405,11 +405,13 @@ for (const version of [34, 35, 36, 37])
 
 /** What version 41 added. */
 const SIGN_IN_TABLES = ["known_browsers", "sign_in_failures"];
+/** What version 42 added. */
+const RATINGS_TABLE = "fill_ratings";
 
 /** Every table with rows of its own, except the migration ledger and tables made since version 39. */
 const everything = (
   database: DatabaseExecutor,
-  except: readonly string[] = [...SIGN_IN_TABLES, "read_clients"],
+  except: readonly string[] = [...SIGN_IN_TABLES, RATINGS_TABLE, "read_clients"],
 ): Record<string, unknown> =>
   Object.fromEntries(
     rows(
@@ -431,7 +433,7 @@ void test("a version 38 database keeps every row, and takes event types it doesn
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 38, (database) => {
     earlier = everything(database);
@@ -618,7 +620,7 @@ void test("a version 39 database keeps every row, and every key it has can only 
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 39, (database) => {
     earlier = everything(database);
@@ -732,21 +734,24 @@ void test("a version 40 database keeps every row, and has no wrong PINs or known
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('known_browsers', 'sign_in_failures') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 40, (database) => {
     // Somebody typed five wrong PINs just before the upgrade.
     database.execute(
       "UPDATE login_throttle SET attempt_count = 5, attempt_sequence = 5, window_started_at = '2026-12-25T18:30:00.000Z', blocked_until = '2026-12-25T18:45:00.000Z'",
     );
-    earlier = everything(database, SIGN_IN_TABLES);
+    earlier = everything(database, [...SIGN_IN_TABLES, RATINGS_TABLE]);
     schema = schemaOf(database);
   });
   for (const start of ["upgrade", "restart"]) {
     const database = openDatabase(path);
     try {
-      assert.equal(database.pragma<number>("user_version", { simple: true }), 41);
-      assert.deepEqual(everything(database, SIGN_IN_TABLES), earlier, start);
+      assert.equal(
+        database.pragma<number>("user_version", { simple: true }),
+        CURRENT_SCHEMA_VERSION,
+      );
+      assert.deepEqual(everything(database, [...SIGN_IN_TABLES, RATINGS_TABLE]), earlier, start);
       assert.deepEqual(schemaOf(database), schema, start);
       for (const table of SIGN_IN_TABLES)
         assert.deepEqual(rows(database, `SELECT * FROM ${table}`), []);
@@ -854,7 +859,47 @@ void test("after upgrading version 40 the PIN, keys, secrets, broker and queued 
   }
 });
 
-for (const version of [34, 35, 36, 37, 38, 39, 40])
+void test("a version 41 database keeps every row, and has no ratings yet", (context) => {
+  let earlier: Record<string, unknown> = {};
+  let schema: unknown;
+  const schemaOf = (database: DatabaseExecutor) =>
+    rows(
+      database,
+      `SELECT type, name, sql FROM sqlite_schema WHERE name <> '${RATINGS_TABLE}' AND name NOT LIKE 'sqlite_%' ORDER BY type, name`,
+    );
+  const { path } = taproomAt(context, 41, (database) => {
+    earlier = everything(database, [RATINGS_TABLE]);
+    schema = schemaOf(database);
+  });
+  for (const table of ["fills", "pours", "known_browsers", "sign_in_failures", "admin_sessions"])
+    assert.ok((earlier[table] as unknown[]).length > 0, table);
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.equal(database.pragma<number>("user_version", { simple: true }), 42);
+      assert.deepEqual(everything(database, [RATINGS_TABLE]), earlier, start);
+      assert.deepEqual(schemaOf(database), schema, start);
+      assert.deepEqual(rows(database, `SELECT * FROM ${RATINGS_TABLE}`), []);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+      const [fill] = rows(database, "SELECT id FROM fills LIMIT 1");
+      for (const values of [
+        "'no-such-keg', 0, 'good', 1",
+        `'${fill!.id as string}', 2, 'good', 1`,
+        `'${fill!.id as string}', 0, 'awful', 1`,
+        `'${fill!.id as string}', 0, 'good', 0`,
+      ])
+        assert.throws(
+          () => database.execute(`INSERT INTO ${RATINGS_TABLE} VALUES (${values})`),
+          /constraint/iu,
+          values,
+        );
+    } finally {
+      database.close();
+    }
+  }
+});
+
+for (const version of [34, 35, 36, 37, 38, 39, 40, 41])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);

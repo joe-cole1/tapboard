@@ -209,6 +209,14 @@
       </table>
     <% } else { %><p class="muted">No current Filled Kegs use this beverage.</p><% } %>
   </section>
+  <section aria-labelledby="ratings-heading">
+    <%~ include("/partials/section-heading", {
+      id: "ratings-heading",
+      title: "Guest ratings",
+      intro: "Every Filled Keg of this beverage together.",
+    }) %>
+    <%~ include("/partials/ratings-table", { caption: "Ratings of this beverage", table: it.ratings }) %>
+  </section>
   <section aria-labelledby="new-fill-heading">
     <%~ include("/partials/section-heading", {
       id: "new-fill-heading",

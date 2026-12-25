@@ -57,7 +57,7 @@ void test("forecast HTTP requires auth and strictly protects settings", async (c
   const payload = (await forecast.json()) as { forecast: Record<string, unknown> };
   assert.equal(payload.forecast.reason, "no_assignment_history");
   assert.ok("currentVolume" in payload.forecast);
-  assert.ok("confidence" in payload.forecast);
+  assert.ok("daysRemaining" in payload.forecast);
   assert.ok("anomalies" in payload.forecast);
   assert.equal(
     (await fetch(`${base}/api/admin/forecast/settings`, { headers: { cookie } })).status,

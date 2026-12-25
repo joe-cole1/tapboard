@@ -40,6 +40,7 @@ import {
   decodeForecastHistoryCursor,
   type ForecastHistoryCursor,
 } from "../../forecasting/forecast-validation.ts";
+import { ratingsTable } from "../rating-presentation.ts";
 import { deletionImpactSentence, fillDeletionBlockers, kegDeletionBlockers } from "./blockers.ts";
 import { nullable, invalidForm } from "./forms.ts";
 import {
@@ -575,6 +576,7 @@ export function registerKegRoomPages(dependencies: RegisterKegRoomPagesDependenc
           activeTap,
           availableTaps,
           pourHistory,
+          ratings: ratingsTable(dependencies.ratingsService.forFill(fill.id)),
         },
       );
     },
@@ -911,6 +913,16 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
   );
   registerAdminAction(
     dependencies,
+    "/admin/fills/:id/ratings/clear",
+    (params) => `/admin/keg-room/fills/${encodeURIComponent(params.id ?? "")}`,
+    (_form, context, params) => {
+      const fill = dependencies.fillService.getFill(params.id!);
+      dependencies.ratingsService.clear(fill.id, actor(context));
+    },
+    "Ratings cleared.",
+  );
+  registerAdminAction(
+    dependencies,
     "/admin/fills/:id/delete",
     "/admin/keg-room",
     (form, context, params) => {
@@ -1038,11 +1050,10 @@ export function safeRemainingEstimate(
   publicCard: PublicTapCardView | null,
   fillPercent: number,
   servingsRemaining: number | null,
-  daysRemaining: number | null,
 ): string {
   if (publicCard?.waitingForMeasurement === true) return "Waiting for measurement";
   if (servingsRemaining !== null) return `${Math.floor(servingsRemaining)} servings estimated`;
-  if (daysRemaining !== null) return `${Math.round(daysRemaining * 10) / 10} days estimated`;
+  if (publicCard?.estimate) return publicCard.estimate;
   if (publicCard?.fillPercent !== null && publicCard?.fillPercent !== undefined) {
     return `${fillPercent}% remaining`;
   }
@@ -1066,7 +1077,6 @@ export function safeFillCard(
     fill.state === "ended" ? 0 : fill.state === "available" || fill.state === "on_deck" ? 100 : 0;
   const fillPercent = publicPercent ?? fallbackPercent;
   const servingsRemaining = boundedRemainingMetric(publicCard?.servingsRemaining);
-  const daysRemaining = boundedRemainingMetric(publicCard?.daysRemaining);
   const authoritativeTapId = fill.tapId ?? publicCard?.id ?? null;
   const authoritativeTapNumber = fill.tapNumber ?? publicCard?.tapNumber ?? null;
   const fillGlass = safeVesselForDisplay(fill.fillGlass);
@@ -1096,14 +1106,12 @@ export function safeFillCard(
     queuePosition: fill.onDeckOrder,
     fillPercent,
     servingsRemaining,
-    daysRemaining,
     waitingForMeasurement: publicCard?.waitingForMeasurement ?? false,
     remainingEstimate: safeRemainingEstimate(
       fill.state,
       publicCard,
       fillPercent,
       servingsRemaining,
-      daysRemaining,
     ),
     fillGlass: fillGlass ?? "pint_glass",
     displayColor,

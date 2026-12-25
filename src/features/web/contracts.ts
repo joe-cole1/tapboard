@@ -16,6 +16,7 @@ import type { HomeAssistantSensors } from "../signals/home-assistant.ts";
 import type { MqttSensors } from "../signals/mqtt.ts";
 import type { ReadKeyService } from "../read-api/service.ts";
 import type { PollingService } from "../signals/polling.ts";
+import type { RatingsService } from "../ratings/service.ts";
 import type { SignalService } from "../signals/service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
@@ -41,6 +42,7 @@ export interface WebRouteDependencies {
   readonly kegService: KegService;
   readonly fillService: FillService;
   readonly forecastService: ForecastService;
+  readonly ratingsService: RatingsService;
   readonly tapService: TapService;
   readonly telemetryService: TelemetryService;
   readonly equipmentService: EquipmentService;
@@ -74,6 +76,7 @@ export type RegisterPublicRoutesDependencies = Pick<
   | "router"
   | "storyService"
   | "tapWarsService"
+  | "ratingsService"
 >;
 export type RegisterAuthenticationRoutesDependencies = Pick<
   WebRouteDependencies,
@@ -143,6 +146,7 @@ export type RegisterBeveragePagesDependencies = Pick<
   | "renderer"
   | "router"
   | "storyService"
+  | "ratingsService"
 >;
 export type RegisterKegRoomPagesDependencies = Pick<
   WebRouteDependencies,
@@ -157,6 +161,7 @@ export type RegisterKegRoomPagesDependencies = Pick<
   | "renderer"
   | "router"
   | "tapService"
+  | "ratingsService"
 >;
 export type RegisterTapPagesDependencies = Pick<
   WebRouteDependencies,
@@ -237,6 +242,7 @@ export type RegisterKegRoomMutationsDependencies = Pick<
   | "logger"
   | "router"
   | "tapService"
+  | "ratingsService"
 >;
 export type RegisterTapMutationsDependencies = Pick<
   WebRouteDependencies,
