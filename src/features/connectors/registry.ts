@@ -4,7 +4,7 @@ import type { EquipmentService } from "../equipment/service.ts";
 import type { HealthService } from "../health/service.ts";
 import type { OutboundService } from "../outbound/service.ts";
 import type { OutboundTransport } from "../outbound/types.ts";
-import type { ReadKeyService } from "../read-api/service.ts";
+import type { ClientKeyService } from "../read-api/service.ts";
 import type { SignalService } from "../signals/service.ts";
 import type { TapService } from "../taps/service.ts";
 import { TELEMETRY_AUTHORITY_ROLES } from "../telemetry/types.ts";
@@ -32,7 +32,8 @@ export interface ConnectorDependencies {
   readonly healthService: Pick<HealthService, "readingFreshnessMs">;
   readonly beverageService: Pick<BeverageService, "getBrewfatherStatus" | "testBrewfather">;
   readonly outboundService: Pick<OutboundService, "list">;
-  readonly readKeyService: Pick<ReadKeyService, "list">;
+  readonly readKeyService: Pick<ClientKeyService, "list">;
+  readonly maintenanceKeyService: Pick<ClientKeyService, "list">;
   /** Sends a destination's test. The Simulation has no destinations, so it has none. */
   readonly testDestination?: (destinationId: string) => Promise<ConnectionTestResult>;
   /** When a destination last took a state, since Tapboard started. */
@@ -190,15 +191,20 @@ const countTaps = (
   tapIds &&
   tapService.listTaps().filter(({ id, isRetired }) => !isRetired && tapIds.includes(id)).length;
 
-/** A key with which the operator's own program asks for the current state. */
-function readKeyConnector(dependencies: ConnectorDependencies): Connector {
+/** A key with which the operator's own program asks for the current state, or logs maintenance. */
+function clientKeyConnector(
+  dependencies: ConnectorDependencies,
+  connectorId: "read-key" | "maintenance-key",
+  label: string,
+  keys: Pick<ClientKeyService, "list">,
+): Connector {
   return {
-    id: "read-key",
-    label: "Read key",
+    id: connectorId,
+    label,
     list: () =>
-      dependencies.readKeyService.list().map(({ id, name, scope, lastUsedAt, removedAt }) => ({
+      keys.list().map(({ id, name, scope, lastUsedAt, removedAt }) => ({
         id,
-        connectorId: "read-key",
+        connectorId,
         name,
         removed: removedAt !== null,
         status:
@@ -211,7 +217,7 @@ function readKeyConnector(dependencies: ConnectorDependencies): Connector {
         equipment: [],
         readings: [],
         ...SENT_NOTHING,
-        onlyTaps: countTaps(dependencies, scope.tapIds),
+        onlyTaps: connectorId === "read-key" ? countTaps(dependencies, scope.tapIds) : null,
       })),
   };
 }
@@ -278,6 +284,12 @@ export function createConnectorRegistry(dependencies: ConnectorDependencies): re
     destinationConnector(dependencies, "home-assistant", "Home Assistant", "home_assistant"),
     destinationConnector(dependencies, "webhook", "Webhook", "webhook"),
     destinationConnector(dependencies, "mqtt", "MQTT broker", "mqtt"),
-    readKeyConnector(dependencies),
+    clientKeyConnector(dependencies, "read-key", "Read key", dependencies.readKeyService),
+    clientKeyConnector(
+      dependencies,
+      "maintenance-key",
+      "Maintenance key",
+      dependencies.maintenanceKeyService,
+    ),
   ];
 }

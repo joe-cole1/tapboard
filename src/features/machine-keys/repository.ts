@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 
 /** What a key is for; never both. */
-export type MachineKeyPermission = "write" | "read";
+export type MachineKeyPermission = "write" | "read" | "maintain";
 
 export interface MachineKeyRow {
   readonly id: string;

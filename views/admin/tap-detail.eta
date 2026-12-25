@@ -4,6 +4,9 @@
   <%~ include("/partials/page-header", it.header) %>
   <%~ include("/partials/tabs", { tabs: it.tabs }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.tap.identity.levelPaused) { %>
+    <p class="warning">This Tap's scale is being checked, so its level is paused. <a href="/admin/taps/<%= it.tap.identity.id %>/scale">Finish the check</a>.</p>
+  <% } %>
 
 <% if (it.tab === "card") { %>
   <section aria-labelledby="public-preview-heading">
@@ -236,11 +239,19 @@
         buttonLabel: "Delete Tap" }) %>
     <% } else { %><p class="muted">Deleting is unavailable right now. <a href="/admin/taps/<%= it.tap.identity.id %>/identity">Try again <span aria-hidden="true">→</span></a></p><% } %>
   </section>
+  <% if (!it.tap.lifecycle.isRetired) { %>
+    <section aria-labelledby="tap-tag-heading">
+      <%~ include("/partials/section-heading", { id: "tap-tag-heading", title: "Phone tag" }) %>
+      <%~ include("/partials/tag-address", { id: "tap-tag-address", address: it.tap.identity.tagAddress,
+        text: "Opens this Tap on your phone. Guests see its Story." }) %>
+    </section>
+  <% } %>
 <% } else if (it.tab === "sensors") { %>
   <section aria-labelledby="sensors-heading">
     <%~ include("/partials/section-heading", {
       id: "sensors-heading",
       title: "Sensors",
+      actions: [{ label: "Check the scale", href: `/admin/taps/${it.tap.identity.id}/scale` }],
     }) %>
     <p class="muted"><%= it.tap.telemetry.authoritySummary %>. Latest pressure: <%= it.tap.telemetry.pressureLabel %>.</p>
     <% if (it.tap.detector.scale) { %>
@@ -381,7 +392,9 @@
       <option value="inspection">Inspection</option>
       <option value="repair">Repair</option>
       <option value="other">Other</option>
-      </select></label><label class="field">Notes <textarea name="notes"
+      </select></label><label class="field">Day <input name="performedOn" type="date" max="<%= it.tap.maintenance.today %>"
+        value="<%= it.tap.maintenance.today %>" /></label><label class="switch"><input class="switch__control" role="switch"
+        type="checkbox" name="allLines" value="true" /> For every Tap's line</label><label class="field">Notes <textarea name="notes"
         maxlength="255"></textarea></label><button class="button button--primary button--small"
         type="submit">Record maintenance</button></form>
   </section>

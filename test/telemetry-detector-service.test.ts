@@ -442,3 +442,69 @@ void test("source and keg corrections transition epochs, while manual rebaseline
     h.close();
   }
 });
+
+void test("while a scale is checked its weight changes nothing, and the end of the check is no pour", () => {
+  const h = harness();
+  try {
+    const { tap, fill, source } = setup(h);
+    h.detector.setTapOverride(tap.id, fastConfig());
+    h.set(1_000);
+    h.tapService.assignFill(tap.id, { fillId: fill.id });
+    sample(h, source, 1_000, 900, "base-1");
+    sample(h, source, 1_050, 900, "base-2");
+    const level = () => h.detector.diagnostics(tap.id).measurement?.publicVolumeMl;
+    assert.equal(level(), 900);
+
+    h.set(1_060);
+    h.detector.pauseLevel(tap.id);
+    h.detector.pauseLevel(tap.id);
+    assert.equal(h.tapService.getTap(tap.id).levelPausedAt, new Date(origin + 1_060).toISOString());
+    assert.equal(activityCount(h, "telemetry_epoch", "level_paused"), 1);
+    // The keg comes off, a known weight goes on, and the keg comes back lighter.
+    for (const [index, volume] of [0, 0, 400, 400, 850].entries())
+      sample(h, source, 1_100 + index * 50, volume, `check-${index}`);
+    h.detector.onInputRemapped(h.database, tap.id, new Date(origin + 1_350).toISOString());
+    // A restart in the middle changes nothing: the pause is stored.
+    new DetectorService(h.database, { now: () => new Date(origin + 1_360) }).processDue();
+    h.detector.reconcileActiveAssignments(new Date(origin + 1_370));
+    assert.equal(level(), 900, "guests keep the last level");
+    assert.equal(count(h, "pours"), 0);
+
+    h.set(1_400);
+    h.detector.resumeLevel(tap.id);
+    h.detector.resumeLevel(tap.id);
+    assert.equal(h.tapService.getTap(tap.id).levelPausedAt, null);
+    assert.equal(activityCount(h, "telemetry_epoch", "level_resumed"), 1);
+    sample(h, source, 1_450, 850, "after-1");
+    sample(h, source, 1_500, 850, "after-2");
+    h.detector.processDue(new Date(origin + 3_000));
+    assert.equal(level(), 850);
+    assert.equal(count(h, "pours"), 0);
+  } finally {
+    h.close();
+  }
+});
+
+void test("a scale can't be checked under an empty Tap or during a pour, and taking the keg off ends the check", () => {
+  const h = harness();
+  try {
+    const { tap, fill, source } = setup(h);
+    assert.throws(() => h.detector.pauseLevel(tap.id), /no keg/u);
+    h.detector.setTapOverride(tap.id, fastConfig());
+    h.set(1_000);
+    h.tapService.assignFill(tap.id, { fillId: fill.id });
+    sample(h, source, 1_000, 1_000, "base-1");
+    sample(h, source, 1_050, 1_000, "base-2");
+    sample(h, source, 1_100, 980, "fall-1");
+    sample(h, source, 1_150, 970, "fall-2");
+    assert.throws(() => h.detector.pauseLevel(tap.id), /pouring/u);
+    h.set(1_400);
+    h.detector.processDue(new Date(origin + 1_400));
+    assert.equal(count(h, "pours"), 1);
+    h.detector.pauseLevel(tap.id);
+    h.tapService.unassign(tap.id);
+    assert.equal(h.tapService.getTap(tap.id).levelPausedAt, null);
+  } finally {
+    h.close();
+  }
+});

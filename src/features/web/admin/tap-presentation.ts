@@ -60,6 +60,7 @@ export function fallbackAdminTapPage(
     enabled: tap.enabled,
     isRetired: tap.isRetired,
     firstUsedAt: tap.firstUsedAt,
+    levelPausedAt: tap.levelPausedAt,
     retiredAt: tap.retiredAt,
     assignment:
       tap.activeAssignment === null || tap.activeAssignment === undefined
@@ -199,7 +200,26 @@ function needsAttention(state: string, severity: string): boolean {
 }
 
 /** The one source of Tap health for Overview, the Taps list and the Tap page. */
-export function tapHealth(healthService: HealthService, tapId: string, logger?: Logger): TapHealth {
+/** What the Taps list, Overview and the Tap page say about a Tap's health. */
+export function tapHealth(
+  healthService: HealthService,
+  tap: { readonly id: string; readonly levelPausedAt: string | null },
+  logger?: Logger,
+): TapHealth {
+  const health = reportedTapHealth(healthService, tap.id, logger);
+  if (tap.levelPausedAt === null) return health;
+  return {
+    ...health,
+    badge: health.needsAttention ? health.badge : healthBadge("unhealthy", "warning"),
+    needsAttention: true,
+  };
+}
+
+function reportedTapHealth(
+  healthService: HealthService,
+  tapId: string,
+  logger?: Logger,
+): TapHealth {
   try {
     const { aggregate, checks } = healthService.getAdminOverview(tapId);
     return {

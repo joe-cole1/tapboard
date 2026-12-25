@@ -12,6 +12,7 @@
   }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <form class="form" action="/admin/login" method="post" data-pin-form>
+    <% if (it.page.next) { %><input type="hidden" name="next" value="<%= it.page.next %>" /><% } %>
     <label for="pin">Admin PIN</label>
     <div class="pin-indicators" data-pin-indicators tabindex="0" role="group" aria-label="Admin PIN entry">
       <span data-pin-indicator></span><span data-pin-indicator></span><span data-pin-indicator></span><span data-pin-indicator></span>

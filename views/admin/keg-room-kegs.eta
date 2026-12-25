@@ -43,7 +43,7 @@
                 </th>
                 <td data-label="Holds"><% if (keg.currentFillRecord) { %><a
                   href="/admin/keg-room/fills/<%= keg.currentFillRecord.id %>"><%= keg.currentFillRecord.beverageName %></a><% } else { %><span
-                  class="muted">Empty</span><% } %></td>
+                  class="muted">Empty</span><% if (keg.uncleaned) { %><small class="connection-line">Not cleaned since <%= keg.uncleaned %></small><% } %><% } %></td>
                 <td data-label="Capacity"><%= keg.capacityLabel %></td>
                 <td data-label="Empty weight"><%= keg.tareLabel %></td>
                 <td data-label="Status"><%~ include("/partials/status-badge", keg.badge) %></td>

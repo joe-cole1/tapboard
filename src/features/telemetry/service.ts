@@ -73,6 +73,7 @@ import {
   upsertSourceTapStatus,
   upsertTapTelemetryAuthority,
   listLatestSourceReadings,
+  listRecentWeights,
   readLastReceivedAt,
 } from "./repository.ts";
 import {
@@ -576,6 +577,21 @@ export class TelemetryService {
   /** The newest value of each metric this source sent for each Tap. */
   listLatestReadings(sourceIdRaw: string): readonly TelemetrySourceLatestReading[] {
     return listLatestSourceReadings(this.database, validateTelemetrySourceId(sourceIdRaw));
+  }
+
+  /** The newest total weights a source sent for a Tap, in grams, oldest first. */
+  listRecentWeights(sourceIdRaw: string, tapIdRaw: string, limit: number) {
+    return listRecentWeights(
+      this.database,
+      validateTelemetrySourceId(sourceIdRaw),
+      validateTapId(tapIdRaw),
+      limit,
+    );
+  }
+
+  /** How old a Tap's readings may get before they say nothing about now. */
+  freshForMs(tapIdRaw: string): number {
+    return this.readingFreshnessMs(validateTapId(tapIdRaw));
   }
 
   listActiveSources(): readonly TelemetrySourceWithKeyDetails[] {

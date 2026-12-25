@@ -49,6 +49,8 @@ const tapState: StateMessage = {
   level: { percent: 62.1, volume_ml: 11_800, capacity_ml: 19_000, servings: 33 },
   temperature_c: 4.2,
   measured_at: AT,
+  line_cleaned_at: "2026-09-01T16:00:00.000Z",
+  line_cleaning_due_at: "2026-09-15T16:00:00.000Z",
 };
 
 export const SAMPLES = {

@@ -38,6 +38,10 @@ export type SimulationSensorStatus =
   | "empty"
   | "error";
 
+/** What stands on a sample scale instead of the keg on its Tap. */
+export const SCALE_LOADS = ["keg", "nothing", "empty_keg", "known_weight"] as const;
+export type ScaleLoad = (typeof SCALE_LOADS)[number];
+
 export interface SimulationSensorView extends SimulationSensor {
   /** The assigned Fill's current physical volume, or the last delivered value if unassigned. */
   readonly remainingMl: number;
@@ -47,6 +51,8 @@ export interface SimulationSensorView extends SimulationSensor {
   readonly status: SimulationSensorStatus;
   readonly error: string | null;
   readonly pouring: boolean;
+  /** Null for a sensor that weighs nothing. */
+  readonly load: ScaleLoad | null;
 }
 
 export interface SimulationDependencies {

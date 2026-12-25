@@ -29,6 +29,7 @@ import {
   listKegs as listKegRows,
   listAdminKegPage,
   listMaintenanceRecordsByKegId,
+  listUncleanedKegs,
   listTareHistoryByKegId,
   updateKeg as updateKegRow,
   updateKegLabelIfUpdatedAt,
@@ -329,6 +330,10 @@ export class KegService {
       });
       return { ...existing, label, updatedAt: now };
     });
+  }
+
+  listUncleaned(): ReturnType<typeof listUncleanedKegs> {
+    return listUncleanedKegs(this.#database);
   }
 
   recordMaintenance(

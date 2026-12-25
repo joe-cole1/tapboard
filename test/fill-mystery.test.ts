@@ -68,6 +68,8 @@ void test("a version 33 database keeps each Filled Keg's current Mystery setting
   const old = openDatabase(path, {
     migrations: MIGRATIONS.slice(0, FILL_MYSTERY_SCHEMA_VERSION - 1),
   });
+  // Today's services read it; it goes again before the upgrade under test.
+  old.execute("ALTER TABLE taps ADD COLUMN level_paused_at TEXT");
   const before = services(old);
   /** What version 33 stored: one row per assignment, copied on to the next assignment. */
   const mystery = (assignmentId: string, reveal: { abv: 0 | 1; recipe: 0 | 1 }, at: string) =>
@@ -112,6 +114,7 @@ void test("a version 33 database keeps each Filled Keg's current Mystery setting
   before.taps.moveFill({ tapId: tap5.id }, { targetTapId: tap4.id });
   const never = before.fill("Open Pale Ale");
   before.taps.assignFill(tap5.id, { fillId: never.id });
+  old.execute("ALTER TABLE taps DROP COLUMN level_paused_at");
   old.close();
 
   // Opened twice: the upgrade, then a normal restart.
@@ -159,6 +162,8 @@ void test("a failed Mystery upgrade leaves the version 33 database as it was", (
   const path = databasePath(context);
   const previous = MIGRATIONS.slice(0, FILL_MYSTERY_SCHEMA_VERSION - 1);
   const old = openDatabase(path, { migrations: previous });
+  // Today's services read it; it goes again before the upgrade under test.
+  old.execute("ALTER TABLE taps ADD COLUMN level_paused_at TEXT");
   const before = services(old);
   const tap = before.taps.createTap({ tapNumber: 1 });
   const { assignment } = before.taps.assignFill(tap.id, { fillId: before.fill(SECRET).id });
@@ -167,6 +172,7 @@ void test("a failed Mystery upgrade leaves the version 33 database as it was", (
       "INSERT INTO tap_assignment_mystery (assignment_id, updated_at) VALUES (?, 'x')",
     )
     .run(assignment.id);
+  old.execute("ALTER TABLE taps DROP COLUMN level_paused_at");
   old.close();
 
   const migration = MIGRATIONS[FILL_MYSTERY_SCHEMA_VERSION - 1]!;

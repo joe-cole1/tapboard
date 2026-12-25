@@ -636,7 +636,12 @@ export class FillService {
   async kickFill(
     id: unknown,
     input?: unknown,
-    options: FillActorOptions & { readonly fetchFn?: typeof fetch; readonly origin?: string } = {},
+    options: FillActorOptions & {
+      readonly fetchFn?: typeof fetch;
+      readonly origin?: string;
+      /** What else must happen with the kick, or undo it by throwing. */
+      readonly inTransaction?: () => void;
+    } = {},
   ): Promise<KickFillResult> {
     const fillId = validateUuid(id, "id");
     const validated = validateKickFillInput(input);
@@ -709,6 +714,7 @@ export class FillService {
         },
         occurredAt: nowIso,
       });
+      options.inTransaction?.();
 
       return findFillById(this.#database, fill.id)!;
     });

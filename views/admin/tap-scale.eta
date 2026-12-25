@@ -1,0 +1,107 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<%
+  const action = (step) => `/admin/taps/${it.tap.id}/scale/${step}`;
+  const csrf = { name: "_csrf", value: it.page.csrfToken };
+  const started = [csrf, { name: "on", value: it.scale?.key ?? "" }];
+%>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", {
+    title: "Check the scale",
+    intro: `Tap ${it.tap.number}${it.scale ? ` · ${it.scale.name}` : ""}. You need something whose weight you know, ideally 10 lb (5 kg) or more.`,
+  }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.tap.paused) { %>
+    <p class="warning">The keg level is paused until you press Done. Guests see the last level and “Needs attention”. Beer poured now is not counted, unless this Tap has a flow meter.</p>
+  <% } %>
+
+  <% if (it.step === "none") { %>
+    <%~ include("/partials/empty-state", {
+      title: "No scale to check",
+      text: "This Tap has no scale that sends its whole weight.",
+      actions: [{ label: "Back to the sensors", href: it.tap.href }],
+    }) %>
+  <% } else if (it.step === "start") { %>
+    <section aria-labelledby="scale-step-heading">
+      <%~ include("/partials/section-heading", { id: "scale-step-heading", title: "Before you lift the keg" }) %>
+      <p><%= it.tap.beverageName || "A keg" %> stands on this scale. Starting the check pauses its level, so lifting it never counts as a pour.</p>
+      <form class="form" action="<%= action("start") %>" method="post">
+        <%~ include("/partials/hidden-fields", { fields: [csrf] }) %>
+        <div class="cluster"><button class="button button--primary" type="submit">Start the check</button><a class="button button--secondary" href="<%= it.tap.href %>">Cancel</a></div>
+      </form>
+    </section>
+  <% } else if (it.step === "empty") { %>
+    <section aria-labelledby="scale-step-heading">
+      <%~ include("/partials/section-heading", { id: "scale-step-heading", title: "1. Take everything off the scale" }) %>
+      <%~ include("/partials/scale-reading", { reading: it.reading, againHref: it.againHref }) %>
+      <form class="form" action="<%= action("empty") %>" method="post">
+        <%~ include("/partials/hidden-fields", { fields: started }) %>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="anyway" value="true" /> Use it anyway, if it never gets steady</label>
+        <button class="button button--primary" type="submit">The scale is empty</button>
+      </form>
+    </section>
+  <% } else if (it.step === "known") { %>
+    <section aria-labelledby="scale-step-heading">
+      <%~ include("/partials/section-heading", {
+        id: "scale-step-heading",
+        title: "2. Put the known weight on it",
+        intro: "A dumbbell works. So does a bucket of water you weighed on a kitchen or bathroom scale.",
+      }) %>
+      <%~ include("/partials/scale-reading", { reading: it.reading, againHref: it.againHref }) %>
+      <form class="form" action="<%= action("known") %>" method="post">
+        <%~ include("/partials/hidden-fields", { fields: [...started, { name: "empty", value: it.empty }, { name: "units", value: it.units.system }] }) %>
+        <label class="field">It weighs (<%= it.units.weight %>) <input name="known" type="number" min="0.01" step="any" inputmode="decimal" required /></label>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="anyway" value="true" /> Use it anyway, if it never gets steady</label>
+        <button class="button button--primary" type="submit">Compare</button>
+      </form>
+    </section>
+  <% } else if (it.step === "result") { %>
+    <section aria-labelledby="scale-step-heading">
+      <%~ include("/partials/section-heading", {
+        id: "scale-step-heading",
+        title: it.result.isRight ? "Your scale is right" : "Your scale is off",
+      }) %>
+      <dl class="key-value-list">
+        <div><dt>With nothing on it</dt><dd><%= it.result.emptyLabel %></dd></div>
+        <div><dt>With <%= it.result.knownLabel %> on it</dt><dd><%= it.result.shownLabel %></dd></div>
+      </dl>
+      <% if (it.result.isLight) { %><p class="warning">That weight is light for a scale that carries a full keg. 10 lb (5 kg) or more gives a better answer.</p><% } %>
+      <% if (!it.result.isRight && it.result.hasMapping) { %>
+        <form class="form" action="<%= action("correct") %>" method="post">
+          <%~ include("/partials/hidden-fields", { fields: [...started, { name: "empty", value: it.empty }, { name: "loaded", value: it.loaded }, { name: "known", value: it.knownG }] }) %>
+          <p>Leave the weight on the scale, so you can see the difference.</p>
+          <button class="button button--primary" type="submit">Save the correction</button>
+          <p class="muted">This changes the mapping: scale <%= it.result.before.scale %> → <%= it.result.scale %>, offset <%= it.result.before.offset %> → <%= it.result.offset %>.</p>
+        </form>
+      <% } else if (!it.result.isRight) { %>
+        <p>This device converts its own numbers, so correct it there:</p>
+        <ol>
+          <% if (it.result.zeroIsOff) { %><li>With nothing on it, set its zero (often called “tare”).</li><% } %>
+          <li>Multiply its calibration factor by <strong class="code-text"><%= it.result.factor %></strong>. If the device divides by its factor, divide instead.</li>
+          <li><a href="<%= it.startOverHref %>">Check it again</a>.</li>
+        </ol>
+      <% } %>
+    </section>
+  <% } else if (it.step === "verify") { %>
+    <section aria-labelledby="scale-step-heading">
+      <%~ include("/partials/section-heading", {
+        id: "scale-step-heading",
+        title: "3. See if it is right now",
+        intro: "The known weight is still on the scale. The next few readings use the correction.",
+      }) %>
+      <%~ include("/partials/scale-reading", { reading: it.reading, againHref: it.againHref }) %>
+    </section>
+  <% } %>
+
+  <% if (it.tap.paused || it.step === "result" || it.step === "verify") { %>
+    <section aria-labelledby="scale-done-heading">
+      <%~ include("/partials/section-heading", { id: "scale-done-heading", title: "Finish" }) %>
+      <form class="form" action="<%= action("done") %>" method="post">
+        <%~ include("/partials/hidden-fields", { fields: [csrf] }) %>
+        <% if (it.tap.paused) { %><p>Put the keg back first. Then the level starts fresh, and nothing counts as a pour.</p><% } %>
+        <div class="cluster"><button class="button <%= it.step === "verify" || it.result?.isRight ? "button--primary" : "button--secondary" %>" type="submit">Done</button><% if (it.step !== "empty" && it.step !== "none") { %><a class="button button--secondary" href="<%= it.startOverHref %>">Start over</a><% } %></div>
+      </form>
+    </section>
+  <% } %>
+</main>
+<script type="module" src="/assets/js/weigh.js"></script>

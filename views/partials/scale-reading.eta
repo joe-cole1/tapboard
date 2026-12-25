@@ -1,0 +1,11 @@
+<% /*
+  What a scale shows now. weigh.js keeps it current; without JavaScript, "Check again" does.
+  it.reading: { weight, state, tone, detail }
+  it.againHref: this page
+*/ %>
+<div id="scale-reading" data-live-reading>
+  <p class="scale-reading__weight"><%= it.reading.weight %></p>
+  <p class="status-line"><span role="status"><%~ include("/partials/status-badge", { label: it.reading.state, tone: it.reading.tone }) %></span>
+    <% if (it.reading.detail) { %><span><%= it.reading.detail %></span><% } %></p>
+</div>
+<noscript><p><a href="<%= it.againHref %>">Check again</a></p></noscript>

@@ -15,8 +15,10 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { adminFailureMessage, reportFailure } from "../../shared/diagnostics.ts";
 import type { Logger } from "../../shared/logging.ts";
 import type { AuthService, AuthenticatedSession, SessionMaterial } from "../auth/service.ts";
+import { signInLocation } from "../web/admin/context.ts";
 import { adminBreadcrumbs, adminNav } from "../web/admin/layout.ts";
 import { SIMULATION_MAX_POUR_OUNCES } from "./runner.ts";
+import { SCALE_LOADS, type ScaleLoad } from "./types.ts";
 import type { SimulationController } from "./ui-types.ts";
 import { temperature } from "../web/admin/presentation.ts";
 import type { UnitSystem } from "../web/admin/units.ts";
@@ -102,6 +104,13 @@ const SENSOR_STATUS_LABELS: Readonly<Record<string, string>> = {
   error: "Needs attention",
 };
 
+const LOAD_LABELS: Readonly<Record<ScaleLoad, string>> = {
+  keg: "Its keg, as usual",
+  nothing: "Nothing",
+  empty_keg: "An empty keg",
+  known_weight: "A 25 lb (11.3 kg) weight",
+};
+
 /** What the Simulation page and its script show: finished text, so both always agree. */
 function projectStatus(controller: SimulationController) {
   const current = controller.status();
@@ -130,6 +139,14 @@ function projectStatus(controller: SimulationController) {
         sensor.pouring ||
         sensor.remainingMl < ML_PER_US_FL_OZ,
       error: sensor.error,
+      loads:
+        sensor.load === null
+          ? []
+          : SCALE_LOADS.map((value) => ({
+              value,
+              label: LOAD_LABELS[value],
+              current: value === sensor.load,
+            })),
     })),
     messages: current.messages.map(({ key, label, topic, json }) => ({ key, label, topic, json })),
     readAnswer: current.readAnswer,
@@ -287,7 +304,7 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
   router.get("/admin/simulator", (request, response) => {
     const context = adminContext(request, dependencies.authService);
     if (context === undefined) {
-      redirect(response, "/admin/login");
+      redirect(response, signInLocation(request.url));
       return;
     }
     try {
@@ -426,6 +443,17 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
     handle: (form) => {
       requireRunning(controller);
       controller.setOnline(sensorId(form), booleanField(form, "online"));
+    },
+  });
+  registerAction(dependencies, {
+    path: "/admin/simulation/load",
+    fields: ["tapId", "load"],
+    notice: "The scale has something else on it now.",
+    handle: (form) => {
+      requireRunning(controller);
+      const load = SCALE_LOADS.find((value) => value === form.load);
+      if (load === undefined) throw validation("Choose what stands on the scale.");
+      controller.setLoad(sensorId(form), load);
     },
   });
   registerAction(dependencies, {

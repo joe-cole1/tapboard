@@ -99,6 +99,7 @@ export function signalTaproom(
   });
   const connections = new ConnectionService({
     readKeyService: { list: () => [] },
+    maintenanceKeyService: { list: () => [] },
     database,
     telemetryService: telemetry,
     signalService: signals,

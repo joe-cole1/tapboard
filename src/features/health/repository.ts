@@ -1298,6 +1298,22 @@ export function listHealthMaintenancePage(
     .map(mapMaintenance);
 }
 
+export function isMaintainedSince(
+  database: DatabaseExecutor,
+  tapId: string,
+  maintenanceType: string,
+  sinceIso: string,
+): boolean {
+  return (
+    database
+      .prepare<[string, string, string]>(
+        `SELECT 1 FROM tap_line_maintenance_records
+         WHERE tap_id=? AND maintenance_type=? AND performed_at > ? LIMIT 1`,
+      )
+      .get(tapId, maintenanceType, sinceIso) !== undefined
+  );
+}
+
 export function latestHealthLineCleaning(
   database: DatabaseExecutor,
   tapId: string,

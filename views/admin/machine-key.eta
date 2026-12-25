@@ -3,7 +3,7 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", {
     title: it.page.title,
-    intro: `This key is shown only once. Copy it to the ${it.read ? "program or device" : "device"} before you leave this page.`,
+    intro: `This key is shown only once. Copy it to the ${it.read || it.maintenance ? "program or device" : "device"} before you leave this page.`,
   }) %>
   <section class="card one-time-secret" aria-labelledby="key-heading">
     <%~ include("/partials/section-heading", { id: "key-heading", title: it.source.name }) %>
@@ -33,6 +33,15 @@ interval:
           json: |-
             root["weight"] = id(keg_weight).state;</code></pre>
       <p>Tapboard then shows the message's fields, and you choose what each one means.</p>
+    <% } else if (it.maintenance) { %>
+      <h3>Log a cleaning</h3>
+      <p><code>POST <%= it.endpointUrl %></code></p>
+      <p>To try it from a computer, which logs a cleaning for every Tap's line:</p>
+      <pre><code>curl --fail-with-body --request POST "<%= it.endpointUrl %>" \
+  --header "Authorization: Bearer <%= it.machineKey %>" \
+  --header "Content-Type: application/json" \
+  --data '{"type":"line_cleaned","tap":"all"}'</code></pre>
+      <p>Use a Tap's number instead of <code>"all"</code> for one line, or <code>{"type":"keg_cleaned","keg":3}</code> for a keg.</p>
     <% } else if (it.read) { %>
       <h3>Ask for the current state</h3>
       <p><code>GET <%= it.endpointUrl %></code></p>

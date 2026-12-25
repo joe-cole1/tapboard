@@ -272,6 +272,7 @@ function buildDependencies(): {
     displayService: { getSettings: () => display },
     connectionService: new ConnectionService({
       readKeyService: { list: () => [] },
+      maintenanceKeyService: { list: () => [] },
       database: openDatabase(":memory:"),
       ...services,
     } as unknown as ConnectorDependencies),
@@ -342,7 +343,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
 
   const unauthenticated = await request(base, "/admin/connections", { auth: false });
   assert.equal(unauthenticated.status, 303);
-  assert.equal(unauthenticated.headers.get("location"), "/admin/login");
+  assert.equal(unauthenticated.headers.get("location"), "/admin/login?next=%2Fadmin%2Fconnections");
 
   const list = await request(base, "/admin/connections");
   assert.equal(list.status, 200);

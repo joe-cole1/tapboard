@@ -27,6 +27,7 @@ interface TapRow {
   readonly notes: string | null;
   readonly created_at: string;
   readonly updated_at: string;
+  readonly level_paused_at: string | null;
 }
 
 interface LifecycleRow {
@@ -75,6 +76,7 @@ interface AdminTapPageRow {
   readonly keg_id: string | null;
   readonly keg_number: number | null;
   readonly keg_label: string | null;
+  readonly level_paused_at: string | null;
   readonly updated_at: string;
 }
 
@@ -194,6 +196,7 @@ function mapTapRow(row: TapRow): Tap {
     lineLengthMm: row.line_length_mm,
     lineDiameterMm: row.line_diameter_mm,
     notes: row.notes,
+    levelPausedAt: row.level_paused_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -256,6 +259,7 @@ function mapAdminTapJoinedRow(database: DatabaseExecutor, row: AdminTapJoinedRow
     lineLengthMm: row.line_length_mm,
     lineDiameterMm: row.line_diameter_mm,
     notes: row.notes,
+    levelPausedAt: row.level_paused_at,
     activeAssignment,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -380,6 +384,21 @@ export function touchTapIfUpdatedAt(
   );
 }
 
+/** `since` is null once the scale's weight counts again. Returns whether that changed anything. */
+export function setLevelPausedAt(
+  database: DatabaseExecutor,
+  tapId: string,
+  since: string | null,
+): boolean {
+  return (
+    database
+      .prepare<[string | null, string, number]>(
+        "UPDATE taps SET level_paused_at = ? WHERE id = ? AND (level_paused_at IS NULL) = ?",
+      )
+      .run(since, tapId, since === null ? 0 : 1).changes === 1
+  );
+}
+
 export function updateTapName(
   database: DatabaseExecutor,
   tapId: string,
@@ -408,7 +427,8 @@ export function findTapById(database: DatabaseExecutor, id: string): Tap | undef
         line_diameter_mm,
         notes,
         created_at,
-        updated_at
+        updated_at,
+        level_paused_at
        FROM taps
        WHERE id = ?`,
     )
@@ -433,7 +453,8 @@ export function findTapByNumber(database: DatabaseExecutor, tapNumber: number): 
         line_diameter_mm,
         notes,
         created_at,
-        updated_at
+        updated_at,
+        level_paused_at
        FROM taps
        WHERE tap_number = ?`,
     )
@@ -458,7 +479,8 @@ export function listTaps(database: DatabaseExecutor): Tap[] {
         line_diameter_mm,
         notes,
         created_at,
-        updated_at
+        updated_at,
+        level_paused_at
        FROM taps
        ORDER BY tap_number ASC`,
     )
@@ -632,6 +654,7 @@ const ADMIN_TAP_SELECT = `
     t.notes,
     t.created_at,
     t.updated_at,
+    t.level_paused_at,
     a.id AS assignment_id,
     a.fill_id AS assignment_fill_id,
     a.assigned_at AS assignment_assigned_at,
@@ -703,6 +726,7 @@ const ADMIN_TAP_PAGE_FROM = `${BEVERAGE_NAME_CTE}
     k.id AS keg_id,
     k.keg_number,
     k.label AS keg_label,
+    t.level_paused_at,
     t.updated_at
   FROM taps t
   LEFT JOIN tap_assignment_lifecycles a ON a.tap_id = t.id AND a.ended_at IS NULL
@@ -782,6 +806,7 @@ function mapAdminTapPageRow(row: AdminTapPageRow): AdminTapPageItem {
     isRetired: row.retired_at !== null,
     firstUsedAt: row.first_used_at,
     retiredAt: row.retired_at,
+    levelPausedAt: row.level_paused_at,
     assignment,
     updatedAt: row.updated_at,
   };

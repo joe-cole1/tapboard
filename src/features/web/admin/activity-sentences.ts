@@ -207,10 +207,10 @@ function sourceSentence(entry: Entry): string | null {
 }
 
 function readKeySentence({ action, facts }: Entry): string | null {
-  const key = facts.name ?? "a deleted read key";
+  const key = facts.name ?? "A deleted key";
   switch (action) {
     case "api_key_created":
-      return `${key} added as a read key`;
+      return `${key} added as a key`;
     case "api_key_rotated":
       return `${key} key replaced`;
     case "api_key_revoked":
@@ -295,7 +295,11 @@ function recordSentence(entry: Entry, unitSystem: string): string | null {
         ? `${tapName(facts)} keg level reset`
         : facts.transition === "implausible_jump_warning"
           ? `${tapName(facts)} level changed too much to be a pour`
-          : null;
+          : facts.transition === "level_paused"
+            ? `${tapName(facts)} scale check started`
+            : facts.transition === "level_resumed"
+              ? `${tapName(facts)} scale check finished`
+              : null;
     case "tap_line_maintenance":
       return `${tapName(facts)} ${LINE_MAINTENANCE[facts.maintenanceType ?? ""] ?? "maintenance recorded"}`;
     case "tap_war":

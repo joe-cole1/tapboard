@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":42}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":43}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -82,10 +82,13 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
 - **How long a keg lasts.** A card says "About 10 days" once a keg has been on for a week, from how much was poured lately, and "New!" before that. During a real pour it shows the beer running.
 - **Guest ratings.** Guests can press "Not for me", "Good" or "Love it" on a beer's Story, also for a mystery beer. Only Admin shows the counts, per keg and per beverage.
-- **Connections.** One list shows every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook and read key connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
+- **Connections.** One list shows every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook, read key and maintenance key connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
 - **Outbound events.** Pours, keg changes, low kegs, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
 - **Live state.** Home Assistant, a webhook or an MQTT broker can also get what is on each Tap and how much is left, when it changes and on a schedule, for example to show your Taps on a Home Assistant dashboard or in Brewfather's Custom Stream. Over MQTT, Home Assistant can add the Taps as devices by itself.
 - **Read API.** Your own program or device can ask `GET /api/v1/state` for the same state, with a key that can only read and only what you choose. The contract is [`openapi/state-v1.json`](openapi/state-v1.json).
+- **Weighing and checking scales.** Any scale that already reports to Tapboard can weigh an empty keg, on a free Tap or on the keg's own. A guided check with a known weight finds what a scale gets wrong and corrects it, also while a keg is on the Tap.
+- **Phone tags.** Put an NFC tag on a Tap or a keg. Your phone then opens a page with what makes sense now: swap the keg in one step, log a cleaning, weigh a keg, or fill it. Guests who scan a Tap see its Story. See [operations](docs/operations.md#phone-tags).
+- **Maintenance API.** A button or Home Assistant can log that a line or a keg was cleaned at `POST /api/v1/maintenance`, with a key that can do nothing else. The contract is [`openapi/maintenance-v1.json`](openapi/maintenance-v1.json).
 - **Filters and message formats.** Each connection chooses which Taps, Equipment, events and warnings it gets. A webhook gets Tapboard's standard JSON, the same with names, a Discord message, or JSON you write yourself.
 - **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).
@@ -97,7 +100,7 @@ Admin error messages carry a reference that matches one sanitized event in the s
 - [Operations](docs/operations.md): production Compose, reverse proxy, PIN and key, backup and restore, Simulation, System and Logs, diagnostics.
 - [Development](docs/development.md): running from source, tests, the development container, and pull requests.
 - [Architecture](docs/architecture.md): the current design.
-- [Telemetry clients](docs/telemetry-clients.md) and the contracts [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json) and [`openapi/json-webhook-v1.json`](openapi/json-webhook-v1.json): sending readings; and [`openapi/state-v1.json`](openapi/state-v1.json): reading the current state.
+- [Telemetry clients](docs/telemetry-clients.md) and the contracts [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json) and [`openapi/json-webhook-v1.json`](openapi/json-webhook-v1.json): sending readings; and [`openapi/state-v1.json`](openapi/state-v1.json): reading the current state; and [`openapi/maintenance-v1.json`](openapi/maintenance-v1.json): logging a cleaning.
 - [Flavor model](docs/flavor-model.md) and [flavor catalog sources](docs/flavor-catalog-sources.md).
 - [`docs/adr/`](docs/adr/) and [`docs/history/rebuild/`](docs/history/rebuild/): the decisions and records behind the v2 rebuild. They are background, not requirements.
 

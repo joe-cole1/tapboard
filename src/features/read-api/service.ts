@@ -17,6 +17,7 @@ import {
   readReadClientByKey,
   readReadClientByName,
   updateReadClient,
+  type ClientKind,
   type ReadClientRow,
 } from "./repository.ts";
 
@@ -48,7 +49,8 @@ export interface ReadClient {
 
 interface ReadClientInput {
   readonly name: unknown;
-  readonly scope: ReadScope;
+  /** A maintenance key has none: it reads nothing. */
+  readonly scope?: ReadScope;
 }
 
 const NOTHING: ReadScope = { tapIds: [], equipmentIds: [], showMysteryNames: false };
@@ -77,26 +79,38 @@ function validateName(value: unknown): string {
   return name;
 }
 
-/** Keys with which the operator's own programs ask for the current state. */
-export class ReadKeyService {
+const KINDS = {
+  "read-key": { permission: "read", answered: "read.answered", refused: "read.rate_limited" },
+  "maintenance-key": {
+    permission: "maintain",
+    answered: "maintenance.received",
+    refused: "maintenance.rate_limited",
+  },
+} as const satisfies Record<ClientKind, object>;
+
+/** Keys for the operator's own programs: to ask for the current state, or to log maintenance. */
+export class ClientKeyService {
   readonly #database: DatabaseExecutor;
   readonly #machineKeys: MachineKeyService;
   readonly #clock: () => Date;
+  readonly #kind: ClientKind;
   readonly #limiter = new InMemoryTelemetryRateLimiter();
   readonly #recordedAt = new Map<string, number>();
 
   constructor(dependencies: {
     readonly database: DatabaseExecutor;
     readonly machineKeyService: MachineKeyService;
+    readonly kind: ClientKind;
     readonly clock?: () => Date;
   }) {
     this.#database = dependencies.database;
     this.#machineKeys = dependencies.machineKeyService;
     this.#clock = dependencies.clock ?? (() => new Date());
+    this.#kind = dependencies.kind;
   }
 
   list(): readonly ReadClient[] {
-    return listReadClients(this.#database).map((row) => this.#client(row));
+    return listReadClients(this.#database, this.#kind).map((row) => this.#client(row));
   }
 
   get(id: string): ReadClient {
@@ -111,18 +125,18 @@ export class ReadKeyService {
     return this.#database.withTransaction(() => {
       this.#requireFreeName(name);
       const issued = this.#machineKeys.create(name, {
-        permission: "read",
+        permission: KINDS[this.#kind].permission,
         now: this.#clock,
         suppressActivity: true,
       });
       const at = this.#clock().toISOString();
       const id = randomUUID();
-      insertConnection(this.#database, id, "read-key", at);
+      insertConnection(this.#database, id, this.#kind, at);
       insertReadClient(this.#database, {
         connection_id: id,
         name,
         current_machine_key_id: issued.descriptor.id,
-        config_json: JSON.stringify(input.scope),
+        config_json: JSON.stringify(input.scope ?? {}),
         created_at: at,
         updated_at: at,
         removed_at: null,
@@ -151,7 +165,7 @@ export class ReadKeyService {
       updateReadClient(this.#database, {
         ...row,
         name,
-        config_json: JSON.stringify(input.scope),
+        config_json: JSON.stringify(input.scope ?? {}),
         updated_at: this.#later(row),
       });
       this.#announce("entity_changed", id, actor);
@@ -191,9 +205,12 @@ export class ReadKeyService {
   }
 
   authenticate(token: string): ReadClient | undefined {
-    const verified = this.#machineKeys.verify(token, { permission: "read", now: this.#clock });
+    const verified = this.#machineKeys.verify(token, {
+      permission: KINDS[this.#kind].permission,
+      now: this.#clock,
+    });
     if (verified === undefined) return undefined;
-    const row = readReadClientByKey(this.#database, verified.id);
+    const row = readReadClientByKey(this.#database, this.#kind, verified.id);
     return row === undefined || row.removed_at !== null ? undefined : this.#client(row);
   }
 
@@ -201,7 +218,7 @@ export class ReadKeyService {
   admit(id: string): boolean {
     const now = this.#clock();
     const admitted = this.#limiter.consume(id, 1, now.getTime(), RATE);
-    const code = admitted ? "read.answered" : "read.rate_limited";
+    const code = KINDS[this.#kind][admitted ? "answered" : "refused"];
     const key = `${id}:${code}`;
     const since = now.getTime() - (this.#recordedAt.get(key) ?? -Infinity);
     // Less than nothing: the clock was set back.
@@ -209,7 +226,7 @@ export class ReadKeyService {
       this.#recordedAt.set(key, now.getTime());
       recordConnectionResult(this.#database, {
         connectionId: id,
-        kind: "read",
+        kind: this.#kind === "read-key" ? "read" : "maintenance",
         outcome: admitted ? "ok" : "problem",
         code,
         at: now.toISOString(),
@@ -219,7 +236,7 @@ export class ReadKeyService {
   }
 
   #row(id: string): ReadClientRow {
-    const row = readReadClient(this.#database, id);
+    const row = readReadClient(this.#database, this.#kind, id);
     if (row === undefined)
       throw new ApplicationError({
         category: "not_found",
@@ -238,7 +255,7 @@ export class ReadKeyService {
 
   #requireFreeName(name: string): void {
     if (readReadClientByName(this.#database, name) !== undefined)
-      throw conflict("read_api.name_conflict", `A read key named "${name}" already exists.`);
+      throw conflict("read_api.name_conflict", `A key named "${name}" already exists.`);
   }
 
   /** Two changes in one millisecond must still be two revisions. */

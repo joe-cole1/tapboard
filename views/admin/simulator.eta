@@ -94,10 +94,22 @@
                 aria-hidden="true"></span>Noise<span class="sr-only"> for Tap
                 <%= sensor.tapNumber %></span></button></form>
             </div>
+            <% if (sensor.loads.length > 0) { %>
+              <details class="disclosure"<% if (!sensor.loads[0].current) { %> open<% } %>>
+                <summary>On the scale</summary>
+                <form class="form" action="/admin/simulation/load" method="post">
+                  <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "tapId", value: sensor.tapId }] }) %>
+                  <label class="field">Standing on Tap <%= sensor.tapNumber %>'s scale <select name="load">
+                    <% for (const load of sensor.loads) { %><option value="<%= load.value %>"<% if (load.current) { %> selected<% } %>><%= load.label %></option><% } %>
+                  </select></label>
+                  <button class="button button--secondary button--small" type="submit">Put it on</button>
+                </form>
+              </details>
+            <% } %>
           </article>
         <% } %>
       </div>
-      <p class="muted simulator-help">Pause a sensor to stop its readings. Noise adds small changes to the weight between pours.</p>
+      <p class="muted simulator-help">Pause a sensor to stop its readings. Noise adds small changes to the weight between pours. To try weighing a keg or checking a scale, start on that page first, then change what is on the scale here.</p>
     </section>
     <section aria-labelledby="simulator-messages-heading">
       <%~ include("/partials/section-heading", {

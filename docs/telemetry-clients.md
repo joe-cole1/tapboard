@@ -514,3 +514,37 @@ migration; see [the architecture guide](architecture.md#telemetry).
 | 400 "must use either 'measurement' … or 'readings'"   | The body uses one form only                                                                                             |
 | Pours are missing or merged                           | The Tap's **Sensors** tab shows how often the scale reports, the smallest pour it can record, and any warning           |
 | Accepted but the volume doesn't move                  | The Tap has a Fill assigned, and the sample carries a keg-level reading; temperature-only samples never move the volume |
+
+## 9. Log a cleaning from Home Assistant
+
+A button in your kegerator can log that you cleaned a line. In Tapboard, add a **Maintenance key** under **Admin → Connections**; it can log maintenance and nothing else. In Home Assistant's `secrets.yaml`, save the whole header value:
+
+```yaml
+tapboard_maintenance: "Bearer tbk_…"
+```
+
+In `configuration.yaml`, add the command, and restart Home Assistant:
+
+```yaml
+rest_command:
+  tapboard_line_cleaned:
+    url: "https://tapboard.example.com/api/v1/maintenance"
+    method: post
+    content_type: "application/json"
+    headers:
+      authorization: !secret tapboard_maintenance
+    payload: '{"type":"line_cleaned","tap":{{ tap | tojson }}}'
+```
+
+Then call it from an automation, with a Tap's number or `all`:
+
+```yaml
+actions:
+  - action: rest_command.tapboard_line_cleaned
+    data:
+      tap: 2
+```
+
+Pressing twice within 10 minutes logs one cleaning. A keg is `{"type":"keg_cleaned","keg":3}`. The time is when the message arrives, so log an earlier day in Admin. The contract is [`openapi/maintenance-v1.json`](../openapi/maintenance-v1.json).
+
+With a read key or live state, a Tap's `line_cleaned_at` and `line_cleaning_due_at` say when its line was cleaned and is due. The due date is empty while that Tap's reminder is off.

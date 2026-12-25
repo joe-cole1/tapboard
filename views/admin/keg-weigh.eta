@@ -1,0 +1,81 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", {
+    title: `Weigh Keg ${it.keg.number}`,
+    intro: "Weigh it empty, the way it stands when it is full: with the same lid and lines.",
+  }) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.keg.holds) { %>
+    <p class="warning">Tapboard thinks this keg still holds <%= it.keg.holds %>. Weigh it only if it is empty.</p>
+  <% } %>
+
+  <% if (it.choices.length === 0) { %>
+    <%~ include("/partials/empty-state", {
+      title: "No free scale",
+      text: "This needs a scale that sends its whole weight, under a Tap without a keg or under the Tap this keg is on.",
+      actions: [{ label: "Back to the keg", href: it.keg.href }],
+    }) %>
+  <% } else if (!it.scale) { %>
+    <section aria-labelledby="weigh-scale-heading">
+      <%~ include("/partials/section-heading", { id: "weigh-scale-heading", title: "Which scale is it on?" }) %>
+      <div class="auto-grid auto-grid--sm">
+        <% for (const choice of it.choices) { %>
+          <a class="card card--link" href="<%= choice.href %>"><strong><%= choice.label %></strong><span class="muted"><%= choice.detail %></span></a>
+        <% } %>
+      </div>
+    </section>
+  <% } else if (it.found) { %>
+    <section aria-labelledby="weigh-result-heading">
+      <%~ include("/partials/section-heading", { id: "weigh-result-heading", title: "Empty weight" }) %>
+      <dl class="key-value-list">
+        <div><dt>New</dt><dd><strong><%= it.found.label %></strong> (<%= it.found.difference %>)</dd></div>
+        <div><dt>Saved now</dt><dd><%= it.saved.label %></dd></div>
+        <div><dt>Scale</dt><dd><%= it.scale.name %></dd></div>
+      </dl>
+      <% if (it.found.rough) { %><p class="warning">The scale was not steady, so this may be a little off.</p><% } %>
+      <% if (it.found.refusal) { %>
+        <p class="error"><%= it.found.refusal %></p>
+        <div class="cluster"><a class="button button--primary" href="<%= it.scale.href %>">Weigh again</a></div>
+      <% } else { %>
+        <form class="form" action="/admin/kegs/<%= it.keg.id %>/weigh" method="post">
+          <%~ include("/partials/hidden-fields", { fields: [
+            { name: "_csrf", value: it.page.csrfToken },
+            { name: "tap", value: it.scale.tapId },
+            { name: "weight", value: it.found.grams },
+            { name: "saved", value: it.saved.grams },
+          ] }) %>
+          <% if (it.found.ask) { %>
+            <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="confirmed" value="true" required /> The keg is empty, and this weight is right.</label>
+          <% } %>
+          <div class="cluster"><button class="button button--primary" type="submit">Save <%= it.found.label %></button><a class="button button--secondary" href="<%= it.scale.href %>">Weigh again</a></div>
+        </form>
+      <% } %>
+    </section>
+  <% } else { %>
+    <section aria-labelledby="weigh-live-heading">
+      <%~ include("/partials/section-heading", {
+        id: "weigh-live-heading",
+        title: it.scale.name,
+        intro: `Put Keg ${it.keg.number} on this scale and wait for “Steady”.`,
+      }) %>
+      <%~ include("/partials/scale-reading", { reading: it.reading, againHref: it.scale.href }) %>
+      <form class="form" action="/admin/kegs/<%= it.keg.id %>/weigh/read" method="post">
+        <%~ include("/partials/hidden-fields", { fields: [
+          { name: "_csrf", value: it.page.csrfToken },
+          { name: "tap", value: it.scale.tapId },
+        ] }) %>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="anyway" value="true" /> Use it anyway, if it never gets steady</label>
+        <div class="cluster"><button class="button button--primary" type="submit">Use this weight</button><a class="button button--secondary" href="<%= it.keg.href %>">Cancel</a></div>
+      </form>
+      <p class="muted">Saved now: <%= it.saved.label %>. Is the scale right? <a href="<%= it.scale.checkHref %>">Check it with a known weight</a>.</p>
+      <% if (it.choices.length > 1) { %>
+        <details class="disclosure">
+          <summary>Use another scale</summary>
+          <ul class="compact-list"><% for (const choice of it.choices) { %><li><a href="<%= choice.href %>"><%= choice.label %></a> · <%= choice.detail %></li><% } %></ul>
+        </details>
+      <% } %>
+    </section>
+  <% } %>
+</main>
+<script type="module" src="/assets/js/weigh.js"></script>

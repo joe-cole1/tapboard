@@ -14,6 +14,8 @@ export interface Tap {
   readonly lineLengthMm: number | null;
   readonly lineDiameterMm: number | null;
   readonly notes: string | null;
+  /** Since when its scale is being checked, so its weight says nothing about the keg. */
+  readonly levelPausedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -70,6 +72,7 @@ export interface AdminTapView {
   readonly lineLengthMm: number | null;
   readonly lineDiameterMm: number | null;
   readonly notes: string | null;
+  readonly levelPausedAt: string | null;
   readonly activeAssignment: ActiveAssignmentDetails | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -166,6 +169,7 @@ export interface AdminTapPageItem {
   readonly isRetired: boolean;
   readonly firstUsedAt: string | null;
   readonly retiredAt: string | null;
+  readonly levelPausedAt: string | null;
   readonly assignment: AdminTapPageAssignment | null;
   readonly updatedAt: string;
 }

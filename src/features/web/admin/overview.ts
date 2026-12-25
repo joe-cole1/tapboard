@@ -18,7 +18,7 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
       .filter((tap) => !tap.isRetired)
       .map((tap) => ({
         tap,
-        health: tapHealth(dependencies.healthService, tap.id, dependencies.logger),
+        health: tapHealth(dependencies.healthService, tap, dependencies.logger),
       }));
     const attention = health.filter((item) => item.health.needsAttention);
     const equipment = equipmentAttention(dependencies.equipmentService.list());
@@ -45,10 +45,11 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
         attention: [
           ...attention.map(({ tap, health: { badge, checks } }) => ({
             title: `Tap ${tap.tapNumber}${tap.name ? ` — ${tap.name}` : ""}`,
-            href: `/admin/taps/${encodeURIComponent(tap.id)}/sensors`,
+            href: `/admin/taps/${encodeURIComponent(tap.id)}/${tap.levelPausedAt === null ? "sensors" : "scale"}`,
             badge,
             // A check that can't tell says why ("the last reading is old"), not that its warning is on.
             checksLabel: [
+              ...(tap.levelPausedAt === null ? [] : ["Scale is being checked"]),
               ...new Set(
                 checks
                   .filter((check) => check.needsAttention)

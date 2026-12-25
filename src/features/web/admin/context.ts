@@ -56,8 +56,51 @@ export function pageMessage(request: IncomingMessage): {
 
 export function messageLocation(path: string, kind: "notice" | "error", message: string): string {
   const value = encodeURIComponent(message.slice(0, 240));
-  return `${path}?${kind}=${value}`;
+  return `${path}${path.includes("?") ? "&" : "?"}${kind}=${value}`;
 }
+
+const SIGN_IN_PATH = "/admin/login";
+const AFTER_SIGN_IN = "/admin/overview";
+const MAX_RETURN_PATH = 512;
+const THIS_TAPBOARD = "http://tapboard.local";
+
+/**
+ * A page to go to after signing in, if `value` is one: an Admin or tag page of this Tapboard.
+ * Anything a browser could read as another site, or as anything but a page, is refused.
+ */
+export function safeReturnPath(value: string | null | undefined): string | undefined {
+  if (!value || value.length > MAX_RETURN_PATH || /[\\\s\p{Cc}]/u.test(value)) return undefined;
+  if (!/^\/(?:admin|t|k)\//u.test(value)) return undefined;
+  let url: URL;
+  let path: string;
+  try {
+    url = new URL(value, THIS_TAPBOARD);
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return undefined;
+  }
+  // As a browser reads it, with every ".." followed: still there, and no second host.
+  if (!/^\/(?:admin|t|k)\/[^/]/u.test(path) || path.includes("//")) return undefined;
+  if (path.includes("..") || path.includes("\\")) return undefined;
+  if (path.startsWith(SIGN_IN_PATH) || path.startsWith("/admin/logout")) return undefined;
+  // As the parser writes it: a header takes no other letters than these.
+  return `${url.pathname}${url.search}`;
+}
+
+/** Where to sign in, and come back from to the page that was asked for. */
+export function signInLocation(requested: string | undefined): string {
+  const safe = safeReturnPath(requested);
+  if (safe === undefined) return SIGN_IN_PATH;
+  const url = new URL(safe, THIS_TAPBOARD);
+  url.searchParams.delete("notice");
+  url.searchParams.delete("error");
+  const next = `${url.pathname}${url.search}`;
+  return next === AFTER_SIGN_IN ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`;
+}
+
+/** The page after signing in: the one asked for, or Overview. */
+export const afterSignIn = (next: string | null | undefined): string =>
+  safeReturnPath(next) ?? AFTER_SIGN_IN;
 
 export function actor(context: AdminContext): {
   readonly actorType: "admin";

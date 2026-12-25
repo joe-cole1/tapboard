@@ -1,3 +1,4 @@
+import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 import type { Router } from "../../infrastructure/http/router.ts";
 import type { Renderer } from "../../infrastructure/rendering/renderer.ts";
 import type { Logger } from "../../shared/logging.ts";
@@ -14,9 +15,11 @@ import type { ForecastService } from "../forecasting/service.ts";
 import type { TapService } from "../taps/service.ts";
 import type { HomeAssistantSensors } from "../signals/home-assistant.ts";
 import type { MqttSensors } from "../signals/mqtt.ts";
-import type { ReadKeyService } from "../read-api/service.ts";
+import type { MaintenanceService } from "../maintenance/service.ts";
+import type { ClientKeyService } from "../read-api/service.ts";
 import type { PollingService } from "../signals/polling.ts";
 import type { RatingsService } from "../ratings/service.ts";
+import type { ScaleService } from "../scales/service.ts";
 import type { SignalService } from "../signals/service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
@@ -34,6 +37,8 @@ export interface WebRouteDependencies {
   readonly canonicalOrigin?: string;
   /** Proxies whose `X-Forwarded-For` names the visitor. */
   readonly trustedProxies?: readonly string[];
+  /** For what several features change together. */
+  readonly database: DatabaseConnection;
   readonly authService: AuthService;
   readonly dashboardService: DashboardService;
   readonly storyService: PublicStoryService;
@@ -46,11 +51,14 @@ export interface WebRouteDependencies {
   readonly tapService: TapService;
   readonly telemetryService: TelemetryService;
   readonly equipmentService: EquipmentService;
+  readonly scaleService: ScaleService;
   readonly signalService: SignalService;
   readonly pollingService: PollingService;
   readonly homeAssistantSensors: HomeAssistantSensors;
   readonly mqttSensors: MqttSensors;
-  readonly readKeyService: ReadKeyService;
+  readonly readKeyService: ClientKeyService;
+  readonly maintenanceKeyService: ClientKeyService;
+  readonly maintenanceService: MaintenanceService;
   readonly detectorService: DetectorService;
   readonly healthService: HealthService;
   readonly liveUpdates: LiveUpdateService;
@@ -116,6 +124,7 @@ export type RegisterConnectionPagesDependencies = Pick<
   | "logger"
   | "mqttSensors"
   | "outboundService"
+  | "maintenanceKeyService"
   | "pollingService"
   | "readKeyService"
   | "renderer"
@@ -156,8 +165,10 @@ export type RegisterKegRoomPagesDependencies = Pick<
   | "displayService"
   | "fillService"
   | "forecastService"
+  | "canonicalOrigin"
   | "kegService"
   | "logger"
+  | "maintenanceService"
   | "renderer"
   | "router"
   | "tapService"
@@ -166,6 +177,7 @@ export type RegisterKegRoomPagesDependencies = Pick<
 export type RegisterTapPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
+  | "canonicalOrigin"
   | "dashboardService"
   | "detectorService"
   | "displayService"
@@ -178,6 +190,35 @@ export type RegisterTapPagesDependencies = Pick<
   | "systemService"
   | "tapService"
   | "telemetryService"
+>;
+export type RegisterScalePagesDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "canonicalOrigin"
+  | "displayService"
+  | "fillService"
+  | "kegService"
+  | "logger"
+  | "renderer"
+  | "router"
+  | "scaleService"
+  | "tapService"
+>;
+export type RegisterTagPagesDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "canonicalOrigin"
+  | "database"
+  | "displayService"
+  | "fillService"
+  | "healthService"
+  | "kegService"
+  | "logger"
+  | "maintenanceService"
+  | "renderer"
+  | "router"
+  | "storyService"
+  | "tapService"
 >;
 export type RegisterTapWarsPagesDependencies = Pick<
   WebRouteDependencies,
@@ -240,6 +281,7 @@ export type RegisterKegRoomMutationsDependencies = Pick<
   | "fillService"
   | "kegService"
   | "logger"
+  | "maintenanceService"
   | "router"
   | "tapService"
   | "ratingsService"
@@ -250,8 +292,9 @@ export type RegisterTapMutationsDependencies = Pick<
   | "canonicalOrigin"
   | "detectorService"
   | "displayService"
-  | "healthService"
   | "logger"
+  | "maintenanceService"
+  | "healthService"
   | "router"
   | "tapService"
   | "telemetryService"
@@ -266,6 +309,7 @@ export type RegisterConnectionMutationsDependencies = Pick<
   | "equipmentService"
   | "logger"
   | "outboundService"
+  | "maintenanceKeyService"
   | "pollingService"
   | "readKeyService"
   | "renderer"
@@ -281,6 +325,7 @@ export type RegisterTapWarsMutationsDependencies = Pick<
 export type TapWarMysteryDependencies = Pick<WebRouteDependencies, "tapService" | "tapWarsService">;
 export type RenderTapDetailDependencies = Pick<
   WebRouteDependencies,
+  | "canonicalOrigin"
   | "dashboardService"
   | "detectorService"
   | "displayService"
@@ -314,6 +359,10 @@ export type RegisterConnectionMappingDependencies = Pick<
   | "tapService"
 >;
 export type TargetDependencies = Pick<WebRouteDependencies, "equipmentService" | "tapService">;
+export type MaintenanceKeyDetailDependencies = Pick<
+  WebRouteDependencies,
+  "canonicalOrigin" | "maintenanceKeyService"
+>;
 export type ReadKeyDetailDependencies = TargetDependencies &
   Pick<WebRouteDependencies, "readKeyService">;
 export type ConnectionOutputsDependencies = Pick<

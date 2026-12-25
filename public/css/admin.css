@@ -388,6 +388,33 @@
   .empty-state {
     color: var(--muted);
   }
+  .tag-actions {
+    display: grid;
+    gap: var(--space-3);
+    max-width: 28rem;
+  }
+  .tag-actions .button {
+    width: 100%;
+    min-height: 4rem;
+    font-size: var(--text-title);
+  }
+  .tag-actions small {
+    display: block;
+    font-weight: normal;
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2-5);
+    min-height: 2.75rem;
+  }
+  .scale-reading__weight {
+    margin: 0;
+    font-size: clamp(2.5rem, 14vw, 4.5rem);
+    font-weight: var(--weight-strong);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
   .status-line {
     display: flex;
     flex-wrap: wrap;

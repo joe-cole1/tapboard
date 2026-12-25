@@ -1,4 +1,5 @@
 import type { SessionMaterial } from "../auth/service.ts";
+import type { ScaleLoad } from "./types.ts";
 import type { UnitSystem } from "../web/admin/units.ts";
 
 /** A simulated sensor, without its credentials. */
@@ -13,6 +14,7 @@ export interface SimulationSensorView {
   readonly pouring: boolean;
   readonly status: string;
   readonly error: string | null;
+  readonly load: ScaleLoad | null;
 }
 
 /** The last live-state message about a sample Tap or the sample tank. */
@@ -42,4 +44,5 @@ export interface SimulationController {
   pour(tapId: string, ounces: number): void;
   setOnline(tapId: string, online: boolean): void;
   setNoise(tapId: string, enabled: boolean): void;
+  setLoad(tapId: string, load: ScaleLoad): void;
 }

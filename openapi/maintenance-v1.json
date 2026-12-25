@@ -1,0 +1,239 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Tapboard maintenance",
+    "version": "1.0.0",
+    "description": "Logs that a line or a keg was cleaned, for a button or a program with a maintenance key. Nothing can be read here. The same type for the same Tap or keg within 10 minutes counts once. The time is when the message arrives. New answer fields may be added; ignore the ones you don't know. Limits: 120 requests a minute for each key, with a burst of 60. There are no CORS headers, so a script on a web page can't use it."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "Current Tapboard server"
+    }
+  ],
+  "paths": {
+    "/api/v1/maintenance": {
+      "post": {
+        "summary": "Log a cleaning or other maintenance",
+        "operationId": "logMaintenance",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Work"
+              },
+              "examples": {
+                "line": {
+                  "value": {
+                    "type": "line_cleaned",
+                    "tap": 2
+                  }
+                },
+                "all_lines": {
+                  "value": {
+                    "type": "line_cleaned",
+                    "tap": "all"
+                  }
+                },
+                "keg": {
+                  "value": {
+                    "type": "keg_cleaned",
+                    "keg": 3
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Logged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": {
+                      "const": "logged"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "The same was logged less than 10 minutes ago, so nothing was added. Not an error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["status"],
+                  "properties": {
+                    "status": {
+                      "const": "already_logged"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body isn't JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`auth.unauthorized`: the key is missing, wrong, replaced or removed, or it is another kind of key. Never retry it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`maintenance.not_found`: no Tap or keg has that number. A retired Tap counts as gone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body isn't sent as `application/json`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`maintenance.invalid`: a field is missing, wrong or not known. Notes and dates aren't accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`maintenance.rate_limited`: this key sent too often.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A maintenance key, `tbk_…`, made in Admin under Connections. It works in this header only, never in the address. It can't read anything or send readings, and no other key works here."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Work": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "tap"],
+            "properties": {
+              "type": {
+                "enum": ["line_cleaned", "sanitized", "inspection", "repair", "other"]
+              },
+              "tap": {
+                "description": "A Tap's number, or `all` for every Tap that isn't retired.",
+                "oneOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "const": "all"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "keg"],
+            "properties": {
+              "type": {
+                "const": "keg_cleaned"
+              },
+              "keg": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The number on the keg."
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

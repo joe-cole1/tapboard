@@ -8,6 +8,14 @@
   <%~ include("/partials/page-header", it.header) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
 
+  <% if (it.uncleaned) { %>
+    <form class="cluster" action="/admin/kegs/<%= keg.id %>/maintenance" method="post">
+      <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "maintenanceType", value: "Cleaned" }] }) %>
+      <p class="warning">Not cleaned since <%= it.uncleaned.beverageName %>.</p>
+      <button class="button button--secondary button--small" type="submit">It is clean now</button>
+    </form>
+  <% } %>
+
   <section aria-labelledby="keg-details-heading">
     <%~ include("/partials/section-heading", {
       id: "keg-details-heading",
@@ -20,6 +28,7 @@
           <a href="/admin/keg-room/fills/<%= keg.currentFill.id %>"><%= keg.currentFill.beverageName %></a> · <%= keg.currentFill.stateLabel %>
           <% } else { %>Empty<% } %></dd>
       </div>
+      <div><dt>Empty weight</dt><dd><%= keg.emptyWeightLabel %><% if (keg.emptyWeightIsEstimate) { %> <span class="muted">(typical, not weighed)</span><% } %> · <a href="/admin/keg-room/kegs/<%= keg.id %>/weigh">Weigh this empty keg</a></dd></div>
       <div><dt>Last updated</dt><dd><time datetime="<%= keg.updatedAt %>"><%= keg.updatedAtLabel %></time></dd></div>
     </dl>
     <form class="form" <%~ include("/partials/autosave-attributes", it.forms.label) %>>
@@ -89,10 +98,16 @@
       </ul>
     <% } %>
     <form class="form" action="/admin/kegs/<%= keg.id %>/maintenance" method="post"><input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
-      <div class="auto-grid auto-grid--sm"><label class="field">Type <input name="maintenanceType" maxlength="80"
-        required /></label><label class="field">Notes <textarea name="notes" maxlength="2048"
+      <div class="auto-grid auto-grid--sm"><label class="field">Type <input name="maintenanceType" maxlength="80" list="keg-maintenance-types"
+        required /></label><datalist id="keg-maintenance-types"><option value="Cleaned"></option><option value="Sanitized"></option><option value="Repaired"></option></datalist><label class="field">Day <input name="performedOn" type="date" max="<%= it.today %>" value="<%= it.today %>" /></label><label class="field">Notes <textarea name="notes" maxlength="2048"
         rows="2"></textarea></label></div>
       <button class="button button--secondary button--small" type="submit">Record maintenance</button></form>
+  </section>
+
+  <section aria-labelledby="keg-tag-heading">
+    <%~ include("/partials/section-heading", { id: "keg-tag-heading", title: "Phone tag" }) %>
+    <%~ include("/partials/tag-address", { id: "keg-tag-address", address: it.tagAddress,
+      text: "Opens this keg on your phone, once you are signed in." }) %>
   </section>
 
   <section aria-labelledby="keg-advanced-heading">

@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+
+import { createKegService } from "../src/features/kegs/service.ts";
+import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
+import { TelemetryService } from "../src/features/telemetry/service.ts";
+import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { adminApp } from "./fixtures/admin-app.ts";
+
+const LB = 453.59237;
+const message = (location: string, kind: "notice" | "error") =>
+  new URL(location, "http://x").searchParams.get(kind);
+
+/** Tap 1 has a keg on a webhook's scale; Tap 2 is free and has a telemetry scale. */
+async function taproom(context: TestContext) {
+  const database = openDatabase(":memory:");
+  const admin = await adminApp(context, database);
+  const one = <T>(sql: string) => database.prepare<[], T>(sql).get()!;
+  for (const tapNumber of ["1", "2"])
+    await admin.post("/admin/taps/create", { tapNumber, enabled: "true", units: "us" });
+  const tapId = (number: number) =>
+    one<{ id: string }>(`SELECT id FROM taps WHERE tap_number = ${number}`).id;
+  const kegs = createKegService(database);
+  const full = kegs.createKeg({ kegNumber: 1, capacityMl: 18_927, currentTareG: 4_309 });
+  const empty = kegs.createKeg({ kegNumber: 2, capacityMl: 18_927, currentTareG: 4_309 });
+  await admin.post("/admin/beverages/create", { name: "Porter", beverageType: "beer" });
+  const beverageId = one<{ id: string }>("SELECT id FROM beverages").id;
+  await admin.post("/admin/fills/create", { beverageId, kegId: full.id });
+  const fillId = one<{ id: string }>("SELECT id FROM fills").id;
+
+  const added = await admin.submit("/admin/connections/new/json-webhook", {
+    name: "Garage scale",
+    keyPlace: "address",
+  });
+  const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
+  const revision = async () =>
+    /name="revision" value="([^"]+)"/u.exec(
+      await admin.get(`/admin/connections/${webhookId}/mapping`),
+    )![1]!;
+  const map = async (scale: string) =>
+    admin.post(`/admin/connections/${webhookId}/mapping`, {
+      revision: await revision(),
+      timeField: "",
+      row_0_field: "w",
+      row_0_is: "total_weight:kg",
+      row_0_belongs: "tap:1",
+      row_0_scale: scale,
+    });
+  await map("1");
+  const { source, initialToken } = new TelemetryService({
+    database,
+    machineKeyService: createMachineKeyService(database),
+  }).createSource({ name: "Bench scale" });
+  await admin.post(`/admin/taps/${tapId(2)}/authority`, {
+    levelSourceId: source.id,
+    conditionSourceId: "",
+    flowSourceId: "",
+    updatedAt: one<{ at: string }>("SELECT updated_at AS at FROM taps WHERE tap_number = 2").at,
+  });
+  let sample = 0;
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 3));
+  return {
+    admin,
+    database,
+    one,
+    tapId,
+    full,
+    empty,
+    fillId,
+    map,
+    /** What the webhook's device sends, three times unless told otherwise. */
+    async garage(w: number, times = 3) {
+      for (let index = 0; index < times; index += 1) {
+        // A weight below zero is refused as a reading, and still counts for a check.
+        const { status } = await admin.request("POST", address, { body: JSON.stringify({ w }) });
+        assert.equal(status, w < 0 ? 422 : 200);
+        await pause();
+      }
+    },
+    async bench(...grams: number[]) {
+      for (const value of grams) {
+        sample += 1;
+        const { status, body } = await admin.request("POST", "/api/v1/telemetry/taps/2", {
+          headers: {
+            authorization: `Bearer ${initialToken}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            client_sample_id: `bench-${sample}`,
+            measured_at: new Date().toISOString(),
+            measurement: { kind: "total_weight", value, unit: "g" },
+          }),
+        });
+        assert.ok(status < 300, body);
+        await pause();
+      }
+    },
+  };
+}
+
+void test("an empty keg is weighed on a free Tap's scale", async (context) => {
+  const f = await taproom(context);
+  const tap = f.tapId(2);
+  const page = `/admin/keg-room/kegs/${f.empty.id}/weigh?tap=${tap}`;
+  const tare = () => createKegService(f.database).getKeg(f.empty.id).keg.currentTareG;
+
+  assert.match(await f.admin.get(page), /has not sent a weight yet/u);
+  assert.match(
+    message(await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap }), "error")!,
+    /sent no weight/u,
+  );
+  await f.bench(0, 4_700, 4_400);
+  assert.match(await f.admin.get(page), /Not steady yet/u);
+  assert.match(
+    message(await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap }), "error")!,
+    /not steady/u,
+  );
+  assert.match(
+    await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap, anyway: "true" }),
+    /weight=4400&rough=1/u,
+  );
+  await f.bench(4_400, 4_410);
+  assert.match(await f.admin.get(page), /Steady/u);
+
+  const found = await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap });
+  assert.match(found, /weight=4400&notice/u);
+  const review = await f.admin.get(found);
+  assert.match(review, /9\.7 lb/u);
+  assert.match(review, /9\.5 lb/u);
+  assert.doesNotMatch(review, /name="confirmed"/u);
+  assert.equal(tare(), 4_309, "reading a scale saves nothing");
+  const saved = await f.admin.post(`/admin/kegs/${f.empty.id}/weigh`, {
+    tap,
+    weight: "4400",
+    saved: "4309",
+  });
+  assert.match(saved, new RegExp(`^/admin/keg-room/kegs/${f.empty.id}\\?`, "u"));
+  assert.equal(tare(), 4_400);
+  const history = createKegService(f.database).getKeg(f.empty.id).tareHistory;
+  assert.ok(history.some(({ reason }) => reason === "Weighed on Tap 2"));
+  assert.equal(f.one<{ n: number }>("SELECT count(*) AS n FROM pours").n, 0);
+});
+
+void test("a surprising weight needs a tick, an impossible one is refused, and an old page saves nothing", async (context) => {
+  const f = await taproom(context);
+  const tap = f.tapId(2);
+  const save = async (values: Record<string, string>) =>
+    message(
+      await f.admin.post(`/admin/kegs/${f.empty.id}/weigh`, { tap, saved: "4309", ...values }),
+      "error",
+    );
+  assert.match((await save({ weight: "6350" }))!, /Tick the box/u);
+  assert.match((await save({ weight: "18000", confirmed: "true" }))!, /too heavy/u);
+  assert.match((await save({ weight: "12", confirmed: "true" }))!, /too light/u);
+  assert.match((await save({ weight: "", confirmed: "true" }))!, /again/u);
+  assert.match((await save({ weight: "4400", saved: "4000" }))!, /changed/u);
+  assert.equal(createKegService(f.database).getKeg(f.empty.id).keg.currentTareG, 4_309);
+  assert.equal(await save({ weight: "6350", confirmed: "true" }), null);
+  assert.equal(createKegService(f.database).getKeg(f.empty.id).keg.currentTareG, 6_350);
+});
+
+void test("only free scales and the keg's own are offered", async (context) => {
+  const f = await taproom(context);
+  await f.admin.post(`/admin/taps/${f.tapId(1)}/assign`, { fillId: f.fillId });
+  const other = await f.admin.get(`/admin/keg-room/kegs/${f.empty.id}/weigh`);
+  assert.doesNotMatch(other, /Garage scale|Tap 1\b/u);
+  const own = await f.admin.get(`/admin/keg-room/kegs/${f.full.id}/weigh`);
+  assert.match(own, /Garage scale, where this keg is/u);
+  assert.match(own, /still holds Porter/u);
+  assert.match(
+    message(
+      await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap: f.tapId(1) }),
+      "error",
+    )!,
+    /not free/u,
+  );
+});
+
+void test("a wrong scale under a keg is corrected without a pour, and guests see the pause", async (context) => {
+  const f = await taproom(context);
+  const tap = f.tapId(1);
+  const page = `/admin/taps/${tap}/scale`;
+  await f.admin.post(`/admin/taps/${tap}/assign`, { fillId: f.fillId });
+  await f.garage(20);
+  const card = async () => {
+    const { body } = await f.admin.request("GET", `/api/public/dashboard/taps/${tap}`);
+    return JSON.parse(body) as { health: string; fillPercent: number | null };
+  };
+  const before = await card();
+  assert.notEqual(before.fillPercent, null);
+
+  assert.match(await f.admin.get(page), /Start the check/u);
+  assert.match(
+    message(await f.admin.post(`${page}/empty`, {}), "error")!,
+    /Start the check first/u,
+  );
+  await f.admin.post(`${page}/start`, {});
+  assert.equal((await card()).health, "degraded");
+  assert.match(await f.admin.get("/admin/overview"), /Scale is being checked/u);
+  assert.match(await f.admin.get(`/admin/taps/${tap}/sensors`), /Finish the check/u);
+
+  // Empty, this scale says −0.8 kg, and 20 lb weighs 8 kg on it.
+  await f.garage(-0.8);
+  assert.match(await f.admin.get(page), /Steady/u);
+  const key = /name="on" value="([^"]+)"/u.exec(await f.admin.get(page))![1]!;
+  const known = await f.admin.post(`${page}/empty`, { on: key });
+  assert.match(known, /empty=-0\.8/u);
+  assert.match(await f.admin.get(known), /2\. Put the known weight/u);
+  assert.match(
+    message(
+      await f.admin.post(`${page}/known`, { on: key, empty: "-0.8", known: "20", units: "us" }),
+      "error",
+    )!,
+    /hardly noticed/u,
+    "the weight was never put on",
+  );
+  await f.garage(8);
+  const result = await f.admin.post(`${page}/known`, {
+    on: key,
+    empty: "-0.8",
+    known: "20",
+    units: "us",
+  });
+  assert.match(await f.admin.get(result), /Your scale is off/u);
+  const params = new URL(result, "http://x").searchParams;
+  const corrected = await f.admin.post(`${page}/correct`, {
+    on: key,
+    empty: params.get("empty")!,
+    loaded: params.get("loaded")!,
+    known: params.get("known")!,
+  });
+  assert.match(corrected, /saved=1/u);
+  await f.garage(8);
+  const verify = await f.admin.get(corrected);
+  assert.match(verify, /20 lb/u);
+  assert.match(verify, /That is right/u);
+  assert.match(
+    message(await f.admin.post(`${page}/empty`, { on: key }), "error")!,
+    /changed since/u,
+    "the old half of a check doesn't mix with the new mapping",
+  );
+  assert.equal((await card()).fillPercent, before.fillPercent, "the last level stays");
+
+  await f.admin.post(`${page}/done`, {});
+  const factor = (20 * LB) / 1_000 / 8.8;
+  await f.garage(20 / factor - 0.8);
+  const after = await card();
+  assert.notEqual(after.health, "degraded");
+  assert.ok(Math.abs(after.fillPercent! - before.fillPercent!) < 1);
+  assert.equal(f.one<{ n: number }>("SELECT count(*) AS n FROM pours").n, 0);
+});
+
+void test("a mapping edited during a check, or a device with its own calibration, is not overwritten", async (context) => {
+  const f = await taproom(context);
+  const page = `/admin/taps/${f.tapId(1)}/scale`;
+  await f.garage(1);
+  const key = /name="on" value="([^"]+)"/u.exec(await f.admin.get(page))![1]!;
+  await f.map("2");
+  assert.match(
+    message(
+      await f.admin.post(`${page}/correct`, { on: key, empty: "1", loaded: "9", known: "9000" }),
+      "error",
+    )!,
+    /changed since/u,
+  );
+  assert.equal(f.one<{ scale: number }>("SELECT scale FROM signal_mappings").scale, 2);
+
+  const bench = `/admin/taps/${f.tapId(2)}/scale`;
+  await f.bench(500, 500, 500);
+  const benchKey = /name="on" value="([^"]+)"/u.exec(await f.admin.get(bench))![1]!;
+  await f.admin.post(`${bench}/empty`, { on: benchKey });
+  await f.bench(9_500, 9_500, 9_500);
+  const result = await f.admin.get(
+    await f.admin.post(`${bench}/known`, {
+      on: benchKey,
+      empty: "500",
+      known: "10",
+      units: "metric",
+    }),
+  );
+  assert.match(result, /converts its own numbers/u);
+  assert.match(result, /1\.1111/u);
+  assert.doesNotMatch(result, /Save the correction/u);
+});
+
+void test("a typical keg fills in its size and weight, marked as an estimate until it is weighed", async (context) => {
+  const f = await taproom(context);
+  const page = await f.admin.get("/admin/keg-room/kegs/new?type=ball-lock");
+  const value = (name: string) =>
+    new RegExp(`name="${name}"[^>]*value="([^"]*)"`, "u").exec(page)![1]!;
+  await f.admin.post("/admin/kegs/create", {
+    kegNumber: "9",
+    units: "us",
+    capacityMl: value("capacityMl"),
+    currentTareG: value("currentTareG"),
+  });
+  const { id } = f.one<{ id: string }>("SELECT id FROM kegs WHERE keg_number = 9");
+  assert.match(await f.admin.get(`/admin/keg-room/kegs/${id}`), /typical, not weighed/u);
+  createKegService(f.database).updateKeg(id, { currentTareG: 4_400, reason: "Weighed" });
+  assert.doesNotMatch(await f.admin.get(`/admin/keg-room/kegs/${id}`), /not weighed/u);
+});

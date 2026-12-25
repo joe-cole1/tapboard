@@ -1,3 +1,4 @@
+import type { HealthMaintenanceType } from "../../health/types.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { getVesselDescriptor } from "../../story/vessels.ts";
 import { type TapService } from "../../taps/service.ts";
@@ -55,7 +56,7 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
         item.id,
         dependencies.logger,
       );
-      const health = tapHealth(dependencies.healthService, item.id, dependencies.logger);
+      const health = tapHealth(dependencies.healthService, item, dependencies.logger);
       return {
         ...item,
         assignmentLabel:
@@ -549,9 +550,10 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     "/admin/taps/:id/maintenance",
     (params) => tapPagePath(params.id ?? "", "maintenance"),
     (form, context, params) => {
-      dependencies.healthService.recordMaintenance(
-        params.id!,
-        { maintenanceType: form.maintenanceType, notes: nullable(form.notes) },
+      dependencies.maintenanceService.logLines(
+        form.allLines === "true" ? "all" : params.id!,
+        (form.maintenanceType ?? "") as HealthMaintenanceType,
+        { notes: nullable(form.notes) ?? null, day: form.performedOn },
         actor(context),
       );
     },

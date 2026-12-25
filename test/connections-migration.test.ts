@@ -12,7 +12,7 @@ import { createOutboundService } from "../src/features/outbound/service.ts";
 import { WebhookTransport } from "../src/features/outbound/transports/webhook.ts";
 import type { OutboundTransportSendInput } from "../src/features/outbound/types.ts";
 import { OutboundWorker } from "../src/features/outbound/worker.ts";
-import { ReadKeyService } from "../src/features/read-api/service.ts";
+import { ClientKeyService } from "../src/features/read-api/service.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
@@ -55,9 +55,17 @@ const targetRows = (database: DatabaseExecutor, sql: string) =>
     assert.equal(equipmentId, null);
     return row;
   });
-/** The rows of a table. Version 40 gave keys a permission, and `write` to each older one. */
+/**
+ * The rows of a table. Version 40 gave keys a permission, and `write` to each older one; version 43
+ * remembers a scale check, and no older Tap has one.
+ */
 const tableRows = (database: DatabaseExecutor, table: string, order = "") =>
   rows(database, `SELECT * FROM ${table} ${order}`).map((row) => {
+    if (table === "taps") {
+      const { level_paused_at: pausedAt = null, ...tap } = row;
+      assert.equal(pausedAt, null);
+      return tap;
+    }
     if (table !== "machine_api_keys") return row;
     const { permission = "write", ...key } = row;
     return permission === "write" ? key : row;
@@ -423,7 +431,9 @@ const everything = (
         name,
         except.includes("read_clients")
           ? tableRows(database, name as string)
-          : rows(database, `SELECT * FROM ${name as string}`),
+          : name === "taps"
+            ? tableRows(database, name)
+            : rows(database, `SELECT * FROM ${name as string}`),
       ]),
   ) as Record<string, unknown>;
 
@@ -433,7 +443,7 @@ void test("a version 38 database keeps every row, and takes event types it doesn
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('outbound_destination_subscriptions', 'taps', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 38, (database) => {
     earlier = everything(database);
@@ -620,7 +630,7 @@ void test("a version 39 database keeps every row, and every key it has can only 
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'read_clients', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 39, (database) => {
     earlier = everything(database);
@@ -734,7 +744,7 @@ void test("a version 40 database keeps every row, and has no wrong PINs or known
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys', 'known_browsers', 'sign_in_failures', 'fill_ratings') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
     );
   const { path } = taproomAt(context, 40, (database) => {
     // Somebody typed five wrong PINs just before the upgrade.
@@ -799,7 +809,7 @@ void test("after upgrading version 40 the PIN, keys, secrets, broker and queued 
 
     const key = (name: string) => new RegExp(`${name} = (tbk_\\S+)`, "u").exec(fixture(40))![1]!;
     const machineKeyService = createMachineKeyService(database);
-    const readKeys = new ReadKeyService({ database, machineKeyService });
+    const readKeys = new ClientKeyService({ database, machineKeyService, kind: "read-key" });
     const [first, second] = rows(database, "SELECT id FROM taps ORDER BY tap_number");
     const [tank] = rows(database, "SELECT id FROM equipment");
     assert.ok(first && second);
@@ -865,7 +875,7 @@ void test("a version 41 database keeps every row, and has no ratings yet", (cont
   const schemaOf = (database: DatabaseExecutor) =>
     rows(
       database,
-      `SELECT type, name, sql FROM sqlite_schema WHERE name <> '${RATINGS_TABLE}' AND name NOT LIKE 'sqlite_%' ORDER BY type, name`,
+      `SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('${RATINGS_TABLE}', 'taps', 'machine_api_keys') AND name NOT LIKE 'sqlite_%' ORDER BY type, name`,
     );
   const { path } = taproomAt(context, 41, (database) => {
     earlier = everything(database, [RATINGS_TABLE]);
@@ -876,7 +886,10 @@ void test("a version 41 database keeps every row, and has no ratings yet", (cont
   for (const start of ["upgrade", "restart"]) {
     const database = openDatabase(path);
     try {
-      assert.equal(database.pragma<number>("user_version", { simple: true }), 42);
+      assert.equal(
+        database.pragma<number>("user_version", { simple: true }),
+        CURRENT_SCHEMA_VERSION,
+      );
       assert.deepEqual(everything(database, [RATINGS_TABLE]), earlier, start);
       assert.deepEqual(schemaOf(database), schema, start);
       assert.deepEqual(rows(database, `SELECT * FROM ${RATINGS_TABLE}`), []);
@@ -899,7 +912,7 @@ void test("a version 41 database keeps every row, and has no ratings yet", (cont
   }
 });
 
-for (const version of [34, 35, 36, 37, 38, 39, 40, 41])
+for (const version of [34, 35, 36, 37, 38, 39, 40, 41, 42])
   void test(`a failed upgrade leaves the version ${version} database as it was`, (context) => {
     const migrations = MIGRATIONS.slice(0, version);
     const { path, before } = taproomAt(context, version);
@@ -927,3 +940,47 @@ for (const version of [34, 35, 36, 37, 38, 39, 40, 41])
       reopened.close();
     }
   });
+
+void test("a version 42 database keeps every row, its keys keep their permission, and no scale is being checked", (context) => {
+  let earlier: Record<string, unknown> = {};
+  let schema: unknown;
+  const schemaOf = (database: DatabaseExecutor) =>
+    rows(
+      database,
+      "SELECT type, name, sql FROM sqlite_schema WHERE name NOT IN ('taps', 'machine_api_keys') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
+    );
+  const permissions = (database: DatabaseExecutor) =>
+    rows(database, "SELECT id, permission FROM machine_api_keys ORDER BY id");
+  let keys: unknown[] = [];
+  const { path } = taproomAt(context, 42, (database) => {
+    earlier = everything(database, []);
+    schema = schemaOf(database);
+    keys = permissions(database);
+    assert.throws(
+      () => database.execute("UPDATE machine_api_keys SET permission = 'maintain'"),
+      /CHECK/u,
+    );
+  });
+  assert.equal((earlier.fill_ratings as unknown[]).length, 3);
+  for (const permission of ["read", "write"])
+    assert.ok((keys as { permission: string }[]).some((key) => key.permission === permission));
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path);
+    try {
+      assert.equal(database.pragma<number>("user_version", { simple: true }), 43);
+      assert.deepEqual(everything(database, []), earlier, start);
+      assert.deepEqual(schemaOf(database), schema, start);
+      assert.deepEqual(permissions(database), keys, start);
+      assert.deepEqual(database.pragma("foreign_key_check"), []);
+      database.execute("BEGIN");
+      database.execute("UPDATE machine_api_keys SET permission = 'maintain'");
+      assert.throws(
+        () => database.execute("UPDATE machine_api_keys SET permission = 'admin'"),
+        /CHECK/u,
+      );
+      database.execute("ROLLBACK");
+    } finally {
+      database.close();
+    }
+  }
+});

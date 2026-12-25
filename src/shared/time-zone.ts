@@ -62,6 +62,23 @@ export function zonedParts(instant: Date, timeZone: string): ZonedParts {
   };
 }
 
+/** Noon on a day (YYYY-MM-DD) in the zone, or null when there is no such day. */
+export function noonOn(day: string, timeZone: string): Date | null {
+  const parts = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(day);
+  if (parts === null) return null;
+  const noon = Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), 12);
+  if (new Date(noon).toISOString().slice(0, 10) !== day) return null;
+  const at = zonedParts(new Date(noon), timeZone);
+  const shown = Date.UTC(
+    at.year,
+    at.month - 1,
+    at.day,
+    (at.hour12 % 12) + (at.dayPeriod === "PM" ? 12 : 0),
+    at.minute,
+  );
+  return new Date(2 * noon - shown);
+}
+
 const DAY_MS = 86_400_000;
 
 /** A whole-day number for the instant's calendar date in the zone, for day differences. */

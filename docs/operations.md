@@ -227,6 +227,25 @@ Turning the switch off saves the sample data and returns to normal operation; en
 
 The sample database sits beside the normal one with `.simulation.sqlite3` appended to its filename, in the same data volume, and uses the same migrations. No extra container, port, environment variable, or service is needed. In Simulation, Connections shows the sample scales but nothing can be added or changed there, and nothing is delivered. The Simulation page's **Live state** section shows the messages a connection would get about the sample Taps and the CO₂ tank, the MQTT topic of each, and the answer a read key would get. A read key always gets your real taproom. Devices keep updating the normal installation. The selected mode and sample data survive restarts; a pour running at shutdown stops at its last submitted volume. If the saved Simulation cannot open, Tapboard returns to the normal workspace and logs an error.
 
+To try weighing or checking a scale, open that page first (**Keg → Weigh this empty keg**, or a Tap's **Sensors → Check the scale**), and then change what stands on the scale under **On the scale** on the Simulation page. Put its keg back before pressing **Done**. If you take the keg off without starting a check, Tapboard sees the level drop, as it would with a real scale.
+
+## Phone tags
+
+Each Tap's **Identity** tab and each keg's page show an address under **Phone tag**. Write it on an NFC tag with any tag app on your phone, as a web address. The tag holds only a number, so it stays right when names, beers and scales change; a new number needs a new tag. The address starts with `TAPBOARD_EXTERNAL_ORIGIN`, so set that first.
+
+- **A Tap's tag** shows guests the beer's Story. Signed in, it offers to swap the keg, log a cleaning of this line or all lines, and check the scale. If you see the Story instead, its **Admin** link signs you in and brings you back.
+- **A keg's tag** asks everyone else to sign in. Signed in, it offers what makes sense for that keg: clean, weigh, fill, or put it on a Tap. For a number Tapboard doesn't know, it offers to add the keg.
+
+**Swap the keg** kicks the keg on the Tap, logs the line as cleaned if you tick it, and puts the next one on. It does all of that or nothing. A kick can't be undone.
+
+Tags need your phone to reach Tapboard at that address, so with Tapboard on a remote server they don't work while your internet is down.
+
+## Weigh kegs and check scales
+
+**Weigh this empty keg** on a keg's page uses a scale that sends its whole weight and stands under a Tap without a keg, or under the keg's own Tap. It waits until the weight is steady, shows the old and the new weight, and asks once more when they differ by more than a pound. New kegs can start from a typical 5 gal ball lock or pin lock weight, which is marked until you weigh the keg.
+
+**Check the scale** on a Tap's Sensors tab goes through empty, then something whose weight you know, 10 lb or more if you can. A device with a mapping (JSON webhook, JSON address, Home Assistant or MQTT) is corrected in Tapboard. For any other device it shows the numbers to enter there. With a keg on the Tap, its level is paused from the start until you press **Done**, and the Tap shows **Needs attention**. Beer poured meanwhile isn't counted, unless the Tap has a flow meter.
+
 ## System administration
 
 **Admin → System** shows application readiness and version, local storage and delivery counts, default values, units and time zone, and sign-in (how long a sign-in lasts, and the PIN). **Units** applies to the displays and to every Admin page and form: US shows gal, fl oz, lb, psi, ft, in and °F, and metric shows L, mL, kg, kPa, m, mm and °C. Units and time zone also holds the household's time zone (UTC until changed), which Admin dates, pour-history days ("yesterday") and the default date of a new Filled Keg use; public displays never show it. **Admin → Logs** has three tabs: a category-filtered **Activity log**, the active **Admin sessions**, and **Retention** settings. All are ordinary forms that work without JavaScript. Activity pages hold up to 50 entries. Stored records never call an external service or show credentials, private notes, raw payloads, or configured endpoints.
@@ -253,7 +272,7 @@ A required outbound failure turns yellow at once and red after five minutes of c
 
 Tapboard sends Brewfather at most 100 requests an hour (Brewfather allows 500). Each hourly sync, and **Refresh Brewfather now**, refreshes beers in kegs and new, changed, or failed batches first, then 20 of the others in turn. With 150 linked beverages, each is refreshed about every 8 hours. When the limit is reached, the rest wait for a later sync, which is not an error. **Admin → Connections → Brewfather** shows how many linked beverages are refreshed, waiting, and failed.
 
-**Admin → Connections** lists every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook and read key connection with one of four words:
+**Admin → Connections** lists every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook, read key and maintenance key connection with one of four words:
 
 | Status                     | Scale or sensor                                                                                                        | Brewfather                                                               | Home Assistant, webhook, Discord                                            |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
@@ -282,6 +301,8 @@ An **MQTT broker** connection works the same way: one status for what it reads a
 - Live state works in Tapboard but doesn't arrive: a broker doesn't say so when a user may not write to a topic. Allow the user to write to `tapboard/#`, and to `homeassistant/device/#` for Home Assistant's devices. The first word is the **Topic word** under **Live state**.
 
 A **read key** waits until it was used once, and then works. It has no Test, because your program does the asking. Nobody can change anything with it; **Replace key** stops the old one at once.
+
+A **maintenance key** also waits until it was used once. It can only log that a line or a keg was cleaned; [Telemetry clients](telemetry-clients.md#9-log-a-cleaning-from-home-assistant) shows how to use one from Home Assistant.
 
 A **JSON address** works the same way, but Tapboard does the asking. It needs attention after three failed reads in a row, and is then read once a minute until one works. If it can't be reached:
 

@@ -8,7 +8,7 @@ import { createKegService } from "../src/features/kegs/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { DEFAULT_LIVE_STATE } from "../src/features/outbound/outbound-validation.ts";
 import { createOutboundService } from "../src/features/outbound/service.ts";
-import { ReadKeyService } from "../src/features/read-api/service.ts";
+import { ClientKeyService } from "../src/features/read-api/service.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
@@ -102,9 +102,10 @@ void test("turning Mystery on reaches every output without the name", async (con
     subscriptions: [],
   });
   outbound.updateSettings(id, { liveState: DEFAULT_LIVE_STATE });
-  const { token } = new ReadKeyService({
+  const { token } = new ClientKeyService({
     database,
     machineKeyService: createMachineKeyService(database),
+    kind: "read-key",
   }).create({
     name: "Display",
     scope: { tapIds: null, equipmentIds: [], showMysteryNames: false },

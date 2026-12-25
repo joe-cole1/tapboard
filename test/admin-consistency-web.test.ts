@@ -124,6 +124,10 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
   const readKeyId = database
     .prepare<[], { id: string }>("SELECT connection_id AS id FROM read_clients")
     .get()!.id;
+  await admin.submit("/admin/connections/new/maintenance-key", { name: "Cleaning button" });
+  const maintenanceKeyId = database
+    .prepare<[], { id: string }>("SELECT id FROM connections WHERE adapter_id = 'maintenance-key'")
+    .get()!.id;
   return {
     admin,
     taps,
@@ -140,6 +144,7 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     homeAssistantId,
     brokerId,
     readKeyId,
+    maintenanceKeyId,
     equipmentPath,
   };
 }
@@ -231,6 +236,25 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     [`/admin/connections/${room.brokerId}/live-state`, "Garage broker · Live state", "Live state"],
     ["/admin/connections/new/read-key", "Add Read key · Connections", "Add Read key"],
     [`/admin/connections/${room.readKeyId}`, "Hallway screen · Connections", "Hallway screen"],
+    [
+      "/admin/connections/new/maintenance-key",
+      "Add Maintenance key · Connections",
+      "Add Maintenance key",
+    ],
+    [
+      `/admin/connections/${room.maintenanceKeyId}`,
+      "Cleaning button · Connections",
+      "Cleaning button",
+    ],
+    ["/t/1", "Tap 1 · Phone tag", "Tap 1 — Left"],
+    ["/t/2", "Tap 2 · Phone tag", "Tap 2"],
+    ["/t/99", "No such Tap · Taps", "No such Tap"],
+    ["/k/7", "Keg 7 · Phone tag", "Keg 7"],
+    ["/k/99", "Keg 99 · Keg Room", "Keg 99"],
+    [`${tap}/swap`, "Swap the keg · Tap 1", "Swap the keg · Tap 1 — Left"],
+    [`/admin/taps/${room.spare.id}/swap`, "Put a keg on · Tap 2", "Put a keg on · Tap 2"],
+    [`${tap}/scale`, "Check the scale · Tap 1", "Check the scale"],
+    [`/admin/keg-room/kegs/${room.lager.keg.id}/weigh`, "Weigh Keg 7 · Keg Room", "Weigh Keg 7"],
     ["/admin/display", "Display", "Display"],
     ["/admin/display/shared", "Default theme · Display", "Default theme"],
     ["/admin/display/this-display", "This display · Display", "This display"],

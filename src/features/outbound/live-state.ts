@@ -98,6 +98,8 @@ export class LiveStateReader {
         level,
         temperature_c: now.fillId === null ? null : rounded(now.temperatureC, 1),
         measured_at: measuredAt,
+        line_cleaned_at: now.lineCleaning.cleanedAt,
+        line_cleaning_due_at: now.lineCleaning.dueAt,
       },
       keg: now.fillId,
     });
@@ -171,6 +173,8 @@ function removed(last: StateBody): StateBody {
         level: null,
         temperature_c: null,
         measured_at: null,
+        line_cleaned_at: null,
+        line_cleaning_due_at: null,
       }
     : { ...last, status: "removed", readings: null, measured_at: null };
 }
@@ -188,7 +192,9 @@ function difference(
     JSON.stringify([
       body.status,
       body.target === "tap" ? [body.tap, body.beverage] : body.equipment,
-      body.target === "tap" ? body.level?.capacity_ml : null,
+      body.target === "tap"
+        ? [body.level?.capacity_ml, body.line_cleaned_at, body.line_cleaning_due_at]
+        : null,
     ]);
   if (before.keg !== after.keg || identity(a) !== identity(b)) return "large";
   const { minPercent, minTemperatureC } = settings;

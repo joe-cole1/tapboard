@@ -1,3 +1,4 @@
+import { calendarDate } from "../../../shared/time-zone.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { reportFailure } from "../../../shared/diagnostics.ts";
 import { tapDeletionConfirmationLabel, type TapService } from "../../taps/service.ts";
@@ -27,6 +28,7 @@ import {
 } from "./health-presentation.ts";
 import { tapDeletionBlockers, tapRetireBlockers } from "./blockers.ts";
 import { renderAdmin } from "./layout.ts";
+import { tagAddress } from "./tag-address.ts";
 import { SENSOR_FIELDS, sensorJobs } from "./tap-sensors.ts";
 import { presentActivityItems } from "./logs.ts";
 import { timestampLabel, type PageHeader } from "./presentation.ts";
@@ -116,6 +118,8 @@ export function renderTapDetail(
           tapNumber: tap.tapNumber,
           name: tap.name,
           createdAt: tap.createdAt,
+          levelPaused: tap.levelPausedAt !== null,
+          tagAddress: tagAddress(dependencies.canonicalOrigin, "tap", tap.tapNumber),
           updatedAt: tap.updatedAt,
           updatedAtLabel: timestampLabel(tap.updatedAt, timeZone),
           confirmationLabel: tapDeletionConfirmationLabel(tap),
@@ -438,7 +442,7 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
     report("admin.tap.health_config", error);
     healthConfig = null;
   }
-  const healthOverview = tapHealth(dependencies.healthService, id, dependencies.logger);
+  const healthOverview = tapHealth(dependencies.healthService, tap, dependencies.logger);
   const healthSections =
     healthConfig === null
       ? []
@@ -529,7 +533,7 @@ function maintenanceTab(
     report("admin.tap.maintenance", error);
     records = [];
   }
-  return { maintenance: { records } };
+  return { maintenance: { records, today: calendarDate(new Date(), timeZone) } };
 }
 
 /** History: the Fills this Tap served, then its Activity log entries. */

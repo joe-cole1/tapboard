@@ -81,6 +81,7 @@ function bar(options: Partial<LiveStateOptions["liveState"]> & { tapIds?: string
       temperatureC: 4.2,
       measuredAt: null,
       oldAfterMs: 5 * MINUTE * 1_000,
+      lineCleaning: { cleanedAt: null, dueAt: null },
     };
     const next = { ...current, measuredAt: new Date(nowMs).toISOString(), ...change };
     if (change.fillPercent != null)
@@ -134,6 +135,8 @@ void test("the exact messages for a Tap: normal, empty, waiting, old and removed
     level: { percent: 62, volume_ml: 11_780, capacity_ml: FULL, servings: 33 },
     temperature_c: 4.2,
     measured_at: measured,
+    line_cleaned_at: null,
+    line_cleaning_due_at: null,
   };
   assert.deepEqual(first, normal);
   assert.doesNotMatch(JSON.stringify(first), /fill-1/u, "the keg's ID isn't sent");

@@ -17,6 +17,7 @@ import {
   findActiveAssignmentByTapId,
   findTapById,
   listActiveAssignments,
+  setLevelPausedAt,
 } from "../taps/repository.ts";
 import type {
   AssignmentClosedContext,
@@ -341,6 +342,8 @@ export class DetectorService
           ? "assignment_moved"
           : "fill_ended";
     this.#close(database, context.tapId, reason, asEpochMs(context.occurredAt));
+    // The check was about not disturbing this keg.
+    setLevelPausedAt(database, context.tapId, null);
   }
 
   onAuthorityChanged(database: DatabaseExecutor, event: AuthorityChangedEvent): void {
@@ -395,6 +398,8 @@ export class DetectorService
   onInputRemapped(database: DatabaseExecutor, tapId: string, changedAt: string): void {
     const open = readOpenTelemetryEpochForTap(database, tapId);
     if (open === undefined) return;
+    // The last level stays on the display, and the end of the check starts a fresh one.
+    if (this.#isLevelPaused(database, tapId)) return;
     const at = asEpochMs(changedAt);
     this.#close(database, tapId, "source_changed", at);
     this.#open(database, tapId, open.fillId, open.assignmentId, at);
@@ -428,8 +433,8 @@ export class DetectorService
     if (event.dispensedVolumeMl !== null)
       this.#acceptFlow(database, event, event.dispensedVolumeMl);
     // A sample without a keg-level reading (temperature or flow alone) never touches the level
-    // detector.
-    if (event.primaryMeasurement === null) return;
+    // detector, and neither does a weight while the scale is being checked.
+    if (event.primaryMeasurement === null || this.#isLevelPaused(database, event.tapId)) return;
     const epoch = readOpenTelemetryEpochForTap(database, event.tapId);
     const measuredAt = asEpochMs(event.measuredAt);
     if (
@@ -763,6 +768,68 @@ export class DetectorService
       this.#configurationActivity("detector_arbitration_group", groupId, at, actorOptions);
       return readDetectorArbitrationGroup(this.#database, groupId)!;
     });
+  }
+
+  /**
+   * The scale under a keg is about to be checked, so its weight stops counting and the last level
+   * stays. Refused while beer flows, because that pour could never be finished.
+   */
+  pauseLevel(tapId: string, actorOptions: DetectorActorOptions = {}): void {
+    const at = this.#actorTime(actorOptions).getTime();
+    this.#database.withTransaction(() => {
+      const epoch = readOpenTelemetryEpochForTap(this.#database, tapId);
+      if (epoch === undefined) throw this.#notFound("This Tap has no keg to pause.");
+      const state = readTelemetryEpochState(this.#database, epoch.id);
+      if (state !== undefined && (state.phase === "candidate" || this.#isPouring(epoch, state)))
+        throw new ApplicationError({
+          category: "conflict",
+          code: "telemetry.pour_in_progress",
+          clientMessage: "Beer seems to be pouring. Try again when the pour is over.",
+        });
+      this.endSilentPour(this.#database, tapId);
+      if (setLevelPausedAt(this.#database, tapId, iso(at)))
+        this.#levelActivity("level_paused", tapId, epoch.id, at, actorOptions);
+    });
+  }
+
+  /** The check is over: the next steady weight is the new level, and nothing counts as a pour. */
+  resumeLevel(tapId: string, actorOptions: DetectorActorOptions = {}): void {
+    const at = this.#actorTime(actorOptions).getTime();
+    this.#database.withTransaction(() => {
+      if (!setLevelPausedAt(this.#database, tapId, null)) return;
+      const epoch = readOpenTelemetryEpochForTap(this.#database, tapId);
+      if (epoch === undefined) return;
+      const next = this.#transition(this.#database, epoch, "manual_rebaseline", at);
+      this.#levelActivity("level_resumed", tapId, next.id, at, actorOptions);
+    });
+  }
+
+  #isLevelPaused(database: DatabaseExecutor, tapId: string): boolean {
+    return (findTapById(database, tapId)?.levelPausedAt ?? null) !== null;
+  }
+
+  #levelActivity(
+    transition: "level_paused" | "level_resumed",
+    tapId: string,
+    epochId: string,
+    at: number,
+    { actorType = "admin", actorId, sessionId }: DetectorActorOptions,
+  ): void {
+    appendActivity(
+      this.#database,
+      {
+        category: "domain",
+        action: "transition",
+        actorType,
+        ...(actorId === undefined ? {} : { actorId }),
+        ...(sessionId === undefined ? {} : { sessionId }),
+        entityType: "telemetry_epoch",
+        entityId: epochId,
+        details: { transition, tap_id: tapId },
+        occurredAt: iso(at),
+      },
+      { idFactory: this.#ids },
+    );
   }
 
   manualRebaseline(tapId: string, actorOptions: DetectorActorOptions = {}): DetectorDiagnostics {

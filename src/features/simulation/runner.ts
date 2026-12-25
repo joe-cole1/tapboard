@@ -12,6 +12,7 @@ import {
 } from "./repository.ts";
 import type { TelemetrySource } from "../telemetry/types.ts";
 import type {
+  ScaleLoad,
   SimulationDependencies,
   SimulationRunnerOptions,
   SimulationSensor,
@@ -39,6 +40,12 @@ const MAX_STORED_MESSAGES = 60;
 const FLOW_ML_PER_SECOND = 2 * SIMULATION_OUNCE_ML;
 /** A growler, which takes 32 seconds to fill. */
 export const SIMULATION_MAX_POUR_OUNCES = 64;
+/** Grams on a scale without its keg. The empty keg is a little heavier than what is saved for it. */
+const LOAD_G: Readonly<Record<Exclude<ScaleLoad, "keg">, number>> = {
+  nothing: 0,
+  empty_keg: 4_310,
+  known_weight: 25 * 453.59237,
+};
 const JITTER = [0, 1, 0, -1, 0, -0.5, 0, 0.5] as const;
 
 /** Each sample Tap's gauge serving pressure: 11 to 13 psi. */
@@ -164,6 +171,8 @@ export class SimulationRunner {
    * after a reboot, which Tapboard reads as a reset.
    */
   readonly #dispensedMl = new Map<string, number>();
+  /** What was put on a scale in the simulator, until its keg comes back or the runner stops. */
+  readonly #loads = new Map<string, Exclude<ScaleLoad, "keg">>();
   /** The backup scale and the tank's scale, by name. The simulator page has no switch for them. */
   readonly #extraSources = new Map<string, string>();
   #nextExtraAt = 0;
@@ -244,6 +253,7 @@ export class SimulationRunner {
     this.#errors.clear();
     this.#dispensedMl.clear();
     this.#unsent.clear();
+    this.#loads.clear();
     this.#extraSources.clear();
     this.#nextExtraAt = 0;
   }
@@ -286,6 +296,7 @@ export class SimulationRunner {
             status,
             error,
             pouring: plan !== undefined && plan.remainingToPourMl > 0,
+            load: this.#weighs(sensor) ? this.#loadOf(tap.id) : null,
           },
         ];
       })
@@ -306,6 +317,8 @@ export class SimulationRunner {
       });
     }
     this.#requireSensor(tapId);
+    if (this.#loads.has(tapId))
+      throw conflict("keg_off_scale", "Put the keg back on its scale before pouring.");
     const view = this.listSensors().find((item) => item.tapId === tapId)!;
     if (view.status !== "ready")
       throw conflict(
@@ -351,6 +364,15 @@ export class SimulationRunner {
     return { ...sensor, noiseEnabled };
   }
 
+  setLoad(tapId: string, load: ScaleLoad): void {
+    const sensor = this.#requireSensor(tapId);
+    if (!this.#weighs(sensor)) throw conflict("no_scale", "This sample sensor has no scale.");
+    if (load === "keg") this.#loads.delete(tapId);
+    else this.#loads.set(tapId, load);
+    this.#plans.delete(tapId);
+    this.#nextSampleAt.delete(tapId);
+  }
+
   setTemperature(tapId: string, temperatureC: number): SimulationSensor {
     if (!Number.isFinite(temperatureC) || temperatureC < -20 || temperatureC > 80) {
       throw new ApplicationError({
@@ -385,12 +407,26 @@ export class SimulationRunner {
         this.#errors,
         this.#dispensedMl,
         this.#unsent,
+        this.#loads,
       ]) {
         for (const tapId of map.keys()) if (!present.has(tapId)) map.delete(tapId);
       }
       const taps = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
       for (const sensor of sensors) {
         const tap = taps.get(sensor.tapId);
+        const load = this.#loads.get(sensor.tapId);
+        if (load !== undefined && tap !== undefined && !tap.isRetired && sensor.online) {
+          if (this.#errors.has(tap.id) || at < (this.#nextSampleAt.get(tap.id) ?? 0)) continue;
+          this.#nextSampleAt.set(tap.id, at + IDLE_SAMPLE_MS);
+          try {
+            this.#sendLoad(sensor, tap, LOAD_G[load], now);
+            accepted += 1;
+            this.#onSampleCommitted?.(tap.id);
+          } catch (error) {
+            this.#failSensor(tap.id, error);
+          }
+          continue;
+        }
         if (
           tap === undefined ||
           tap.isRetired ||
@@ -616,6 +652,34 @@ export class SimulationRunner {
     });
   }
 
+  /** Weighs what was put on the scale. It needs no keg on the Tap, and beer can't flow meanwhile. */
+  #sendLoad(sensor: SimulationSensor, tap: AdminTapView, loadG: number, now: Date): void {
+    const { database, signalService, telemetryService } = this.#dependencies;
+    const sequence = sensor.sequence + 1;
+    const weightG = Math.max(
+      0,
+      loadG + JITTER[sequence % JITTER.length]! * (sensor.noiseEnabled ? 10 : 1),
+    );
+    const source = telemetryService.getSourceById(sensor.sourceId);
+    if (source === undefined || source.disabledAt !== null) return;
+    if (this.#isWebhook(sensor))
+      signalService.receive(
+        source,
+        sampleWebhookMessage(now, weightG, sensor.temperatureC, servingPressurePsi(tap.tapNumber)),
+      );
+    else
+      telemetryService.ingestSingle(
+        source,
+        tap.tapNumber,
+        validateExternalTelemetryPayload({
+          client_sample_id: `simulation:${sensor.tapId}:${sequence}`,
+          measured_at: now.toISOString(),
+          readings: [{ metric: "total_weight", value: weightG, unit: "g" }],
+        }),
+      );
+    updateSensor(database, { ...sensor, sequence });
+  }
+
   /** The backup scale weighs the keg of every Tap that lists it, whether it is used or waits. */
   #sendBackup(now: Date): void {
     const { database, tapService, telemetryService, detectorService } = this.#dependencies;
@@ -673,6 +737,16 @@ export class SimulationRunner {
   /** Older sample workspaces keep an ordinary flow meter on Tap 4. */
   #isPolled(sensor: SimulationSensor): boolean {
     return readSignalPoll(this.#dependencies.database, sensor.sourceId) !== undefined;
+  }
+
+  #loadOf(tapId: string): ScaleLoad {
+    return this.#loads.get(tapId) ?? "keg";
+  }
+
+  /** Whether it is its Tap's scale; a flow meter weighs nothing. */
+  #weighs(sensor: SimulationSensor): boolean {
+    const { level } = this.#dependencies.telemetryService.getTapAuthority(sensor.tapId);
+    return level?.sourceId === sensor.sourceId && !this.#isPolled(sensor);
   }
 
   #isSlow(sensor: SimulationSensor & { readonly tapNumber: number }): boolean {

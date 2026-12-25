@@ -1055,6 +1055,7 @@ void test("an exact v1 database upgrades to v22 with all ledger entries", (conte
         { version: 40, name: "read-keys" },
         { version: 41, name: "sign-in-limits" },
         { version: 42, name: "fill-ratings" },
+        { version: 43, name: "kegs-and-tags" },
       ],
     );
   } finally {

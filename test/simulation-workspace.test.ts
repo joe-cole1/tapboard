@@ -12,6 +12,7 @@ import { createAuthService } from "../src/features/auth/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
+import { ClientKeyService } from "../src/features/read-api/service.ts";
 import { SignalService } from "../src/features/signals/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
@@ -44,6 +45,11 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     detectorService: { onInputRemapped: () => undefined },
     equipmentService: equipmentFor(db, telemetry),
   }).createWebhook({ name: "Real webhook", keyInAddress: false });
+  const maintenanceKey = new ClientKeyService({
+    database: db,
+    machineKeyService: createMachineKeyService(db),
+    kind: "maintenance-key",
+  }).create({ name: "Cleaning button" }).token;
   db.close();
   const config = {
     host: "127.0.0.1",
@@ -102,6 +108,7 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     path,
     source,
     webhook,
+    maintenanceKey,
     tap,
     beverage,
     request,
@@ -246,6 +253,13 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     });
     assert.equal(message.status, expected);
   }
+  // So does a cleaning of a real line.
+  const cleaning = await h.request("/api/v1/maintenance", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${h.maintenanceKey}` },
+    body: '{"type":"line_cleaned","tap":1}',
+  });
+  assert.equal(cleaning.status, 201);
   const batch = await h.request("/api/v1//telemetry/batch/", {
     method: "POST",
     headers: {

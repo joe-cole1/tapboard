@@ -1,0 +1,40 @@
+<% /* Where an NFC tag leads: what is going on, and big buttons for what is likely to come next. */ %>
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", it.header) %>
+  <%~ include("/partials/admin-messages", { page: it.page }) %>
+  <% if (it.facts.length > 0) { %>
+    <dl class="key-value-list">
+      <% for (const fact of it.facts) { %>
+        <div><dt><%= fact.label %></dt><dd><% if (fact.href) { %><a href="<%= fact.href %>"><%= fact.value %></a><% } else { %><%= fact.value %><% } %></dd></div>
+      <% } %>
+    </dl>
+  <% } %>
+  <section class="tag-actions" aria-label="Actions">
+    <% for (const [index, action] of it.actions.entries()) { const look = index === 0 ? "button button--primary" : "button button--secondary"; %>
+      <% if (action.post) { %>
+        <form action="<%= action.post %>" method="post">
+          <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, ...(action.fields ?? [])] }) %>
+          <button class="<%= look %>" type="submit"><%= action.label %></button>
+        </form>
+      <% } else { %>
+        <a class="<%= look %>" href="<%= action.href %>"><span><%= action.label %><% if (action.detail) { %><small><%= action.detail %></small><% } %></span></a>
+      <% } %>
+    <% } %>
+  </section>
+  <% if (it.more.length > 0) { %>
+    <div class="cluster">
+      <% for (const action of it.more) { %>
+        <% if (action.post) { %>
+          <form action="<%= action.post %>" method="post">
+            <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, ...(action.fields ?? [])] }) %>
+            <button class="button button--secondary button--small" type="submit"><%= action.label %></button>
+          </form>
+        <% } else { %>
+          <a class="button button--secondary button--small" href="<%= action.href %>"><%= action.label %></a>
+        <% } %>
+      <% } %>
+    </div>
+  <% } %>
+</main>

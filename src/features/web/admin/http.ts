@@ -2,10 +2,17 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readFormBody, type ReadFormOptions } from "../../../infrastructure/http/form.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
+import type { RouteHandler } from "../../../infrastructure/http/router.ts";
 import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import { adminFailureMessage, reportFailure } from "../../../shared/diagnostics.ts";
-import { type AdminContext, adminContext, requestUrl, messageLocation } from "./context.ts";
+import {
+  type AdminContext,
+  adminContext,
+  messageLocation,
+  requestUrl,
+  signInLocation,
+} from "./context.ts";
 import { renderAdminNotFound } from "./not-found.ts";
 import { adminBreadcrumbs, adminNav } from "./layout.ts";
 import { ADMIN_THEME_COLORS } from "../../display/palette.ts";
@@ -25,11 +32,14 @@ export function registerAdminGet(
     context: AdminContext,
     params: Readonly<Record<string, string>>,
   ) => void | Promise<void>,
+  /** What someone who isn't signed in gets instead of the sign-in page. */
+  guest?: RouteHandler,
 ): void {
   dependencies.router.get(path, async (request, response, params) => {
     const context = adminContext(request, dependencies.authService);
     if (context === undefined) {
-      redirect(response, "/admin/login");
+      if (guest !== undefined) return guest(request, response, params);
+      redirect(response, signInLocation(request.url));
       return;
     }
     try {
@@ -345,7 +355,16 @@ export function registerAdminAction(
         context === undefined
           ? "The form could not be authorized. Reload and try again."
           : adminFailureMessage(failure, "The change could not be completed.");
-      redirect(response, messageLocation(destinationFor(), "error", message));
+      const destination = destinationFor();
+      redirect(
+        response,
+        messageLocation(
+          // The page itself may show a guest something else, without a word about the form.
+          context === undefined ? signInLocation(destination) : destination,
+          "error",
+          message,
+        ),
+      );
     }
   });
 }

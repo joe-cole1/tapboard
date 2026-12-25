@@ -180,6 +180,19 @@ export async function addReadKey(page: Page, name: string) {
   return { key, path: new URL(page.url()).pathname };
 }
 
+/** Adds a maintenance key and gives its page's path. */
+export async function addMaintenanceKey(page: Page, name: string): Promise<string> {
+  await page.goto("/admin/connections/new");
+  await page.getByRole("link", { name: "Maintenance key" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Add Maintenance key" }).click();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Maintenance key added" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: `Open ${name}` }).click();
+  return new URL(page.url()).pathname;
+}
+
 /** Adds Equipment and gives its page's path. */
 export async function addEquipment(page: Page, name: string, kind = "Keezer or fridge") {
   await page.goto("/admin/equipment/new");
