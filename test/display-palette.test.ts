@@ -403,10 +403,7 @@ void test("every Tap badge is readable on its card in every palette", () => {
     /\.tap-card \{[^}]*background: color-mix\(in srgb, var\(--surface\) (\d+)%/u.exec(css)?.[1],
   );
   assert.ok(surfacePercent > 0);
-  for (const [badge, colour] of [
-    ["low", "--warning"],
-    ["new", "--success"],
-  ] as const) {
+  for (const [badge, colour] of [["low", "--warning"]] as const) {
     const rule = new RegExp(`\\.tap-badge--${badge} \\{([^}]*)\\}`, "u").exec(css)?.[1] ?? "";
     assert.match(rule, new RegExp(`(?:^|\\s)color: var\\(${colour}\\)`, "u"));
     const tint = Number(/background: color-mix\([^;]* (\d+)%, transparent\)/u.exec(rule)?.[1]);

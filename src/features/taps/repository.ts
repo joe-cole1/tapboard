@@ -574,22 +574,20 @@ export function findActiveAssignmentByFillId(
   return row === undefined ? undefined : mapLifecycleRow(row);
 }
 
-/** The original tap assignment for a Fill, retained across later moves. */
-export function findFirstAssignmentByFillId(
+/** Every stay of a Fill on a Tap, oldest first. */
+export function listAssignmentsByFillId(
   database: DatabaseExecutor,
   fillId: string,
-): TapAssignmentLifecycle | undefined {
-  const row = database
+): readonly TapAssignmentLifecycle[] {
+  return database
     .prepare<[string], LifecycleRow>(
       `SELECT id, tap_id, fill_id, assigned_at, ended_at, end_reason, created_at
        FROM tap_assignment_lifecycles
        WHERE fill_id = ?
-       ORDER BY assigned_at ASC, id ASC
-       LIMIT 1`,
+       ORDER BY assigned_at ASC, id ASC`,
     )
-    .get(fillId);
-
-  return row === undefined ? undefined : mapLifecycleRow(row);
+    .all(fillId)
+    .map(mapLifecycleRow);
 }
 
 export function countActiveAssignmentsByTapId(database: DatabaseExecutor, tapId: string): number {

@@ -6,6 +6,7 @@ import {
 import { ApplicationError } from "../../shared/errors.ts";
 import { calendarDate } from "../../shared/time-zone.ts";
 import { appendActivity } from "../activity/operations.ts";
+import { countRatingsByFillId } from "../ratings/repository.ts";
 import { appendDeletionAudit } from "../activity/deletion-audit.ts";
 import {
   deleteBeverageForLastFillCascade,
@@ -832,6 +833,8 @@ export class FillService {
     const impacts: { readonly code: string; readonly count: number }[] = [
       { code: "fills", count: 1 },
     ];
+    const ratings = countRatingsByFillId(this.#database, fillId);
+    if (ratings > 0) impacts.push({ code: "fill_ratings", count: ratings });
     if (beverageAutoDeleted) {
       impacts.push({ code: "beverages", count: 1 });
     }

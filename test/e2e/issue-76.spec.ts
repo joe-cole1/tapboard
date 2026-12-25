@@ -272,7 +272,7 @@ test("targeted updates preserve the graphic node and On Deck updates do not rebu
     publicPage.locator('[data-tap-number="1"] [data-field="forecast-servings"]'),
   ).toBeVisible();
   await expect(
-    publicPage.locator('[data-tap-number="1"] [data-field="forecast-days"]'),
+    publicPage.locator('[data-tap-number="1"] [data-field="forecast-estimate"]'),
   ).toBeVisible();
   await expect(publicPage.locator("[data-on-deck-toggle]")).toHaveText("Pause");
   const publicTap1 = publicPage.locator('[data-tap-number="1"]');

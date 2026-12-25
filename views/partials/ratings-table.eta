@@ -1,0 +1,14 @@
+<% /*
+  What guests think: { caption, table }, with the table from ratingsTable() or null.
+*/ %>
+<% if (it.table === null) { %><p class="muted">No ratings yet.</p><% } else { %>
+  <table class="table"><caption class="sr-only"><%= it.caption %></caption><thead><tr><th scope="col">Rating</th><th scope="col">Guests</th><% if (it.table.hasBlind) { %><th scope="col">Rated blind</th><% } %></tr></thead><tbody>
+    <% for (const row of it.table.rows) { %>
+      <tr>
+        <th scope="row"><%= row.label %></th>
+        <td data-label="Guests"><%= row.named %></td>
+        <% if (it.table.hasBlind) { %><td data-label="Rated blind"><%= row.blind %></td><% } %>
+      </tr>
+    <% } %>
+  </tbody></table>
+<% } %>

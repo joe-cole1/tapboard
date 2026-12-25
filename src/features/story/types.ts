@@ -286,6 +286,8 @@ export interface PublicStoryCurrentFillView {
   readonly fillPercent: number | null;
   readonly servingsRemaining: number | null;
   readonly daysRemaining: number | null;
+  /** The words for `daysRemaining`, "New!" while it is too early to tell, or nothing. */
+  readonly estimate: string | null;
   readonly temperatureC: number | null;
   readonly waitingForMeasurement: boolean;
   /** Same message as the Tap's card, or null while the reading is current. */

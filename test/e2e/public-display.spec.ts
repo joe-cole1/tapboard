@@ -10,6 +10,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { displayStylesheetHref } from "../../src/features/display/palette.ts";
 import { DISPLAY_THEMES, type DisplayTheme } from "../../src/features/display/types.ts";
+import { VESSEL_IDS } from "../../src/features/story/types.ts";
+import { getVesselDescriptor } from "../../src/features/story/vessels.ts";
 
 const VIEWPORTS = [
   { width: 390, height: 844 },
@@ -193,6 +195,8 @@ test("a very large screen gets larger type and columns that fit the number of Ta
   page,
 }) => {
   await page.setViewportSize({ width: 3840, height: 2160 });
+  // A server that just started refreshes every card, which would bring removed ones back.
+  await page.route("**/api/public/dashboard/taps/*", (route) => route.abort());
   await page.goto(server.url);
   const cards = page.locator(".tap-card");
   const columns = () =>
@@ -249,7 +253,7 @@ test("Taps without a current reading say one thing, also without JavaScript", as
     (await cardAt(page, tapNumber).locator(".tap-visual").innerText()).split(/\n+/u);
   expect(await words(5)).toEqual(["Waiting for measurement"]);
   expect(await words(4)).toEqual(["63% remaining", "Last reading 5 hours ago"]);
-  expect(await words(1)).toEqual(["79% remaining", "42 servings", "85 days"]);
+  expect(await words(1)).toEqual(["79% remaining", "42 servings", "New!"]);
   await expect(offline(page)).toHaveCount(0);
   await context.close();
 });
@@ -259,7 +263,7 @@ test("a reading that passes its limit loses its forecast on an open page", async
   await openLive(page, server.url);
   const card = cardAt(page, 3);
   await expect(card).toContainText("2 servings");
-  await expect(card).toContainText("5 days");
+  await expect(card).toContainText("New!");
   await expect(card).not.toContainText("Last reading");
 
   await expect
@@ -272,7 +276,7 @@ test("a reading that passes its limit loses its forecast on an open page", async
     )
     .toBe(true);
   await expect(card).toContainText("5% remaining");
-  await expect(card).not.toContainText(/servings|days/u);
+  await expect(card).not.toContainText(/servings|New!/u);
 });
 
 test("the dashboard and Story show Offline while the connection is lost", async ({
@@ -316,4 +320,268 @@ test("the dashboard and Story show Offline while the connection is lost", async 
   await expect(offline(page)).toBeVisible();
   await context.setOffline(false);
   await expect(offline(page)).toHaveCount(0);
+});
+
+type Card = Record<string, unknown>;
+
+/**
+ * Opens the first six Taps with the page's clock in the test's hands. The function it returns
+ * gives every card these values, as if the server had sent them, once the page refreshes itself.
+ */
+async function openSix(page: Page) {
+  let change: (card: Card) => Card = (card) => card;
+  let round = 0;
+  await page.clock.install();
+  const intercept = (path: string, edit: (body: Card) => Card) =>
+    page.route(path, async (route) => {
+      try {
+        const response = await route.fetch();
+        const body = (await response.json()) as Card;
+        // The other Taps are gone, also when the server has news about one.
+        if (Number(body.tapNumber) > 6) await route.fulfill({ status: 404 });
+        else await route.fulfill({ response, json: edit(body) });
+      } catch {
+        // The server is gone, or the page is.
+        await route.abort().catch(() => undefined);
+      }
+    });
+  await intercept("**/api/public/dashboard/taps/*", (card) => change(card));
+  // The page loads everything again when it reconnects.
+  await intercept("**/api/public/dashboard", (dashboard) => ({
+    ...dashboard,
+    taps: (dashboard.taps as readonly Card[]).slice(0, 6).map((card) => change(card)),
+  }));
+  await openLive(page, server.url);
+  const cards = page.locator(".tap-card");
+  await cards.evaluateAll((all) => all.slice(6).forEach((card) => card.remove()));
+  return {
+    show: async (next: Card): Promise<void> => {
+      round += 1;
+      // Two digits throughout, so that the words take the same room every time.
+      const style = `State ${round + 9}`;
+      change = (card) => ({ ...card, ...next, style, metrics: [] });
+      await page.clock.fastForward(60_000);
+      await expect(cards.locator('[data-field="style-line"]')).toHaveText(
+        Array.from({ length: 6 }, () => style),
+      );
+    },
+    /** What the server says from now on, without waiting for the page to ask. */
+    answer: (next: (card: Card) => Card): void => {
+      change = next;
+    },
+  };
+}
+
+const glasses = (page: Page) =>
+  page.locator(".tap-graphic").evaluateAll((all) =>
+    all.map((glass) => {
+      const { x, y, width, height } = glass.getBoundingClientRect();
+      return [x, y, width, height].map((value) => Math.round(value * 100) / 100);
+    }),
+  );
+
+const READING: Card = {
+  fillPercent: 79,
+  remainingVolumeMl: 15_010,
+  capacityMl: 19_000,
+  servingsRemaining: 42,
+  daysRemaining: 10,
+  estimate: "About 10 days",
+  waitingForMeasurement: false,
+  statusMessage: null,
+  pouring: false,
+};
+const STATES: Readonly<Record<string, Card>> = {
+  pouring: { ...READING, pouring: true },
+  "after the pour": { ...READING, fillPercent: 77 },
+  "no estimate": { ...READING, daysRemaining: null },
+  "an old reading": { ...READING, statusMessage: "Last reading 5 hours ago" },
+  "waiting for a reading": {
+    ...READING,
+    fillPercent: null,
+    remainingVolumeMl: null,
+    servingsRemaining: null,
+    daysRemaining: null,
+    estimate: null,
+    waitingForMeasurement: true,
+    statusMessage: "Waiting for measurement",
+  },
+};
+
+for (const [width, height] of [
+  [1920, 1080],
+  [1920, 970],
+  [1920, 945],
+  [1920, 911],
+  [1536, 730],
+  [1366, 768],
+  [390, 844],
+] as const)
+  test(`the glass keeps its size and place in every state at ${width}x${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const { show } = await openSix(page);
+    await show(READING);
+    const idle = await glasses(page);
+    expect(idle).toHaveLength(6);
+    for (const [state, card] of Object.entries(STATES)) {
+      await show(card);
+      expect(await glasses(page), state).toEqual(idle);
+    }
+  });
+
+test("every kind of glass keeps its size and place during a pour", async ({ page }) => {
+  await page.setViewportSize({ width: 1536, height: 730 });
+  const { show } = await openSix(page);
+  for (const id of VESSEL_IDS) {
+    const glass = { graphicId: id, graphic: getVesselDescriptor(id) };
+    await show({ ...READING, ...glass });
+    const idle = await glasses(page);
+    await show({ ...READING, ...glass, pouring: true });
+    expect(await glasses(page), id).toEqual(idle);
+  }
+});
+
+const pourStyles = (page: Page) =>
+  cardAt(page, 1).evaluate((card) => {
+    const style = (selector: string) => getComputedStyle(card.querySelector(selector)!);
+    return {
+      stream: Number(style(".beer-pour-stream").opacity) > 0,
+      bubbles: style(".beer-bubble").animationDuration,
+      words: card.querySelector<HTMLElement>(".forecast")!.innerText.split(/\n+/u),
+    };
+  });
+
+test("a real pour shows the stream and says so until it ends", async ({ page }) => {
+  const { show } = await openSix(page);
+  await show(READING);
+  const idle = await pourStyles(page);
+  expect(idle.stream).toBe(false);
+  expect(idle.words).toEqual(["42 servings", "About 10 days"]);
+
+  await show({ ...READING, pouring: true });
+  await page.clock.runFor(1_000);
+  const pouring = await pourStyles(page);
+  expect(pouring.stream).toBe(true);
+  expect(pouring.bubbles).not.toBe(idle.bubbles);
+  expect(pouring.words).toEqual(["Now pouring"]);
+  // The glass shows the true level: it never empties and fills up again.
+  await expect(cardAt(page, 1)).toContainText("79% remaining");
+
+  await show(READING);
+  await page.clock.runFor(1_000);
+  expect(await pourStyles(page)).toEqual(idle);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await show({ ...READING, pouring: true });
+  const still = await pourStyles(page);
+  expect(still.stream).toBe(false);
+  expect(still.words).toEqual(["Now pouring"]);
+});
+
+test("an open page asks again every ten seconds while a Tap pours, and stops when nothing answers", async ({
+  page,
+}) => {
+  const { show, answer } = await openSix(page);
+  await show({ ...READING, pouring: true });
+  const pouring = page.locator(".tap-card.is-pouring");
+  await expect(pouring).toHaveCount(6);
+
+  // Only the first Tap's pour ended, and no event says so.
+  answer((card) => ({ ...card, ...READING, pouring: card.tapNumber !== 1 }));
+  await page.clock.runFor(10_000);
+  await expect(pouring).toHaveCount(5);
+  await expect(cardAt(page, 1)).not.toHaveClass(/is-pouring/u);
+
+  await server.stop();
+  await page.clock.runFor(10_000);
+  await expect(pouring).toHaveCount(0);
+});
+
+/** Opens a page whose clock only moves when the test moves it. */
+async function openStopped(page: Page, url: string): Promise<void> {
+  await page.clock.install();
+  await page.goto(url);
+  await page.clock.pauseAt(Date.now() + 10_000);
+}
+
+test("each tap on a rating button counts, and the buttons come back for the next guest", async ({
+  page,
+}) => {
+  await openStopped(page, server.storyUrl);
+  const loveIt = page.getByRole("button", { name: "Love it" });
+  const thanks = page.getByText("Thanks!");
+  const answers: number[] = [];
+  page.on("response", (response) => {
+    if (response.url().endsWith("/ratings")) answers.push(response.status());
+  });
+  for (let guest = 1; guest <= 2; guest += 1) {
+    await loveIt.click();
+    await expect(thanks).toBeVisible();
+    await expect(loveIt).toBeDisabled();
+    await page.clock.runFor(1_000);
+    await expect(thanks).toHaveCount(0);
+    await expect(loveIt).toBeEnabled();
+    expect(answers).toEqual(Array(guest).fill(200));
+  }
+  expect(page.url()).toBe(server.storyUrl);
+
+  await server.stop();
+  await loveIt.click();
+  await expect(page.getByText("That could not be counted.")).toBeVisible();
+  await page.clock.runFor(1_000);
+  await expect(loveIt).toBeEnabled();
+});
+
+test("a Story nobody touches goes back to the dashboard after two minutes", async ({ page }) => {
+  await openStopped(page, server.storyUrl);
+  // On this clock the live stream falls silent, so the page connects and loads again by itself.
+  // That is nobody touching it.
+  const untouched = async () => {
+    const reloaded = page.waitForEvent("load");
+    await page.clock.runFor(45_000);
+    await reloaded;
+  };
+  await untouched();
+  await untouched();
+  await page.getByRole("heading", { level: 1 }).click();
+  await untouched();
+  await untouched();
+  await page.clock.runFor(25_000);
+  expect(page.url()).toBe(server.storyUrl);
+  await page.clock.runFor(10_000);
+  await expect(page).toHaveURL(server.url);
+
+  // The same without a keg to show, and it waits while the server is away.
+  await page.goto(server.storyUrl.replace(/[^/]+(?=\/story$)/u, crypto.randomUUID()));
+  await expect(page.getByRole("heading", { name: "Story unavailable" })).toBeVisible();
+  await server.stop();
+  await page.clock.runFor(125_000);
+  await expect(page.getByRole("heading", { name: "Story unavailable" })).toBeVisible();
+  await server.start();
+  await page.clock.runFor(5_000);
+  await expect(page).toHaveURL(server.url);
+});
+
+test("a Story in the background stays, and coming back to it is touching it", async ({ page }) => {
+  await openStopped(page, server.storyUrl.replace(/[^/]+(?=\/story$)/u, crypto.randomUUID()));
+  // The page asks this before it leaves.
+  let leaving = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/healthz")) leaving += 1;
+  });
+  const setHidden = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { configurable: true, value });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  await setHidden(true);
+  await page.clock.runFor(180_000);
+  await setHidden(false);
+  await page.clock.runFor(110_000);
+  await expect(page.getByRole("heading", { name: "Story unavailable" })).toBeVisible();
+  expect(leaving).toBe(0);
+  await page.clock.runFor(15_000);
+  await expect(page).toHaveURL(server.url);
 });

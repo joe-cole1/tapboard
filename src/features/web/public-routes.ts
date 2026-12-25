@@ -18,6 +18,7 @@ import {
 } from "./admin/presentation.ts";
 import { beverageTypeLabel } from "./admin/beverage-presentation.ts";
 import type { PublicStoryHistoryItem, PublicStoryView } from "../story/types.ts";
+import { RATING_BUTTONS } from "./rating-presentation.ts";
 import { recipeAmount, recipeMass, recipeNumber } from "./recipe-presentation.ts";
 import { acceptsJson, oneRequestHeader } from "./admin/http.ts";
 import type {
@@ -41,16 +42,14 @@ function storyPourHistory(
  */
 export function storyLabels(story: PublicStoryView, timeZone: string) {
   const { beverageType } = story.presentation;
-  const { assignedAt, daysRemaining, fillDate, servingsRemaining, statusMessage } =
-    story.currentFill;
-  // An old or missing reading cannot support a forecast, as on the Tap's card.
-  const days = statusMessage === null && daysRemaining !== null ? Math.round(daysRemaining) : null;
+  const { assignedAt, estimate, fillDate, servingsRemaining, statusMessage } = story.currentFill;
   return {
+    // An old or missing reading cannot support a forecast, as on the Tap's card.
     servings:
       statusMessage === null && servingsRemaining !== null
         ? String(Math.max(0, Math.floor(servingsRemaining)))
         : null,
-    days: days === null ? null : days < 1 ? "Under 1 day" : days === 1 ? "1 day" : `${days} days`,
+    estimate: statusMessage === null ? estimate : null,
     fillDate: fillDate === null ? null : dateLabel(fillDate),
     beverageType: beverageType === null ? null : beverageTypeLabel(beverageType),
     assigned:
@@ -128,6 +127,8 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         recipeMass,
         recipeNumber,
         story,
+        ratingButtons: RATING_BUTTONS,
+        rated: requestUrl(request).searchParams.get("rated"),
         labels: storyLabels(story, timeZone),
         pourHistory: isAdmin ? storyPourHistory(story.history, timeZone) : null,
       }),
@@ -212,6 +213,36 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
       return;
     }
     sendJson(response, 200, { ...story });
+  });
+  dependencies.router.post("/api/public/taps/:tapId/ratings", async (request, response, params) => {
+    const wantsJson = acceptsJson(oneRequestHeader(request.headers.accept));
+    const tapId = params.tapId!;
+    const back = `/taps/${encodeURIComponent(tapId)}/story`;
+    try {
+      requireMutationOrigin(request.headers.origin, dependencies.canonicalOrigin);
+      const form = await readFormBody(request, { maxBytes: 256, maxFields: 1 });
+      dependencies.ratingsService.rate(tapId, form.rating);
+      // The counts are for the operator, so the answer says nothing about them.
+      if (wantsJson) sendJson(response, 200, { rated: true });
+      else redirect(response, `${back}?rated=yes#story-rating`);
+    } catch (error) {
+      if (response.headersSent) throw error;
+      reportFailure(error, {
+        operation: "public.tap.rate",
+        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+      });
+      if (!wantsJson) {
+        redirect(response, `${back}?rated=no#story-rating`);
+        return;
+      }
+      const known = isApplicationError(error);
+      sendJson(response, known ? errorStatus(error.category) : 500, {
+        error: {
+          code: known ? error.code : "internal.unexpected",
+          message: known ? error.clientMessage : "The rating could not be counted.",
+        },
+      });
+    }
   });
   dependencies.router.get("/api/public/events", (request, response) => {
     dependencies.liveUpdates.connectPublic(response, requestUrl(request).searchParams.get("since"));

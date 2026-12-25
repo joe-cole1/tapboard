@@ -8,6 +8,7 @@ import type { PublicStoryServiceDependencies } from "../src/features/story/servi
 import type { AdminTapView, TapAssignmentMysteryConfig } from "../src/features/taps/types.ts";
 
 import { sanitizeRecipeSnapshot } from "../src/features/beverages/brewfather/sanitizer.ts";
+import type { BeverageType } from "../src/features/beverages/types.ts";
 import type {
   BrewfatherPresentationOverrides,
   EffectiveBeveragePresentation,
@@ -104,13 +105,18 @@ function fixture(
     updatedAt: "2026-08-02T00:00:00.000Z",
   };
   let assignmentMystery = defaultMystery;
-  let fillDate = "2026-08-02";
+  const fillDate = "2026-08-02";
+  let forecast: { readonly daysRemaining: number | null; readonly isNew: boolean } = {
+    daysRemaining: 4,
+    isNew: false,
+  };
   let featured = false;
   let lowKeg: { readonly state: string; readonly severity: string } | null = null;
   let reading: {
     readonly waiting: boolean;
     readonly volumeMl: number | null;
     readonly staleMs: number | null;
+    readonly pouring?: boolean;
   } = { waiting: false, volumeMl: 12000, staleMs: null };
   let getAssignmentMysteryCalls = 0;
   let getBeverageCalls = 0;
@@ -268,6 +274,7 @@ function fixture(
         if (options.detectorFailure !== undefined) throw options.detectorFailure;
         return {
           tapId: TAP_ID,
+          pouring: reading.pouring === true,
           epoch: {
             id: "secret-epoch-id",
             sourceId: "secret-detector-source-id",
@@ -303,21 +310,9 @@ function fixture(
       getPublicForecastSummary: () => ({
         status: "available",
         reason: "sufficient_fill_history",
-        days: {
-          earliestDays: 2,
-          medianDays: 4,
-          latestDays: 8,
-          p10Days: 2,
-          p50Days: 4,
-          p90Days: 8,
-          earliestDepletionAt: "2026-08-04T00:00:00.000Z",
-          medianDepletionAt: "2026-08-06T00:00:00.000Z",
-          latestDepletionAt: "2026-08-10T00:00:00.000Z",
-        },
+        ...forecast,
         servingsRemaining: 33,
         servingSizeMl: 354.88,
-        confidence: { level: "medium", status: "available", reason: "sufficient_fill_history" },
-        method: null,
       }),
       getPourHistory: () => ({
         pours: [
@@ -391,8 +386,8 @@ function fixture(
     setTap: (value: Partial<AdminTapView>) => {
       tap = { ...tap, ...value };
     },
-    setFillDate: (value: string) => {
-      fillDate = value;
+    setForecast: (value: typeof forecast) => {
+      forecast = value;
     },
     setFeatured: (value: boolean) => {
       featured = value;
@@ -454,13 +449,11 @@ void test("public Story projection keeps normal fields and redacts internal IDs"
   }
 });
 
-void test("public card badges derive actionable low, UTC new, and featured in canonical order", () => {
-  const { service, setFillDate, setFeatured, setLowKeg } = fixture({
-    now: new Date("2026-08-17T23:30:00.000Z"),
-  });
+void test("public card badges derive actionable low, new, and featured in canonical order", () => {
+  const { service, setForecast, setFeatured, setLowKeg } = fixture();
 
   setLowKeg("degraded", "none");
-  setFillDate("2026-08-17");
+  setForecast({ daysRemaining: null, isNew: true });
   assert.deepEqual(service.getCard(TAP_ID)?.badges, ["new"]);
 
   setLowKeg("active", "none");
@@ -471,15 +464,82 @@ void test("public card badges derive actionable low, UTC new, and featured in ca
   assert.deepEqual(service.getCard(TAP_ID)?.badges, ["low", "new", "featured"]);
 
   setLowKeg("degraded", "none");
-  // A Fill dated in a zone east of UTC can be a day past UTC's today; two days past is not new.
-  setFillDate("2026-08-18");
-  assert.deepEqual(service.getCard(TAP_ID)?.badges, ["new", "featured"]);
-  setFillDate("2026-08-19");
+  setForecast({ daysRemaining: null, isNew: false });
   assert.deepEqual(service.getCard(TAP_ID)?.badges, ["featured"]);
-  setFillDate("2026-08-10");
-  assert.deepEqual(service.getCard(TAP_ID)?.badges, ["featured"]);
-  setFillDate("2026-08-11");
-  assert.deepEqual(service.getCard(TAP_ID)?.badges, ["new", "featured"]);
+});
+
+void test("a card and its Story say how long the keg lasts, or that it is new", () => {
+  const { service, setForecast, setTap } = fixture();
+  const estimate = () => {
+    const words = service.getCard(TAP_ID)?.estimate;
+    assert.equal(service.getStory(TAP_ID)?.currentFill.estimate, words);
+    return words;
+  };
+  assert.equal(estimate(), "About 4 days");
+  setForecast({ daysRemaining: 20.8, isNew: false });
+  assert.equal(estimate(), "About 3 weeks");
+  setForecast({ daysRemaining: null, isNew: true });
+  assert.equal(estimate(), "New!");
+  setForecast({ daysRemaining: null, isNew: false });
+  assert.equal(estimate(), null);
+  setTap({ activeAssignment: null });
+  assert.equal(service.getCard(TAP_ID)?.estimate, null);
+});
+
+/** Which of these numbers the public JSON has, wherever it puts them. */
+function numbersShown(service: PublicStoryService) {
+  const card = service.getCard(TAP_ID)!;
+  const story = service.getStory(TAP_ID)!;
+  const onCard = card.metrics.map(({ key }) => key).filter((key) => key !== "abv");
+  const { presentation, recipes } = story;
+  for (const values of [
+    presentation,
+    ...(recipes
+      ? [recipes.sources[0]!.sheet!.summary, recipes.sources[0]!.sheet!.measurements]
+      : []),
+  ])
+    for (const key of ["ibu", "og", "fg"] as const)
+      if (key in values)
+        assert.equal(
+          (values as unknown as Record<string, number | null>)[key] !== null,
+          (onCard as readonly string[]).includes(key),
+          key,
+        );
+  return onCard;
+}
+
+void test("guests see only the numbers that say something about the kind of drink", () => {
+  const expected = {
+    beer: ["ibu", "og", "fg"],
+    other: ["ibu", "og", "fg"],
+    cider: ["og", "fg"],
+    mead: ["og", "fg"],
+    seltzer: ["og", "fg"],
+    kombucha: ["og", "fg"],
+    soda: [],
+    water: [],
+    cocktail: [],
+    coffee: [],
+  } satisfies Record<BeverageType, readonly string[]>;
+  for (const [beverageType, numbers] of Object.entries(expected)) {
+    const { service, setMystery } = fixture({
+      flavorBatch: batchFixture("B011"),
+      presentationPatch: { beverageType: beverageType as BeverageType },
+    });
+    assert.deepEqual(numbersShown(service), numbers, beverageType);
+    assert.equal(service.getCard(TAP_ID)?.abv, 6.4);
+    // Mystery can hide more, but not bring a number back.
+    setMystery(
+      mystery({
+        enabled: true,
+        revealIbu: true,
+        revealOg: true,
+        revealFg: true,
+        revealRecipe: true,
+      }),
+    );
+    assert.deepEqual(numbersShown(service), numbers, `Mystery ${beverageType}`);
+  }
 });
 
 void test("a card has one status message, and only when guests need one", () => {
@@ -525,6 +585,18 @@ void test("a card has one status message, and only when guests need one", () => 
   assert.equal(empty?.title, "Empty Tap");
 });
 
+void test("a pour shows on the public card, and a Mystery Tap's says nothing else", () => {
+  const { service, setReading, setMystery, setTap } = fixture();
+  assert.equal(service.getCard(TAP_ID)?.pouring, false);
+  setMystery(mystery({ enabled: true }));
+  const { pouring, ...before } = service.getCard(TAP_ID)!;
+  assert.equal(pouring, false);
+  setReading({ pouring: true });
+  assert.deepEqual(service.getCard(TAP_ID), { ...before, pouring: true });
+  setTap({ activeAssignment: null });
+  assert.equal(service.getCard(TAP_ID)?.pouring, false);
+});
+
 void test("each Tap card and Story reads health once (#228)", () => {
   const { service, healthOverviewReads, setLowKeg } = fixture();
   setLowKeg("active", "warning");
@@ -557,23 +629,26 @@ void test("a failed health read degrades a card once and keeps it (#228)", () =>
 });
 
 void test("Mystery suppresses New until history is revealed while Featured remains visible", () => {
-  const { service, setFillDate, setFeatured, setMystery } = fixture({
-    now: new Date("2026-08-17T00:01:00.000Z"),
-  });
-  setFillDate("2026-08-17");
+  const { service, setForecast, setFeatured, setMystery } = fixture();
+  setForecast({ daysRemaining: null, isNew: true });
   setFeatured(true);
   setMystery(mystery({ enabled: true }));
   assert.deepEqual(service.getCard(TAP_ID)?.badges, ["featured"]);
+  assert.equal(service.getCard(TAP_ID)?.estimate, null);
 
   setMystery(mystery({ enabled: true, revealHistory: true }));
   assert.deepEqual(service.getCard(TAP_ID)?.badges, ["new", "featured"]);
+  assert.equal(service.getCard(TAP_ID)?.estimate, "New!");
+
+  // How long it lasts was never hidden.
+  setMystery(mystery({ enabled: true }));
+  setForecast({ daysRemaining: 4, isNew: false });
+  assert.equal(service.getCard(TAP_ID)?.estimate, "About 4 days");
 });
 
 void test("unassigned public cards always have no badges", () => {
-  const { service, setFillDate, setFeatured, setTap } = fixture({
-    now: new Date("2026-08-17T00:01:00.000Z"),
-  });
-  setFillDate("2026-08-17");
+  const { service, setForecast, setFeatured, setTap } = fixture();
+  setForecast({ daysRemaining: null, isNew: true });
   setFeatured(true);
   setTap({ activeAssignment: null, isOccupied: false });
   assert.deepEqual(service.getCard(TAP_ID)?.badges, []);
@@ -1061,6 +1136,7 @@ void test("flavor summary follows the sensory reveal and renders only without a 
       ssePath: "/api/public/events",
       tapId: TAP_ID,
       isAdmin: false,
+      ratingButtons: [],
       sensoryRadar: buildSensoryRadar(story.sensory),
       temperature,
       volume,

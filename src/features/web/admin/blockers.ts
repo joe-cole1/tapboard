@@ -171,7 +171,8 @@ export function equipmentRemoveBlockers(
 
 const IMPACT_NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   beverages: ["beverage", "beverages"],
-  fills: ["Filled Keg and its pours", "Filled Kegs and their pours"],
+  fills: ["Filled Keg with its pours and ratings", "Filled Kegs with their pours and ratings"],
+  fill_ratings: ["guest rating", "guest ratings"],
   custom_recipes: ["custom recipe", "custom recipes"],
   beverage_sensory_overrides: ["typed flavor value", "typed flavor values"],
   beverage_source_recipe_snapshots: ["imported recipe", "imported recipes"],

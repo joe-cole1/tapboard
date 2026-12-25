@@ -5,6 +5,7 @@ import type { Logger } from "../../shared/logging.ts";
 import type { BeverageDetailResult, BeverageService } from "../beverages/service.ts";
 import type {
   BeverageSourceRecipeSnapshot,
+  BeverageType,
   EffectiveBeveragePresentation,
 } from "../beverages/types.ts";
 import type { PublicTapBadge, PublicTapCardView, PublicTapMetricView } from "../dashboard/types.ts";
@@ -12,6 +13,7 @@ import type { DisplaySettingsService } from "../display/service.ts";
 import type { TapCardDisplaySettings } from "../display/types.ts";
 import type { FillService } from "../fills/service.ts";
 import type { AdminFillView } from "../fills/types.ts";
+import { estimateWords } from "../forecasting/forecast.ts";
 import type { ForecastService } from "../forecasting/service.ts";
 import type { HealthService } from "../health/service.ts";
 import type { BeverageNames, MessageNames, TapNames } from "../outbound/messages.ts";
@@ -23,6 +25,7 @@ import type {
   TapAssignmentMysteryConfig,
 } from "../taps/types.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
+import { showsNumber } from "./drink-numbers.ts";
 import { MAX_SOURCE_JSON_BYTES, projectCustomRecipe, projectSourceRecipe } from "./recipe.ts";
 import { resolveFlavorProfile, publicFlavorGuidance } from "./profile.ts";
 import {
@@ -117,9 +120,11 @@ interface RuntimeProjection {
   readonly measuredAt: string | null;
   /** False while a pour may be going on, so the level is still moving. */
   readonly settled: boolean;
+  readonly pouring: boolean;
   readonly statusMessage: string | null;
   readonly servingsRemaining: number | null;
   readonly daysRemaining: number | null;
+  readonly isNew: boolean;
   readonly fillPercent: number | null;
   readonly health: PublicTapCardView["health"];
 }
@@ -263,13 +268,25 @@ function visible(
   return !policy.enabled || policy.reveal[key];
 }
 
+/** Mystery hides a number, or the kind of drink has no use for it. */
+function visibleNumber(
+  policy: MysteryVisibilityPolicy,
+  beverageType: BeverageType,
+  key: "ibu" | "og" | "fg",
+): boolean {
+  return visible(policy, key) && showsNumber(beverageType, key);
+}
+
 /** Recipe visibility never overrides the separate Mystery metric reveal flags. */
 function visibleRecipe(
   recipe: PublicRecipeProjection | null,
   policy: MysteryVisibilityPolicy,
+  beverageType: BeverageType,
 ): PublicRecipeProjection | null {
-  if (recipe?.sheet == null || !policy.enabled) return recipe;
+  if (recipe?.sheet == null) return recipe;
   const sheet = recipe.sheet;
+  const og = visibleNumber(policy, beverageType, "og");
+  const fg = visibleNumber(policy, beverageType, "fg");
   return {
     ...recipe,
     sheet: {
@@ -277,16 +294,16 @@ function visibleRecipe(
       summary: {
         ...sheet.summary,
         method: visible(policy, "beverage_type") ? sheet.summary.method : null,
-        og: visible(policy, "og") ? sheet.summary.og : null,
-        fg: visible(policy, "fg") ? sheet.summary.fg : null,
+        og: og ? sheet.summary.og : null,
+        fg: fg ? sheet.summary.fg : null,
         abv: visible(policy, "abv") ? sheet.summary.abv : null,
-        ibu: visible(policy, "ibu") ? sheet.summary.ibu : null,
+        ibu: visibleNumber(policy, beverageType, "ibu") ? sheet.summary.ibu : null,
         colorSrm: visible(policy, "srm") ? sheet.summary.colorSrm : null,
       },
       measurements: {
         ...sheet.measurements,
-        og: visible(policy, "og") ? sheet.measurements.og : null,
-        fg: visible(policy, "fg") ? sheet.measurements.fg : null,
+        og: og ? sheet.measurements.og : null,
+        fg: fg ? sheet.measurements.fg : null,
       },
     },
   };
@@ -371,35 +388,6 @@ function metricValue(key: PublicTapMetricView["key"], value: number): PublicTapM
           ? value.toFixed(3)
           : value.toFixed(1);
   return { key, label: labels[key], value: formatted };
-}
-
-function utcCalendarDay(value: string): number | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (match === null) return null;
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const timestamp = Date.UTC(year, month - 1, day);
-  const parsed = new Date(timestamp);
-  if (
-    parsed.getUTCFullYear() !== year ||
-    parsed.getUTCMonth() + 1 !== month ||
-    parsed.getUTCDate() !== day
-  ) {
-    return null;
-  }
-  return timestamp;
-}
-
-function isFillNew(fillDate: string, now: Date): boolean {
-  if (!(now instanceof Date) || Number.isNaN(now.getTime())) return false;
-  const fillDay = utcCalendarDay(fillDate);
-  const todayDay = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  if (fillDay === null) return false;
-  const ageDays = Math.floor((todayDay - fillDay) / 86_400_000);
-  // Days count in UTC so the public page never reveals the display time zone, but a Fill is
-  // dated in that zone: east of UTC its date can be one day past UTC's today.
-  return ageDays >= -1 && ageDays <= 6;
 }
 
 /** The result, or undefined when the Tap, keg or beverage no longer exists. */
@@ -751,9 +739,11 @@ export class PublicStoryService {
         waitingForMeasurement: false,
         measuredAt: null,
         settled: true,
+        pouring: false,
         statusMessage: NOTHING_ON_TAP,
         servingsRemaining: null,
         daysRemaining: null,
+        isNew: false,
         fillPercent: null,
         health: this.#health(overview),
       };
@@ -765,6 +755,7 @@ export class PublicStoryService {
     let waitingForMeasurement = true;
     let measuredAt: string | null = null;
     let settled = true;
+    let pouring = false;
     try {
       const diagnostics = this.#dependencies.detectorService.diagnostics(context.tap.id);
       remainingVolumeMl = finiteNumber(diagnostics.measurement?.publicVolumeMl);
@@ -772,6 +763,7 @@ export class PublicStoryService {
       waitingForMeasurement = diagnostics.detector?.waitingForMeasurement ?? true;
       measuredAt = diagnostics.measurement?.measuredAt ?? null;
       settled = !POURING_PHASES.includes(diagnostics.detector?.phase ?? "ready");
+      pouring = diagnostics.pouring;
     } catch (error) {
       // Identity remains useful when telemetry enhancement is unavailable.
       this.#degraded("story.detector_diagnostics", { tapId: context.tap.id }, error);
@@ -805,12 +797,14 @@ export class PublicStoryService {
 
     let servingsRemaining: number | null = null;
     let daysRemaining: number | null = null;
+    let isNew = false;
     try {
       const forecast = this.#dependencies.forecastService.getPublicForecastSummary(
         context.assignment.fillId,
       );
       servingsRemaining = finiteNumber(forecast.servingsRemaining);
-      daysRemaining = finiteNumber(forecast.days?.medianDays);
+      daysRemaining = finiteNumber(forecast.daysRemaining);
+      isNew = forecast.isNew;
     } catch (error) {
       // Forecast absence must not blank Beverage/Fill identity.
       this.#degraded("story.forecast_summary", { tapId: context.tap.id }, error);
@@ -823,9 +817,11 @@ export class PublicStoryService {
       waitingForMeasurement,
       measuredAt,
       settled,
+      pouring,
       statusMessage,
       servingsRemaining,
       daysRemaining,
+      isNew,
       fillPercent: clampedPercent(remainingVolumeMl, capacityMl),
       health: this.#health(overview),
     };
@@ -849,9 +845,16 @@ export class PublicStoryService {
     return "unknown";
   }
 
+  /** How long the keg lasts, as far as guests may know; a new keg says so instead. */
+  #estimate(runtime: RuntimeProjection, policy: MysteryVisibilityPolicy): string | null {
+    if (runtime.daysRemaining !== null) return estimateWords(runtime.daysRemaining);
+    return runtime.isNew && visible(policy, "history") ? "New!" : null;
+  }
+
   #badgesFor(
     context: StoryContext,
     policy: MysteryVisibilityPolicy,
+    runtime: RuntimeProjection,
     overview: HealthOverview | undefined,
   ): readonly PublicTapBadge[] {
     if (context.assignment === null || context.beverage === null || context.fill === null) {
@@ -867,13 +870,7 @@ export class PublicStoryService {
       badges.push("low");
     }
 
-    if (
-      context.fill.endedAt === null &&
-      (!policy.enabled || policy.reveal.history) &&
-      isFillNew(context.fill.fillDate, this.#now())
-    ) {
-      badges.push("new");
-    }
+    if (runtime.isNew && visible(policy, "history")) badges.push("new");
     if (context.fill.featured) badges.push("featured");
     return badges;
   }
@@ -897,15 +894,16 @@ export class PublicStoryService {
     presentation: EffectiveBeveragePresentation,
     policy: MysteryVisibilityPolicy,
   ): PublicStoryPresentationView {
+    const { beverageType } = presentation;
     return {
       beverageName: policy.enabled ? null : presentation.name,
       beverageType: visible(policy, "beverage_type") ? presentation.beverageType : null,
       style: visible(policy, "style") ? presentation.style : null,
       description: visible(policy, "description") ? presentation.description : null,
       abv: visible(policy, "abv") ? presentation.abv : null,
-      ibu: visible(policy, "ibu") ? presentation.ibu : null,
-      og: visible(policy, "og") ? presentation.og : null,
-      fg: visible(policy, "fg") ? presentation.fg : null,
+      ibu: visibleNumber(policy, beverageType, "ibu") ? presentation.ibu : null,
+      og: visibleNumber(policy, beverageType, "og") ? presentation.og : null,
+      fg: visibleNumber(policy, beverageType, "fg") ? presentation.fg : null,
       srm:
         visible(policy, "srm") && isBeerLike(presentation.beverageType) ? presentation.srm : null,
     };
@@ -972,8 +970,10 @@ export class PublicStoryService {
         capacityMl: null,
         servingsRemaining: null,
         daysRemaining: null,
+        estimate: null,
         temperatureC: null,
         waitingForMeasurement: false,
+        pouring: false,
         statusMessage: NOTHING_ON_TAP,
         health: this.#health(overview),
         badges: [],
@@ -1009,11 +1009,13 @@ export class PublicStoryService {
       capacityMl: runtime.capacityMl,
       servingsRemaining: runtime.servingsRemaining,
       daysRemaining: runtime.daysRemaining,
+      estimate: this.#estimate(runtime, policy),
       temperatureC: runtime.temperatureC,
       waitingForMeasurement: runtime.waitingForMeasurement,
+      pouring: runtime.pouring,
       statusMessage: runtime.statusMessage,
       health: runtime.health,
-      badges: this.#badgesFor(context, policy, overview),
+      badges: this.#badgesFor(context, policy, runtime, overview),
     };
   }
 
@@ -1048,8 +1050,10 @@ export class PublicStoryService {
     const guidance = this.getBeverageGuidance(assignment.beverageId);
     const recipes: PublicStoryRecipesView | null = visible(policy, "recipe")
       ? {
-          custom: visibleRecipe(guidance.customRecipe, policy),
-          sources: guidance.sourceRecipes.map((recipe) => visibleRecipe(recipe, policy)!),
+          custom: visibleRecipe(guidance.customRecipe, policy, presentation.beverageType),
+          sources: guidance.sourceRecipes.map((recipe) =>
+            visibleRecipe(recipe, policy, presentation.beverageType)!,
+          ),
         }
       : null;
     const history = this.#history(context.tap.id, fill.id, visible(policy, "history"));
@@ -1063,6 +1067,7 @@ export class PublicStoryService {
       fillPercent: runtime.fillPercent,
       servingsRemaining: runtime.servingsRemaining,
       daysRemaining: runtime.daysRemaining,
+      estimate: this.#estimate(runtime, policy),
       temperatureC: runtime.temperatureC,
       waitingForMeasurement: runtime.waitingForMeasurement,
       statusMessage: runtime.statusMessage,

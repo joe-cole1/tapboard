@@ -717,7 +717,7 @@ void test("Keg deletion is blocked while holding an un-ended Filled Keg and casc
   // Once the fill is kicked (ended), the Keg page shows the form and deleting cascades the ended fill
   await fillService.kickFill(activeFill.id, { reason: "Kicked" });
   const unblockedPage = await admin.get(`/admin/keg-room/kegs/${kegActive.id}`);
-  assert.match(unblockedPage, /This also deletes .*1 Filled Keg and its pours\./);
+  assert.match(unblockedPage, /This also deletes .*1 Filled Keg with its pours and ratings\./);
   assert.match(unblockedPage, />Delete Keg<\/button>/);
 
   const deletedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {

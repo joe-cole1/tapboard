@@ -1,24 +1,28 @@
-import { createHash } from "node:crypto";
 import type {
   AdminForecastProjection,
   CurrentVolumeInput,
   ForecastAnomalyCounts,
-  ForecastConfidenceLevel,
   ForecastInput,
-  ForecastRange,
   ForecastReason,
   ForecastStatus,
+  OnTapPeriod,
 } from "./types.ts";
 
 export const DAY_MS = 86_400_000;
 export const ML_PER_US_FL_OZ = 29.5735295625;
-export const FALLBACK_MEDIAN_ML_PER_DAY = 177.441177375;
-export const FALLBACK_FAST_ML_PER_DAY = 354.88235475;
-export const FALLBACK_SLOW_ML_PER_DAY = 88.7205886875;
-const BOOTSTRAP_SAMPLES = 512;
+/** A pour counts half as much for every week on Tap since. */
+const HALF_LIFE_MS = 7 * DAY_MS;
+const FIRST_ESTIMATE_MS = 7 * DAY_MS;
+const FIRST_ESTIMATE_POURS = 3;
+const NEW_FOR_MS = 14 * DAY_MS;
 type MutableForecastAnomalyCounts = {
   -readonly [Key in keyof ForecastAnomalyCounts]: ForecastAnomalyCounts[Key];
 };
+/** A pour by how long the keg had been on Tap when it ended. */
+interface TimedPour {
+  readonly at: number;
+  readonly volumeMl: number;
+}
 
 function at(value: string | Date | number): number | null {
   const time =
@@ -28,70 +32,78 @@ function at(value: string | Date | number): number | null {
     return null;
   return time;
 }
-function dayStart(time: number): number {
-  return Math.floor(time / DAY_MS) * DAY_MS;
-}
-function iso(time: number): string {
-  return new Date(time).toISOString();
-}
 function tenths(value: number): number {
   return Math.round(value * 10) / 10;
 }
-function quantile(values: readonly number[], q: number): number {
-  const point = (values.length - 1) * q;
-  const low = Math.floor(point);
-  const high = Math.ceil(point);
-  return values[low]! + (values[high]! - values[low]!) * (point - low);
+
+/** The words for an estimate. Rough on purpose, and rougher the further away the end is. */
+export function estimateWords(days: number): string {
+  const about = (count: number, unit: string): string =>
+    `About ${count} ${unit}${count === 1 ? "" : "s"}`;
+  const whole = Math.round(days);
+  if (whole < 1) return "Under 1 day";
+  if (whole <= 14) return about(whole, "day");
+  const weeks = Math.round(days / 7);
+  if (weeks <= 8) return about(weeks, "week");
+  const months = Math.round(days / 30.4);
+  return months <= 12 ? about(months, "month") : "Over 1 year";
 }
-function mulberry32(seed: number): () => number {
-  let state = seed >>> 0 || 1;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let z = state;
-    z = Math.imul(z ^ (z >>> 15), z | 1);
-    z ^= z + Math.imul(z ^ (z >>> 7), z | 61);
-    return ((z ^ (z >>> 14)) >>> 0) / 4_294_967_296;
-  };
-}
-function seedFor(fillId: string, startDay: number, total: number): number {
-  const totalText = Object.is(total, -0)
-    ? "0"
-    : Number.isInteger(total)
-      ? `${total}`
-      : total.toString();
-  const digest = createHash("sha256")
-    .update(`${fillId}|${iso(startDay)}|${totalText}`)
-    .digest();
-  return digest.readUInt32BE(0);
-}
-export function bootstrapDailyRates(
-  dailyConsumptionMl: readonly number[],
-  fillId: string,
-  observationStartDay: number,
-): number[] {
-  if (dailyConsumptionMl.length === 0) return [];
-  const random = mulberry32(
-    seedFor(
-      fillId,
-      observationStartDay,
-      dailyConsumptionMl.reduce((sum, amount) => sum + amount, 0),
-    ),
-  );
-  const rates: number[] = [];
-  const blocks = Math.ceil(dailyConsumptionMl.length / 7);
-  for (let sample = 0; sample < BOOTSTRAP_SAMPLES; sample++) {
-    const generated: number[] = [];
-    for (let block = 0; block < blocks; block++) {
-      const index = Math.floor(random() * dailyConsumptionMl.length);
-      for (let offset = 0; offset < 7 && generated.length < dailyConsumptionMl.length; offset++) {
-        generated.push(dailyConsumptionMl[(index + offset) % dailyConsumptionMl.length]!);
-      }
-    }
-    const rate = generated.reduce((sum, amount) => sum + amount, 0) / generated.length;
-    if (Number.isFinite(rate) && rate > 0) rates.push(rate);
+
+/** The busiest 24 hours on Tap, as the range of pours in it. */
+function busiestDay(pours: readonly TimedPour[]) {
+  let best = { from: 0, to: 0, volumeMl: 0 };
+  let from = 0;
+  let volumeMl = 0;
+  for (const [index, pour] of pours.entries()) {
+    volumeMl += pour.volumeMl;
+    while (pour.at - pours[from]!.at >= DAY_MS) volumeMl -= pours[from++]!.volumeMl;
+    if (volumeMl > best.volumeMl) best = { from, to: index + 1, volumeMl };
   }
-  return rates;
+  return best;
 }
+
+/**
+ * How much is poured in a day on Tap. Recent pours weigh more, and the busiest 24 hours count for
+ * at most twice the second-busiest, so one party does not decide it.
+ */
+function dailyRateMl(pours: readonly TimedPour[], onTapMs: number): number {
+  const sorted = [...pours].sort((left, right) => left.at - right.at);
+  const party = busiestDay(sorted);
+  const second = busiestDay([...sorted.slice(0, party.from), ...sorted.slice(party.to)]);
+  const partyShare =
+    second.volumeMl === 0 ? 1 : Math.min(1, (2 * second.volumeMl) / party.volumeMl);
+  const weighted = sorted.reduce(
+    (sum, pour, index) =>
+      sum +
+      pour.volumeMl *
+        (index >= party.from && index < party.to ? partyShare : 1) *
+        2 ** ((pour.at - onTapMs) / HALF_LIFE_MS),
+    0,
+  );
+  const weightedDays = (HALF_LIFE_MS / Math.LN2 / DAY_MS) * (1 - 2 ** (-onTapMs / HALF_LIFE_MS));
+  return weighted / weightedDays;
+}
+
+/** Time on Tap up to an instant. Days in between two Taps don't count. */
+function onTapUntil(periods: readonly { from: number; to: number }[], time: number): number {
+  return periods.reduce(
+    (sum, period) => sum + Math.max(0, Math.min(time, period.to) - period.from),
+    0,
+  );
+}
+
+function parsePeriods(periods: readonly OnTapPeriod[], now: number) {
+  const parsed: { from: number; to: number }[] = [];
+  for (const period of periods) {
+    const from = at(period.from);
+    const to = period.to === null ? now : at(period.to);
+    if (from === null || to === null) return null;
+    // A clock that was set back can end a stay before it began: that is no time at all.
+    parsed.push({ from, to: Math.max(from, Math.min(to, now)) });
+  }
+  return parsed;
+}
+
 function emptyAnomalies(): MutableForecastAnomalyCounts {
   return {
     invalidTimestamp: 0,
@@ -111,54 +123,20 @@ function blank(
   input: ForecastInput,
   status: ForecastStatus,
   reason: ForecastReason,
-  anomalies = emptyAnomalies(),
-  observationStart: string | null = input.fill.observationStart,
+  isNew = false,
 ): AdminForecastProjection {
   return {
     status,
     reason,
-    days: null,
+    daysRemaining: null,
+    isNew,
     totalVolumeMl: null,
     servingsRemaining: null,
     servingSizeMl: input.servingSizeMl,
-    confidence: { level: "low", status, reason },
-    method: null,
-    observationStart,
-    observationEnd: null,
-    dailyConsumptionMl: [],
     qualifyingPours: 0,
-    anomalies,
+    anomalies: emptyAnomalies(),
     currentVolume: input.currentVolume,
   };
-}
-function rangeFromDays(
-  earliest: number,
-  median: number,
-  latest: number,
-  today: number,
-): ForecastRange {
-  return {
-    earliestDays: tenths(earliest),
-    medianDays: tenths(median),
-    latestDays: tenths(latest),
-    p10Days: tenths(earliest),
-    p50Days: tenths(median),
-    p90Days: tenths(latest),
-    earliestDepletionAt: iso(today + Math.ceil(earliest) * DAY_MS),
-    medianDepletionAt: iso(today + Math.ceil(median) * DAY_MS),
-    latestDepletionAt: iso(today + Math.ceil(latest) * DAY_MS),
-  };
-}
-function bootstrapRangeFor(
-  volumeMl: number,
-  rates: readonly number[],
-  today: number,
-): ForecastRange {
-  const days = rates.map((rate) => volumeMl / rate).sort((a, b) => a - b);
-  const earliest = quantile(days, 0.1);
-  const median = quantile(days, 0.5);
-  const latest = quantile(days, 0.9);
-  return rangeFromDays(earliest, median, latest, today);
 }
 function pourReason(anomalies: ForecastAnomalyCounts): ForecastReason {
   if (anomalies.futureTimestamp > 0) return "future_pour_timestamp";
@@ -174,42 +152,15 @@ export function forecastFill(input: ForecastInput): AdminForecastProjection {
   const now = at(input.now);
   if (now === null) throw new RangeError("now must be a valid instant");
   if (input.fill.endedAt !== null) return blank(input, "unavailable", "fill_ended");
-  if (input.currentVolume.kind === "unavailable")
-    return blank(input, "unavailable", reasonForCurrent(input.currentVolume));
-  if (input.currentVolume.kind === "anomaly")
-    return blank(input, "anomaly", reasonForCurrent(input.currentVolume));
-  if (!Number.isFinite(input.currentVolume.volumeMl))
-    return blank(input, "anomaly", "invalid_current_volume");
-  if (
-    input.currentVolume.capacityMl !== null &&
-    (!Number.isFinite(input.currentVolume.capacityMl) ||
-      input.currentVolume.capacityMl <= 0 ||
-      input.currentVolume.volumeMl > input.currentVolume.capacityMl)
-  )
-    return blank(input, "anomaly", "capacity_inconsistency");
-  const measuredAt = at(input.currentVolume.provenance.measuredAt);
-  const volumeAsOf = at(input.currentVolume.provenance.asOf);
-  if (
-    measuredAt === null ||
-    volumeAsOf === null ||
-    measuredAt > now ||
-    volumeAsOf > now ||
-    measuredAt > volumeAsOf
-  )
-    return blank(input, "anomaly", "invalid_current_volume");
-  const start = input.fill.observationStart === null ? null : at(input.fill.observationStart);
-  if (start === null)
-    return blank(
-      input,
-      input.fill.observationStart === null ? "unavailable" : "anomaly",
-      input.fill.observationStart === null ? "no_assignment_history" : "invalid_observation_range",
-    );
-  const startDay = dayStart(start);
-  if (start > now)
-    return blank(input, "anomaly", "invalid_observation_range", emptyAnomalies(), iso(startDay));
+  // Without a Tap there is nothing to say, and that comes before a missing reading.
+  if (input.fill.onTap.length === 0) return blank(input, "unavailable", "no_assignment_history");
+  const periods = parsePeriods(input.fill.onTap, now);
+  if (periods === null || periods.some((period) => period.from > now))
+    return blank(input, "anomaly", "invalid_observation_range");
+  const start = Math.min(...periods.map((period) => period.from));
+  const onTapMs = onTapUntil(periods, now);
   const anomalies = emptyAnomalies();
-  const days = Array.from({ length: Math.floor((dayStart(now) - startDay) / DAY_MS) + 1 }, () => 0);
-  let qualifyingPours = 0;
+  const pours: TimedPour[] = [];
   for (const pour of input.pours) {
     if (!pour.attributed || pour.fillId !== input.fill.id) {
       anomalies.fillMismatch++;
@@ -236,91 +187,54 @@ export function forecastFill(input: ForecastInput): AdminForecastProjection {
       anomalies.beforeObservationRange++;
       continue;
     }
-    const index = Math.floor((dayStart(completed) - startDay) / DAY_MS);
-    if (index < 0 || index >= days.length) {
-      anomalies.beforeObservationRange++;
-      continue;
-    }
-    days[index] = days[index]! + pour.volumeMl;
-    qualifyingPours++;
+    pours.push({ at: onTapUntil(periods, completed), volumeMl: pour.volumeMl });
   }
+  const sufficient = onTapMs >= FIRST_ESTIMATE_MS && pours.length >= FIRST_ESTIMATE_POURS;
+  // A keg with a silent scale is as new as any other.
+  const isNew =
+    !sufficient && onTapMs < NEW_FOR_MS && input.fill.onTap.some((period) => period.to === null);
+  if (input.currentVolume.kind === "unavailable")
+    return blank(input, "unavailable", reasonForCurrent(input.currentVolume), isNew);
+  if (input.currentVolume.kind === "anomaly")
+    return blank(input, "anomaly", reasonForCurrent(input.currentVolume), isNew);
+  if (!Number.isFinite(input.currentVolume.volumeMl))
+    return blank(input, "anomaly", "invalid_current_volume", isNew);
+  if (
+    input.currentVolume.capacityMl !== null &&
+    (!Number.isFinite(input.currentVolume.capacityMl) ||
+      input.currentVolume.capacityMl <= 0 ||
+      input.currentVolume.volumeMl > input.currentVolume.capacityMl)
+  )
+    return blank(input, "anomaly", "capacity_inconsistency", isNew);
+  const measuredAt = at(input.currentVolume.provenance.measuredAt);
+  const volumeAsOf = at(input.currentVolume.provenance.asOf);
+  if (
+    measuredAt === null ||
+    volumeAsOf === null ||
+    measuredAt > now ||
+    volumeAsOf > now ||
+    measuredAt > volumeAsOf
+  )
+    return blank(input, "anomaly", "invalid_current_volume", isNew);
   const hasPourAnomaly = Object.values(anomalies).some((count) => count > 0);
-  const observationStart = iso(startDay);
-  const observationEnd = iso(dayStart(now));
-  const totalConsumedVolumeMl = days.reduce((sum, volumeMl) => sum + volumeMl, 0);
-  if (input.currentVolume.volumeMl <= 0) {
-    const depleted = blank(
-      input,
-      "depleted",
-      "current_volume_depleted",
-      anomalies,
-      observationStart,
-    );
+  const { volumeMl } = input.currentVolume;
+  const known = {
+    isNew,
+    totalVolumeMl: pours.reduce((sum, pour) => sum + pour.volumeMl, 0),
+    servingSizeMl: input.servingSizeMl,
+    qualifyingPours: pours.length,
+    anomalies,
+    currentVolume: input.currentVolume,
+  };
+  if (volumeMl <= 0)
     return {
-      ...depleted,
-      days: {
-        earliestDays: 0,
-        medianDays: 0,
-        latestDays: 0,
-        p10Days: 0,
-        p50Days: 0,
-        p90Days: 0,
-        earliestDepletionAt: iso(now),
-        medianDepletionAt: iso(now),
-        latestDepletionAt: iso(now),
-      },
-      totalVolumeMl: totalConsumedVolumeMl,
+      ...known,
+      status: "depleted",
+      reason: "current_volume_depleted",
+      isNew: false,
+      daysRemaining: 0,
       servingsRemaining: 0,
-      observationEnd,
-      dailyConsumptionMl: days,
-      qualifyingPours,
     };
-  }
-  const sufficient = days.length >= 14 && qualifyingPours >= 3;
-  const method = sufficient
-    ? {
-        id: "circular_moving_block_bootstrap_7d" as const,
-        bootstrapSamples: BOOTSTRAP_SAMPLES,
-        validBootstrapSamples: 0,
-        fallback: false,
-      }
-    : {
-        id: "fallback_24oz_per_4d" as const,
-        bootstrapSamples: 0,
-        validBootstrapSamples: 0,
-        fallback: true,
-      };
-  let rates: number[];
-  if (sufficient) {
-    rates = bootstrapDailyRates(days, input.fill.id, startDay);
-    if (rates.length === 0)
-      return {
-        ...blank(input, "unavailable", "no_consumption_samples", anomalies, observationStart),
-        totalVolumeMl: totalConsumedVolumeMl,
-        observationEnd,
-        dailyConsumptionMl: days,
-        qualifyingPours,
-        method,
-      };
-  } else rates = [FALLBACK_FAST_ML_PER_DAY, FALLBACK_MEDIAN_ML_PER_DAY, FALLBACK_SLOW_ML_PER_DAY];
-  rates.sort((a, b) => a - b);
-  const today = dayStart(now);
-  const withDates = sufficient
-    ? bootstrapRangeFor(input.currentVolume.volumeMl, rates, today)
-    : rangeFromDays(
-        input.currentVolume.volumeMl / FALLBACK_FAST_ML_PER_DAY,
-        input.currentVolume.volumeMl / FALLBACK_MEDIAN_ML_PER_DAY,
-        input.currentVolume.volumeMl / FALLBACK_SLOW_ML_PER_DAY,
-        today,
-      );
-  const level: ForecastConfidenceLevel =
-    hasPourAnomaly || input.currentVolume.kind === "stale"
-      ? "low"
-      : sufficient && days.length >= 28 && qualifyingPours >= 8
-        ? "high"
-        : sufficient
-          ? "medium"
-          : "low";
   const status: ForecastStatus = hasPourAnomaly
     ? "anomaly"
     : input.currentVolume.kind === "stale"
@@ -334,19 +248,10 @@ export function forecastFill(input: ForecastInput): AdminForecastProjection {
         ? "sufficient_fill_history"
         : "insufficient_fill_history";
   return {
+    ...known,
     status,
     reason,
-    days: withDates,
-    totalVolumeMl: totalConsumedVolumeMl,
-    servingsRemaining: Math.floor(input.currentVolume.volumeMl / input.servingSizeMl),
-    servingSizeMl: input.servingSizeMl,
-    confidence: { level, status, reason },
-    method: { ...method, validBootstrapSamples: sufficient ? rates.length : 0 },
-    observationStart,
-    observationEnd,
-    dailyConsumptionMl: days,
-    qualifyingPours,
-    anomalies,
-    currentVolume: input.currentVolume,
+    daysRemaining: sufficient ? tenths(volumeMl / dailyRateMl(pours, onTapMs)) : null,
+    servingsRemaining: Math.floor(volumeMl / input.servingSizeMl),
   };
 }

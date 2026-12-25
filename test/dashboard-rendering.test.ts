@@ -37,8 +37,10 @@ function tap(id: number, enabled = true): PublicTapCardView & { readonly enabled
     capacityMl: id === 2 ? null : 19_000,
     servingsRemaining: id === 2 ? null : 28,
     daysRemaining: null,
+    estimate: null,
     temperatureC: id === 2 ? null : 4,
     waitingForMeasurement: id === 4,
+    pouring: false,
     statusMessage: id === 2 ? "Nothing on this Tap" : id === 4 ? "Waiting for measurement" : null,
     health: "healthy",
     badges: [],
@@ -135,7 +137,7 @@ void test("public SSR is complete, ordered, null-safe, and escapes hostile text"
   assert.equal((html.match(/class="tap-badges"/gu) ?? []).length, 6);
   assert.equal((html.match(/class="beer-bubble"/gu) ?? []).length, 144);
   assert.match(html, /data-field="forecast-servings"/u);
-  assert.match(html, /data-field="forecast-days"/u);
+  assert.match(html, /data-field="forecast-estimate"/u);
   assert.match(html, /On Deck:/u);
   assert.match(html, /data-on-deck-toggle/gu);
   assert.match(html, /<\/strong> — <span>Porter<\/span>/u);
@@ -155,9 +157,9 @@ function cardText(
   const html = createRenderer().render("/public/dashboard", {
     ...view,
     sharedDisplay: { ...view.sharedDisplay, remainingMode },
-    taps: [{ ...tap(1), title: "Porter", daysRemaining: 84.4, ...patch }],
+    taps: [{ ...tap(1), title: "Porter", estimate: "About 3 weeks", ...patch }],
   });
-  const card = /<a class="tap-card"[\s\S]*?<\/a>/u.exec(html)?.[0];
+  const card = /<a class="tap-card[ "][\s\S]*?<\/a>/u.exec(html)?.[0];
   assert.ok(card);
   return card
     .replace(/<svg[\s\S]*?<\/svg>/gu, "")
@@ -168,22 +170,23 @@ function cardText(
 }
 
 void test("a card shows one status message instead of a forecast it cannot support", () => {
-  assert.match(cardText({}), /10% remaining 28 servings 84 days$/u);
+  assert.match(cardText({}), /10% remaining 28 servings About 3 weeks$/u);
 
   const waiting = cardText({
     waitingForMeasurement: true,
+    pouring: false,
     remainingVolumeMl: null,
     fillPercent: null,
     statusMessage: "Waiting for measurement",
   });
   assert.equal(waiting.split("Waiting for measurement").length, 2);
-  assert.doesNotMatch(waiting, /unavailable|remaining|servings|days/u);
+  assert.doesNotMatch(waiting, /unavailable|remaining|servings|weeks/u);
 
   const missing = cardText({
     remainingVolumeMl: null,
     fillPercent: null,
     servingsRemaining: null,
-    daysRemaining: null,
+    estimate: null,
     statusMessage: "Measurement unavailable",
   });
   assert.equal(missing.split("Measurement unavailable").length, 2);
@@ -192,25 +195,28 @@ void test("a card shows one status message instead of a forecast it cannot suppo
   for (const mode of ["percent", "pours"] as const) {
     const old = cardText({ statusMessage: "Last reading 5 hours ago" }, mode);
     assert.match(old, /10% remaining Last reading 5 hours ago$/u);
-    assert.doesNotMatch(old, /servings|days|pours/u);
+    assert.doesNotMatch(old, /servings|weeks|pours/u);
   }
   // A forecast that is missing on its own is no fault to report.
-  assert.match(
-    cardText({ servingsRemaining: null, daysRemaining: null }, "pours"),
-    /10% remaining$/u,
-  );
+  assert.match(cardText({ servingsRemaining: null, estimate: null }, "pours"), /10% remaining$/u);
 });
 
-void test("forecasts count whole days", () => {
-  for (const [daysRemaining, label] of [
-    [0.4, "Under 1 day"],
-    [0.96, "1 day"],
-    [1.2, "1 day"],
-    [67.2, "67 days"],
-  ] as const) {
-    assert.match(cardText({ daysRemaining }), new RegExp(`servings ${label}$`, "u"));
-  }
-  assert.match(cardText({ servingsRemaining: 1.9 }), /1 serving 84 days/u);
+void test("the words for how long a keg lasts are the server's own", () => {
+  for (const estimate of ["Under 1 day", "About 10 days", "New!"])
+    assert.match(cardText({ estimate }), new RegExp(`servings ${estimate}$`, "u"));
+  assert.match(cardText({ servingsRemaining: 1.9 }), /1 serving About 3 weeks$/u);
+  // "New!" stands there, so the row of badges doesn't say it again.
+  assert.equal(cardText({ estimate: "New!", badges: ["new"] }).match(/new/giu)?.length, 1);
+});
+
+void test("a pouring Tap says so in place of its forecast, also without JavaScript", () => {
+  const pouring = cardText({ pouring: true });
+  assert.match(pouring, /10% remaining Now pouring$/u);
+  assert.doesNotMatch(cardText({}), /pouring/iu);
+  assert.match(
+    cardText({ pouring: true, statusMessage: "Last reading 5 hours ago" }),
+    /10% remaining Now pouring$/u,
+  );
 });
 
 void test("a health problem is written on the card, and unknown health adds nothing", () => {

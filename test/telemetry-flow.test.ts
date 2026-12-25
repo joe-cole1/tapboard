@@ -57,7 +57,7 @@ function harness(roles: {
   const clock = () => new Date(now);
   const database = openDatabase(":memory:");
   const completed: (string | undefined)[] = [];
-  const committed: { readonly tapIds: readonly string[]; readonly inTransaction: boolean }[] = [];
+  const ended: { readonly tapIds: readonly string[]; readonly inTransaction: boolean }[] = [];
   const faults = { pourCompleted: false };
   const detector = new DetectorService(database, {
     idFactory: ids,
@@ -66,7 +66,7 @@ function harness(roles: {
       if (faults.pourCompleted) throw new Error("Injected pour-completed hook failure");
       completed.push(pour.effectKey);
     },
-    onPoursCommitted: (tapIds) => {
+    onPoursEnded: (tapIds) => {
       // BEGIN fails inside an open transaction.
       let inTransaction = false;
       try {
@@ -75,7 +75,7 @@ function harness(roles: {
       } catch {
         inTransaction = true;
       }
-      committed.push({ tapIds, inTransaction });
+      ended.push({ tapIds, inTransaction });
     },
   });
   const machineKeyService = createMachineKeyService(database, { idFactory: ids, now: clock });
@@ -141,7 +141,7 @@ function harness(roles: {
     scale,
     meter,
     completed,
-    committed,
+    ended,
     faults,
     flow: (at: number, counterMl: number, id = `flow-${at}`, lagMs = 0) =>
       send(meter, at, id, { metric: "dispensed_volume", value: counterMl, unit: "ml" }, lagMs),
@@ -475,16 +475,16 @@ void test("maintenance reports a closed flow pour's Tap after its transaction co
     h.flow(1_000, 0);
     h.flow(1_100, 300);
     assert.deepEqual(h.due(1_150), []);
-    assert.deepEqual(h.committed, []);
+    assert.deepEqual(h.ended, []);
     assert.deepEqual(h.due(1_350), [h.tap.id]);
     assert.deepEqual(h.pours(), [300]);
-    assert.deepEqual(h.committed, [{ tapIds: [h.tap.id], inTransaction: false }]);
+    assert.deepEqual(h.ended, [{ tapIds: [h.tap.id], inTransaction: false }]);
     // Nothing more is due, and a pour closed by a reading is ingest's to report.
     assert.deepEqual(h.due(5_000), []);
     h.flow(6_000, 400);
     h.flow(6_600, 500);
     assert.deepEqual(h.pours(), [300, 100]);
-    assert.equal(h.committed.length, 1);
+    assert.equal(h.ended.length, 1);
   } finally {
     h.close();
   }
@@ -499,32 +499,34 @@ void test("maintenance reports a closed scale pour's Tap", () => {
     h.level(1_150, 14_970);
     assert.deepEqual(h.due(1_300), [h.tap.id]);
     assert.equal(h.pours().length, 1);
-    assert.deepEqual(h.committed, [{ tapIds: [h.tap.id], inTransaction: false }]);
+    assert.deepEqual(h.ended, [{ tapIds: [h.tap.id], inTransaction: false }]);
   } finally {
     h.close();
   }
 });
 
-void test("maintenance reports nothing for a discarded pour or a rolled-back run", () => {
+void test("maintenance reports a discarded pour's Tap, and nothing for a rolled-back run", () => {
   const h = harness({ scale: false, meter: true });
   try {
-    // Below the 10 ml minimum: discarded, not recorded.
+    // Below the 10 ml minimum: discarded, not recorded, but the display showed it pouring.
     h.flow(1_000, 0);
     h.flow(1_100, 5);
-    assert.deepEqual(h.due(1_350), []);
+    assert.deepEqual(h.due(1_350), [h.tap.id]);
     assert.deepEqual(h.pours(), []);
+    assert.deepEqual(h.ended, [{ tapIds: [h.tap.id], inTransaction: false }]);
+    h.ended.length = 0;
 
     h.flow(2_000, 305);
     h.faults.pourCompleted = true;
     assert.throws(() => h.due(2_500), /Injected pour-completed hook failure/);
     assert.deepEqual(h.pours(), []);
-    assert.deepEqual(h.committed, []);
+    assert.deepEqual(h.ended, []);
 
     // The rolled-back pour is still open, so the next run records and reports it once.
     h.faults.pourCompleted = false;
     assert.deepEqual(h.due(2_500), [h.tap.id]);
     assert.deepEqual(h.pours(), [300]);
-    assert.deepEqual(h.committed, [{ tapIds: [h.tap.id], inTransaction: false }]);
+    assert.deepEqual(h.ended, [{ tapIds: [h.tap.id], inTransaction: false }]);
   } finally {
     h.close();
   }
@@ -556,3 +558,109 @@ for (const { what, pouring, expected } of [
     }
   });
 }
+
+const isPouring = (h: ReturnType<typeof harness>, tapId = h.tap.id) =>
+  h.detector.diagnostics(tapId).pouring;
+
+void test("a Tap pours from the moment its flow meter counts until the pour ends", () => {
+  const h = harness({ scale: false, meter: true });
+  try {
+    assert.equal(isPouring(h), false);
+    h.flow(1_000, 0);
+    assert.equal(isPouring(h), false);
+    h.flow(1_100, 200);
+    assert.equal(isPouring(h), true);
+    h.due(1_350);
+    assert.equal(isPouring(h), false);
+    // A drip too small to record ends as well.
+    h.flow(2_000, 203);
+    assert.equal(isPouring(h), true);
+    h.due(5_000);
+    assert.equal(isPouring(h), false);
+    assert.deepEqual(h.pours(), [200]);
+  } finally {
+    h.close();
+  }
+});
+
+/** A scale with the settings a new Tap has, reporting `everyMs`; returns when the next one is due. */
+function steadyScale(h: ReturnType<typeof harness>, everyMs: number, volumeMl = 15_000): number {
+  for (let sample = 0; sample < 40; sample += 1) h.level(sample * everyMs, volumeMl);
+  return 40 * everyMs;
+}
+
+void test("a scale's pour shows once it is certain, and not a bump or the wait after it", () => {
+  const h = harness({ scale: true, meter: false, shipped: true });
+  try {
+    let at = steadyScale(h, 500);
+    // Somebody leans on the keg: one low reading, then the old level again.
+    h.level(at, 14_940);
+    assert.equal(isPouring(h), false);
+    for (let sample = 1; sample <= 20; sample += 1) {
+      h.level(at + sample * 500, 15_000);
+      h.due(at + sample * 500);
+      assert.equal(isPouring(h), false);
+    }
+    at += 21 * 500;
+
+    const seen: boolean[] = [];
+    for (let sample = 0; sample < 40; sample += 1) {
+      // Twelve ounces in six seconds, then a still keg.
+      h.level(at + sample * 500, 15_000 - 30 * Math.min(12, sample));
+      h.due(at + sample * 500);
+      seen.push(isPouring(h));
+    }
+    const began = seen.indexOf(true);
+    assert.ok(began > 0 && began <= 6, `began at reading ${began}`);
+    const ended = seen.indexOf(false, began);
+    assert.ok(ended > 12, `ended at reading ${ended}`);
+    assert.ok(!seen.slice(ended).includes(true));
+    assert.equal(h.pours().length, 1);
+  } finally {
+    h.close();
+  }
+});
+
+for (const [name, everyMs, silentAfterMs] of [
+  ["half a second", 500, 15_000],
+  ["ten seconds", 10_000, 30_000],
+] as const)
+  void test(`a pour stops showing when a scale that reports every ${name} goes silent`, () => {
+    const h = harness({ scale: true, meter: false, shipped: true });
+    try {
+      let at = steadyScale(h, everyMs);
+      let volume = 15_000;
+      for (let sample = 0; sample < 12 && !isPouring(h); sample += 1) {
+        volume -= everyMs === 500 ? 30 : 200;
+        h.level(at, volume);
+        h.due(at);
+        at += everyMs;
+      }
+      const last = at - everyMs;
+      assert.equal(isPouring(h), true);
+      h.due(last + silentAfterMs);
+      assert.equal(isPouring(h), true);
+      h.due(last + silentAfterMs + 1);
+      assert.equal(isPouring(h), false);
+      // The pour itself still waits for the scale, which may come back.
+      assert.equal(h.detector.diagnostics(h.tap.id).detector?.phase, "pouring");
+      assert.deepEqual(h.pours(), []);
+    } finally {
+      h.close();
+    }
+  });
+
+void test("either sensor of a Tap with a scale and a flow meter can show the pour", () => {
+  const h = harness({ scale: true, meter: true });
+  try {
+    h.flow(1_000, 0);
+    h.level(1_000, 15_000);
+    h.level(1_050, 15_000);
+    h.flow(1_100, 100);
+    assert.equal(isPouring(h), true);
+    h.due(1_350);
+    assert.equal(isPouring(h), false);
+  } finally {
+    h.close();
+  }
+});

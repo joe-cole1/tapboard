@@ -199,7 +199,6 @@ void test("forecast aggregates a Fill across taps from its first assignment", ()
     f.insertEpoch(id(15), id(1), id(13), id(6), 1000, id(11));
     f.pour(5, id(6), id(1), id(13), id(15));
     const forecast = f.service.getForecast(id(5));
-    assert.equal(forecast.observationStart, at);
     assert.equal(forecast.qualifyingPours, 3);
     assert.equal(forecast.totalVolumeMl, 300);
     assert.equal(forecast.currentVolume.kind, "available");
@@ -329,7 +328,8 @@ void test("Beverage pour-size overrides change servings only and can be cleared"
     assert.equal(f.service.updateBeveragePourSetting(id(3), { pourSizeMl: 125 }).pourSizeMl, 125);
     const overridden = f.service.getForecast(id(5));
     assert.equal(overridden.servingsRemaining, 4);
-    assert.deepEqual(overridden.days, baseline.days);
+    assert.notEqual(baseline.daysRemaining, null);
+    assert.equal(overridden.daysRemaining, baseline.daysRemaining);
     assert.equal(f.service.getEffectiveServingSizeForFill(id(5)).source, "beverage");
     assert.equal(f.service.clearBeveragePourSetting(id(3)), true);
     assert.equal(f.service.clearBeveragePourSetting(id(3)), false);
@@ -339,7 +339,7 @@ void test("Beverage pour-size overrides change servings only and can be cleared"
   }
 });
 
-void test("public forecast omits telemetry provenance and method counts", () => {
+void test("public forecast omits telemetry provenance", () => {
   const f = fixture();
   try {
     const serialized = JSON.stringify(f.service.getPublicForecastSummary(id(5)));
@@ -351,8 +351,6 @@ void test("public forecast omits telemetry provenance and method counts", () => 
       "sourceId",
       "raw",
       "detector",
-      "bootstrapSamples",
-      "validBootstrapSamples",
     ])
       assert.equal(serialized.includes(key), false);
   } finally {
@@ -412,6 +410,51 @@ void test("successive Fills in the same physical Keg never merge history", () =>
   } finally {
     f.db.close();
   }
+});
+
+void test("a move between Taps keeps the estimate, and a week in the cellar changes nothing", () => {
+  const estimate = (movedAt: string, backAt: string, lastPour: number) => {
+    const f = fixture();
+    try {
+      f.pour(2);
+      f.pour(3);
+      f.q("UPDATE tap_assignment_lifecycles SET ended_at=? WHERE id=?", movedAt, id(7));
+      detector.closeTelemetryEpoch(f.db, id(8), movedAt, 2, "assignment_moved");
+      f.q(
+        "INSERT INTO tap_assignment_lifecycles (id,tap_id,fill_id,assigned_at,created_at) VALUES (?,?,?,?,?)",
+        id(9),
+        id(2),
+        id(5),
+        backAt,
+        at,
+      );
+      f.insertEpoch(id(12), id(2), id(9));
+      const state = detector.readTelemetryEpochState(f.db, id(12))!;
+      detector.updateTelemetryEpochState(f.db, {
+        ...state,
+        phase: "ready",
+        lastMeasuredAtMs: Date.parse("2026-01-20T00:00:00.000Z"),
+        lastStabilizedVolumeMl: 400,
+        lastPublicVolumeMl: 400,
+        lastDiagnosticCode: "ok",
+      });
+      f.pour(lastPour, id(5), id(2), id(9), id(12));
+      return f.service.getForecast(id(5));
+    } finally {
+      f.db.close();
+    }
+  };
+  const moved = estimate("2026-01-04T00:00:00.000Z", "2026-01-04T00:00:00.000Z", 18);
+  assert.equal(moved.qualifyingPours, 3);
+  assert.notEqual(moved.daysRemaining, null);
+  // Eleven of these nineteen days it stood in the cellar, so it empties sooner.
+  const paused = estimate("2026-01-04T00:00:00.000Z", "2026-01-15T00:00:00.000Z", 18);
+  assert.ok(paused.daysRemaining! < moved.daysRemaining!);
+  assert.equal(paused.isNew, false);
+  // Six days on Tap in all is too early for an estimate.
+  const early = estimate("2026-01-04T00:00:00.000Z", "2026-01-17T00:00:00.000Z", 18);
+  assert.equal(early.daysRemaining, null);
+  assert.equal(early.isNew, true);
 });
 
 void test("raw telemetry pruning cannot change a durable Fill forecast", () => {
