@@ -193,7 +193,11 @@ export function openDatabase(path: string, options: OpenDatabaseOptions = {}): D
     connection = new ControlledDatabaseConnection(new BetterSqlite3(path));
     configureConnection(connection);
     verifyDatabaseIntegrity(connection);
-    initializeSchema(connection, options.migrations ?? MIGRATIONS);
+    initializeSchema(
+      connection,
+      options.migrations ?? MIGRATIONS,
+      () => new ControlledDatabaseConnection(new BetterSqlite3(":memory:")),
+    );
     verifyDatabaseIntegrity(connection);
     // Last, so a database that is refused above is never changed.
     useWriteAheadLog(connection);

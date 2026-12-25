@@ -9,15 +9,10 @@ import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import {
-  MIGRATIONS,
-  SCALE_POUR_DETECTION_SCHEMA_VERSION,
-} from "../src/infrastructure/database/migrations.ts";
 
 /**
  * Pours at the rates real scales report, through the real ingest path with the shipped detector
@@ -63,30 +58,10 @@ const levelAt = (atMs: number, pours: readonly Pour[]) =>
   }, START_ML);
 
 /** Opens `path`, setting up a scale and its Taps unless an earlier harness already did. */
-function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
+function harness(tapCount = 1, path = ":memory:") {
   let now = ORIGIN;
   const clock = () => new Date(now);
-  const database = openDatabase(path, { migrations });
-  // Today's services also note connections and choices. A database from before those tables gets stand-ins
-  // (and v37's, v40's and v43's column) that vanish when it closes, so the upgrade under test starts from the real old schema.
-  const older = migrations !== MIGRATIONS;
-  if (older)
-    database.execute(`
-      ALTER TABLE telemetry_epoch_flow_state ADD COLUMN reading_interval_ms INTEGER;
-      ALTER TABLE machine_api_keys ADD COLUMN permission TEXT NOT NULL DEFAULT 'write';
-      ALTER TABLE taps ADD COLUMN level_paused_at TEXT;
-      CREATE TEMP TABLE connections (id TEXT PRIMARY KEY, adapter_id TEXT, created_at TEXT);
-      CREATE TEMP TABLE connection_log (
-        id INTEGER PRIMARY KEY, connection_id TEXT, kind TEXT, outcome TEXT, code TEXT,
-        event_type TEXT, tap_number INTEGER, equipment_id TEXT, repeat_count INTEGER DEFAULT 1,
-        first_at TEXT, last_at TEXT
-      );
-      CREATE TEMP TABLE tap_telemetry_inputs (
-        tap_id TEXT, role TEXT, position INTEGER, source_id TEXT, created_at TEXT
-      );
-      CREATE TEMP TABLE beverage_brewing (
-        beverage_id TEXT, status TEXT, since TEXT, steps_json TEXT, hidden INTEGER, mystery INTEGER
-      );`);
+  const database = openDatabase(path);
   const detector = new DetectorService(database, { now: clock });
   const machineKeyService = createMachineKeyService(database, { now: clock });
   const tapService = createTapService(database, { extensionPort: detector, now: clock });
@@ -187,11 +162,6 @@ function harness(tapCount = 1, path = ":memory:", migrations = MIGRATIONS) {
         .all(),
     phase: (tapIndex = 0) => detector.diagnostics(taps[tapIndex]!.id).detector!.phase,
     close: () => {
-      if (older)
-        database.execute(`
-          ALTER TABLE telemetry_epoch_flow_state DROP COLUMN reading_interval_ms;
-          ALTER TABLE machine_api_keys DROP COLUMN permission;
-          ALTER TABLE taps DROP COLUMN level_paused_at;`);
       database.close();
     },
   };
@@ -401,61 +371,13 @@ void test("a Tap past its rate limit does not slow the same device's other Taps"
   }
 });
 
-const BEFORE_V33 = MIGRATIONS.slice(0, SCALE_POUR_DETECTION_SCHEMA_VERSION - 1);
-
 function databasePath(context: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), "tapboard-real-scales-"));
   context.after(() => rmSync(root, { recursive: true, force: true }));
   return join(root, "tapboard.sqlite3");
 }
 
-void test("upgrade: customized detector settings become automatic and other settings survive", (context) => {
-  const path = databasePath(context);
-  const old = harness(2, path, BEFORE_V33);
-  let revision: number;
-  try {
-    old.detector.updateGlobalConfig({ ...DEFAULT_DETECTOR_CONFIG, quietPeriodMs: 9_000 });
-    old.detector.setTapOverride(old.taps[0]!.id, { minimumPourMl: 700, candidateSamples: 9 });
-    old.telemetryService.updateSettings({ rateLimitSamplesPerMinute: 700 });
-    old.send(1, 0, START_ML);
-    revision = old.detector.getGlobalConfig().revision;
-  } finally {
-    old.close();
-  }
-
-  const h = harness(2, path);
-  try {
-    h.detector.reconcileActiveAssignments();
-    assert.deepEqual(h.detector.getGlobalConfig().config, DEFAULT_DETECTOR_CONFIG);
-    // Once for v33, and once for the longer flow pour of v37.
-    assert.equal(h.detector.getGlobalConfig().revision, revision + 2);
-    for (const tap of h.taps) {
-      assert.equal(h.detector.getTapOverride(tap.id), undefined);
-      assert.equal(h.detector.scaleDetection(tap.id).typedFields.size, 0);
-      assert.deepEqual(
-        h.detector.diagnostics(tap.id).epoch!.snapshots.detectorConfig,
-        DEFAULT_DETECTOR_CONFIG,
-      );
-    }
-    const settings = h.telemetryService.getSettings();
-    assert.equal(settings.rateLimitSamplesPerMinute, 700);
-    assert.equal(settings.rateLimitBurstSamples, 600);
-    // The 470 ml pour the typed 700 ml minimum would have dropped.
-    h.play({ intervalMs: 10_000 }, SECOND, 300 * SECOND, (atMs) =>
-      levelAt(atMs, [{ atMs: 150 * SECOND, seconds: 8 }]),
-    );
-    assertPours(
-      h.pours().map((pour) => pour.ml),
-      [8 * FLOW_ML_PER_S],
-      12,
-      "after the upgrade",
-    );
-  } finally {
-    h.close();
-  }
-});
-
-void test("upgrade: a pour in progress is recorded once, and a finished one is not repeated", (context) => {
+void test("after a restart a pour in progress is recorded once, and a finished one is not repeated", (context) => {
   const pour = { atMs: 60 * SECOND, seconds: 8 };
   const level = (atMs: number) => levelAt(atMs, [pour]);
   // Mid-pour, and in the cooldown after the pour was recorded.
@@ -464,17 +386,11 @@ void test("upgrade: a pour in progress is recorded once, and a finished one is n
     [75 * SECOND, "cooldown", 1],
   ] as const) {
     const path = databasePath(context);
-    const old = harness(1, path, BEFORE_V33);
+    const old = harness(1, path);
     try {
       old.play({ intervalMs: 200 }, 0, stopAt, level);
       assert.equal(old.phase(), phase);
       assert.equal(old.pours().length, already);
-      // The previous release left the level from before the pour in place during the cooldown.
-      old.database
-        .prepare<[number]>(
-          "UPDATE telemetry_epoch_state SET baseline_volume_ml = ? WHERE phase = 'cooldown'",
-        )
-        .run(START_ML);
     } finally {
       old.close();
     }
@@ -495,11 +411,10 @@ void test("upgrade: a pour in progress is recorded once, and a finished one is n
   }
 });
 
-void test("upgrade: an open flow-meter pour on customized settings is recorded", (context) => {
+void test("after a restart an open flow-meter pour is recorded once", (context) => {
   const path = databasePath(context);
-  const old = harness(1, path, BEFORE_V33);
+  const old = harness(1, path);
   try {
-    old.detector.updateGlobalConfig({ ...DEFAULT_DETECTOR_CONFIG, minimumPourMl: 50 });
     old.telemetryService.setTapInputs(old.taps[0]!.id, {
       level: [],
       condition: [],
@@ -518,11 +433,12 @@ void test("upgrade: an open flow-meter pour on customized settings is recorded",
   const h = harness(1, path);
   try {
     h.detector.reconcileActiveAssignments();
+    for (const atMs of [10, 20, 30]) h.maintain(atMs * SECOND);
     assertPours(
       h.pours().map((pour) => pour.ml),
       [300],
       0.001,
-      "after the upgrade",
+      "after the restart",
     );
   } finally {
     h.close();

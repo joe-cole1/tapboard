@@ -64,8 +64,8 @@ requirements.
   `better-sqlite3` only in `connection.ts`. `npm run check:architecture` enforces both.
 - Never do network I/O inside `withTransaction`. After any `await`, re-check that what you're
   about to write, or act on remotely, is still current.
-- Migrations: append a new version in `migrations.ts`; never edit, reorder, or squash shipped
-  migrations.
+- Migrations: version 1 is the whole starting schema. Append a new version in `migrations.ts`;
+  never edit, reorder, or squash shipped migrations, version 1 included.
 - Never send a stored credential to a host other than the one it was entered for.
 - Public pages and JSON show only what their public projection selects: never secrets, raw
   provider payloads, Admin-only fields, or Mystery-hidden fields.

@@ -181,7 +181,7 @@ async function verifyPublic(origin = baseUrl) {
   const health = await request("/healthz", {}, origin);
   check(health.status === 200, "get-health-status");
   const readiness = await health.json();
-  check(readiness.status === "ok" && readiness.schemaVersion === 45, "schema-45-readiness");
+  check(readiness.status === "ok" && readiness.schemaVersion === 1, "schema-1-readiness");
   const head = await request("/healthz", { method: "HEAD" }, origin);
   check(head.status === 200 && (await head.text()) === "", "head-health");
   for (const path of ["/", "/admin/login"]) {

@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 
+import { validateUpdateBeverageSensoryOverridesInput } from "../src/features/beverages/beverage-validation.ts";
+import { createBeverageService } from "../src/features/beverages/service.ts";
+import { readDisplaySettings } from "../src/features/display/repository.ts";
 import {
   openDatabase,
   type DatabaseConnection,
@@ -11,13 +14,9 @@ import {
 } from "../src/infrastructure/database/connection.ts";
 import {
   CURRENT_SCHEMA_VERSION,
-  FOUNDATION_INITIAL_MIGRATION_NAME,
-  FOUNDATION_MIGRATIONS,
-  FOUNDATION_SCHEMA_VERSION,
   MIGRATIONS,
   type MigrationDefinition,
 } from "../src/infrastructure/database/migrations.ts";
-import { resolveSensoryProfile } from "../src/features/story/profile.ts";
 
 interface UserVersionRow {
   readonly user_version: number;
@@ -112,12 +111,78 @@ function readTransactionValues(database: DatabaseConnection): string[] {
     .map((row) => row.value);
 }
 
-void test("a clean file database bootstraps the canonical v22 migration ledger", (context) => {
+/** An empty first migration, for the tests of the migration engine itself. */
+const FOUNDATION: MigrationDefinition = {
+  version: 1,
+  name: "test-foundation",
+  apply: () => undefined,
+};
+
+const timestamp = "2026-01-01T00:00:00.000Z";
+const epochTimestamp = "1970-01-01T00:00:00.000Z";
+const updatedTimestamp = "2026-09-30T00:00:00.000Z";
+const ids = {
+  tap: "00000000-0000-4000-8000-000000000001",
+  source: "00000000-0000-4000-8000-000000000002",
+  key: "00000000-0000-4000-8000-000000000003",
+  keg: "00000000-0000-4000-8000-000000000004",
+  beverage: "00000000-0000-4000-8000-000000000005",
+  fill: "00000000-0000-4000-8000-000000000006",
+};
+
+function seedTap(database: DatabaseExecutor): void {
+  database.execute(`
+    INSERT INTO taps (id, tap_number, name, created_at, updated_at)
+    VALUES ('${ids.tap}', 1, 'One', '${timestamp}', '${timestamp}');
+  `);
+}
+
+function seedSource(database: DatabaseExecutor): void {
+  database.execute(`
+    INSERT INTO machine_api_keys (id, public_id, verification_digest, label, created_at)
+    VALUES ('${ids.key}', 'pub_key_11111111', zeroblob(32), 'Scale', '${timestamp}');
+    INSERT INTO telemetry_sources (id, name, current_machine_key_id, created_at, updated_at)
+    VALUES ('${ids.source}', 'Scale', '${ids.key}', '${timestamp}', '${timestamp}');
+  `);
+}
+
+function seedFill(database: DatabaseExecutor): void {
+  database.execute(`
+    INSERT INTO kegs (id, keg_number, capacity_ml, current_tare_g, created_at, updated_at)
+    VALUES ('${ids.keg}', 1, 19000, 4000, '${timestamp}', '${timestamp}');
+    INSERT INTO beverages (id, ownership_type, created_at, updated_at)
+    VALUES ('${ids.beverage}', 'custom', '${timestamp}', '${timestamp}');
+    INSERT INTO fills (id, beverage_id, keg_id, fill_date, created_at, updated_at)
+    VALUES ('${ids.fill}', '${ids.beverage}', '${ids.keg}', '2026-01-01', '${timestamp}', '${timestamp}');
+  `);
+}
+
+type SqlValue = number | string | null | Buffer;
+
+const readSessionSettings = (database: DatabaseExecutor) =>
+  database.prepare("SELECT * FROM auth_session_settings").all();
+const readOutboxRetention = (database: DatabaseExecutor) =>
+  database.prepare("SELECT * FROM outbox_retention").all();
+const readSensors = (database: DatabaseExecutor) =>
+  database.prepare("SELECT * FROM simulation_sensors ORDER BY tap_id").all();
+const readFillVolumes = (database: DatabaseExecutor) =>
+  database.prepare("SELECT * FROM simulation_fill_volumes ORDER BY fill_id").all();
+
+function assertDefaultSettings(database: DatabaseExecutor): void {
+  assert.deepEqual(readSessionSettings(database), [
+    { id: 1, inactivity_ms: null, absolute_ms: null, revision: 0, updated_at: epochTimestamp },
+  ]);
+  assert.deepEqual(readOutboxRetention(database), [
+    { id: 1, retention_days: 30, revision: 0, updated_at: epochTimestamp },
+  ]);
+}
+
+void test("a new database is version 1 and holds the whole schema", (context) => {
   const path = makeDatabasePath(context);
   const database = openDatabase(path);
 
   try {
-    assert.equal(database.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
+    assert.equal(database.pragma<number>("user_version", { simple: true }), 1);
     assert.deepEqual(
       database
         .prepare<[], SchemaObjectRow>(
@@ -335,58 +400,22 @@ void test("a clean file database bootstraps the canonical v22 migration ledger",
         "SELECT version, name, applied_at FROM schema_migrations ORDER BY version",
       )
       .all();
-    assert.equal(ledger.length, CURRENT_SCHEMA_VERSION);
-    assert.equal(ledger[0]?.version, FOUNDATION_SCHEMA_VERSION);
-    assert.equal(ledger[0]?.name, FOUNDATION_INITIAL_MIGRATION_NAME);
-    assert.equal(ledger[1]?.version, 2);
-    assert.equal(ledger[1]?.name, "security-activity-outbox-primitives");
-    assert.equal(ledger[2]?.version, 3);
-    assert.equal(ledger[2]?.name, "physical-kegs");
-    assert.equal(ledger[3]?.version, 4);
-    assert.equal(ledger[3]?.name, "custom-and-brewfather-beverages");
-    assert.equal(ledger[4]?.version, 5);
-    assert.equal(ledger[4]?.name, "fills-and-on-deck");
-    assert.equal(ledger[5]?.version, 6);
-    assert.equal(ledger[5]?.name, "taps-and-assignment-lifecycles");
-    assert.equal(ledger[6]?.version, 7);
-    assert.equal(ledger[6]?.name, "telemetry-sources-api-and-ingestion");
-    assert.equal(ledger[7]?.version, 8);
-    assert.equal(ledger[7]?.name, "forensic-qc-telemetry-integrity");
-    assert.equal(ledger[8]?.version, 9);
-    assert.equal(ledger[8]?.name, "telemetry-epochs-and-deterministic-pour-detector");
-    assert.equal(ledger[9]?.version, 10);
-    assert.equal(ledger[9]?.name, "pour-history-forecasting");
-    assert.equal(ledger[10]?.version, 11);
-    assert.equal(ledger[10]?.name, "draft-health-and-tap-maintenance");
-    assert.equal(ledger[11]?.version, 12);
-    assert.equal(ledger[11]?.name, "ssr-dashboard-display-settings");
-    assert.equal(ledger[12]?.version, 13);
-    assert.equal(ledger[12]?.name, "brew-story-sensory-mystery");
-    assert.equal(ledger[13]?.version, 14);
-    assert.equal(ledger[13]?.name, "tap-card-display-and-beverage-pour-settings");
-    assert.equal(ledger[14]?.version, 15);
-    assert.equal(ledger[14]?.name, "display-custom-accent-contract");
-    assert.equal(ledger[15]?.version, 16);
-    assert.equal(ledger[15]?.name, "telemetry-source-disabled-lifecycle");
-    assert.equal(ledger[16]?.version, 17);
-    assert.equal(ledger[16]?.name, "display-font-allowlist");
-    assert.equal(ledger[17]?.version, 18);
-    assert.equal(ledger[17]?.name, "tap-wars");
-    assert.equal(ledger[18]?.version, 19);
-    assert.equal(ledger[18]?.name, "outbound-destination-delivery");
-    assert.equal(ledger[19]?.version, 20);
-    assert.equal(ledger[19]?.name, "fill-card-badges");
-    assert.equal(ledger[20]?.version, 21);
-    assert.equal(ledger[20]?.name, "builtin-simulation");
-    assert.equal(ledger[21]?.version, 22);
-    assert.equal(ledger[21]?.name, "system-administration-and-retention");
-    assert.match(ledger[0]?.applied_at ?? "", /^\d{4}-\d{2}-\d{2}T/);
+    assert.deepEqual(
+      ledger.map(({ version, name }) => ({ version, name })),
+      [{ version: 1, name: "starting-schema" }],
+    );
+    assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
   } finally {
     database.close();
   }
+
+  // A second start changes nothing.
+  const before = readFileSync(path);
+  openDatabase(path).close();
+  assert.deepEqual(readFileSync(path), before);
 });
 
-void test("an in-memory database bootstraps the same canonical schema", () => {
+void test("an in-memory database bootstraps the same schema", () => {
   const database = openDatabase(":memory:");
 
   try {
@@ -410,251 +439,7 @@ void test("an in-memory database bootstraps the same canonical schema", () => {
   }
 });
 
-void test("v12 upgrades to v22 without altering existing lifecycle rows", (context) => {
-  const path = makeDatabasePath(context);
-  const v12 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 12) });
-  const occurredAt = "2026-01-01T00:00:00.000Z";
-  const tapId = "11111111-1111-4111-8111-111111111111";
-  const kegId = "22222222-2222-4222-8222-222222222222";
-  const beverageId = "33333333-3333-4333-8333-333333333333";
-  const fillId = "44444444-4444-4444-8444-444444444444";
-  const assignmentId = "55555555-5555-4555-8555-555555555555";
-  try {
-    v12
-      .prepare<[string, number, string, string]>(
-        "INSERT INTO taps (id, tap_number, enabled, created_at, updated_at) VALUES (?, ?, 1, ?, ?)",
-      )
-      .run(tapId, 1, occurredAt, occurredAt);
-    v12
-      .prepare<[string, number, number, number, string, string]>(
-        "INSERT INTO kegs (id, keg_number, capacity_ml, current_tare_g, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(kegId, 1, 19000, 0, occurredAt, occurredAt);
-    v12
-      .prepare<[string, string, string]>(
-        "INSERT INTO beverages (id, ownership_type, created_at, updated_at) VALUES (?, 'custom', ?, ?)",
-      )
-      .run(beverageId, occurredAt, occurredAt);
-    v12
-      .prepare<[string, number, string]>(
-        `INSERT INTO beverage_sensory_overrides
-         (beverage_id, bitterness, updated_at) VALUES (?, ?, ?)`,
-      )
-      .run(beverageId, 8, occurredAt);
-    v12
-      .prepare<[string, string, string, string, string, string]>(
-        "INSERT INTO fills (id, beverage_id, keg_id, fill_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .run(fillId, beverageId, kegId, "2026-01-01", occurredAt, occurredAt);
-    v12
-      .prepare<[string, string, string, string, string]>(
-        "INSERT INTO tap_assignment_lifecycles (id, tap_id, fill_id, assigned_at, created_at) VALUES (?, ?, ?, ?, ?)",
-      )
-      .run(assignmentId, tapId, fillId, occurredAt, occurredAt);
-  } finally {
-    v12.close();
-  }
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.deepEqual(
-      upgraded
-        .prepare<
-          [string],
-          {
-            readonly id: string;
-            readonly tap_id: string;
-            readonly fill_id: string;
-            readonly assigned_at: string;
-            readonly ended_at: string | null;
-          }
-        >(
-          "SELECT id, tap_id, fill_id, assigned_at, ended_at FROM tap_assignment_lifecycles WHERE id = ?",
-        )
-        .get(assignmentId),
-      { id: assignmentId, tap_id: tapId, fill_id: fillId, assigned_at: occurredAt, ended_at: null },
-    );
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>("SELECT count(*) AS count FROM fill_mystery")
-        .get()?.count,
-      0,
-    );
-    const preservedSensory = upgraded
-      .prepare<[string], { readonly bitterness: number | null }>(
-        "SELECT bitterness FROM beverage_sensory_overrides WHERE beverage_id = ?",
-      )
-      .get(beverageId)?.bitterness;
-    assert.equal(preservedSensory, 8);
-    const storySensory = resolveSensoryProfile({
-      manualOverrides: { bitterness: preservedSensory },
-    }).bitterness;
-    assert.equal(storySensory.value, 4);
-    assert.equal(storySensory.source, "manual");
-  } finally {
-    upgraded.close();
-  }
-});
-
-void test("a canonical v17 database upgrades additively to v22", (context) => {
-  const path = makeDatabasePath(context);
-  const v17 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 17) });
-  try {
-    assert.equal(v17.pragma<number>("user_version", { simple: true }), 17);
-    assert.equal(
-      v17
-        .prepare<[], { readonly count: number }>("SELECT count(*) AS count FROM schema_migrations")
-        .get()?.count,
-      17,
-    );
-  } finally {
-    v17.close();
-  }
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>("SELECT count(*) AS count FROM schema_migrations")
-        .get()?.count,
-      CURRENT_SCHEMA_VERSION,
-    );
-    assert.deepEqual(
-      upgraded
-        .prepare<[], { readonly name: string }>(
-          "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('tap_wars', 'tap_war_competitors') ORDER BY name",
-        )
-        .all(),
-      [{ name: "tap_war_competitors" }, { name: "tap_wars" }],
-    );
-    assert.deepEqual(
-      upgraded
-        .prepare<[], { readonly name: string; readonly required: number }>(
-          "SELECT name, \"notnull\" AS required FROM pragma_table_info('tap_war_competitors')",
-        )
-        .all()
-        .find((column) => column.name === "public_title_fallback"),
-      { name: "public_title_fallback", required: 1 },
-    );
-  } finally {
-    upgraded.close();
-  }
-});
-
-void test("a zero-attempt v18 manual-retry row upgrades through v19 to v22", (context) => {
-  const path = makeDatabasePath(context);
-  const v18 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 18) });
-  const destinationId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-  const versionId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-  const eventId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-  const deliveryId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
-  const timestamp = "2026-01-01T00:00:00.000Z";
-  try {
-    v18
-      .prepare<[string, string, string, string]>(
-        "INSERT INTO outbound_destinations (id, label, enabled, created_at, updated_at) VALUES (?, ?, 1, ?, ?)",
-      )
-      .run(destinationId, "legacy", timestamp, timestamp);
-    v18
-      .prepare<[string, string, number, string]>(
-        "INSERT INTO outbound_destination_versions (id, destination_id, version_number, created_at) VALUES (?, ?, ?, ?)",
-      )
-      .run(versionId, destinationId, 1, timestamp);
-    v18
-      .prepare<[string, number, string, string, number, string]>(
-        `INSERT INTO outbound_events
-         (id, event_type, schema_version, occurred_at, envelope_json, envelope_bytes, coalescing_key, created_at)
-         VALUES (?, 'fill.assigned', ?, ?, ?, ?, NULL, ?)`,
-      )
-      .run(eventId, 1, timestamp, '{"event_type":"fill.assigned"}', 30, timestamp);
-    v18
-      .prepare<
-        [string, string, string, string, number, string, number, string, number, string, string]
-      >(
-        `INSERT INTO outbound_deliveries
-         (id, event_id, destination_id, destination_version_id, state, attempt_count,
-          next_attempt_at, lease_owner, lease_expires_at, revision, last_error_code,
-          envelope_bytes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'retry', ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        deliveryId,
-        eventId,
-        destinationId,
-        versionId,
-        0,
-        timestamp,
-        2,
-        "legacy_failure",
-        31,
-        timestamp,
-        timestamp,
-      );
-  } finally {
-    v18.close();
-  }
-
-  const v19 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 19) });
-  try {
-    assert.equal(v19.pragma<number>("user_version", { simple: true }), 19);
-    assert.equal(
-      v19
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM outbound_deliveries",
-        )
-        .get()?.count,
-      1,
-    );
-  } finally {
-    v19.close();
-  }
-
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.deepEqual(
-      upgraded
-        .prepare<
-          [string],
-          {
-            readonly state: string;
-            readonly attempt_count: number;
-            readonly cycle_attempt_count: number;
-            readonly last_error_code: string;
-          }
-        >(
-          "SELECT state, attempt_count, cycle_attempt_count, last_error_code FROM outbound_deliveries WHERE id = ?",
-        )
-        .get(deliveryId),
-      {
-        state: "retry",
-        attempt_count: 0,
-        cycle_attempt_count: 0,
-        last_error_code: "legacy_failure",
-      },
-    );
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM outbound_destination_profiles",
-        )
-        .get()?.count,
-      0,
-    );
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM fill_display_preferences",
-        )
-        .get()?.count,
-      0,
-    );
-  } finally {
-    upgraded.close();
-  }
-});
-
-void test("v19 outbound destination constraints preserve immutable configuration boundaries", () => {
+void test("outbound destination constraints preserve immutable configuration boundaries", () => {
   const database = openDatabase(":memory:");
   try {
     database.execute(`
@@ -674,6 +459,15 @@ void test("v19 outbound destination constraints preserve immutable configuration
         database
           .prepare<[string]>("UPDATE outbound_destination_configs SET safe_summary = ?")
           .run("changed"),
+      /immutable/,
+    );
+    // An event type this build doesn't know is fine; the code decides, not the table.
+    database.execute(`
+      INSERT INTO outbound_destination_subscriptions (version_id, destination_id, event_type, created_at)
+      VALUES ('version-1', 'destination-1', 'keg.cleaned', '2026-01-01T00:00:00.000Z')
+    `);
+    assert.throws(
+      () => database.execute("UPDATE outbound_destination_subscriptions SET created_at = 'x'"),
       /immutable/,
     );
     assert.throws(
@@ -706,130 +500,9 @@ void test("v19 outbound destination constraints preserve immutable configuration
   }
 });
 
-void test("a canonical v19 database upgrades to v20 without losing outbound or lifecycle rows", (context) => {
-  const path = makeDatabasePath(context);
-  const timestamp = "2026-01-01T00:00:00.000Z";
-  const tapId = "11111111-1111-4111-8111-111111111111";
-  const kegId = "22222222-2222-4222-8222-222222222222";
-  const beverageId = "33333333-3333-4333-8333-333333333333";
-  const fillId = "44444444-4444-4444-8444-444444444444";
-  const assignmentId = "55555555-5555-4555-8555-555555555555";
-  const destinationId = "66666666-6666-4666-8666-666666666666";
-  const versionId = "77777777-7777-4777-8777-777777777777";
-  const eventId = "88888888-8888-4888-8888-888888888888";
-  const deliveryId = "99999999-9999-4999-8999-999999999999";
-
-  const v19 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 19) });
+void test("a Filled Keg's display preferences are checked", () => {
+  const database = openDatabase(":memory:");
   try {
-    v19.execute(`
-      INSERT INTO taps (id, tap_number, enabled, created_at, updated_at)
-      VALUES ('${tapId}', 1, 1, '${timestamp}', '${timestamp}');
-      INSERT INTO kegs (id, keg_number, capacity_ml, current_tare_g, created_at, updated_at)
-      VALUES ('${kegId}', 1, 19000, 0, '${timestamp}', '${timestamp}');
-      INSERT INTO beverages (id, ownership_type, created_at, updated_at)
-      VALUES ('${beverageId}', 'custom', '${timestamp}', '${timestamp}');
-      INSERT INTO fills (id, beverage_id, keg_id, fill_date, created_at, updated_at)
-      VALUES ('${fillId}', '${beverageId}', '${kegId}', '2026-01-01', '${timestamp}', '${timestamp}');
-      INSERT INTO tap_assignment_lifecycles (id, tap_id, fill_id, assigned_at, created_at)
-      VALUES ('${assignmentId}', '${tapId}', '${fillId}', '${timestamp}', '${timestamp}');
-      INSERT INTO outbound_destinations (id, label, enabled, created_at, updated_at)
-      VALUES ('${destinationId}', 'v19 destination', 1, '${timestamp}', '${timestamp}');
-      INSERT INTO outbound_destination_versions (id, destination_id, version_number, created_at)
-      VALUES ('${versionId}', '${destinationId}', 1, '${timestamp}');
-      INSERT INTO outbound_destination_configs
-        (version_id, destination_id, transport_kind, safe_summary, config_json, created_at)
-      VALUES ('${versionId}', '${destinationId}', 'webhook', 'safe', '{"endpoint":"https://example.test"}', '${timestamp}');
-      INSERT INTO outbound_destination_profiles
-        (destination_id, transport_kind, required, current_version_id, created_at, updated_at)
-      VALUES ('${destinationId}', 'webhook', 1, '${versionId}', '${timestamp}', '${timestamp}');
-      INSERT INTO outbound_destination_subscriptions
-        (version_id, destination_id, event_type, created_at)
-      VALUES ('${versionId}', '${destinationId}', 'fill.assigned', '${timestamp}');
-      INSERT INTO outbound_events
-        (id, event_type, schema_version, occurred_at, envelope_json, envelope_bytes, created_at)
-      VALUES ('${eventId}', 'fill.assigned', 1, '${timestamp}', '{"event_type":"fill.assigned"}', 30, '${timestamp}');
-      INSERT INTO outbound_deliveries
-        (id, event_id, destination_id, destination_version_id, state, attempt_count,
-         next_attempt_at, lease_owner, lease_expires_at, revision, envelope_bytes,
-         created_at, updated_at)
-      VALUES ('${deliveryId}', '${eventId}', '${destinationId}', '${versionId}', 'pending', 0,
-        '${timestamp}', NULL, NULL, 0, 30, '${timestamp}', '${timestamp}');
-    `);
-  } finally {
-    v19.close();
-  }
-
-  const upgraded = openDatabase(path, { migrations: MIGRATIONS.slice(0, 20) });
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), 20);
-    assert.deepEqual(
-      upgraded
-        .prepare<[string], { readonly tap_id: string; readonly fill_id: string }>(
-          "SELECT tap_id, fill_id FROM tap_assignment_lifecycles WHERE id = ?",
-        )
-        .get(assignmentId),
-      { tap_id: tapId, fill_id: fillId },
-    );
-    assert.deepEqual(
-      upgraded
-        .prepare<
-          [string],
-          { readonly state: string; readonly destination_id: string; readonly revision: number }
-        >("SELECT state, destination_id, revision FROM outbound_deliveries WHERE id = ?")
-        .get(deliveryId),
-      { state: "pending", destination_id: destinationId, revision: 0 },
-    );
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM fill_display_preferences",
-        )
-        .get()?.count,
-      0,
-    );
-    assert.deepEqual(
-      upgraded
-        .prepare<[], { readonly version: number; readonly name: string }>(
-          "SELECT version, name FROM schema_migrations WHERE version >= 19 ORDER BY version",
-        )
-        .all(),
-      [
-        { version: 19, name: "outbound-destination-delivery" },
-        { version: 20, name: "fill-card-badges" },
-      ],
-    );
-  } finally {
-    upgraded.close();
-  }
-
-  const reopened = openDatabase(path, { migrations: MIGRATIONS.slice(0, 20) });
-  try {
-    assert.equal(reopened.pragma<number>("user_version", { simple: true }), 20);
-    assert.equal(
-      reopened
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM outbound_deliveries",
-        )
-        .get()?.count,
-      1,
-    );
-    assert.equal(
-      reopened
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM tap_assignment_lifecycles",
-        )
-        .get()?.count,
-      1,
-    );
-  } finally {
-    reopened.close();
-  }
-});
-
-void test("a fresh v20 schema enforces the fill badge table contract", () => {
-  const database = openDatabase(":memory:", { migrations: MIGRATIONS.slice(0, 20) });
-  try {
-    assert.equal(database.pragma<number>("user_version", { simple: true }), 20);
     assert.deepEqual(
       database
         .prepare<[], { readonly name: string; readonly type: string }>(
@@ -867,47 +540,6 @@ void test("a fresh v20 schema enforces the fill badge table contract", () => {
   }
 });
 
-void test("an unpublished badge-only v19 ledger is rejected before v20 mutation", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: MIGRATIONS.slice(0, 19) }).close();
-  withFixture(path, (database) => {
-    database
-      .prepare("UPDATE schema_migrations SET name = ? WHERE version = 19")
-      .run("fill-card-badges");
-  });
-
-  assert.throws(() => openDatabase(path), /migration ledger/);
-  withFixture(path, (database) => {
-    assert.equal(readUserVersion(database), 19);
-    const ledger = readLedger(database);
-    assert.equal(ledger.length, 19);
-    assert.equal(ledger.at(-1)?.version, 19);
-    assert.equal(ledger.at(-1)?.name, "fill-card-badges");
-    assert.equal(
-      readSchemaObjects(database).some(({ name }) => name === "fill_display_preferences"),
-      false,
-    );
-  });
-});
-
-void test("a tampered canonical v19 schema fails closed before the v20 migration", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: MIGRATIONS.slice(0, 19) }).close();
-  withFixture(path, (database) => {
-    database.exec("CREATE TABLE fill_display_preferences (fill_id TEXT PRIMARY KEY)");
-  });
-
-  assert.throws(() => openDatabase(path), /schema objects do not match|invalid DDL/);
-  withFixture(path, (database) => {
-    assert.equal(readUserVersion(database), 19);
-    assert.equal(readLedger(database).length, 19);
-    assert.equal(
-      readSchemaObjects(database).some(({ name }) => name === "fill_display_preferences"),
-      true,
-    );
-  });
-});
-
 void test("foreign-key enforcement is enabled and rejects an invalid reference", () => {
   const database = openDatabase(":memory:");
 
@@ -930,8 +562,8 @@ void test("foreign-key enforcement is enabled and rejects an invalid reference",
   }
 });
 
-void test("v2 singleton and overflow seeds are present and immutable guards hold", () => {
-  const database = openDatabase(":memory:", { migrations: MIGRATIONS });
+void test("sign-in and overflow rows are there from the start and immutable guards hold", () => {
+  const database = openDatabase(":memory:");
   try {
     assert.deepEqual(
       database
@@ -972,8 +604,8 @@ void test("v2 singleton and overflow seeds are present and immutable guards hold
   }
 });
 
-void test("v2 outbound delivery lease fields reject one-sided stale values", () => {
-  const database = openDatabase(":memory:", { migrations: MIGRATIONS });
+void test("outbound delivery lease fields reject one-sided stale values", () => {
+  const database = openDatabase(":memory:");
   try {
     database.execute(`
       INSERT INTO outbound_destinations (id, label, enabled, created_at, updated_at)
@@ -1003,367 +635,7 @@ void test("v2 outbound delivery lease fields reject one-sided stale values", () 
   }
 });
 
-void test("an exact v1 database upgrades to v22 with all ledger entries", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: FOUNDATION_MIGRATIONS }).close();
-  const database = openDatabase(path, { migrations: MIGRATIONS });
-  try {
-    assert.equal(database.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.deepEqual(
-      database
-        .prepare<[], { readonly version: number; readonly name: string }>(
-          "SELECT version, name FROM schema_migrations ORDER BY version",
-        )
-        .all(),
-      [
-        { version: 1, name: FOUNDATION_INITIAL_MIGRATION_NAME },
-        { version: 2, name: "security-activity-outbox-primitives" },
-        { version: 3, name: "physical-kegs" },
-        { version: 4, name: "custom-and-brewfather-beverages" },
-        { version: 5, name: "fills-and-on-deck" },
-        { version: 6, name: "taps-and-assignment-lifecycles" },
-        { version: 7, name: "telemetry-sources-api-and-ingestion" },
-        { version: 8, name: "forensic-qc-telemetry-integrity" },
-        { version: 9, name: "telemetry-epochs-and-deterministic-pour-detector" },
-        { version: 10, name: "pour-history-forecasting" },
-        { version: 11, name: "draft-health-and-tap-maintenance" },
-        { version: 12, name: "ssr-dashboard-display-settings" },
-        { version: 13, name: "brew-story-sensory-mystery" },
-        { version: 14, name: "tap-card-display-and-beverage-pour-settings" },
-        { version: 15, name: "display-custom-accent-contract" },
-        { version: 16, name: "telemetry-source-disabled-lifecycle" },
-        { version: 17, name: "display-font-allowlist" },
-        { version: 18, name: "tap-wars" },
-        { version: 19, name: "outbound-destination-delivery" },
-        { version: 20, name: "fill-card-badges" },
-        { version: 21, name: "builtin-simulation" },
-        { version: 22, name: "system-administration-and-retention" },
-        { version: 23, name: "eight-axis-flavor-profile" },
-        { version: 24, name: "display-auto-theme" },
-        { version: 25, name: "display-theme-format" },
-        { version: 26, name: "display-theme-accent" },
-        { version: 27, name: "telemetry-readings" },
-        { version: 28, name: "telemetry-role-authority" },
-        { version: 29, name: "telemetry-flow" },
-        { version: 30, name: "telemetry-rollups" },
-        { version: 31, name: "health-threshold-checks" },
-        { version: 32, name: "display-time-zone" },
-        { version: 33, name: "scale-pour-detection" },
-        { version: 34, name: "fill-mystery" },
-        { version: 35, name: "connections" },
-        { version: 36, name: "signal-mappings" },
-        { version: 37, name: "signal-polling" },
-        { version: 38, name: "equipment-and-fallback" },
-        { version: 39, name: "event-subscriptions" },
-        { version: 40, name: "read-keys" },
-        { version: 41, name: "sign-in-limits" },
-        { version: 42, name: "fill-ratings" },
-        { version: 43, name: "kegs-and-tags" },
-        { version: 44, name: "alerts" },
-        { version: 45, name: "brewing" },
-      ],
-    );
-  } finally {
-    database.close();
-  }
-});
-
-void test("the pre-QC telemetry v7 schema upgrades to v22 without replacing persisted settings", (context) => {
-  const path = makeDatabasePath(context);
-  const v7 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 7) });
-  v7.execute("UPDATE telemetry_settings SET max_batch_size = 50 WHERE id = 1");
-  v7.close();
-
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly max_batch_size: number }>(
-          "SELECT max_batch_size FROM telemetry_settings WHERE id = 1",
-        )
-        .get()?.max_batch_size,
-      50,
-    );
-    assert.equal(
-      upgraded
-        .prepare<[string], { readonly count: number }>(
-          "SELECT count(*) AS count FROM sqlite_schema WHERE type = 'trigger' AND name = ?",
-        )
-        .get("trg_telemetry_assignment_delete_context")?.count,
-      1,
-    );
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>("SELECT count(*) AS count FROM schema_migrations")
-        .get()?.count,
-      CURRENT_SCHEMA_VERSION,
-    );
-  } finally {
-    upgraded.close();
-  }
-});
-
-void test("a canonical v8 database validates before upgrading once to v22", (context) => {
-  const path = makeDatabasePath(context);
-  const v8 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 8) });
-  v8.execute("UPDATE telemetry_settings SET max_batch_size = 50 WHERE id = 1");
-  v8.close();
-
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly max_batch_size: number }>(
-          "SELECT max_batch_size FROM telemetry_settings WHERE id = 1",
-        )
-        .get()?.max_batch_size,
-      50,
-    );
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM detector_global_config WHERE id = 1",
-        )
-        .get()?.count,
-      1,
-    );
-    assert.deepEqual(
-      upgraded
-        .prepare<[], { readonly version: number }>(
-          "SELECT version FROM schema_migrations WHERE version = 10",
-        )
-        .all(),
-      [{ version: 10 }],
-    );
-    assert.deepEqual(
-      upgraded
-        .prepare<[], { readonly version: number }>(
-          "SELECT version FROM schema_migrations WHERE version = 11",
-        )
-        .all(),
-      [{ version: 11 }],
-    );
-  } finally {
-    upgraded.close();
-  }
-});
-
-void test("a corrupt canonical v8 database is rejected before migration 9 can mutate it", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: MIGRATIONS.slice(0, 8) }).close();
-  withFixture(path, (database) => {
-    database.exec("DROP TRIGGER trg_telemetry_measurements_no_update");
-  });
-
-  assert.throws(() => openDatabase(path), /schema objects do not match|invalid DDL/);
-  withFixture(path, (database) => {
-    assert.equal(readUserVersion(database), 8);
-    assert.equal(
-      readSchemaObjects(database).some(({ name }) => name === "telemetry_epochs"),
-      false,
-    );
-    assert.equal(readLedger(database).length, 8);
-  });
-});
-
-void test("a canonical v9 database validates before upgrading once to v22", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: MIGRATIONS.slice(0, 9) }).close();
-
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.deepEqual(
-      upgraded
-        .prepare<[], { readonly serving_size_ml: number }>(
-          "SELECT serving_size_ml FROM forecast_settings WHERE id = 1",
-        )
-        .get(),
-      { serving_size_ml: 354.88235475 },
-    );
-    assert.equal(
-      upgraded
-        .prepare<[], { readonly count: number }>(
-          "SELECT count(*) AS count FROM sqlite_schema WHERE type = 'index' AND name IN ('idx_pours_fill_completed_at', 'idx_tap_assignments_fill_assigned_at')",
-        )
-        .get()?.count,
-      2,
-    );
-  } finally {
-    upgraded.close();
-  }
-});
-
-void test("v10 to v22 seeds typed health defaults and one state row per Tap", (context) => {
-  const path = makeDatabasePath(context);
-  const firstTapId = "11111111-1111-4111-8111-111111111111";
-  const secondTapId = "22222222-2222-4222-8222-222222222222";
-  const v10 = openDatabase(path, { migrations: MIGRATIONS.slice(0, 10) });
-  v10.execute(`
-    INSERT INTO taps (id, tap_number, created_at, updated_at)
-    VALUES
-      ('${firstTapId}', 1, '2026-08-15T00:00:00.000Z', '2026-08-15T00:00:00.000Z'),
-      ('${secondTapId}', 2, '2026-08-15T00:00:00.000Z', '2026-08-15T00:00:00.000Z');
-  `);
-  v10.close();
-
-  const upgraded = openDatabase(path);
-  try {
-    assert.equal(upgraded.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.deepEqual(
-      upgraded
-        .prepare(
-          `SELECT id, revision, low_keg_enabled, low_keg_threshold_percent,
-             low_keg_critical_percent, low_keg_fixed_threshold_ml, low_keg_settling_ms,
-             scale_availability_enabled, scale_degraded_after_ms, scale_active_after_ms,
-             suspected_leak_enabled, suspected_leak_loss_threshold_ml,
-             suspected_leak_window_ms, suspected_leak_pour_grace_ms,
-             suspected_leak_settling_ms, suspected_leak_reset_movement_ml,
-             suspected_leak_max_samples, serving_temperature_enabled,
-             serving_temperature_normal_min_c, serving_temperature_normal_max_c,
-             serving_temperature_critical_min_c, serving_temperature_critical_max_c,
-             serving_temperature_duration_ms, line_cleaning_due_enabled,
-             line_cleaning_due_interval_days, line_cleaning_due_critical_grace_days
-           FROM health_global_config WHERE id = 1`,
-        )
-        .get(),
-      {
-        id: 1,
-        revision: 1,
-        low_keg_enabled: 1,
-        low_keg_threshold_percent: 20,
-        low_keg_critical_percent: 5,
-        low_keg_fixed_threshold_ml: 0,
-        low_keg_settling_ms: 30000,
-        scale_availability_enabled: 1,
-        scale_degraded_after_ms: 300000,
-        scale_active_after_ms: 1800000,
-        suspected_leak_enabled: 0,
-        suspected_leak_loss_threshold_ml: 236.5882365,
-        suspected_leak_window_ms: 900000,
-        suspected_leak_pour_grace_ms: 120000,
-        suspected_leak_settling_ms: 600000,
-        suspected_leak_reset_movement_ml: 946.352946,
-        suspected_leak_max_samples: 64,
-        serving_temperature_enabled: 0,
-        serving_temperature_normal_min_c: 1.1111111111111112,
-        serving_temperature_normal_max_c: 5.555555555555555,
-        serving_temperature_critical_min_c: -1.1111111111111112,
-        serving_temperature_critical_max_c: 10,
-        serving_temperature_duration_ms: 900000,
-        line_cleaning_due_enabled: 0,
-        line_cleaning_due_interval_days: 14,
-        line_cleaning_due_critical_grace_days: 7,
-      },
-    );
-    assert.deepEqual(
-      upgraded
-        .prepare<
-          [],
-          {
-            readonly tap_id: string;
-            readonly check_id: string;
-            readonly state: string;
-            readonly severity: string;
-            readonly evidence_json: string;
-            readonly revision: number;
-          }
-        >(
-          `SELECT tap_id, check_id, state, severity, evidence_json, revision
-           FROM health_check_state ORDER BY tap_id, check_id`,
-        )
-        .all(),
-      [
-        {
-          tap_id: firstTapId,
-          check_id: "line_cleaning_due",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: firstTapId,
-          check_id: "low_keg",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: firstTapId,
-          check_id: "scale_availability",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: firstTapId,
-          check_id: "serving_temperature",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: firstTapId,
-          check_id: "suspected_leak",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: secondTapId,
-          check_id: "line_cleaning_due",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: secondTapId,
-          check_id: "low_keg",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: secondTapId,
-          check_id: "scale_availability",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: secondTapId,
-          check_id: "serving_temperature",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-        {
-          tap_id: secondTapId,
-          check_id: "suspected_leak",
-          state: "not_configured",
-          severity: "none",
-          evidence_json: "{}",
-          revision: 1,
-        },
-      ],
-    );
-  } finally {
-    upgraded.close();
-  }
-});
-
-void test("v11 health constraints protect overrides, incidents, samples, and maintenance history", (context) => {
+void test("health constraints protect overrides, incidents, samples, and maintenance history", (context) => {
   const path = makeDatabasePath(context);
   const tapId = "33333333-3333-4333-8333-333333333333";
   const incidentId = "44444444-4444-4444-8444-444444444444";
@@ -1504,95 +776,220 @@ void test("v11 health constraints protect overrides, incidents, samples, and mai
   }
 });
 
-void test("v11 canonical validation rejects a tampered health trigger on reopen", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path).close();
-  withFixture(path, (database) =>
-    database.exec("DROP TRIGGER trg_health_incident_transitions_no_update"),
-  );
-  assert.throws(() => openDatabase(path), /schema objects do not match|invalid DDL/);
-});
-
-void test("a corrupt canonical v6 database is rejected before migration 7 can mutate it", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: MIGRATIONS.slice(0, 6) }).close();
-  withFixture(path, (database) => {
-    database.exec("DROP TRIGGER trg_taps_first_used_at_monotonic");
-  });
-
-  assert.throws(() => openDatabase(path), /schema objects do not match|invalid DDL/);
-  withFixture(path, (database) => {
-    assert.equal(readUserVersion(database), 6);
-    assert.equal(
-      readSchemaObjects(database).some(({ name }) => name === "telemetry_sources"),
-      false,
-    );
-    assert.equal(readLedger(database).length, 6);
-  });
-});
-
-void test("a canonical database missing required telemetry settings is rejected on reopen", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path).close();
-  withFixture(path, (database) => database.exec("DELETE FROM telemetry_settings WHERE id = 1"));
-
-  assert.throws(() => openDatabase(path), /required telemetry_settings state is missing/);
-});
-
-void test("canonical v11 reopen rejects an extra user object", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: MIGRATIONS }).close();
-  withFixture(path, (database) => database.exec("CREATE TABLE unexpected_v11_table (id INTEGER)"));
-  assert.throws(
-    () => openDatabase(path, { migrations: MIGRATIONS }),
-    /schema objects do not match|unexpected schema objects/,
-  );
-});
-
-void test("v11 validation rejects a tampered DDL definition on reopen", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: MIGRATIONS }).close();
-  withFixture(path, (database) => {
-    database.exec("ALTER TABLE activity_log RENAME TO activity_log_original");
-    database.exec("DROP INDEX idx_activity_log_occurred_at");
-    database.exec(
-      "CREATE TABLE activity_log (id TEXT PRIMARY KEY, category TEXT NOT NULL, action TEXT NOT NULL, actor_type TEXT NOT NULL, actor_id TEXT, session_id TEXT, entity_type TEXT, entity_id TEXT, details_json TEXT, occurred_at TEXT NOT NULL)",
-    );
-    database.exec("DROP TABLE activity_log_original");
-  });
-  assert.throws(
-    () => openDatabase(path, { migrations: MIGRATIONS }),
-    /invalid DDL|structure|schema objects/,
-  );
-});
-
-void test("a current v22 database reopens idempotently", (context) => {
-  const path = makeDatabasePath(context);
-  openDatabase(path).close();
-
-  const reopened = openDatabase(path);
+void test("a new database starts with these settings", () => {
+  const database = openDatabase(":memory:");
+  const row = (table: string) => {
+    const { updated_at: _at, ...values } = database
+      .prepare<[], Record<string, unknown>>(`SELECT * FROM ${table}`)
+      .get()!;
+    return values;
+  };
   try {
-    assert.equal(
-      reopened
-        .prepare<[], { readonly count: number }>("SELECT count(*) AS count FROM schema_migrations")
-        .get()?.count,
-      CURRENT_SCHEMA_VERSION,
-    );
+    assert.deepEqual(row("display_settings"), {
+      id: 1,
+      revision: 1,
+      tapboard_name: "Tapboard",
+      theme: "modern_dark",
+      font: "system",
+      accent: "theme",
+      unit_system: "us",
+      show_serving_temperature: 0,
+      layout_mode: "scroll",
+      time_zone: "UTC",
+    });
+    assert.deepEqual(row("tap_card_display_settings"), {
+      id: 1,
+      revision: 1,
+      show_abv: 1,
+      show_ibu: 1,
+      show_og: 1,
+      show_fg: 1,
+      show_srm: 0,
+      remaining_mode: "percent",
+    });
+    assert.deepEqual(row("bottom_line_settings"), {
+      id: 1,
+      revision: 1,
+      show_on_deck: 1,
+      show_conditioning: 0,
+      show_cold_crashing: 0,
+      show_fermenting: 0,
+    });
+    assert.deepEqual(row("health_global_config"), {
+      id: 1,
+      revision: 1,
+      low_keg_enabled: 1,
+      low_keg_threshold_percent: 20,
+      low_keg_critical_percent: 5,
+      low_keg_fixed_threshold_ml: 0,
+      low_keg_settling_ms: 30000,
+      low_keg_empty_soon_days: 3,
+      scale_availability_enabled: 1,
+      scale_degraded_after_ms: 300000,
+      scale_active_after_ms: 1800000,
+      suspected_leak_enabled: 0,
+      suspected_leak_loss_threshold_ml: 236.5882365,
+      suspected_leak_window_ms: 900000,
+      suspected_leak_pour_grace_ms: 120000,
+      suspected_leak_settling_ms: 600000,
+      suspected_leak_reset_movement_ml: 946.352946,
+      suspected_leak_max_samples: 64,
+      slow_leak_enabled: 1,
+      serving_temperature_enabled: 0,
+      serving_temperature_normal_min_c: 1.1111111111111112,
+      serving_temperature_normal_max_c: 5.555555555555555,
+      serving_temperature_critical_min_c: -1.1111111111111112,
+      serving_temperature_critical_max_c: 10,
+      serving_temperature_duration_ms: 900000,
+      line_cleaning_due_enabled: 0,
+      line_cleaning_due_interval_days: 14,
+      line_cleaning_due_critical_grace_days: 7,
+    });
   } finally {
-    reopened.close();
+    database.close();
   }
 });
 
-void test("a clean version 0 database upgrades through the canonical v22 schema", (context) => {
+void test("a database from before the starting schema is refused, and its file isn't touched", async (context) => {
+  // Version 1 meant something else then; its name in the ledger tells them apart.
+  for (const [version, reason] of [
+    [1, /migration ledger is inconsistent/],
+    [45, /schema version is not supported by this application/],
+  ] as const) {
+    await context.test(`version ${version}`, (subcontext) => {
+      const path = makeDatabasePath(subcontext);
+      withFixture(path, (database) => {
+        database.exec("PRAGMA journal_mode = WAL");
+        seedLedger(
+          database,
+          Array.from({ length: version }, (_, index) => [
+            index + 1,
+            index === 0 ? "foundation-schema" : `old-${index + 1}`,
+          ]),
+        );
+        database.exec(`PRAGMA user_version = ${version}`);
+      });
+      const before = readFileSync(path);
+      assert.throws(() => openDatabase(path), reason);
+      assert.deepEqual(readFileSync(path), before);
+      assert.deepEqual(readdirSync(dirname(path)), [basename(path)]);
+    });
+  }
+});
+
+void test("a database that isn't exactly the schema is refused, and its file isn't touched", async (context) => {
+  for (const [name, sql, reason] of [
+    [
+      "missing trigger",
+      "DROP TRIGGER trg_health_incident_transitions_no_update",
+      /trigger trg_health_incident_transitions_no_update is missing or invalid/,
+    ],
+    [
+      "missing index",
+      "DROP INDEX idx_fills_active_keg",
+      /index idx_fills_active_keg is missing or invalid/,
+    ],
+    [
+      "missing table",
+      "DROP TABLE simulation_fill_volumes",
+      /table simulation_fill_volumes is missing or invalid/,
+    ],
+    [
+      "same columns with a weaker check",
+      `DROP TABLE outbox_retention;
+       CREATE TABLE outbox_retention (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         retention_days INTEGER NOT NULL DEFAULT 30 CHECK (retention_days BETWEEN 1 AND 3650),
+         revision INTEGER NOT NULL DEFAULT 0 CHECK (typeof(revision) = 'integer' AND revision >= 0),
+         updated_at TEXT NOT NULL DEFAULT '1970-01-01T00:00:00.000Z'
+       );
+       INSERT INTO outbox_retention (id) VALUES (1)`,
+      /table outbox_retention is missing or invalid/,
+    ],
+    ["extra column", "ALTER TABLE taps ADD COLUMN extra TEXT", /table taps is missing or invalid/],
+    ["extra table", "CREATE TABLE aaa_unexpected (id INTEGER)", /unexpected schema objects/],
+    [
+      "missing settings row",
+      "DELETE FROM telemetry_settings",
+      /required telemetry_settings state is missing/,
+    ],
+    [
+      "missing Simulation row",
+      "DELETE FROM simulation_settings",
+      /required simulation_settings state is missing/,
+    ],
+  ] as const) {
+    await context.test(name, (subcontext) => {
+      const path = makeDatabasePath(subcontext);
+      openDatabase(path).close();
+      withFixture(path, (database) => database.exec(sql));
+      const before = readFileSync(path);
+      assert.throws(() => openDatabase(path), reason);
+      assert.deepEqual(readFileSync(path), before);
+    });
+  }
+});
+
+void test("the next migration upgrades a version 1 database and keeps its rows, or changes nothing", (context) => {
   const path = makeDatabasePath(context);
-  withFixture(path, (database) => assert.equal(readUserVersion(database), 0));
-
+  const original = openDatabase(path);
+  seedFill(original);
+  original.close();
+  const next: MigrationDefinition = {
+    version: 2,
+    name: "cellar",
+    apply(database) {
+      database.execute(`
+        ALTER TABLE kegs ADD COLUMN cellar TEXT;
+        CREATE TABLE cellar_settings (id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL);
+        INSERT INTO cellar_settings VALUES (1, 'Basement');
+      `);
+      return undefined;
+    },
+  };
+  const failing: MigrationDefinition = {
+    ...next,
+    apply(database) {
+      next.apply(database);
+      throw new Error("disk full");
+    },
+  };
+  /** Fine on an empty database, but on one with kegs it loses a row that must be there. */
+  const wrong: MigrationDefinition = {
+    ...next,
+    apply(database) {
+      next.apply(database);
+      database.execute("DELETE FROM telemetry_settings WHERE EXISTS (SELECT 1 FROM kegs)");
+      return undefined;
+    },
+  };
+  const before = readFileSync(path);
+  assert.throws(() => openDatabase(path, { migrations: [...MIGRATIONS, failing] }), /disk full/);
+  assert.throws(
+    () => openDatabase(path, { migrations: [...MIGRATIONS, wrong] }),
+    /required telemetry_settings state is missing/,
+  );
   openDatabase(path).close();
+  assert.deepEqual(readFileSync(path), before);
 
-  withFixture(path, (database) => {
-    assert.equal(readUserVersion(database), CURRENT_SCHEMA_VERSION);
-    assert.equal(readSchemaObjects(database).length, 200);
-  });
+  const migrations = [...MIGRATIONS, next];
+  for (const start of ["upgrade", "restart"]) {
+    const database = openDatabase(path, { migrations });
+    try {
+      assert.equal(database.pragma<number>("user_version", { simple: true }), 2, start);
+      assert.deepEqual(database.prepare("SELECT id, keg_number, cellar FROM kegs").all(), [
+        { id: ids.keg, keg_number: 1, cellar: null },
+      ]);
+      assert.deepEqual(database.prepare("SELECT id FROM fills").all(), [{ id: ids.fill }]);
+      assert.deepEqual(database.prepare("SELECT * FROM cellar_settings").all(), [
+        { id: 1, name: "Basement" },
+      ]);
+    } finally {
+      database.close();
+    }
+  }
+  // An application that only knows version 1 refuses it.
+  assert.throws(() => openDatabase(path), /schema version is not supported by this application/);
 });
 
 void test("migration definitions must be contiguous with nonempty unique names", async (context) => {
@@ -1625,20 +1022,6 @@ void test("migration definitions must be contiguous with nonempty unique names",
   }
 });
 
-void test("an unsupported future schema is rejected without mutation", (context) => {
-  const path = makeDatabasePath(context);
-  withFixture(path, (database) =>
-    database.exec(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION + 1}`),
-  );
-
-  assert.throws(() => openDatabase(path), /schema version is newer/);
-
-  withFixture(path, (database) => {
-    assert.equal(readUserVersion(database), CURRENT_SCHEMA_VERSION + 1);
-    assert.deepEqual(readSchemaObjects(database), []);
-  });
-});
-
 void test("a nonempty version 0 database is rejected without adoption or mutation", (context) => {
   const path = makeDatabasePath(context);
   withFixture(path, (database) => database.exec("CREATE TABLE unknown_table (id INTEGER)"));
@@ -1657,23 +1040,23 @@ void test("migration ledger inconsistencies fail closed", async (context) => {
       name: "missing ledger",
       userVersion: 1,
       rows: undefined,
-      migrations: FOUNDATION_MIGRATIONS,
+      migrations: [FOUNDATION],
     },
     {
       name: "mismatched name",
       userVersion: 1,
       rows: [[1, "not-the-foundation-migration"]] as const,
-      migrations: FOUNDATION_MIGRATIONS,
+      migrations: [FOUNDATION],
     },
     {
       name: "gapped ledger",
       userVersion: 3,
       rows: [
-        [1, FOUNDATION_INITIAL_MIGRATION_NAME],
+        [1, FOUNDATION.name],
         [3, "third"],
       ] as const,
       migrations: [
-        FOUNDATION_MIGRATIONS[0]!,
+        FOUNDATION,
         { version: 2, name: "second", apply: () => undefined },
         { version: 3, name: "third", apply: () => undefined },
       ],
@@ -1682,10 +1065,10 @@ void test("migration ledger inconsistencies fail closed", async (context) => {
       name: "extra ledger row",
       userVersion: 1,
       rows: [
-        [1, FOUNDATION_INITIAL_MIGRATION_NAME],
+        [1, FOUNDATION.name],
         [2, "extra"],
       ] as const,
-      migrations: FOUNDATION_MIGRATIONS,
+      migrations: [FOUNDATION],
     },
   ] as const;
 
@@ -1722,11 +1105,14 @@ void test("migration ledger inconsistencies fail closed", async (context) => {
 void test("unexpected objects in a current schema are rejected without repair", (context) => {
   const path = makeDatabasePath(context);
   withFixture(path, (database) => {
-    seedLedger(database, [[1, FOUNDATION_INITIAL_MIGRATION_NAME]]);
+    seedLedger(database, [[1, FOUNDATION.name]]);
     database.exec("CREATE TABLE unexpected_table (id INTEGER); PRAGMA user_version = 1");
   });
 
-  assert.throws(() => openDatabase(path), /unexpected schema objects/);
+  assert.throws(
+    () => openDatabase(path, { migrations: [FOUNDATION] }),
+    /unexpected schema objects/,
+  );
 
   withFixture(path, (database) => {
     assert.equal(readUserVersion(database), 1);
@@ -1740,13 +1126,13 @@ void test("unexpected objects in a current schema are rejected without repair", 
 void test("an invalid v1 schema is rejected before a pending migration can mutate it", (context) => {
   const path = makeDatabasePath(context);
   withFixture(path, (database) => {
-    seedLedger(database, [[1, FOUNDATION_INITIAL_MIGRATION_NAME]]);
+    seedLedger(database, [[1, FOUNDATION.name]]);
     database.exec("CREATE TABLE unexpected_table (id INTEGER); PRAGMA user_version = 1");
   });
 
   let pendingMigrationCalled = false;
   const migrations: readonly MigrationDefinition[] = [
-    FOUNDATION_MIGRATIONS[0]!,
+    FOUNDATION,
     {
       version: 2,
       name: "must-not-run",
@@ -1771,7 +1157,7 @@ void test("an invalid v1 schema is rejected before a pending migration can mutat
       ]);
       assert.deepEqual(
         readLedger(database).map(({ version, name }) => ({ version, name })),
-        [{ version: 1, name: FOUNDATION_INITIAL_MIGRATION_NAME }],
+        [{ version: 1, name: FOUNDATION.name }],
       );
     } finally {
       database.exec("ROLLBACK");
@@ -1788,12 +1174,15 @@ void test("an invalid current ledger structure is rejected", (context) => {
         name TEXT NOT NULL UNIQUE,
         applied_at TEXT NOT NULL
       );
-      INSERT INTO schema_migrations VALUES (1, '${FOUNDATION_INITIAL_MIGRATION_NAME}', 'now');
+      INSERT INTO schema_migrations VALUES (1, '${FOUNDATION.name}', 'now');
       PRAGMA user_version = 1;
     `);
   });
 
-  assert.throws(() => openDatabase(path), /ledger constraints are invalid/);
+  assert.throws(
+    () => openDatabase(path, { migrations: [FOUNDATION] }),
+    /schema_migrations is missing or invalid/,
+  );
 });
 
 void test("text resembling the canonical CHECK constraint does not validate fake DDL", (context) => {
@@ -1805,12 +1194,15 @@ void test("text resembling the canonical CHECK constraint does not validate fake
         name TEXT NOT NULL UNIQUE,
         applied_at TEXT NOT NULL CHECK ('check(version>0)' <> '')
       );
-      INSERT INTO schema_migrations VALUES (1, '${FOUNDATION_INITIAL_MIGRATION_NAME}', 'now');
+      INSERT INTO schema_migrations VALUES (1, '${FOUNDATION.name}', 'now');
       PRAGMA user_version = 1;
     `);
   });
 
-  assert.throws(() => openDatabase(path), /ledger constraints are invalid/);
+  assert.throws(
+    () => openDatabase(path, { migrations: [FOUNDATION] }),
+    /schema_migrations is missing or invalid/,
+  );
 
   withFixture(path, (database) => {
     assert.equal(readUserVersion(database), 1);
@@ -1820,10 +1212,10 @@ void test("text resembling the canonical CHECK constraint does not validate fake
 
 void test("a failed migration rolls back its DDL, ledger row, and version", (context) => {
   const path = makeDatabasePath(context);
-  openDatabase(path, { migrations: FOUNDATION_MIGRATIONS }).close();
+  openDatabase(path, { migrations: [FOUNDATION] }).close();
 
   const failingMigrations: readonly MigrationDefinition[] = [
-    FOUNDATION_MIGRATIONS[0]!,
+    FOUNDATION,
     {
       version: 2,
       name: "injected-failure",
@@ -1863,14 +1255,14 @@ void test("Promise-like migration results roll back without advancing schema sta
   for (const fixture of cases) {
     await context.test(fixture.name, (subcontext) => {
       const path = makeDatabasePath(subcontext);
-      openDatabase(path, { migrations: FOUNDATION_MIGRATIONS }).close();
+      openDatabase(path, { migrations: [FOUNDATION] }).close();
 
       const unsafeApply = ((database: DatabaseExecutor): unknown => {
         database.execute("CREATE TABLE asynchronous_migration_table (id INTEGER)");
         return fixture.makeResult();
       }) as MigrationDefinition["apply"];
       const migrations: readonly MigrationDefinition[] = [
-        FOUNDATION_MIGRATIONS[0]!,
+        FOUNDATION,
         { version: 2, name: `unsafe-${fixture.name}`, apply: unsafeApply },
       ];
 
@@ -1888,7 +1280,7 @@ void test("Promise-like migration results roll back without advancing schema sta
           ]);
           assert.deepEqual(
             readLedger(database).map(({ version, name }) => ({ version, name })),
-            [{ version: 1, name: FOUNDATION_INITIAL_MIGRATION_NAME }],
+            [{ version: 1, name: FOUNDATION.name }],
           );
         } finally {
           database.exec("ROLLBACK");
@@ -2586,5 +1978,519 @@ void test("telemetry measurements enforce primary kind exclusivity and cascade s
     );
   } finally {
     database.close();
+  }
+});
+
+void test("display settings accept known fonts, accents, and well-formed names only", () => {
+  const database = openDatabase(":memory:");
+  try {
+    const set = (column: string, value: string) =>
+      database
+        .prepare<[string]>(`UPDATE display_settings SET ${column} = ? WHERE id = 1`)
+        .run(value);
+    for (const [column, valid, invalid] of [
+      [
+        "font",
+        ["barlow_condensed", "bree_serif", "bungee", "rye", "special_elite"],
+        ["not-a-font"],
+      ],
+      [
+        "accent",
+        ["theme", "sky", "#abcdef"],
+        [
+          "themes",
+          "#ABCDEF",
+          "#abcde",
+          "#abcdef0",
+          " rgb(1,2,3)",
+          "#abcde\n",
+          "#abcdef\u0000",
+          "#abcdef\u0000suffix",
+        ],
+      ],
+      ["theme", ["auto", "chalkboard"], ["", "Chalkboard", "hop garden", "x;drop", "a".repeat(41)]],
+      ["time_zone", ["America/New_York"], ["", "New York", "America/New_York;", "x".repeat(65)]],
+    ] as const) {
+      for (const value of valid) set(column, value);
+      for (const value of invalid)
+        assert.throws(() => set(column, value), /CHECK constraint/, `${column} ${value}`);
+    }
+    const stored = readDisplaySettings(database);
+    assert.equal(stored.theme, "chalkboard");
+    assert.equal(stored.accent, "#abcdef");
+    assert.equal(stored.timeZone, "America/New_York");
+    // A well-formed name this build doesn't know is stored, but read as the default.
+    set("theme", "theme_from_a_newer_build");
+    set("time_zone", "Mars/Base");
+    assert.equal(readDisplaySettings(database).theme, "modern_dark");
+    assert.equal(readDisplaySettings(database).timeZone, "UTC");
+  } finally {
+    database.close();
+  }
+});
+
+void test("a Tap has one source per role, and a source in use can't be disabled", () => {
+  const database = openDatabase(":memory:");
+  const [spareSource, spareKey, otherTap] = [
+    "00000000-0000-4000-8000-0000000000a1",
+    "00000000-0000-4000-8000-0000000000a2",
+    "00000000-0000-4000-8000-0000000000a3",
+  ];
+  const assign = (tapId: string, role: string, sourceId: string) =>
+    database
+      .prepare<[string, string, string, string]>(
+        "INSERT INTO tap_telemetry_authority (tap_id, role, source_id, changed_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(tapId, role, sourceId, timestamp);
+  const disable = (sourceId: string) =>
+    database
+      .prepare<[string, string]>("UPDATE telemetry_sources SET disabled_at = ? WHERE id = ?")
+      .run(timestamp, sourceId);
+  try {
+    seedTap(database);
+    seedSource(database);
+    database.execute(`
+      INSERT INTO taps (id, tap_number, created_at, updated_at)
+      VALUES ('${otherTap}', 2, '${timestamp}', '${timestamp}');
+      INSERT INTO machine_api_keys (id, public_id, verification_digest, label, created_at)
+      VALUES ('${spareKey}', 'spare-source-key', zeroblob(32), 'Spare', '${timestamp}');
+      INSERT INTO telemetry_sources (id, name, current_machine_key_id, created_at, updated_at)
+      VALUES ('${spareSource}', 'Spare', '${spareKey}', '${timestamp}', '${timestamp}');
+    `);
+    for (const role of ["level", "condition", "flow"]) assign(ids.tap, role, ids.source);
+    assert.throws(() => assign(ids.tap, "level", spareSource), /UNIQUE constraint/);
+    assert.throws(() => assign(otherTap, "colour", spareSource), /CHECK constraint/);
+    assert.throws(() => disable(ids.source), /with Tap authority cannot be disabled/);
+
+    disable(spareSource);
+    assert.throws(() => assign(otherTap, "level", spareSource), /cannot be Tap authority/);
+    assert.throws(
+      () => database.execute(`UPDATE tap_telemetry_authority SET source_id = '${spareSource}'`),
+      /cannot be Tap authority/,
+    );
+    // A disabled source never changes again.
+    for (const column of ["id", "name", "current_machine_key_id", "created_at", "updated_at"])
+      assert.throws(
+        () =>
+          database.execute(
+            `UPDATE telemetry_sources SET ${column} = ${column} WHERE id = '${spareSource}'`,
+          ),
+        /immutable/,
+      );
+    assert.throws(
+      () => database.execute(`UPDATE telemetry_sources SET disabled_at = NULL`),
+      /immutable/,
+    );
+    assert.throws(
+      () => database.execute(`DELETE FROM telemetry_sources WHERE id = '${spareSource}'`),
+      /cannot be deleted/,
+    );
+    database.execute(`DELETE FROM taps WHERE id = '${ids.tap}'`);
+    assert.deepEqual(database.prepare("SELECT * FROM tap_telemetry_authority").all(), []);
+  } finally {
+    database.close();
+  }
+});
+
+void test("keys, wrong PINs, ratings, brewing stages, and incidents accept only valid rows", () => {
+  const database = openDatabase(":memory:");
+  try {
+    seedSource(database);
+    seedTap(database);
+    seedFill(database);
+    database.execute(`
+      INSERT INTO known_browsers VALUES (zeroblob(32), '${timestamp}', '${timestamp}');
+      INSERT INTO fill_ratings VALUES ('${ids.fill}', 0, 'good', 1);
+      INSERT INTO beverage_brewing (beverage_id, status, since, updated_at)
+      VALUES ('${ids.beverage}', 'Cold crashing', '${timestamp}', '${timestamp}');
+      INSERT INTO health_incidents (id, tap_id, check_id, opened_at, current_severity, max_severity,
+        open_reason_code, open_evidence_json, revision, updated_at)
+      VALUES ('00000000-0000-4000-8000-0000000000b1', '${ids.tap}', 'low_keg', '${timestamp}',
+        'warning', 'warning', 'below_threshold', '{}', 1, '${timestamp}');
+    `);
+    for (const permission of ["read", "maintain", "write"])
+      database.execute(`UPDATE machine_api_keys SET permission = '${permission}'`);
+    const failure = (browser: string, address: string) =>
+      `INSERT INTO sign_in_failures (browser_digest, address, failed_at) VALUES (${browser}, ${address}, '${timestamp}')`;
+    database.execute(failure("zeroblob(32)", "NULL"));
+    database.execute(failure("NULL", "'192.0.2.1'"));
+    for (const change of [
+      "UPDATE machine_api_keys SET permission = 'admin'",
+      failure("NULL", "NULL"),
+      failure("zeroblob(32)", "'192.0.2.1'"),
+      failure("x'" + "11".repeat(32) + "'", "NULL"),
+      "INSERT INTO fill_ratings VALUES ('no-such-keg', 0, 'good', 1)",
+      `INSERT INTO fill_ratings VALUES ('${ids.fill}', 2, 'good', 1)`,
+      `INSERT INTO fill_ratings VALUES ('${ids.fill}', 0, 'awful', 1)`,
+      "UPDATE fill_ratings SET count = 0",
+      "UPDATE health_global_config SET low_keg_empty_soon_days = -1",
+      "UPDATE health_global_config SET low_keg_empty_soon_days = 31",
+      "UPDATE health_global_config SET low_keg_empty_soon_days = 2.5",
+      "UPDATE beverage_brewing SET status = 'Bottled'",
+      "UPDATE beverage_brewing SET status = NULL",
+      "UPDATE beverage_brewing SET hidden = 2",
+      // An incident belongs to exactly one thing.
+      "UPDATE health_incidents SET tap_id = NULL",
+    ])
+      assert.throws(() => database.execute(change), /constraint/iu, change);
+  } finally {
+    database.close();
+  }
+});
+
+void test("simulation sensor defaults, references, and state constraints are enforced", () => {
+  const database = openDatabase(":memory:");
+  try {
+    seedTap(database);
+    seedSource(database);
+    const insert = database.prepare<[string, string, number]>(
+      "INSERT INTO simulation_sensors (tap_id, source_id, remaining_ml) VALUES (?, ?, ?)",
+    );
+    assert.throws(() => insert.run("missing-tap", ids.source, 100), /FOREIGN KEY constraint/);
+    assert.throws(() => insert.run(ids.tap, "missing-source", 100), /FOREIGN KEY constraint/);
+    insert.run(ids.tap, ids.source, 100);
+    assert.deepEqual(readSensors(database), [
+      {
+        tap_id: ids.tap,
+        source_id: ids.source,
+        remaining_ml: 100,
+        temperature_c: 4,
+        online: 1,
+        noise_enabled: 0,
+        sequence: 0,
+      },
+    ]);
+    assert.throws(() => insert.run(ids.tap, ids.source, 100), /UNIQUE constraint/);
+    for (const assignment of [
+      "singleton = 2",
+      "enabled = 2",
+      "enabled = NULL",
+      "seeded = -1",
+      "seeded = NULL",
+      "revision = -1",
+      "revision = 0.5",
+      "revision = 'invalid'",
+      "revision = NULL",
+    ]) {
+      assert.throws(
+        () => database.execute(`UPDATE simulation_settings SET ${assignment} WHERE singleton = 1`),
+        /CHECK constraint|NOT NULL constraint/,
+        assignment,
+      );
+    }
+    for (const assignment of [
+      "remaining_ml = -1",
+      "remaining_ml = 'invalid'",
+      "remaining_ml = NULL",
+      "temperature_c = -20.01",
+      "temperature_c = 80.01",
+      "temperature_c = 'invalid'",
+      "online = 2",
+      "noise_enabled = -1",
+      "sequence = -1",
+      "sequence = 0.5",
+      "sequence = 'invalid'",
+    ]) {
+      assert.throws(
+        () => database.execute(`UPDATE simulation_sensors SET ${assignment}`),
+        /CHECK constraint|NOT NULL constraint/,
+        assignment,
+      );
+    }
+    database.execute("UPDATE simulation_sensors SET remaining_ml = 0, temperature_c = -20");
+    database.execute("UPDATE simulation_sensors SET temperature_c = 80");
+    assert.throws(
+      () =>
+        database.prepare<[string]>("DELETE FROM telemetry_sources WHERE id = ?").run(ids.source),
+      /FOREIGN KEY constraint/,
+    );
+    database.prepare<[string]>("DELETE FROM taps WHERE id = ?").run(ids.tap);
+    assert.deepEqual(readSensors(database), []);
+  } finally {
+    database.close();
+  }
+});
+
+void test("simulation Fill volumes enforce ownership, finite nonnegative values, and deletion cascades", () => {
+  const database = openDatabase(":memory:");
+  try {
+    seedFill(database);
+    const insert = database.prepare<[string, number]>(
+      "INSERT INTO simulation_fill_volumes (fill_id, remaining_ml) VALUES (?, ?)",
+    );
+    assert.throws(() => insert.run("missing-fill", 100), /FOREIGN KEY constraint/);
+    insert.run(ids.fill, 100);
+    assert.throws(() => insert.run(ids.fill, 200), /UNIQUE constraint/);
+    const update = database.prepare<[number | string | null]>(
+      "UPDATE simulation_fill_volumes SET remaining_ml = ?",
+    );
+    for (const remainingMl of [-1, Infinity, -Infinity, NaN, "invalid", null]) {
+      assert.throws(
+        () => update.run(remainingMl),
+        /CHECK constraint|NOT NULL constraint/,
+        String(remainingMl),
+      );
+    }
+    for (const remainingMl of [0, 123.45, Number.MAX_VALUE]) {
+      update.run(remainingMl);
+      assert.deepEqual(readFillVolumes(database), [
+        { fill_id: ids.fill, remaining_ml: remainingMl },
+      ]);
+    }
+    database.prepare<[string]>("DELETE FROM fills WHERE id = ?").run(ids.fill);
+    assert.deepEqual(readFillVolumes(database), []);
+  } finally {
+    database.close();
+  }
+});
+
+void test("session settings require paired integer durations within one year and ordered limits", () => {
+  const database = openDatabase(":memory:");
+  try {
+    assertDefaultSettings(database);
+    const update = database.prepare<[SqlValue, SqlValue]>(
+      "UPDATE auth_session_settings SET inactivity_ms = ?, absolute_ms = ? WHERE id = 1",
+    );
+    const invalidPairs: readonly (readonly [SqlValue, SqlValue])[] = [
+      [null, 60000],
+      [60000, null],
+      [59999, 60000],
+      [60000, 59999],
+      [60000, 31536000001],
+      [31536000001, 31536000001],
+      [120000, 60000],
+      [60000.5, 120000],
+      [60000, 120000.5],
+      ["invalid", 60000],
+      [60000, "invalid"],
+      [Buffer.from("60000"), 60000],
+      [60000, Buffer.from("60000")],
+      [Infinity, Infinity],
+      [-Infinity, 60000],
+      [NaN, 60000],
+    ];
+    for (const [inactivity, absolute] of invalidPairs) {
+      assert.throws(
+        () => update.run(inactivity, absolute),
+        /CHECK constraint/,
+        `${String(inactivity)}, ${String(absolute)}`,
+      );
+      assertDefaultSettings(database);
+    }
+    for (const [inactivity, absolute] of [
+      [60000, 60000],
+      [60000, 31536000000],
+      [31536000000, 31536000000],
+      [null, null],
+    ] as const) {
+      update.run(inactivity, absolute);
+      assert.deepEqual(readSessionSettings(database), [
+        {
+          id: 1,
+          inactivity_ms: inactivity,
+          absolute_ms: absolute,
+          revision: 0,
+          updated_at: epochTimestamp,
+        },
+      ]);
+    }
+  } finally {
+    database.close();
+  }
+});
+
+void test("outbox retention enforces integer days from 1 to 3650", () => {
+  const database = openDatabase(":memory:");
+  try {
+    const update = database.prepare<[SqlValue]>(
+      "UPDATE outbox_retention SET retention_days = ? WHERE id = 1",
+    );
+    for (const days of [
+      0,
+      -1,
+      3651,
+      1.5,
+      "invalid",
+      Buffer.from("30"),
+      Infinity,
+      -Infinity,
+      NaN,
+      null,
+    ]) {
+      assert.throws(() => update.run(days), /CHECK constraint|NOT NULL constraint/, String(days));
+      assertDefaultSettings(database);
+    }
+    for (const days of [1, 3650]) {
+      update.run(days);
+      assert.deepEqual(readOutboxRetention(database), [
+        { id: 1, retention_days: days, revision: 0, updated_at: epochTimestamp },
+      ]);
+    }
+  } finally {
+    database.close();
+  }
+});
+
+void test("session and retention settings retain singleton identities, integer revisions, and required timestamps", () => {
+  const database = openDatabase(":memory:");
+  try {
+    for (const table of ["auth_session_settings", "outbox_retention"]) {
+      assert.throws(
+        () => database.execute(`INSERT INTO ${table} (id) VALUES (1)`),
+        /UNIQUE constraint/,
+      );
+      assert.throws(
+        () => database.execute(`INSERT INTO ${table} (id) VALUES (2)`),
+        /CHECK constraint/,
+      );
+      for (const assignment of [
+        "id = 0",
+        "id = 2",
+        "revision = -1",
+        "revision = 0.5",
+        "revision = 'invalid'",
+        "revision = NULL",
+        "updated_at = NULL",
+      ]) {
+        assert.throws(
+          () => database.execute(`UPDATE ${table} SET ${assignment} WHERE id = 1`),
+          /CHECK constraint|NOT NULL constraint/,
+          `${table}: ${assignment}`,
+        );
+        assertDefaultSettings(database);
+      }
+      database.execute(
+        `UPDATE ${table} SET revision = 7, updated_at = '${updatedTimestamp}' WHERE id = 1`,
+      );
+      assert.deepEqual(
+        database.prepare(`SELECT revision, updated_at FROM ${table} WHERE id = 1`).get(),
+        { revision: 7, updated_at: updatedTimestamp },
+      );
+      database.execute(
+        `UPDATE ${table} SET revision = 0, updated_at = '${epochTimestamp}' WHERE id = 1`,
+      );
+    }
+  } finally {
+    database.close();
+  }
+});
+
+void test("flow state rows keep a pour's columns together", () => {
+  const database = openDatabase(":memory:");
+  try {
+    seedSource(database);
+    const insert = (values: string) =>
+      database.execute(
+        `INSERT INTO telemetry_epoch_flow_state (epoch_id, source_id, counter_ml, counter_at_epoch_ms, pour_session_id, pour_start_counter_ml, pour_started_at_epoch_ms, pour_last_flow_at_epoch_ms, updated_at) VALUES ('missing-epoch', '${ids.source}', ${values}, '${timestamp}')`,
+      );
+    // A pour without its start counter, a counter below its pour's start, or a counter without
+    // its time is invalid.
+    assert.throws(() => insert("10, 1, 'pour', NULL, 1, 1"), /CHECK constraint failed/);
+    assert.throws(() => insert("10, 1, 'pour', 20, 1, 1"), /CHECK constraint failed/);
+    assert.throws(() => insert("10, NULL, NULL, NULL, NULL, NULL"), /CHECK constraint failed/);
+    assert.throws(() => insert("-1, 1, NULL, NULL, NULL, NULL"), /CHECK constraint failed/);
+  } finally {
+    database.close();
+  }
+});
+
+void test("rollup rows reject buckets that are unaligned or inconsistent", () => {
+  const hour = 3_600_000;
+  const database = openDatabase(":memory:");
+  try {
+    seedTap(database);
+    const insert = (table: string, values: string) =>
+      database.execute(
+        `INSERT INTO ${table} (tap_id, metric, bucket_start_epoch_ms, min_value, max_value, sum_value, sample_count, last_value, last_measured_at_epoch_ms) VALUES ('${ids.tap}', ${values})`,
+      );
+    insert("telemetry_rollups_hourly", `'temperature', ${hour}, 1, 3, 4, 2, 3, ${hour + 5}`);
+    // Unaligned bucket, last outside min/max, last measured outside its bucket, empty bucket,
+    // unregistered-looking metric name.
+    for (const values of [
+      `'temperature', ${hour + 1}, 1, 3, 4, 2, 3, ${hour + 5}`,
+      `'temperature', ${2 * hour}, 1, 3, 4, 2, 9, ${2 * hour + 5}`,
+      `'temperature', ${2 * hour}, 1, 3, 4, 2, 3, ${3 * hour}`,
+      `'temperature', ${2 * hour}, 1, 3, 4, 0, 3, ${2 * hour}`,
+      `'Temp-C', ${2 * hour}, 1, 3, 4, 2, 3, ${2 * hour}`,
+    ]) {
+      assert.throws(() => insert("telemetry_rollups_hourly", values), /CHECK constraint failed/);
+    }
+    assert.throws(
+      () => insert("telemetry_rollups_daily", `'temperature', ${hour}, 1, 3, 4, 2, 3, ${hour}`),
+      /CHECK constraint failed/,
+    );
+    // Rollups go with their Tap.
+    database.execute(`DELETE FROM taps WHERE id = '${ids.tap}'`);
+    assert.deepEqual(database.prepare("SELECT * FROM telemetry_rollups_hourly").all(), []);
+  } finally {
+    database.close();
+  }
+});
+
+void test("threshold config rows enforce range order and go with their Tap override", () => {
+  const database = openDatabase(":memory:");
+  try {
+    seedTap(database);
+    database.execute(
+      `INSERT INTO health_tap_overrides (tap_id, revision, updated_at) VALUES ('${ids.tap}', 1, '${timestamp}')`,
+    );
+    const global = (values: string) =>
+      database.execute(
+        `INSERT INTO health_threshold_global_config (check_id, enabled, normal_min, normal_max, critical_min, critical_max, duration_ms) VALUES ${values}`,
+      );
+    global("('serving_pressure', 1, 70, 120, 35, 200, 900000)");
+    for (const values of [
+      "('a_check', 1, 70, 120, 80, 200, 900000)",
+      "('b_check', 1, 120, 70, 35, 200, 900000)",
+      "('c_check', 2, 70, 120, 35, 200, 900000)",
+      "('d_check', 1, 70, 120, 35, 200, 0)",
+      "('Bad-ID', 1, 70, 120, 35, 200, 900000)",
+    ]) {
+      assert.throws(() => global(values), /CHECK constraint failed/);
+    }
+    const override = (values: string) =>
+      database.execute(
+        `INSERT INTO health_threshold_tap_overrides (tap_id, check_id, enabled, normal_min, normal_max, critical_min, critical_max, duration_ms) VALUES ${values}`,
+      );
+    override(`('${ids.tap}', 'serving_pressure', NULL, NULL, 110, NULL, NULL, NULL)`);
+    assert.throws(
+      () => override(`('${ids.tap}', 'other_check', NULL, NULL, NULL, NULL, NULL, NULL)`),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => override(`('${ids.tap}', 'other_check', NULL, 120, 110, NULL, NULL, NULL)`),
+      /CHECK constraint failed/,
+    );
+    database.execute(`DELETE FROM health_tap_overrides WHERE tap_id = '${ids.tap}'`);
+    assert.deepEqual(database.prepare("SELECT * FROM health_threshold_tap_overrides").all(), []);
+  } finally {
+    database.close();
+  }
+});
+
+void test("new manual axes reject malformed values, preserve zero and clear one axis only", () => {
+  const db = openDatabase(":memory:");
+  try {
+    const service = createBeverageService(db);
+    const result = service.createCustomBeverage({
+      name: "Beer",
+      sensoryOverrides: { malt: 0, hops: 10, bitterness: 5 },
+    });
+    const id = result.beverage.id;
+    assert.equal(result.sensoryOverrides?.malt, 0);
+    assert.throws(() => validateUpdateBeverageSensoryOverridesInput({ hops: true }));
+    assert.throws(() => validateUpdateBeverageSensoryOverridesInput({ hops: "5" }));
+    assert.throws(() =>
+      service.updateSensoryOverrides(
+        id,
+        validateUpdateBeverageSensoryOverridesInput({ hops: 10.1 }),
+      ),
+    );
+    const changed = service.updateSensoryOverrides(id, { hops: null });
+    assert.equal(changed.sensoryOverrides.hops, null);
+    assert.equal(changed.sensoryOverrides.malt, 0);
+    assert.equal(changed.sensoryOverrides.bitterness, 5);
+  } finally {
+    db.close();
   }
 });
