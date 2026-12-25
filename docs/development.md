@@ -45,6 +45,8 @@ The browser suite needs Chromium. Install Playwright's build once:
 npx playwright install chromium
 ```
 
+Two runs at the same time need their own port, output folder and fixture database: `TAPBOARD_E2E_PORT`, `TAPBOARD_E2E_OUTPUT_DIR` and `TAPBOARD_E2E_DATABASE_PATH`.
+
 To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHROMIUM_PATH` to its executable. In Claude Code cloud sessions, the SessionStart hook in `.claude/hooks/` activates Node 24, installs dependencies, and sets that variable; don't run `playwright install` there.
 
 `scripts/check-production-container.sh` uses only its own uniquely named project, containers, and volume and removes only what it created; it never touches development or production data.

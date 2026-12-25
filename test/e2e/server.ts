@@ -16,7 +16,7 @@ import { createLogger } from "../../src/shared/logging.ts";
 import { startFakeBroker, toFakeBroker } from "../fixtures/fake-broker.ts";
 import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
 
-const databasePath = "/tmp/tapboard-issue-76-e2e.sqlite3";
+const databasePath = process.env.TAPBOARD_E2E_DATABASE_PATH ?? "/tmp/tapboard-issue-76-e2e.sqlite3";
 const port = Number.parseInt(process.env.TAPBOARD_E2E_PORT ?? "4176", 10);
 if (!Number.isSafeInteger(port) || port < 1 || port > 65_535)
   throw new Error("TAPBOARD_E2E_PORT must be a valid TCP port.");

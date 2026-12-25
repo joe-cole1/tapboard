@@ -429,13 +429,18 @@ void test("direct IP literals are revalidated and private literals never reach a
   assert.equal(privateRequests, 0);
 });
 
-void test("webhook can select bounded Discord formatting with a public resolver", async () => {
+void test("webhook can select bounded Discord formatting with the names guests may see", async () => {
   const h = harness();
   const pending = h.transport.sendEvent(
     {
       url: "http://example.com/hook",
       payloadFormat: "discord",
-      publicContextResolver: () => ({ tapNumber: 3, title: "Mystery Tap" }),
+      namesResolver: () => ({
+        tap: { number: 3, name: null },
+        beverage: { name: "Mystery Tap", style: null, abv: null, mystery: true },
+        equipment: null,
+        hideIds: true,
+      }),
     },
     EVENT,
   );
@@ -443,7 +448,7 @@ void test("webhook can select bounded Discord formatting with a public resolver"
   const request = h.requests[0]!;
   const body = parseObject(request.request.body!);
   assert.deepEqual(body.allowed_mentions, { parse: [] });
-  assert.equal(JSON.stringify(body).includes("Mystery Tap · Tap 3"), true);
+  assert.equal(JSON.stringify(body).includes("of Mystery Tap poured"), true);
   assert.equal(JSON.stringify(body).includes(EVENT.event_id), false);
   const socket = new FakeSocket();
   request.request.emit("socket", socket);

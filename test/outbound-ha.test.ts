@@ -245,12 +245,12 @@ void test("HA manager authenticates once per logical destination and switches bi
   });
 
   const first = await authenticated(manager, sockets);
-  assert.deepEqual(await manager.ensureAuthenticated(destination({ endpointVersion: 2 })), {
+  assert.deepEqual(await manager.ensureAuthenticated(destination()), {
     outcome: "success",
   });
   assert.equal(sockets.length, 1);
 
-  const changed = manager.ensureAuthenticated(destination({ tokenGeneration: 2 }));
+  const changed = manager.ensureAuthenticated(destination({ bindingGeneration: 2 }));
   const second = sockets.at(-1);
   assert.ok(second);
   assert.notEqual(second, first);
@@ -325,7 +325,10 @@ void test("HA fire_event accepts only its matching successful result", async () 
   const frameId = numberField(frame, "id");
   assert.equal(frame.type, "fire_event");
   assert.equal(frame.event_type, "tapboard_event");
-  assert.deepEqual(frame.event_data, EVENT);
+  // Everything the event had before, and the sentence beside it.
+  const { message, ...event } = parseObject(JSON.stringify(frame.event_data));
+  assert.deepEqual(event, EVENT);
+  assert.match(String(message), /12 fl oz \(355 mL\) poured/u);
 
   socket.message({ type: "result", id: frameId + 1, success: true });
   await Promise.resolve();

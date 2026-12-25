@@ -20,7 +20,7 @@ unset TAPBOARD_NEW_PIN
 npm start
 ```
 
-Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":43}`; readiness covers only the local application and database, not integrations.
+Open http://127.0.0.1:3000. A ready server answers `GET /healthz` with HTTP 200 and `{"status":"ok","schemaVersion":44}`; readiness covers only the local application and database, not integrations.
 
 To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
@@ -83,13 +83,15 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **How long a keg lasts.** A card says "About 10 days" once a keg has been on for a week, from how much was poured lately, and "New!" before that. During a real pour it shows the beer running.
 - **Guest ratings.** Guests can press "Not for me", "Good" or "Love it" on a beer's Story, also for a mystery beer. Only Admin shows the counts, per keg and per beverage.
 - **Connections.** One list shows every scale, JSON webhook, JSON address, Brewfather, Home Assistant, MQTT, webhook, read key and maintenance key connection, whether it works, and a readable history of its last 200 results. A Test button checks a connection without waiting for a pour.
-- **Outbound events.** Pours, keg changes, low kegs, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
+- **Outbound events.** Pours, keg changes, low kegs, kegs that will soon be empty, health transitions, and integration status changes can go to Home Assistant (`tapboard_event`) or webhooks (public addresses, or LAN and VPN receivers such as n8n over Tailscale when **Allow private network address** is on), each marked Required or optional for Admin's connectivity status.
 - **Live state.** Home Assistant, a webhook or an MQTT broker can also get what is on each Tap and how much is left, when it changes and on a schedule, for example to show your Taps on a Home Assistant dashboard or in Brewfather's Custom Stream. Over MQTT, Home Assistant can add the Taps as devices by itself.
 - **Read API.** Your own program or device can ask `GET /api/v1/state` for the same state, with a key that can only read and only what you choose. The contract is [`openapi/state-v1.json`](openapi/state-v1.json).
 - **Weighing and checking scales.** Any scale that already reports to Tapboard can weigh an empty keg, on a free Tap or on the keg's own. A guided check with a known weight finds what a scale gets wrong and corrects it, also while a keg is on the Tap.
 - **Phone tags.** Put an NFC tag on a Tap or a keg. Your phone then opens a page with what makes sense now: swap the keg in one step, log a cleaning, weigh a keg, or fill it. Guests who scan a Tap see its Story. See [operations](docs/operations.md#phone-tags).
 - **Maintenance API.** A button or Home Assistant can log that a line or a keg was cleaned at `POST /api/v1/maintenance`, with a key that can do nothing else. The contract is [`openapi/maintenance-v1.json`](openapi/maintenance-v1.json).
-- **Filters and message formats.** Each connection chooses which Taps, Equipment, events and warnings it gets. A webhook gets Tapboard's standard JSON, the same with names, a Discord message, or JSON you write yourself.
+- **Filters and message formats.** Each connection chooses which Taps, Equipment, events and warnings it gets. A webhook gets Tapboard's standard JSON, the same with names, a Discord message, or JSON you write yourself, with ready-made templates for ntfy, Gotify and Brewfather.
+- **Messages for your phone.** Each event is one plain sentence with an icon, such as "Tap 2 (Galaxy Pale) is low: 19% left.", and a keg is announced as low, almost empty or empty soon only once. Each connection can have quiet hours, in which only real problems arrive.
+- **Slow leaks.** A warning when a keg loses a small glass of beer two nights in a row and nobody poured.
 - **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).
 

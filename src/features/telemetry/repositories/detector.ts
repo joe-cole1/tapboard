@@ -445,6 +445,40 @@ export function readOpenTelemetryEpochStateForFill(
     .get(fillId);
   return r === undefined ? undefined : { epoch: epoch(r), state: state(r) };
 }
+/** What was measured of one Fill on one Tap since a moment, newest first. */
+export function listTelemetryEpochStatesForFill(
+  db: DatabaseExecutor,
+  tapId: string,
+  fillId: string,
+  sinceMs: number,
+): readonly { readonly epoch: TelemetryEpoch; readonly state: TelemetryEpochState }[] {
+  return db
+    .prepare<[string, string, number], Record<string, unknown>>(
+      `SELECT e.${epochCols.split(",").join(",e.")},s.${stateCols.split(",").join(",s.")}
+       FROM telemetry_epochs e
+       JOIN telemetry_epoch_state s ON s.epoch_id=e.id
+       WHERE e.fill_id=? AND e.tap_id=? AND (e.ended_at_epoch_ms IS NULL OR e.ended_at_epoch_ms>?)
+       ORDER BY e.started_at_epoch_ms DESC,e.id DESC`,
+    )
+    .all(fillId, tapId, sinceMs)
+    .map((r) => ({ epoch: epoch(r), state: state(r) }));
+}
+/** Whether at least `minimumMl` of a Fill was poured in one go between two moments. */
+export function hasPourBetween(
+  db: DatabaseExecutor,
+  fillId: string,
+  from: string,
+  until: string,
+  minimumMl: number,
+): boolean {
+  return (
+    db
+      .prepare<[string, string, string, number], { readonly id: string }>(
+        "SELECT id FROM pours WHERE fill_id=? AND completed_at>? AND started_at<? AND canonical_volume_ml>=? LIMIT 1",
+      )
+      .get(fillId, from, until, minimumMl) !== undefined
+  );
+}
 export function updateTelemetryEpochState(db: DatabaseExecutor, s: TelemetryEpochState): boolean {
   return (
     db

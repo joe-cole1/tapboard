@@ -20,6 +20,11 @@ export const EVENT_FIELDS = [
   { eventType: "pour.completed", name: "subscription_pour_completed", label: "Pour finished" },
   { eventType: "keg.low", name: "subscription_keg_low", label: "Low keg level" },
   {
+    eventType: "keg.empty_soon",
+    name: "subscription_keg_empty_soon",
+    label: "Keg probably empty soon",
+  },
+  {
     eventType: "health.transitioned",
     name: "subscription_health_transitioned",
     label: "Health warning started or ended",

@@ -86,7 +86,9 @@ export const FILL_RATINGS_SCHEMA_VERSION = 42;
 export const FILL_RATINGS_MIGRATION_NAME = "fill-ratings";
 export const KEGS_AND_TAGS_SCHEMA_VERSION = 43;
 export const KEGS_AND_TAGS_MIGRATION_NAME = "kegs-and-tags";
-export const CURRENT_SCHEMA_VERSION = KEGS_AND_TAGS_SCHEMA_VERSION;
+export const ALERTS_SCHEMA_VERSION = 44;
+export const ALERTS_MIGRATION_NAME = "alerts";
+export const CURRENT_SCHEMA_VERSION = ALERTS_SCHEMA_VERSION;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -4921,6 +4923,40 @@ const KEGS_AND_TAGS_SCHEMA_SQL = `${replaceOnce(
   `updated_at TEXT NOT NULL, ${LEVEL_PAUSED_COLUMN_SQL}\n`,
 )}`;
 
+/** What was already said about a Filled Keg, so that nothing says it a second time. */
+const FILL_NOTICES_SCHEMA_SQL = `
+  CREATE TABLE fill_notices (
+    fill_id TEXT NOT NULL REFERENCES fills(id) ON DELETE CASCADE,
+    notice TEXT NOT NULL CHECK (notice IN ('low', 'critical', 'empty_soon')),
+    sent_at TEXT NOT NULL,
+    PRIMARY KEY (fill_id, notice)
+  );
+`;
+const EMPTY_SOON_DAYS_CHECK =
+  "typeof(low_keg_empty_soon_days) = 'integer' AND low_keg_empty_soon_days BETWEEN 0 AND 30";
+const ALERT_SETTINGS_COLUMNS_SQL = {
+  health_global_config: [
+    `low_keg_empty_soon_days INTEGER NOT NULL DEFAULT 3 CHECK (${EMPTY_SOON_DAYS_CHECK})`,
+    `slow_leak_enabled INTEGER NOT NULL DEFAULT 1 CHECK (${HEALTH_BOOLEAN_CHECK("slow_leak_enabled")})`,
+  ],
+  health_tap_overrides: [
+    `low_keg_empty_soon_days INTEGER CHECK (low_keg_empty_soon_days IS NULL OR (${EMPTY_SOON_DAYS_CHECK}))`,
+    `slow_leak_enabled INTEGER CHECK (slow_leak_enabled IS NULL OR ${HEALTH_BOOLEAN_CHECK("slow_leak_enabled")})`,
+  ],
+} as const;
+const alertSettingsTableSql = (table: keyof typeof ALERT_SETTINGS_COLUMNS_SQL): string =>
+  replaceOnce(
+    schemaStatements(HEALTH_MAINTENANCE_SCHEMA_SQL, [table]),
+    "updated_at TEXT NOT NULL,",
+    `updated_at TEXT NOT NULL, ${ALERT_SETTINGS_COLUMNS_SQL[table].join(", ")},`,
+  );
+/** The later definitions replace the ones from v11. */
+const ALERTS_SCHEMA_SQL = `${FILL_NOTICES_SCHEMA_SQL}
+${alertSettingsTableSql("health_global_config")}
+${alertSettingsTableSql("health_tap_overrides")}`;
+
+const ALERTS_SCHEMA_OBJECTS = [...FILL_RATINGS_SCHEMA_OBJECTS, ["table", "fill_notices"]] as const;
+
 function validateHealthThresholdChecksSchema(
   database: DatabaseExecutor,
   version: number = HEALTH_THRESHOLD_CHECKS_SCHEMA_VERSION,
@@ -4936,26 +4972,29 @@ function validateHealthThresholdChecksSchema(
   const signInLimits = version >= SIGN_IN_LIMITS_SCHEMA_VERSION;
   const fillRatings = version >= FILL_RATINGS_SCHEMA_VERSION;
   const kegsAndTags = version >= KEGS_AND_TAGS_SCHEMA_VERSION;
+  const alerts = version >= ALERTS_SCHEMA_VERSION;
   validateTelemetrySchemaDefinition(
     database,
-    fillRatings
-      ? FILL_RATINGS_SCHEMA_OBJECTS
-      : signInLimits
-        ? SIGN_IN_LIMITS_SCHEMA_OBJECTS
-        : readKeys
-          ? READ_KEYS_SCHEMA_OBJECTS
-          : equipment
-            ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
-            : signalPolling
-              ? SIGNAL_POLLING_SCHEMA_OBJECTS
-              : signalMappings
-                ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
-                : connections
-                  ? CONNECTIONS_SCHEMA_OBJECTS
-                  : fillMystery
-                    ? FILL_MYSTERY_SCHEMA_OBJECTS
-                    : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
-    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}${signInLimits ? `\n${SIGN_IN_LIMITS_SCHEMA_SQL}` : ""}${fillRatings ? `\n${FILL_RATINGS_SCHEMA_SQL}` : ""}${kegsAndTags ? `\n${KEGS_AND_TAGS_SCHEMA_SQL}` : ""}`,
+    alerts
+      ? ALERTS_SCHEMA_OBJECTS
+      : fillRatings
+        ? FILL_RATINGS_SCHEMA_OBJECTS
+        : signInLimits
+          ? SIGN_IN_LIMITS_SCHEMA_OBJECTS
+          : readKeys
+            ? READ_KEYS_SCHEMA_OBJECTS
+            : equipment
+              ? EQUIPMENT_AND_FALLBACK_SCHEMA_OBJECTS
+              : signalPolling
+                ? SIGNAL_POLLING_SCHEMA_OBJECTS
+                : signalMappings
+                  ? SIGNAL_MAPPINGS_SCHEMA_OBJECTS
+                  : connections
+                    ? CONNECTIONS_SCHEMA_OBJECTS
+                    : fillMystery
+                      ? FILL_MYSTERY_SCHEMA_OBJECTS
+                      : HEALTH_THRESHOLD_CHECKS_SCHEMA_OBJECTS,
+    `${FORENSIC_QC_SCHEMA_SQL}\n${TELEMETRY_EPOCHS_SCHEMA_SQL}\n${FORECASTING_SCHEMA_SQL}\n${HEALTH_MAINTENANCE_SCHEMA_SQL}\n${DISPLAY_SCHEMA_SQL}\n${BREW_STORY_SENSORY_MYSTERY_SCHEMA_SQL}\n${TAP_CARD_DISPLAY_SCHEMA_SQL}\n${DISPLAY_FONT_SCHEMA_SQL}\n${TELEMETRY_DISABLED_LIFECYCLE_SCHEMA_SQL}\n${TAP_WARS_SCHEMA_SQL}\n${OUTBOUND_DESTINATIONS_SCHEMA_SQL}\n${FILL_CARD_BADGES_SCHEMA_SQL}\n${BUILTIN_SIMULATION_SCHEMA_SQL}\n${SYSTEM_ADMINISTRATION_SCHEMA_SQL}${FLAVOR_PROFILE_SCHEMA_SQL}${DISPLAY_AUTO_THEME_SCHEMA_SQL}${DISPLAY_THEME_FORMAT_SCHEMA_SQL}${DISPLAY_THEME_ACCENT_SCHEMA_SQL}\n${TELEMETRY_READINGS_SCHEMA_SQL}\n${TELEMETRY_FLOW_SCHEMA_SQL}\n${TELEMETRY_ROLLUPS_SCHEMA_SQL}\n${HEALTH_THRESHOLD_CHECKS_SCHEMA_SQL}${timeZone ? `\n${DISPLAY_TIME_ZONE_SCHEMA_SQL}` : ""}${fillMystery ? `\n${FILL_MYSTERY_SCHEMA_SQL}` : ""}${connections ? `\n${CONNECTIONS_SCHEMA_SQL}` : ""}${signalMappings ? `\n${SIGNAL_MAPPINGS_SCHEMA_SQL}` : ""}${signalPolling ? `\n${SIGNAL_POLLING_SCHEMA_SQL}` : ""}${equipment ? `\n${EQUIPMENT_AND_FALLBACK_SCHEMA_SQL}` : ""}${eventSubscriptions ? `\n${EVENT_SUBSCRIPTIONS_SCHEMA_SQL}` : ""}${readKeys ? `\n${READ_KEYS_SCHEMA_SQL}` : ""}${signInLimits ? `\n${SIGN_IN_LIMITS_SCHEMA_SQL}` : ""}${fillRatings ? `\n${FILL_RATINGS_SCHEMA_SQL}` : ""}${kegsAndTags ? `\n${KEGS_AND_TAGS_SCHEMA_SQL}` : ""}${alerts ? `\n${ALERTS_SCHEMA_SQL}` : ""}`,
     version,
     (schemaDatabase) => {
       validateTelemetryReadingsColumns(schemaDatabase);
@@ -5377,6 +5416,46 @@ export const KEGS_AND_TAGS_MIGRATION: MigrationDefinition = {
   },
 };
 
+/**
+ * v44 remembers what was said about a keg, and adds the settings for "likely empty soon" and slow
+ * leaks. Who gets low kegs gets the new event too, and a keg that is low now was already
+ * announced. Receipts older than the readings Tapboard still accepts are of no use, so the old
+ * default of a day becomes six hours.
+ */
+export const ALERTS_MIGRATION: MigrationDefinition = {
+  version: ALERTS_SCHEMA_VERSION,
+  name: ALERTS_MIGRATION_NAME,
+  apply(database) {
+    const columns = Object.entries(ALERT_SETTINGS_COLUMNS_SQL).flatMap(([table, definitions]) =>
+      definitions.map((definition) => `ALTER TABLE ${table} ADD COLUMN ${definition};`),
+    );
+    const now = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+    database.execute(`
+      ${FILL_NOTICES_SCHEMA_SQL}
+      ${columns.join("\n")}
+      INSERT INTO fill_notices (fill_id, notice, sent_at)
+        SELECT assignment.fill_id, notices.notice, ${now}
+        FROM health_check_state state
+        JOIN tap_assignment_lifecycles assignment
+          ON assignment.tap_id = state.tap_id AND assignment.ended_at IS NULL
+        JOIN (SELECT 'low' AS notice UNION ALL SELECT 'critical') notices
+          ON notices.notice = 'low' OR state.severity = 'critical'
+        WHERE state.check_id = 'low_keg' AND state.state = 'active';
+      INSERT INTO outbound_destination_subscriptions
+        (version_id, destination_id, event_type, created_at)
+        SELECT subscription.version_id, subscription.destination_id, 'keg.empty_soon', ${now}
+        FROM outbound_destination_subscriptions subscription
+        JOIN outbound_destination_profiles profile
+          ON profile.current_version_id = subscription.version_id
+        WHERE subscription.event_type = 'keg.low';
+      UPDATE telemetry_settings SET receipt_retention_seconds = 21600, updated_at = ${now}
+        WHERE receipt_retention_seconds = 86400
+          AND raw_retention_seconds <= 21600 AND reconnect_horizon_seconds <= 21600;
+    `);
+    return undefined;
+  },
+};
+
 /** Canonical production migration list. Keep this array identity stable. */
 export const MIGRATIONS: readonly MigrationDefinition[] = [
   FOUNDATION_MIGRATIONS[0]!,
@@ -5422,6 +5501,7 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
   SIGN_IN_LIMITS_MIGRATION,
   FILL_RATINGS_MIGRATION,
   KEGS_AND_TAGS_MIGRATION,
+  ALERTS_MIGRATION,
 ];
 
 function recordMigration(database: DatabaseExecutor, migration: MigrationDefinition): void {
@@ -5478,7 +5558,8 @@ function applyMigration(
         migration.version === READ_KEYS_SCHEMA_VERSION ||
         migration.version === SIGN_IN_LIMITS_SCHEMA_VERSION ||
         migration.version === FILL_RATINGS_SCHEMA_VERSION ||
-        migration.version === KEGS_AND_TAGS_SCHEMA_VERSION)
+        migration.version === KEGS_AND_TAGS_SCHEMA_VERSION ||
+        migration.version === ALERTS_SCHEMA_VERSION)
     ) {
       validateCanonicalSchemaAtVersion(database, migration.version);
     }
@@ -5630,7 +5711,8 @@ function validateCanonicalSchemaAtVersion(database: DatabaseExecutor, version: n
     version === READ_KEYS_SCHEMA_VERSION ||
     version === SIGN_IN_LIMITS_SCHEMA_VERSION ||
     version === FILL_RATINGS_SCHEMA_VERSION ||
-    version === KEGS_AND_TAGS_SCHEMA_VERSION
+    version === KEGS_AND_TAGS_SCHEMA_VERSION ||
+    version === ALERTS_SCHEMA_VERSION
   ) {
     validateHealthThresholdChecksSchema(database, version);
   } else {

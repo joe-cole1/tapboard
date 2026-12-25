@@ -4,7 +4,7 @@
 <main id="main-content" class="admin-page">
   <%~ include("/partials/page-header", { title: it.page.title,
     intro: it.events
-      ? "Choose which Taps, Equipment and warnings this connection hears about. The switches on its page still decide which kinds of event it gets."
+      ? "Choose which Taps, Equipment and warnings this connection hears about, and when. The switches on its page still decide which kinds of event it gets."
       : "Choose which Taps this connection gets the live state of. You choose Equipment under Live state." }) %>
   <%~ include("/partials/admin-messages", { page: it.page }) %>
   <% if (it.error) { %><p class="error" role="alert"><%= it.error %></p><% } %>
@@ -20,7 +20,19 @@
       <% if (it.events) { %><label class="field">Health warnings and low kegs <select name="minSeverity">
         <% for (const { value, label } of it.severities) { %><option value="<%= value %>"<% if ((f.minSeverity || "") === value) { %> selected<% } %>><%= label %></option><% } %>
       </select><small class="field__help">A connection that was told about a warning is also told when it ends.</small></label>
-      <p class="muted">A change of a connection's status belongs to no Tap or Equipment, so only its own switch counts. Events that already wait to be sent still go out.</p><% } %>
+      <p class="muted">A change of a connection's status belongs to no Tap or Equipment, so only its own switch counts. Events that already wait to be sent still go out.</p>
+      <fieldset class="fieldset" id="quiet-hours">
+        <legend>Quiet hours</legend>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="quiet" value="on"<% if (f.quiet === "on") { %> checked<% } %>
+          /><span>Wait with messages at night <small>They are sent when quiet hours end. Pours from those hours are left out.</small></span></label>
+        <div class="auto-grid auto-grid--md">
+          <label class="field">From <input name="quietFrom" type="time" value="<%= f.quietFrom %>" /></label>
+          <label class="field">Until <input name="quietUntil" type="time" value="<%= f.quietUntil %>" /></label>
+        </div>
+        <label class="switch"><input class="switch__control" role="switch" type="checkbox" name="quietUrgent" value="on"<% if (f.quietUrgent === "on") { %> checked<% } %>
+          /><span>Send real problems anyway <small>A suspected leak, a scale that went silent, temperature, pressure, and warnings about Equipment.</small></span></label>
+        <p class="muted">Times are in your time zone, <%= it.timeZone %>. Live state and Test connection don't wait.</p>
+      </fieldset><% } %>
       <div class="form-actions">
         <button class="button button--primary" type="submit">Save filter</button>
         <a class="button button--secondary" href="<%= it.back %>">Cancel</a>

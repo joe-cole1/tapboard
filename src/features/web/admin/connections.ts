@@ -1,3 +1,4 @@
+import { clockTime, minuteOfDay } from "../../../shared/time-zone.ts";
 import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
@@ -593,6 +594,8 @@ function destinationDetail(
   const service = requireOutboundService(dependencies);
   const destination = outboundDestinationOrNotFound(service, id);
   const base = connectionPath(id);
+  const held = service.heldMessages(id);
+  const { timeZone } = dependencies.displayService.getSettings();
   const resource = `outbound:${id}`;
   return {
     transport: destination.transport,
@@ -604,7 +607,11 @@ function destinationDetail(
     events: destination.subscriptions.map(eventLabel),
     outputs: outputRows(dependencies, destination, connection, now),
     config: configPresentation(destination),
-    waiting: service.countWaiting(id),
+    held:
+      held === null
+        ? null
+        : { count: held.count, until: clockTime(minuteOfDay(held.until, timeZone)) },
+    waiting: service.countWaiting(id) - (held?.count ?? 0),
     undelivered: service.listDeliveries(id, 100, "terminal").map((item) => ({
       id: item.id,
       event: eventLabel(item.eventType),

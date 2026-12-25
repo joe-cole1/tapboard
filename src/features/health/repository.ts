@@ -19,6 +19,7 @@ import {
   type LowKegHealthConfig,
   type ScaleAvailabilityHealthConfig,
   type ServingTemperatureHealthConfig,
+  type SlowLeakHealthConfig,
   type SuspectedLeakHealthConfig,
   THRESHOLD_HEALTH_CHECK_IDS,
   type NullableOverride,
@@ -43,6 +44,7 @@ const CONFIG_SECTIONS = [
   ["suspected_leak", "suspected_leak", HEALTH_CONFIG_FIELDS.suspected_leak],
   ["serving_temperature", "serving_temperature", HEALTH_CONFIG_FIELDS.serving_temperature],
   ["line_cleaning_due", "line_cleaning_due", HEALTH_CONFIG_FIELDS.line_cleaning_due],
+  ["slow_leak", "slow_leak", HEALTH_CONFIG_FIELDS.slow_leak],
 ] as const satisfies readonly (readonly [HealthCheckId, string, readonly string[]])[];
 
 function snakeCase(value: string): string {
@@ -260,6 +262,7 @@ function mapGlobalConfig(
         "line_cleaning_due",
         false,
       ),
+      slow_leak: configSectionFromRow<SlowLeakHealthConfig>(row, "slow_leak", false),
     },
     updatedAt: requireText(row, "updated_at"),
   };
@@ -290,6 +293,11 @@ function mapOverride(
     line_cleaning_due: configSectionFromRow<NonNullable<HealthConfigOverride["line_cleaning_due"]>>(
       row,
       "line_cleaning_due",
+      true,
+    ),
+    slow_leak: configSectionFromRow<NonNullable<HealthConfigOverride["slow_leak"]>>(
+      row,
+      "slow_leak",
       true,
     ),
   };

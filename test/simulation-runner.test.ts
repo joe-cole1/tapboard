@@ -25,7 +25,8 @@ import {
   SIMULATION_OUNCE_ML,
   TANK_SCALE_NAME,
 } from "../src/features/simulation/runner.ts";
-import { seedSimulation } from "../src/features/simulation/seed.ts";
+import { createHealthService } from "../src/features/health/service.ts";
+import { seedSimulation, SIMULATION_TIME_ZONE } from "../src/features/simulation/seed.ts";
 import { estimateWords } from "../src/features/forecasting/forecast.ts";
 import { createForecastService } from "../src/features/forecasting/service.ts";
 import { RatingsService } from "../src/features/ratings/service.ts";
@@ -517,6 +518,38 @@ void test("the sample data starts with a long pour and a dropout", () => {
   }
 });
 
+void test("one sample keg is low and another leaks slowly, at whatever time the data is made", () => {
+  // 7 PM, when somebody pours, and 2 AM, when the check looks at the level.
+  for (const hour of [0, 7]) {
+    const h = harness();
+    try {
+      h.time.now = ORIGIN + hour * 60 * 60_000;
+      h.seed();
+      h.runner.start();
+      const health = createHealthService(h.database, {
+        now: () => new Date(h.time.now),
+        timeZone: () => SIMULATION_TIME_ZONE,
+      });
+      for (let round = 0; round < 4; round += 1) {
+        h.advance(40_000, 500);
+        health.runSweepOnce(new Date(h.time.now));
+      }
+      const warnings = h.tapService.listTaps().flatMap(({ id, tapNumber }) =>
+        health
+          .evaluateTap(id, new Date(h.time.now))
+          .checks.filter(
+            ({ checkId, state }) =>
+              state === "active" && (checkId === "low_keg" || checkId === "slow_leak"),
+          )
+          .map(({ checkId }) => `${tapNumber} ${checkId}`),
+      );
+      assert.deepEqual(warnings, ["2 slow_leak", "5 low_keg"], `${hour} h`);
+    } finally {
+      h.close();
+    }
+  }
+});
+
 void test("the sample data shows estimates, new kegs, a cider and ratings", () => {
   const h = harness();
   try {
@@ -536,9 +569,9 @@ void test("the sample data shows estimates, new kegs, a cider and ratings", () =
     assert.deepEqual([1, 2, 3, 4, 5].map(shown), [
       "New!",
       "About 6 weeks",
-      "About 4 weeks",
+      "About 5 weeks",
       "New!",
-      "About 5 days",
+      "About 2 days",
     ]);
     const cider = h.beverageService.getBeverage(onTap.get(4)!.beverageId).effectivePresentation;
     assert.equal(cider.beverageType, "cider");

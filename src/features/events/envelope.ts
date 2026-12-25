@@ -64,6 +64,24 @@ function exactKeys(
   }
 }
 
+/** `optional` fields came later, so an event stored before them has none. */
+function knownKeys(
+  object: Record<string, unknown>,
+  required: readonly string[],
+  optional: readonly string[],
+  field: string,
+): void {
+  const present = optional.filter((key) => Object.hasOwn(object, key));
+  exactKeys(object, [...required, ...present], field);
+}
+
+function boundedNumber(object: Record<string, unknown>, key: string, maximum: number): number {
+  const value = ownValue(object, key, `data.${key}`);
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > maximum)
+    throw invalid(`data.${key}`, `must be finite and between 0 and ${maximum}`);
+  return value;
+}
+
 function boundedToken(value: unknown, field: string, maximum: number): string {
   if (typeof value !== "string" || value.length === 0)
     throw invalid(field, "must be non-empty text");
@@ -176,7 +194,7 @@ function normalizeData(eventType: EventType, value: unknown): EventData {
       return { volume_ml: volume };
     }
     case "keg.low": {
-      exactKeys(object, ["remaining_percent", "threshold_percent"], "data");
+      knownKeys(object, ["remaining_percent", "threshold_percent"], ["severity"], "data");
       const remaining = ownValue(object, "remaining_percent", "data.remaining_percent");
       const threshold = ownValue(object, "threshold_percent", "data.threshold_percent");
       if (
@@ -195,10 +213,22 @@ function normalizeData(eventType: EventType, value: unknown): EventData {
       ) {
         throw invalid("data.threshold_percent", "must be finite and between 0 and 100");
       }
-      return { remaining_percent: remaining, threshold_percent: threshold };
+      const low = { remaining_percent: remaining, threshold_percent: threshold };
+      if (!Object.hasOwn(object, "severity")) return low;
+      const severity = ownValue(object, "severity", "data.severity");
+      if (severity !== "warning" && severity !== "critical")
+        throw invalid("data.severity", "is not supported");
+      return { ...low, severity };
+    }
+    case "keg.empty_soon": {
+      exactKeys(object, ["days_remaining", "threshold_days"], "data");
+      return {
+        days_remaining: boundedNumber(object, "days_remaining", 3_650),
+        threshold_days: boundedNumber(object, "threshold_days", 3_650),
+      };
     }
     case "health.transitioned": {
-      exactKeys(object, ["check_id", "state", "severity"], "data");
+      knownKeys(object, ["check_id", "state", "severity"], ["previous_state", "lost_ml"], "data");
       const checkId = ownValue(object, "check_id", "data.check_id");
       const state = ownValue(object, "state", "data.state");
       const severity = ownValue(object, "severity", "data.severity");
@@ -214,7 +244,21 @@ function normalizeData(eventType: EventType, value: unknown): EventData {
       ) {
         throw invalid("data.severity", "is not supported");
       }
-      return { check_id: checkId, state, severity } as HealthTransitionedData;
+      const previous = optionalOwnValue(object, "previous_state");
+      if (
+        previous !== undefined &&
+        !(typeof previous === "string" && (HEALTH_STATES as readonly string[]).includes(previous))
+      )
+        throw invalid("data.previous_state", "is not supported");
+      return {
+        check_id: checkId,
+        state,
+        severity,
+        ...(previous === undefined ? {} : { previous_state: previous }),
+        ...(Object.hasOwn(object, "lost_ml")
+          ? { lost_ml: boundedNumber(object, "lost_ml", 1_000_000_000) }
+          : {}),
+      } as HealthTransitionedData;
     }
     case "integration.status_changed": {
       exactKeys(object, ["integration_type", "state", "reason_code"], "data");

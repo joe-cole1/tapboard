@@ -4,6 +4,10 @@ import test from "node:test";
 import { createEventEnvelope } from "../src/features/events/envelope.ts";
 import { EVENT_TYPES } from "../src/features/events/types.ts";
 import { createOutboundService } from "../src/features/outbound/service.ts";
+import { createBeverageService } from "../src/features/beverages/service.ts";
+import { createFillService } from "../src/features/fills/service.ts";
+import { createKegService } from "../src/features/kegs/service.ts";
+import { createTapService } from "../src/features/taps/service.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { isApplicationError } from "../src/shared/errors.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
@@ -85,6 +89,16 @@ function harness(context: { after(callback: () => void): void }) {
             event_type: "keg.low",
             identifiers: { tap_id: tapId },
             data: { remaining_percent: 9, threshold_percent: 10 },
+          }),
+          ["warning"],
+        ),
+      "keg.empty_soon": () =>
+        outbound.admit(
+          database,
+          createEventEnvelope({
+            event_type: "keg.empty_soon",
+            identifiers: { tap_id: tapId },
+            data: { days_remaining: 2.5, threshold_days: 3 },
           }),
           ["warning"],
         ),
@@ -206,9 +220,22 @@ void test("a low keg follows the severity of its warning", (context) => {
   h.outbound.updateSettings(h.hook.id, {
     filter: { tapIds: null, equipmentIds: null, minSeverity: "critical" },
   });
-  h.health({ tapId: TAP_1 }, "none", "warning", "low_keg");
+  // Only a Tap with a keg on it can have a low one.
+  const taps = createTapService(h.database);
+  const { id: tapId } = taps.createTap({ tapNumber: 1 });
+  const beverageService = createBeverageService(h.database);
+  const { beverage } = beverageService.createCustomBeverage({ name: "Pale", beverageType: "beer" });
+  const keg = createKegService(h.database).createKeg({ kegNumber: 1, capacityMl: 19_000 });
+  const fills = createFillService(h.database, {
+    beverageService,
+    assignmentPort: taps.asFillAssignmentPort(),
+  });
+  taps.assignFill(tapId, {
+    fillId: fills.createFill({ beverageId: beverage.id, kegId: keg.id }).id,
+  });
+  h.health({ tapId }, "none", "warning", "low_keg");
   assert.deepEqual(h.queued(), []);
-  h.health({ tapId: TAP_1 }, "warning", "critical", "low_keg");
+  h.health({ tapId }, "warning", "critical", "low_keg");
   assert.deepEqual(
     h.queued().map(({ type }) => type),
     ["health.transitioned", "keg.low"],

@@ -759,7 +759,7 @@ void test("telemetry settings enforce default values and cross-field invariants"
     assert.equal(defaultSettings.maxFutureSkewSeconds, 300);
     assert.equal(defaultSettings.reconnectHorizonSeconds, 21600);
     assert.equal(defaultSettings.rawRetentionSeconds, 21600);
-    assert.equal(defaultSettings.receiptRetentionSeconds, 86400);
+    assert.equal(defaultSettings.receiptRetentionSeconds, 21600);
     assert.equal(defaultSettings.rateLimitSamplesPerMinute, 1200);
     assert.equal(defaultSettings.rateLimitBurstSamples, 600);
 

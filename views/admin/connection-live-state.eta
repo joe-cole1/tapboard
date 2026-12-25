@@ -65,6 +65,12 @@
     </section>
   <% } %>
   <% if (it.homeAssistant) { %>
+    <section id="phone-messages" aria-labelledby="phone-messages-heading">
+      <%~ include("/partials/section-heading", { id: "phone-messages-heading", title: "Messages on your phone",
+        intro: "With this automation, Home Assistant shows what Tapboard has to say as a notification. It works without live state." }) %>
+      <label class="field">Automation <textarea class="code-text" rows="14" readonly spellcheck="false"><%= it.automation %></textarea></label>
+      <p class="muted">In Home Assistant, open Settings, then Automations, create an automation, choose Edit in YAML from its menu and paste this over what is there. Replace notify.notify with your own phone, such as notify.mobile_app_my_phone. You choose what you hear about with the switches on this connection's page.</p>
+    </section>
     <section aria-labelledby="ha-sensors-heading">
       <%~ include("/partials/section-heading", { id: "ha-sensors-heading", title: "Sensors for Home Assistant",
         intro: "Tapboard sends each state as the event tapboard_state. These sensors show it, and keep their value when Home Assistant restarts." }) %>

@@ -37,8 +37,8 @@ test("Issue 79 outbound Admin forms are SSR-safe, disabled by default in setup, 
   await page.getByLabel("Address", { exact: true }).fill("http://home-assistant.lan:8123");
   await page.getByLabel("Access token").fill(TOKEN_SENTINEL);
   const subscriptions = page.locator('input[type="checkbox"][name^="subscription_"]');
-  await expect(subscriptions).toHaveCount(6);
-  for (let index = 0; index < 6; index += 1) await expect(subscriptions.nth(index)).toBeChecked();
+  await expect(subscriptions).toHaveCount(7);
+  for (let index = 0; index < 7; index += 1) await expect(subscriptions.nth(index)).toBeChecked();
   await expect(page.getByRole("switch", { name: /^Required/u })).not.toBeChecked();
   await page.getByRole("switch", { name: /^Turned on/u }).uncheck();
   await page.getByRole("button", { name: "Add Home Assistant" }).click();

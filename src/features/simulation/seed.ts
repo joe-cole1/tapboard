@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { ApplicationError } from "../../shared/errors.ts";
+import { calendarDay, zonedInstant } from "../../shared/time-zone.ts";
 import { validateUpdateCustomBeverageInput } from "../beverages/beverage-validation.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type { EffectiveBeveragePresentation } from "../beverages/types.ts";
@@ -12,6 +13,7 @@ import type { Rating } from "../ratings/types.ts";
 import { createTapService } from "../taps/service.ts";
 import { DetectorService } from "../telemetry/detector-service.ts";
 import { insertCompletedPourIdempotently } from "../telemetry/repositories/detector.ts";
+import { mergeTelemetryRollup } from "../telemetry/repository.ts";
 import { TelemetryService } from "../telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../telemetry/telemetry-validation.ts";
 import { HISTORY_BEERS } from "./history-beers.ts";
@@ -45,9 +47,16 @@ const SAMPLE_POLLING_SETTINGS = {
   headerValue: "",
 };
 // A flow-only Tap reads its Fill as full until pours are recorded, so Tap 4's keg starts full.
-const FRACTIONS = [0.93, 0.78, 0.6, 1, 0.27, 1, 1] as const;
+// Tap 5's is low and will be empty in a few days.
+const FRACTIONS = [0.93, 0.78, 0.6, 1, 0.15, 1, 1] as const;
 /** Kegs that have been on their Tap for so many days show an estimate; the others are new. */
 const DAYS_ON_TAP: Readonly<Record<number, number>> = { 2: 12, 3: 20, 5: 13 };
+/** This Tap's keg has lost beer slowly for the last nights. */
+const LEAKING_TAP = 2;
+const LEAK_ML_PER_HOUR = 50;
+/** Somebody pours at 7 PM, so never in the hours that the slow leak check looks at. */
+const EVENING_MINUTE = 19 * 60;
+const HOUR_MS = 60 * 60_000;
 /** The flow meter's Tap pours the cider; the beer from the history stays without a keg. */
 const CIDER_TAP = FLOW_ONLY_TAP;
 const LEGACY_PROFILES = [
@@ -253,7 +262,16 @@ function assignDaysAgo(
   fillId: string,
   { days, pouredMl, now }: { days: number; pouredMl: number; now: Date },
 ): void {
-  const assignedAt = now.getTime() - days * DAY_MS;
+  const glasses = Math.max(1, Math.round(pouredMl / days / (12 * SIMULATION_OUNCE_ML)));
+  const eveningMs = glasses * 30 * 60_000;
+  // The last evening that is over; the keg came early enough for the first one.
+  const lastDay = calendarDay(
+    new Date(now.getTime() - eveningMs - EVENING_MINUTE * 60_000),
+    SIMULATION_TIME_ZONE,
+  );
+  const evening = (day: number) =>
+    zonedInstant(lastDay - days + 1 + day, EVENING_MINUTE, SIMULATION_TIME_ZONE).getTime();
+  const assignedAt = Math.min(now.getTime() - days * DAY_MS, evening(0) - HOUR_MS);
   const clock = () => new Date(assignedAt);
   const detector = new DetectorService(database, { now: clock });
   const { assignment } = createTapService(database, {
@@ -261,10 +279,8 @@ function assignDaysAgo(
     now: clock,
   }).assignFill(tapId, { fillId }, { actorType: "system" });
   const epochId = detector.diagnostics(tapId).epoch!.id;
-  const glasses = Math.max(1, Math.round(pouredMl / days / (12 * SIMULATION_OUNCE_ML)));
   for (let glass = 0; glass < days * glasses; glass += 1) {
-    const evening = assignedAt + Math.floor(glass / glasses) * DAY_MS + 6 * 60 * 60_000;
-    const startedAt = evening + (glass % glasses) * 30 * 60_000;
+    const startedAt = evening(Math.floor(glass / glasses)) + (glass % glasses) * 30 * 60_000;
     const completedAt = new Date(startedAt + 20_000).toISOString();
     const id = randomUUID();
     insertCompletedPourIdempotently(database, {
@@ -280,6 +296,28 @@ function assignDaysAgo(
       completedAt,
       createdAt: completedAt,
     });
+  }
+}
+
+/** The hourly history of a scale whose keg drips, up to an hour ago. */
+function seedSlowLeak(
+  { database }: SimulationDependencies,
+  tapId: string,
+  remainingMl: number,
+  now: Date,
+): void {
+  const { tareG, densityGPerMl } = new DetectorService(database).diagnostics(tapId).epoch!
+    .snapshots;
+  // Long enough for two whole nights at any time of the day.
+  for (let hoursAgo = 60; hoursAgo >= 1; hoursAgo -= 1) {
+    const reading = {
+      tapId,
+      metric: "total_weight",
+      value: tareG + (remainingMl + hoursAgo * LEAK_ML_PER_HOUR) * densityGPerMl,
+      measuredAtEpochMs: now.getTime() - hoursAgo * HOUR_MS,
+    };
+    mergeTelemetryRollup(database, "hourly", reading);
+    mergeTelemetryRollup(database, "daily", reading);
   }
 }
 
@@ -403,6 +441,15 @@ export function seedSimulation(
       layoutMode: display.layoutMode,
       timeZone: SIMULATION_TIME_ZONE,
     });
+    // The runner sends readings every half second, so an hour of them is plenty.
+    telemetryService.updateSettings(
+      {
+        rawRetentionSeconds: 3_600,
+        receiptRetentionSeconds: 3_600,
+        reconnectHorizonSeconds: 3_600,
+      },
+      actor,
+    );
     // A cider with its own recipe and tasting overrides, for the Beverage page's tabs. Somebody
     // filled in an IBU, which guests don't see for a cider.
     const cider = beverageService.createCustomBeverage(
@@ -514,6 +561,7 @@ export function seedSimulation(
           pouredMl: keg.capacityMl - remainingMl,
           now: now(),
         });
+      if (number === LEAKING_TAP) seedSlowLeak(dependencies, tap.id, remainingMl, now());
       if (number === 1) {
         // Take the first keg off once and put it back (a line clean), so the Tap page's History
         // tab has an ended Fill to show beside the one on tap.

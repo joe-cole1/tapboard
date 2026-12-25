@@ -10,8 +10,12 @@ import { createAuthService } from "../src/features/auth/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
-import type { PublicEventContextResolver } from "../src/features/outbound/transport-types.ts";
-import { formatDiscordEvent } from "../src/features/outbound/transports/formatters.ts";
+import type { MessageNamesResolver } from "../src/features/outbound/messages.ts";
+import { NO_TEMPLATES } from "../src/features/outbound/template.ts";
+import {
+  formatEvent,
+  formatHomeAssistantEvent,
+} from "../src/features/outbound/transports/formatters.ts";
 import { createOutboundService } from "../src/features/outbound/service.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { TapWarService } from "../src/features/tap-wars/service.ts";
@@ -324,7 +328,7 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
 
 /** The real application on a database file, with everything it publishes collected. */
 async function runApplication(path: string) {
-  let resolver: PublicEventContextResolver | undefined;
+  let resolver: MessageNamesResolver | undefined;
   const application = createApplication({
     config: {
       host: "127.0.0.1",
@@ -339,7 +343,7 @@ async function runApplication(path: string) {
     },
     logger: createLogger({ sink: () => undefined }),
     createOutboundRuntime: (options) => {
-      resolver = options.publicContextResolver;
+      resolver = options.messageNamesResolver;
       return { worker: { start: () => undefined, stop: () => undefined } };
     },
   });
@@ -399,7 +403,7 @@ async function runApplication(path: string) {
         surface.set(target, await (await fetch(`${base}${target}`)).text());
       return surface;
     },
-    outboundContext: () => resolver!,
+    messageNames: () => resolver!,
     stop: async () => {
       stream.abort();
       await collected;
@@ -436,12 +440,20 @@ void test("a keg assigned as a mystery never shows its name: live, moved, restar
     for (const [target, body] of surface) assert.doesNotMatch(body, hidden, `${moment}: ${target}`);
     assert.match(surface.get("/")!, new RegExp(shows, "u"), moment);
     assert.doesNotMatch(app.seen.join(""), hidden, `${moment}: live updates`);
+    const format = {
+      showMystery: false,
+      namesResolver: app.messageNames(),
+      sentence: { eventTypes: [], timeZone: "UTC", now: new Date() },
+    };
     const sent = database
       .prepare<[], { readonly envelope_json: string }>("SELECT envelope_json FROM outbound_events")
       .all()
       .flatMap(({ envelope_json }) => [
         envelope_json,
-        formatDiscordEvent(envelope_json, app.outboundContext()),
+        ...(["discord", "names"] as const).map((payloadFormat) =>
+          formatEvent(envelope_json, { ...format, payloadFormat, templates: NO_TEMPLATES }),
+        ),
+        formatHomeAssistantEvent(envelope_json, format),
       ]);
     for (const body of sent) assert.doesNotMatch(body, hidden, `${moment}: outbound`);
     return sent;
@@ -461,7 +473,7 @@ void test("a keg assigned as a mystery never shows its name: live, moved, restar
     await app.post(`/admin/taps/${tap1.id}/assign`, { fillId: secret.id, mystery: "true" });
     const sent = await assertHidden(app, "assigned", "Mystery Tap");
     assert.match(sent.join(""), /fill\.assigned/u);
-    assert.match(sent.join(""), /Mystery Tap · Tap 1/u);
+    assert.match(sent.join(""), /Tap 1: Mystery Tap is now on tap\./u);
     for (let attempt = 0; attempt < 50 && !app.seen.join("").includes("tap.updated"); attempt += 1)
       await sleep(20);
     assert.match(app.seen.join(""), /tap\.updated/u);

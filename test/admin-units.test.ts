@@ -268,7 +268,7 @@ void test("System asks for the serving size in fl oz, and Retention for hours", 
   );
   assert.deepEqual(
     [values.rawSeconds, values.receiptSeconds, values.reconnectSeconds],
-    ["6", "24", "6"],
+    ["6", "6", "6"],
   );
   const saved = await admin.autosave("/admin/logs/retention", { ...values, rawSeconds: "1.5" });
   assert.equal(saved.status, 200);

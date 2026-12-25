@@ -44,6 +44,11 @@ export const HEALTH_SECTION_PRESENTATION: Record<
         help: "The level must stay low for this long.",
         measure: "minutes",
       },
+      emptySoonDays: {
+        label: "Tell me before it's empty",
+        help: "Send a message this many days before the keg is probably empty. 0 turns it off.",
+        unit: "days",
+      },
     },
   },
   scale_availability: {
@@ -145,6 +150,12 @@ export const HEALTH_SECTION_PRESENTATION: Record<
       },
     },
   },
+  slow_leak: {
+    title: "Slow leak",
+    description:
+      "Warns when the keg loses about a small glass of beer between 2 and 6 AM, two nights in a row, and nobody poured.",
+    fields: { enabled: CHECK_ON },
+  },
   serving_pressure: {
     title: "Serving pressure",
     description: "Warns when the gauge pressure is too low or too high.",
@@ -187,6 +198,7 @@ const HEALTH_REASON_LABELS: Readonly<Record<string, string>> = {
   missing_measurement: "no reading yet",
   no_active_epoch: "nothing on tap",
   no_authority: "no sensor chosen",
+  overnight_waiting: "waiting for a night to compare",
   scale_degraded: "the last reading is old",
   scale_unavailable: "no readings are arriving",
   stale_measurement: "the last reading is old",

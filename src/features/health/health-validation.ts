@@ -17,7 +17,9 @@ import {
 export const MAX_HEALTH_EVIDENCE_BYTES = 2_048;
 export const MAX_HEALTH_DURATION_MS = 365 * 86_400_000;
 export const MAX_HEALTH_VOLUME_ML = 1_000_000_000;
-export const MAX_HEALTH_DAYS = 3_650;
+export /** The column has the same limit. */
+const MAX_EMPTY_SOON_DAYS = 30;
+const MAX_HEALTH_DAYS = 3_650;
 /** Bound on a threshold check's range values, in any metric's canonical unit. */
 export const MAX_HEALTH_THRESHOLD = 1_000_000;
 
@@ -99,6 +101,16 @@ function validateEffectiveConfig(config: HealthConfig): HealthConfig {
     throw invalid("low_keg.fixedThresholdMl", `must be between zero and ${MAX_HEALTH_VOLUME_ML}`);
   }
   positiveSafeInteger(low.settlingMs, "low_keg.settlingMs", MAX_HEALTH_DURATION_MS);
+  if (
+    !Number.isInteger(low.emptySoonDays) ||
+    low.emptySoonDays < 0 ||
+    low.emptySoonDays > MAX_EMPTY_SOON_DAYS
+  ) {
+    throw invalid(
+      "low_keg.emptySoonDays",
+      `must be a whole number between zero and ${MAX_EMPTY_SOON_DAYS}`,
+    );
+  }
 
   positiveSafeInteger(
     config.scale_availability.degradedAfterMs,

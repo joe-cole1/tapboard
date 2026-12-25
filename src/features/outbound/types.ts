@@ -1,6 +1,7 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import type { EventEnvelope, EventType } from "../events/types.ts";
 import type { EquipmentCheckId, HealthCheckId, HealthIncidentTarget } from "../health/types.ts";
+import type { QuietHours } from "./quiet-hours.ts";
 import type { DestinationFilter, EventSeverity } from "./filter.ts";
 import type { LiveStateReader } from "./live-state.ts";
 import type { StateMessage } from "./messages.ts";
@@ -59,6 +60,8 @@ export interface SendingSettings {
   readonly showMysteryNames: boolean;
   /** `null` while live state is off. */
   readonly liveState: LiveStateSettings | null;
+  /** `null` while there are none. Live state ignores them. */
+  readonly quietHours: QuietHours | null;
 }
 
 export interface HomeAssistantConfig extends SendingSettings {
@@ -209,6 +212,8 @@ export interface OutboundSettingsInput {
   readonly filter?: DestinationFilter;
   readonly showMysteryNames?: boolean;
   readonly liveState?: LiveStateSettings | null;
+  /** Not for MQTT, which gets no events. */
+  readonly quietHours?: QuietHours | null;
 }
 
 /** Where a destination sends. A new origin discards its stored credentials. */
@@ -358,6 +363,8 @@ export interface OutboundLifecycleCallbacks {
 }
 
 export interface OutboundServiceOptions {
+  /** The household's time zone, for quiet hours. */
+  readonly timeZone?: () => string;
   readonly now?: () => Date;
   readonly idFactory?: () => string;
   readonly secrets?: OutboundSecretStore;
@@ -439,6 +446,8 @@ export interface OutboundWorkerOptions {
   readonly pollIntervalMs?: number;
   readonly clock?: OutboundWorkerClock;
   readonly onError?: (error: unknown) => void;
+  /** The household's time zone, for quiet hours. */
+  readonly timeZone?: () => string;
   /** What live state reads. Without it only events are sent. */
   readonly liveState?: LiveStateReader;
   /** Called inside the short SQLite status transaction; it must not perform network I/O. */

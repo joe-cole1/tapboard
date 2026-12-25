@@ -117,8 +117,9 @@ import { liveStateTargets } from "./features/outbound/mqtt-topics.ts";
 import { shownMetrics } from "./features/outbound/state-sensors.ts";
 import type { MqttConfig } from "./features/outbound/types.ts";
 import { LiveStateReader } from "./features/outbound/live-state.ts";
+import { checkEmptySoon } from "./features/outbound/empty-soon.ts";
 import { NO_NAMES, type MessageNamesResolver } from "./features/outbound/messages.ts";
-import type { PublicEventContextResolver } from "./features/outbound/transport-types.ts";
+import type { SentenceSettings } from "./features/outbound/sentences.ts";
 import type { SecretsService } from "./features/secrets/service.ts";
 import { BrewfatherSyncCoordinator } from "./features/beverages/brewfather/sync.ts";
 import { WorkspaceApplication } from "./features/simulation/workspace.ts";
@@ -132,7 +133,8 @@ export interface OutboundRuntimeFactoryOptions {
   readonly database: DatabaseExecutor;
   readonly secrets: SecretsService;
   readonly outboundService: OutboundService;
-  readonly publicContextResolver: PublicEventContextResolver;
+  /** The household's time zone, for quiet hours and the time in a late message. */
+  readonly timeZone: () => string;
   readonly messageNamesResolver: MessageNamesResolver;
   readonly liveState: LiveStateReader;
   readonly transportRouter?: OutboundTransportRouter;
@@ -222,6 +224,13 @@ export function createDefaultOutboundRuntime(
   });
   const homeAssistantTests = new Set<HomeAssistantConnectionManager>();
   const webhook = new WebhookTransport(fakes.webhook);
+  const sentenceSettings = ({
+    destination,
+  }: Omit<OutboundTransportSendInput, "envelope">): SentenceSettings => ({
+    eventTypes: destination.subscriptions,
+    timeZone: options.timeZone(),
+    now: fakes.clock?.now() ?? new Date(),
+  });
   const homeAssistantDestination = (
     input: Omit<OutboundTransportSendInput, "envelope">,
   ): HomeAssistantDestination => {
@@ -235,6 +244,9 @@ export function createDefaultOutboundRuntime(
       baseUrl: input.endpoint ?? (config.transport === "home_assistant" ? config.baseUrl : ""),
       token: input.token ?? "",
       headers: input.headers,
+      showMysteryNames: input.showMysteryNames === true,
+      namesResolver: options.messageNamesResolver,
+      sentence: sentenceSettings(input),
     };
   };
   const webhookDestination = (
@@ -246,8 +258,8 @@ export function createDefaultOutboundRuntime(
     allowPrivateNetwork: input.allowPrivateNetwork === true,
     ...(input.templates === undefined ? {} : { templates: input.templates }),
     showMysteryNames: input.showMysteryNames === true,
-    publicContextResolver: options.publicContextResolver,
     namesResolver: options.messageNamesResolver,
+    sentence: sentenceSettings(input),
   });
   const router: OutboundTransportRouter = options.transportRouter ?? {
     send(input) {
@@ -313,6 +325,7 @@ export function createDefaultOutboundRuntime(
     transports: router,
     secrets: options.secrets,
     liveState: options.liveState,
+    timeZone: options.timeZone,
     onStatusChanged: (database, context) =>
       options.outboundService.integrationStatusChanged(database, context),
     ...(options.onError === undefined ? {} : { onError: options.onError }),
@@ -472,26 +485,7 @@ class FoundationApplication implements Application {
       }
       const storyServiceRef: { current?: ReturnType<typeof createPublicStoryService> } = {};
       const equipmentRef: { current?: EquipmentService } = {};
-      const publicContextResolver: PublicEventContextResolver = (
-        identifiers,
-        _data,
-        showMystery,
-      ) => {
-        const { equipment_id: equipmentId } = identifiers;
-        if (typeof equipmentId === "string") {
-          const equipment = equipmentRef.current?.list().find(({ id }) => id === equipmentId);
-          return equipment && { title: equipment.name };
-        }
-        if (identifiers.tap_id === undefined || identifiers.tap_id === null) return undefined;
-        const card = storyServiceRef.current?.getCard(identifiers.tap_id);
-        if (card === undefined) return undefined;
-        const revealed =
-          showMystery === true
-            ? storyServiceRef.current?.getRevealedTapState(identifiers.tap_id)?.beverage?.name
-            : undefined;
-        const title = revealed ?? card.title;
-        return { tapNumber: card.tapNumber, ...(title === undefined ? {} : { title }) };
-      };
+      const emptySoonRef: { current?: (nowMs: number) => void } = {};
       const messageNamesResolver: MessageNamesResolver = (identifiers, showMystery) => {
         const story = storyServiceRef.current;
         if (story === undefined) return NO_NAMES;
@@ -509,7 +503,9 @@ class FoundationApplication implements Application {
       };
       const linkedReadingsRef: { current?: LinkedReadings } = {};
       const mqttSensorsRef: { current?: MqttSensors } = {};
+      const householdTimeZone = () => rawDisplayService.getSettings().timeZone;
       const outboundService = new OutboundService(this.#database, {
+        timeZone: householdTimeZone,
         secrets: secretsService,
         readings: {
           renamed: (id, label) => linkedReadingsRef.current?.renamed(id, label),
@@ -570,7 +566,11 @@ class FoundationApplication implements Application {
               ...(context.current.reason === null ? {} : { reason: context.current.reason }),
             },
           }),
-        onSweep: (nowMs) => equipmentRef.current?.check(nowMs),
+        timeZone: householdTimeZone,
+        onSweep: (nowMs) => {
+          equipmentRef.current?.check(nowMs);
+          emptySoonRef.current?.(nowMs);
+        },
         onTargetedUpdate: (update) => {
           liveUpdates.publish({ name: "health.updated", tapId: update.tapId });
         },
@@ -1045,6 +1045,18 @@ class FoundationApplication implements Application {
         kind: "maintenance-key",
       });
       const forecastService = createForecastService(this.#database);
+      const database = this.#database;
+      emptySoonRef.current = (nowMs) =>
+        checkEmptySoon(
+          database,
+          {
+            taps: rawTapService,
+            health: healthService,
+            forecasts: forecastService,
+            outbound: outboundService,
+          },
+          nowMs,
+        );
       const rawSystemService = new SystemService({
         database: this.#database,
         activityService: createActivityService(this.#database),
@@ -1133,7 +1145,7 @@ class FoundationApplication implements Application {
             database: this.#database,
             secrets: secretsService,
             outboundService,
-            publicContextResolver,
+            timeZone: householdTimeZone,
             messageNamesResolver,
             liveState,
             watchedEntities: (id) => homeAssistantSensors.watchedEntities(id),

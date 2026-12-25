@@ -25,6 +25,9 @@ import {
 } from "./types.ts";
 import { passesFilter, type EventSeverity } from "./filter.ts";
 import type { LiveStateOptions } from "./live-state.ts";
+import { quietUntil, URGENT_CHECKS, type QuietHours } from "./quiet-hours.ts";
+import { hasSentence } from "./sentences.ts";
+import { usesMessage } from "./template.ts";
 import {
   MQTT_PASSWORD_SLOT,
   type NormalizedDestinationConfig,
@@ -674,14 +677,20 @@ export function listDestinations(
   );
 }
 
+/** What is said about a Filled Keg only once. */
+export type FillNotice = "low" | "critical" | "empty_soon";
+
 /** The destinations that get an event, each with the settings it is queued under. */
 export function resolveTargets(
   database: DatabaseExecutor,
-  { event_type: eventType, identifiers }: EventEnvelope,
-  severities: readonly EventSeverity[] = [],
+  envelope: EventEnvelope,
+  severities: readonly EventSeverity[],
+  timeZone: string,
 ): readonly { readonly destinationId: string; readonly destinationVersionId: string }[] {
+  const { event_type: eventType, identifiers } = envelope;
   if (!(EVENT_TYPES as readonly string[]).includes(eventType))
     invalid("eventType", "is not registered");
+  const occurredAt = new Date(envelope.occurred_at);
   return database
     .prepare<
       [string],
@@ -705,7 +714,15 @@ export function resolveTargets(
     .filter((row) => {
       const config = jsonObject(row.config_json, "configJson");
       // My own JSON without a template for events: this destination only gets live state.
-      if (config.payloadFormat === "template" && readSettings(config).templates.event === null)
+      const { templates, quietHours } = readSettings(config);
+      if (config.payloadFormat === "template" && templates.event === null) return false;
+      // By the morning nobody wants to read about each glass of last night.
+      if (eventType === "pour.completed" && quietUntil(quietHours, occurredAt, timeZone) !== null)
+        return false;
+      const isForPeople =
+        config.payloadFormat === "discord" ||
+        (config.payloadFormat === "template" && usesMessage(templates.event!));
+      if (isForPeople && !hasSentence(envelope, subscriptionsFor(database, row.version_id)))
         return false;
       return passesFilter(readFilter(config), identifiers, severities);
     })
@@ -1157,6 +1174,126 @@ export function listDeliveryHistory(
       updatedAt: row.updated_at,
       terminalAt: row.terminal_at,
     }));
+}
+
+/** Whether something was already said about a Filled Keg. */
+export function hasFillNotice(
+  database: DatabaseExecutor,
+  fillId: string,
+  notice: FillNotice,
+): boolean {
+  return (
+    database
+      .prepare<[string, string], { readonly notice: string }>(
+        "SELECT notice FROM fill_notices WHERE fill_id = ? AND notice = ?",
+      )
+      .get(fillId, notice) !== undefined
+  );
+}
+
+/** Remembers that something is said about a Filled Keg; false when it already was. */
+export function recordFillNotice(
+  database: DatabaseExecutor,
+  fillId: string,
+  notice: FillNotice,
+  at: string,
+): boolean {
+  return (
+    database
+      .prepare<[string, string, string]>(
+        "INSERT INTO fill_notices (fill_id, notice, sent_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+      )
+      .run(fillId, notice, at).changes === 1
+  );
+}
+
+/** The destinations that are on and have quiet hours. */
+export function listQuietHours(
+  database: DatabaseExecutor,
+): readonly { readonly destinationId: string; readonly quietHours: QuietHours }[] {
+  return database
+    .prepare<[], { readonly id: string; readonly config_json: string }>(
+      `SELECT d.id, c.config_json
+       FROM outbound_destinations d
+       JOIN outbound_destination_profiles p ON p.destination_id = d.id
+       JOIN outbound_destination_configs c ON c.version_id = p.current_version_id
+       WHERE d.enabled = 1 AND p.retired_at IS NULL
+         AND json_extract(c.config_json, '$.quietHours') IS NOT NULL`,
+    )
+    .all()
+    .flatMap(({ id: destinationId, config_json: json }) => {
+      const { quietHours } = readSettings(jsonObject(json, "configJson"));
+      return quietHours === null ? [] : [{ destinationId, quietHours }];
+    });
+}
+
+/**
+ * Lets what is due before the end of quiet hours wait until then. Waiting is not a failed try, so
+ * the time since a message began to fail stands still.
+ */
+export function holdDeliveries(
+  database: DatabaseExecutor,
+  destinationId: string,
+  until: string,
+  sendUrgent: boolean,
+  now: string,
+): void {
+  database
+    .prepare<[number, string, string, string, string, string, number, string]>(
+      `UPDATE outbound_deliveries
+       SET state = CASE WHEN state = 'leased' THEN 'retry' ELSE state END,
+           lease_owner = NULL, lease_expires_at = NULL,
+           active_failure_started_at = strftime(
+             '%Y-%m-%dT%H:%M:%fZ', active_failure_started_at, '+' || ? || ' seconds'
+           ),
+           next_attempt_at = ?, updated_at = ?, revision = revision + 1
+       WHERE destination_id = ?
+         AND ((state IN ('pending', 'retry') AND next_attempt_at < ?)
+              OR (state = 'leased' AND lease_expires_at <= ?))
+         AND NOT (? = 1 AND event_id IN (
+           SELECT id FROM outbound_events
+           WHERE event_type = 'health.transitioned'
+             AND json_extract(envelope_json, '$.data.check_id') IN (SELECT value FROM json_each(?))
+         ))`,
+    )
+    .run(
+      Math.round((Date.parse(until) - Date.parse(now)) / 1_000),
+      until,
+      now,
+      id(destinationId, "destinationId"),
+      until,
+      now,
+      sendUrgent ? 1 : 0,
+      JSON.stringify(URGENT_CHECKS),
+    );
+}
+
+/** Looks at waiting messages again, because the hours they wait for changed. */
+export function releaseHeldDeliveries(
+  database: DatabaseExecutor,
+  destinationId: string,
+  now: string,
+): void {
+  database
+    .prepare<[string, string, string, string]>(
+      `UPDATE outbound_deliveries SET next_attempt_at = ?, updated_at = ?, revision = revision + 1
+       WHERE destination_id = ? AND state IN ('pending', 'retry') AND next_attempt_at > ?`,
+    )
+    .run(now, now, id(destinationId, "destinationId"), now);
+}
+
+/** Messages that wait for exactly this moment, the end of quiet hours. */
+export function countHeldDeliveries(
+  database: DatabaseExecutor,
+  destinationId: string,
+  until: string,
+): number {
+  return database
+    .prepare<[string, string], { readonly count: number }>(
+      `SELECT count(*) AS count FROM outbound_deliveries
+       WHERE destination_id = ? AND state IN ('pending', 'retry') AND next_attempt_at = ?`,
+    )
+    .get(id(destinationId, "destinationId"), until)!.count;
 }
 
 /** Events that will still be sent, first tries and retries alike. */

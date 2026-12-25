@@ -5,6 +5,7 @@ import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { createOutboundService } from "../src/features/outbound/service.ts";
+import { STARTING_TEMPLATES } from "../src/features/outbound/template.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
@@ -99,13 +100,27 @@ void test("a connection's page says what it is set to, and links to each page", 
   const { admin, hook, chat, home } = await taproom(context);
   assert.match(
     text(await admin.get(hook)),
-    /Filter Everything Message format Standard Tapboard JSON Live state Off/u,
+    /Filter Everything Quiet hours Off Message format Standard Tapboard JSON Live state Off/u,
   );
   assert.match(text(await admin.get(chat)), /Message format Discord message Live state Off/u);
   const house = await admin.get(home);
-  assert.match(text(house), /Filter Everything Live state Off/u);
+  assert.match(text(house), /Filter Everything Quiet hours Off Live state Off/u);
   assert.doesNotMatch(house, /\/format"/u, "Home Assistant's events have one format");
   assert.equal((await admin.submit(`${home}/format`, {})).status, 303);
+});
+
+void test("each event has its switch under the right heading", async (context) => {
+  const r = await taproom(context);
+  const page = await r.admin.get(r.chat);
+  const under = (heading: string) =>
+    [
+      ...new RegExp(`aria-label="${heading}">(.*?)</section>`, "su")
+        .exec(page)![1]!
+        .matchAll(/name="subscription_(\w+)"/gu),
+    ].map(([, name]) => name);
+  assert.deepEqual(under("Alerts"), ["keg_low", "keg_empty_soon", "health_transitioned"]);
+  assert.equal(under("Serving").length, 3);
+  assert.equal(under("System").length, 1);
 });
 
 void test("a filter is saved, shown and explained, and an empty one never means everything", async (context) => {
@@ -145,6 +160,72 @@ void test("a filter is saved, shown and explained, and an empty one never means 
     error((await r.save(page, { equipment: "all" })).body),
     /Choose which Taps it gets/u,
   );
+});
+
+void test("quiet hours are saved, shown and kept, and only sensible ones", async (context) => {
+  const r = await taproom(context);
+  const page = `${r.chat}/filter`;
+  const field = (html: string, name: string) =>
+    new RegExp(`name="${name}"[^>]*?(?:value="([^"]*)")`, "u").exec(html)?.[1];
+  const before = await r.admin.get(page);
+  assert.doesNotMatch(before, /name="quiet" value="on" checked/u);
+  assert.deepEqual([field(before, "quietFrom"), field(before, "quietUntil")], ["22:00", "08:00"]);
+  assert.match(before, /name="quietUrgent" value="on" checked/u);
+  const everything = { taps: "all", equipment: "all", minSeverity: "" };
+  const night = { quiet: "on", quietFrom: "23:30", quietUntil: "07:15" };
+  assert.equal((await r.save(page, { ...everything, ...night })).status, 303);
+  assert.deepEqual(r.config(r.chat).quietHours, { from: 1410, until: 435, urgent: false });
+  assert.match(text(await r.admin.get(r.chat)), /Quiet hours 11:30 PM to 7:15 AM/u);
+  const after = await r.admin.get(page);
+  assert.deepEqual([field(after, "quietFrom"), field(after, "quietUntil")], ["23:30", "07:15"]);
+  assert.doesNotMatch(after, /name="quietUrgent" value="on" checked/u);
+
+  for (const wrong of [{ quietFrom: "07:15" }, { quietUntil: "" }, { quietFrom: "25:00" }]) {
+    const refused = await r.save(page, { ...everything, ...night, ...wrong });
+    assert.equal(refused.status, 200);
+    assert.notEqual(error(refused.body), "", JSON.stringify(wrong));
+    assert.match(refused.body, /name="quiet" value="on" checked/u, "what was typed stays");
+  }
+  assert.equal(r.config(r.chat).quietHours?.from, 1410);
+  await r.save(page, everything);
+  assert.equal(r.config(r.chat).quietHours, null);
+
+  const broker = await r.add("mqtt", { label: "Broker", url: "mqtt://broker.invalid" });
+  assert.doesNotMatch(await r.admin.get(`${broker}/filter`), /name="quiet/u);
+  assert.doesNotMatch(text(await r.admin.get(broker)), /Quiet hours/u);
+});
+
+void test("the ready-made templates for ntfy and Gotify can be saved, and preview the sentence", async (context) => {
+  const r = await taproom(context);
+  for (const { key, event } of STARTING_TEMPLATES.filter(({ key }) =>
+    ["ntfy", "gotify"].includes(key),
+  )) {
+    const values = {
+      payloadFormat: "template",
+      eventTemplate: JSON.stringify(event),
+      stateTemplate: "",
+    };
+    const shown = await r.admin.submit(`${r.hook}/format/preview`, { revision: "x", ...values });
+    assert.match(
+      String(previews(shown.body)[0]!.message),
+      /^\p{Extended_Pictographic}.* poured/u,
+      key,
+    );
+    assert.equal((await r.save(`${r.hook}/format`, values)).status, 303, key);
+    assert.match(
+      await r.admin.get(`${r.hook}/format`),
+      new RegExp(`name="start" value="${key}"`, "u"),
+    );
+  }
+});
+
+void test("a row for an extra header is empty until it is filled in", async (context) => {
+  const r = await taproom(context);
+  const page = await r.admin.get(r.hook);
+  const rows = [...page.matchAll(/name="((?:static|secret)_header_\d+_(?:name|value))"([^>]*)/gu)];
+  assert.ok(rows.length > 0);
+  for (const [, name, rest] of rows)
+    assert.equal(/value="([^"]*)"/u.exec(rest ?? "")?.[1] ?? "", "", name);
 });
 
 void test("a page that was opened before another change doesn't overwrite it", async (context) => {
@@ -188,7 +269,7 @@ void test("each format has a preview from made-up data, also for a Mystery Tap",
   );
   const discord = await preview({ payloadFormat: "discord", ...mystery });
   assert.equal(previews(discord).length, 1);
-  assert.match(text(discord), /Mystery Tap · Tap 99.*Discord gets no live state/u);
+  assert.match(text(discord), /of Mystery Tap poured\..*Discord gets no live state/u);
   assert.equal(
     r.config(r.hook).transport === "webhook" && r.config(r.hook).showMysteryNames,
     false,
@@ -322,7 +403,13 @@ void test("Home Assistant gets sensors to paste, for what it is sent", async (co
   );
   const html = await r.admin.get(page);
   assert.doesNotMatch(html, /<script>x|PRIVATE-TOKEN/u);
-  const yaml = unescaped(/readonly[^>]*>([\s\S]*?)<\/textarea>/u.exec(html)![1]!);
+  assert.match(
+    text(html),
+    /event_type: tapboard_event .*trigger\.event\.data\.message is defined/u,
+  );
+  const yaml = unescaped(
+    /For configuration\.yaml <textarea[^>]*>([\s\S]*?)<\/textarea>/u.exec(html)![1]!,
+  );
   assert.match(yaml, new RegExp(`id: "${r.left.id}"`, "u"));
   assert.doesNotMatch(yaml, new RegExp(r.right.id, "u"));
   assert.match(yaml, /- name: "Tapboard Tap 1 level"/u);

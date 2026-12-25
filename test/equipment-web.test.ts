@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
 import {
-  formatDiscordEvent,
+  formatEvent,
   formatStandardEvent,
 } from "../src/features/outbound/transports/formatters.ts";
+import { NO_NAMES } from "../src/features/outbound/messages.ts";
+import { NO_TEMPLATES } from "../src/features/outbound/template.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
@@ -125,8 +127,8 @@ void test("an Equipment event carries its ID and never its name, and Discord tex
       return { schema_version, event_type, identifiers, data };
     }),
     [
-      { state: "active", severity: "warning" },
-      { state: "healthy", severity: "none" },
+      { state: "active", severity: "warning", previous_state: "healthy" },
+      { state: "healthy", severity: "none", previous_state: "active" },
     ].map((state) => ({
       schema_version: 1,
       event_type: "health.transitioned",
@@ -137,12 +139,24 @@ void test("an Equipment event carries its ID and never its name, and Discord tex
   assert.doesNotMatch(events.join(), new RegExp(NAME, "u"));
   const discord = events.map(
     (event) =>
-      (JSON.parse(formatDiscordEvent(event, () => ({ title: "CO₂ tank" }))) as { content: string })
-        .content,
+      (
+        JSON.parse(
+          formatEvent(event, {
+            payloadFormat: "discord",
+            templates: NO_TEMPLATES,
+            showMystery: false,
+            namesResolver: () => ({
+              ...NO_NAMES,
+              equipment: { name: "CO₂ tank", kind: "co2_tank" },
+            }),
+            sentence: { eventTypes: [], timeZone: "UTC", now: new Date() },
+          }),
+        ) as { content: string }
+      ).content,
   );
   assert.deepEqual(discord, [
-    "CO₂ tank: weight outside its limits",
-    "CO₂ tank: weight warning ended",
+    "🟡 CO₂ tank: the weight is outside its limits.",
+    "✅ CO₂ tank: the weight is back within its limits.",
   ]);
 });
 

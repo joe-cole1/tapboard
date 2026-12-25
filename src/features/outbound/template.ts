@@ -18,7 +18,8 @@ const BOTH = ["event", "state"] as const;
 
 /** Every field a template can use. A new one also needs its value, in `messages.ts`. */
 export const TEMPLATE_FIELDS = [
-  { name: "event.summary", meaning: "What happened, in a few words", in: EVENT },
+  { name: "event.message", meaning: "What happened, as a sentence for a person", in: EVENT },
+  { name: "event.summary", meaning: "What happened, in a few technical words", in: EVENT },
   { name: "event.type", meaning: "The kind of event, such as pour.completed", in: EVENT },
   { name: "event.id", meaning: "The event's own ID", in: EVENT },
   { name: "event.time", meaning: "When it happened (UTC)", in: EVENT },
@@ -27,6 +28,8 @@ export const TEMPLATE_FIELDS = [
   { name: "event.volume_us_fl_oz", meaning: "Pour: volume in US fluid ounces", in: EVENT },
   { name: "event.remaining_percent", meaning: "Low keg: percent left", in: EVENT },
   { name: "event.threshold_percent", meaning: "Low keg: the limit it went below", in: EVENT },
+  { name: "event.days_remaining", meaning: "Empty soon: days left, about", in: EVENT },
+  { name: "event.lost_ml", meaning: "Slow leak: mL lost overnight", in: EVENT },
   { name: "event.reason", meaning: "Keg ended: why", in: EVENT },
   { name: "event.check", meaning: "Health warning: the check", in: EVENT },
   { name: "event.state", meaning: "Health warning or connection: its state", in: EVENT },
@@ -170,8 +173,24 @@ export const STARTING_TEMPLATES = [
     key: "text",
     label: "One line of text",
     note: null,
-    event: { text: "{{event.summary}} (Tap {{tap.number}}, {{beverage.name}})" },
+    event: { text: "{{event.message}}" },
     state: { text: "Tap {{tap.number}}: {{beverage.name}}, {{level.percent}}% left" },
+    omitEmpty: false,
+  },
+  {
+    key: "ntfy",
+    label: "ntfy",
+    note: "Use the address of your ntfy server without the topic, such as https://ntfy.sh, and put your own topic in the template.",
+    event: { topic: "my-taproom", title: "Tapboard", message: "{{event.message}}" },
+    state: null,
+    omitEmpty: false,
+  },
+  {
+    key: "gotify",
+    label: "Gotify",
+    note: "Use your Gotify address with /message at the end, and add your app token as a secret header named X-Gotify-Key.",
+    event: { title: "Tapboard", message: "{{event.message}}", priority: 5 },
+    state: null,
     omitEmpty: false,
   },
   {
@@ -214,3 +233,8 @@ export const STARTING_TEMPLATES = [
     omitEmpty: true,
   },
 ] as const;
+
+/** Whether a template for events shows the sentence, so an event without one isn't worth sending. */
+export function usesMessage(template: string): boolean {
+  return [...template.matchAll(PLACEHOLDER)].some(([, name]) => name === "event.message");
+}

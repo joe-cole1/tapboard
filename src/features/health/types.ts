@@ -1,4 +1,5 @@
 import type { HEALTH_EVIDENCE_KEYS } from "./evidence-contract.ts";
+import type { NightLoss } from "./slow-leak.ts";
 
 /**
  * Stable machine identifiers for the health checks in the v2 contract.
@@ -23,6 +24,7 @@ export const HEALTH_CHECK_IDS = [
   "suspected_leak",
   "serving_temperature",
   "line_cleaning_due",
+  "slow_leak",
   ...THRESHOLD_HEALTH_CHECK_IDS,
 ] as const;
 
@@ -60,6 +62,8 @@ export interface LowKegHealthConfig {
   readonly criticalPercent: number;
   readonly fixedThresholdMl: number;
   readonly settlingMs: number;
+  /** Say this many days before the keg is probably empty; 0 never does. */
+  readonly emptySoonDays: number;
 }
 
 export interface ScaleAvailabilityHealthConfig {
@@ -93,6 +97,10 @@ export interface LineCleaningDueHealthConfig {
   readonly criticalGraceDays: number;
 }
 
+export interface SlowLeakHealthConfig {
+  readonly enabled: boolean;
+}
+
 /** A threshold check's ranges, in its metric's canonical unit. */
 export interface ThresholdHealthConfig {
   readonly enabled: boolean;
@@ -109,6 +117,7 @@ export type HealthConfig = {
   readonly suspected_leak: SuspectedLeakHealthConfig;
   readonly serving_temperature: ServingTemperatureHealthConfig;
   readonly line_cleaning_due: LineCleaningDueHealthConfig;
+  readonly slow_leak: SlowLeakHealthConfig;
 } & { readonly [K in ThresholdHealthCheckId]: ThresholdHealthConfig };
 
 /** A null value explicitly clears a per-Tap field back to its inherited value. */
@@ -219,6 +228,11 @@ export interface HealthEvaluationInput {
   readonly lineCleanedAtMs?: number | null;
   /** The due date under today's settings; without it, it is counted from the last cleaning. */
   readonly lineCleaningDueAtMs?: number | null;
+  /**
+   * What the keg lost in each night that counts, newest first; null when the Tap has no scale to
+   * tell it.
+   */
+  readonly nightLosses?: readonly NightLoss[] | null;
   readonly previous?: HealthPreviousState | null;
 }
 
@@ -258,6 +272,9 @@ export type HealthReason =
   | "leak_movement_reset"
   | "leak_epoch_reset"
   | "leak_suppressed"
+  | "overnight_waiting"
+  | "overnight_steady"
+  | "overnight_loss"
   | "line_cleaned_missing"
   | "line_cleaning_current"
   | "line_cleaning_due"

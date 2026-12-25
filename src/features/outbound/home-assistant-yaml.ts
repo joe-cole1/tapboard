@@ -76,3 +76,19 @@ export function homeAssistantYaml(
   ];
   return lines.length === 0 ? "" : `${["template:", ...lines].join("\n")}\n`;
 }
+
+/** An automation that shows Tapboard's messages on a phone, to paste into its YAML editor. */
+export const PHONE_AUTOMATION_YAML = `alias: Tapboard messages
+triggers:
+  - trigger: event
+    event_type: tapboard_event
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.message is defined }}"
+actions:
+  - action: notify.notify
+    data:
+      message: "{{ trigger.event.data.message }}"
+mode: queued
+max: 50
+`;

@@ -5,6 +5,7 @@ export const EVENT_TYPES = [
   "fill.ended",
   "pour.completed",
   "keg.low",
+  "keg.empty_soon",
   "health.transitioned",
   "integration.status_changed",
 ] as const;
@@ -34,12 +35,23 @@ export interface PourCompletedData {
 export interface KegLowData {
   readonly remaining_percent: number;
   readonly threshold_percent: number;
+  /** `critical` says it is below the lower limit. Events from before this field have none. */
+  readonly severity?: "warning" | "critical";
+}
+
+export interface KegEmptySoonData {
+  readonly days_remaining: number;
+  readonly threshold_days: number;
 }
 
 export interface HealthTransitionedData {
   readonly check_id: HealthCheckId | EquipmentCheckId;
   readonly state: "healthy" | "degraded" | "active";
   readonly severity: "none" | "info" | "warning" | "critical";
+  /** What the check said before; left out when it had nothing to say yet. */
+  readonly previous_state?: "healthy" | "degraded" | "active";
+  /** A slow leak: what the keg lost overnight. */
+  readonly lost_ml?: number;
 }
 
 export interface IntegrationStatusChangedData {
@@ -53,6 +65,7 @@ export type EventData =
   | FillEndedData
   | PourCompletedData
   | KegLowData
+  | KegEmptySoonData
   | HealthTransitionedData
   | IntegrationStatusChangedData;
 
@@ -112,6 +125,13 @@ export const EVENT_REGISTRY: Readonly<Record<EventType, EventDefinition>> = {
   },
   "keg.low": {
     eventType: "keg.low",
+    supersedable: false,
+    requiresCoalescingKey: false,
+    coalescingKeyMaxBytes: 0,
+    requiresIdentifier: true,
+  },
+  "keg.empty_soon": {
+    eventType: "keg.empty_soon",
     supersedable: false,
     requiresCoalescingKey: false,
     coalescingKeyMaxBytes: 0,

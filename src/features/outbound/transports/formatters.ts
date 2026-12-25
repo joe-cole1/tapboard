@@ -3,11 +3,11 @@ import { serializeEventEnvelope } from "../../events/envelope.ts";
 import type {
   EventData,
   EventEnvelope,
-  EventIdentifiers,
   EventType,
   FillEndedData,
   HealthTransitionedData,
   IntegrationStatusChangedData,
+  KegEmptySoonData,
   KegLowData,
   PourCompletedData,
 } from "../../events/types.ts";
@@ -23,15 +23,10 @@ import {
 import { fillTemplate, NO_TEMPLATES, type MessageTemplates } from "../template.ts";
 import type { PayloadFormat } from "../types.ts";
 import { SAMPLES } from "../samples.ts";
-import type {
-  EventEnvelopeInput,
-  PublicEventContext,
-  PublicEventContextResolver,
-} from "../transport-types.ts";
+import { eventSentence, type SentenceSettings } from "../sentences.ts";
+import type { EventEnvelopeInput } from "../transport-types.ts";
 
 const MAX_DISCORD_CONTENT_BYTES = 1_000;
-const MAX_PUBLIC_TITLE_BYTES = 160;
-const MAX_PUBLIC_TAP_NUMBER = 1_000_000;
 
 function parseEnvelope(input: EventEnvelopeInput): EventEnvelope {
   if (typeof input !== "string") return input;
@@ -61,16 +56,9 @@ export function formatStandardEvent(input: EventEnvelopeInput): string {
   return serializeEventEnvelope(input);
 }
 
-function boundedText(
-  value: unknown,
-  maximumBytes: number,
-  preserveNewlines = false,
-): string | undefined {
+function boundedText(value: unknown, maximumBytes: number): string | undefined {
   if (typeof value !== "string") return undefined;
-  const controls = preserveNewlines
-    ? /[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f]/gu
-    : /[\u0000-\u001f\u007f]/gu;
-  const normalized = value.replace(controls, " ").trim();
+  const normalized = value.replace(/[\u0000-\u001f\u007f]/gu, " ").trim();
   if (normalized.length === 0) return undefined;
   if (Buffer.byteLength(normalized, "utf8") <= maximumBytes) return normalized;
 
@@ -82,43 +70,6 @@ function boundedText(
   return `${result}…`;
 }
 
-function safeContext(
-  identifiers: EventIdentifiers,
-  data: EventData,
-  resolver: PublicEventContextResolver | undefined,
-  showMystery: boolean,
-): PublicEventContext {
-  if (resolver === undefined) return {};
-  try {
-    const resolved = resolver(identifiers, data, showMystery);
-    if (resolved === undefined || typeof resolved !== "object" || resolved === null) return {};
-
-    const tapNumber =
-      typeof resolved.tapNumber === "number" &&
-      Number.isSafeInteger(resolved.tapNumber) &&
-      resolved.tapNumber > 0 &&
-      resolved.tapNumber <= MAX_PUBLIC_TAP_NUMBER
-        ? resolved.tapNumber
-        : undefined;
-    const title = boundedText(resolved.title, MAX_PUBLIC_TITLE_BYTES);
-    return {
-      ...(tapNumber === undefined ? {} : { tapNumber }),
-      ...(title === undefined ? {} : { title }),
-    };
-  } catch {
-    return {};
-  }
-}
-
-function contextLabel(context: PublicEventContext): string {
-  if (context.tapNumber !== undefined && context.title !== undefined) {
-    return `${context.title} · Tap ${context.tapNumber}`;
-  }
-  if (context.tapNumber !== undefined) return `Tap ${context.tapNumber}`;
-  if (context.title !== undefined) return context.title;
-  return "Tapboard";
-}
-
 function finiteNumber(value: unknown): string {
   return typeof value === "number" && Number.isFinite(value) ? String(value) : "unknown";
 }
@@ -127,7 +78,8 @@ function reason(data: EventData): string {
   return (data as FillEndedData).reason;
 }
 
-function discordTitle(eventType: EventType): string {
+/** `event.summary` has had these words since templates began, so saved templates keep them. */
+function summaryTitle(eventType: EventType): string {
   switch (eventType) {
     case "fill.assigned":
       return "Fill assigned";
@@ -137,6 +89,8 @@ function discordTitle(eventType: EventType): string {
       return "Pour completed";
     case "keg.low":
       return "Keg low";
+    case "keg.empty_soon":
+      return "Keg empty soon";
     case "health.transitioned":
       return "Health transitioned";
     case "integration.status_changed":
@@ -155,7 +109,7 @@ const EQUIPMENT_READINGS: Readonly<
   equipment_availability: { name: "missing readings", problem: "no readings" },
 };
 
-function discordDetails(eventType: EventType, data: EventData): string {
+function summaryDetails(eventType: EventType, data: EventData): string {
   switch (eventType) {
     case "fill.assigned":
       return "A fill was assigned.";
@@ -169,6 +123,8 @@ function discordDetails(eventType: EventType, data: EventData): string {
         low.threshold_percent,
       )}%`;
     }
+    case "keg.empty_soon":
+      return `about ${finiteNumber((data as KegEmptySoonData).days_remaining)} days left`;
     case "health.transitioned": {
       const health = data as HealthTransitionedData;
       const check = boundedText(health.check_id, 48) ?? "health";
@@ -204,7 +160,12 @@ export function formatTestEvent(
     const { envelope, names } = SAMPLES.pour;
     const sample = { ...envelope, event_id: eventId, occurred_at: occurredAt };
     if (payloadFormat === "names") return formatNamedEvent(sample, names);
-    if (templates.event !== null) return formatTemplateEvent(sample, names, templates);
+    if (templates.event !== null)
+      return formatTemplateEvent(sample, names, templates, {
+        eventTypes: [],
+        timeZone: "UTC",
+        now: new Date(occurredAt),
+      });
     return formatState({ ...SAMPLES.tap.state, sent_at: occurredAt }, templates);
   }
   return JSON.stringify(
@@ -221,38 +182,22 @@ export function formatTestEvent(
   );
 }
 
-/**
- * Build a deterministic, intentionally small Discord webhook body.  Only the
- * six registered event shapes are rendered; arbitrary envelope data is never
- * dumped or interpreted as a template.
- */
-export function formatDiscordEvent(
-  input: EventEnvelopeInput,
-  resolver?: PublicEventContextResolver,
-  showMystery = false,
+/** A Discord message: one line, which also reads well in a phone's notification. */
+function formatDiscordEvent(
+  envelope: EventEnvelope,
+  names: MessageNames,
+  sentence: SentenceSettings,
 ): string {
-  const envelope = parseEnvelope(input);
-  // Validate the complete envelope before looking at event fields.  This also
-  // keeps the formatter's accepted contract aligned with the standard adapter.
-  serializeEventEnvelope(envelope);
-  const context = safeContext(envelope.identifiers, envelope.data, resolver, showMystery);
-  const title = discordTitle(envelope.event_type);
-  const contextLine = contextLabel(context);
-  const details = discordDetails(envelope.event_type, envelope.data);
-  // Without the name, a phone's notification would not say what is wrong.
-  const subject = envelope.identifiers.equipment_id == null ? title : contextLine;
-  const content =
-    boundedText(`${subject}: ${details}`, MAX_DISCORD_CONTENT_BYTES) ?? "Tapboard event";
-  const description =
-    boundedText(`${contextLine}\n${details}`, MAX_DISCORD_CONTENT_BYTES, true) ?? contextLine;
-  return canonicalizeJson(
-    {
-      allowed_mentions: { parse: [] },
-      content,
-      embeds: [{ description, title }],
-    },
-    { maxBytes: 4_096, maxDepth: 4, maxKeys: 4, maxArrayItems: 4 },
-  );
+  // Only an event that was queued before the connection became a Discord one has no sentence.
+  const line = eventSentence(envelope, names, sentence) ?? eventSummary(envelope);
+  return canonicalizeJson({
+    allowed_mentions: { parse: [] },
+    content: boundedText(line, MAX_DISCORD_CONTENT_BYTES) ?? "Tapboard event",
+  });
+}
+
+function eventSummary({ event_type: type, data }: EventEnvelope): string {
+  return `${summaryTitle(type)}: ${summaryDetails(type, data)}`;
 }
 
 function eventNames(
@@ -272,10 +217,14 @@ function formatTemplateEvent(
   envelope: EventEnvelope,
   names: MessageNames,
   { event, omitEmpty }: MessageTemplates,
+  sentence: SentenceSettings,
 ): string {
   if (event === null) throw new TypeError("There is no template for events");
-  const summary = `${discordTitle(envelope.event_type)}: ${discordDetails(envelope.event_type, envelope.data)}`;
-  return fillTemplate(event, eventValues(envelope, names, summary), omitEmpty);
+  const values = eventValues(envelope, names, {
+    summary: eventSummary(envelope),
+    message: eventSentence(envelope, names, sentence),
+  });
+  return fillTemplate(event, values, omitEmpty);
 }
 
 export interface EventFormat {
@@ -283,22 +232,36 @@ export interface EventFormat {
   readonly templates: MessageTemplates;
   /** The operator lets this destination see the names a Mystery Tap hides. */
   readonly showMystery: boolean;
-  readonly contextResolver?: PublicEventContextResolver | undefined;
   readonly namesResolver?: MessageNamesResolver | undefined;
+  readonly sentence: SentenceSettings;
 }
 
 /** The body of a webhook message about an event. */
 export function formatEvent(input: EventEnvelopeInput, format: EventFormat): string {
   const { payloadFormat, templates, showMystery } = format;
   if (payloadFormat === "standard") return formatStandardEvent(input);
-  if (payloadFormat === "discord")
-    return formatDiscordEvent(input, format.contextResolver, showMystery);
   const envelope = parseEnvelope(input);
   serializeEventEnvelope(envelope);
   const names = eventNames(envelope, format.namesResolver, showMystery);
-  return payloadFormat === "names"
-    ? formatNamedEvent(envelope, names)
-    : formatTemplateEvent(envelope, names, templates);
+  if (payloadFormat === "names") return formatNamedEvent(envelope, names);
+  return payloadFormat === "discord"
+    ? formatDiscordEvent(envelope, names, format.sentence)
+    : formatTemplateEvent(envelope, names, templates, format.sentence);
+}
+
+/**
+ * The event Home Assistant gets: the standard envelope with one extra key, `message`, when there
+ * is something to say.
+ */
+export function formatHomeAssistantEvent(
+  input: EventEnvelopeInput,
+  format: Pick<EventFormat, "showMystery" | "namesResolver" | "sentence">,
+): string {
+  const envelope = parseEnvelope(input);
+  const standard = JSON.parse(serializeEventEnvelope(envelope)) as Record<string, unknown>;
+  const names = eventNames(envelope, format.namesResolver, format.showMystery);
+  const message = eventSentence(envelope, names, format.sentence);
+  return canonicalizeJson(message === null ? standard : { ...standard, message });
 }
 
 /** The body of a live state message; without a template it is the state itself. */

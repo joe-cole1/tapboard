@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 
 import { canonicalizeJson } from "../../../shared/canonical-json.ts";
-import type { StateMessage } from "../messages.ts";
+import type { MessageNamesResolver, StateMessage } from "../messages.ts";
 import { LIVE_STATE_MARKER } from "../state-sensors.ts";
-import { formatStandardEvent } from "./formatters.ts";
+import { DEFAULT_SENTENCE_SETTINGS, type SentenceSettings } from "../sentences.ts";
+import { formatHomeAssistantEvent } from "./formatters.ts";
 import {
   failureResult,
   successResult,
@@ -67,28 +68,23 @@ export const nativeWebSocketFactory: WebSocketFactory = (url, headers) => {
 };
 
 export interface HomeAssistantDestination {
-  readonly destinationId?: string;
-  readonly id?: string;
+  readonly destinationId: string;
   /** Immutable delivery-bound version metadata for connection-state evidence. */
   readonly destinationVersionId?: string;
-  readonly baseUrl?: string;
-  readonly url?: string;
+  readonly baseUrl: string;
   readonly token: string;
   /** Extra headers for the connection request, such as a reverse proxy's login. */
   readonly headers?: Readonly<Record<string, string>>;
-  /** Explicit logical binding generation supplied by the caller. */
-  readonly bindingGeneration?: string | number | null;
   /** Changes when a secret is replaced, even when the URL is unchanged. */
-  readonly tokenGeneration?: string | number | null;
-  /** Alias accepted by callers that version credentials explicitly. */
-  readonly tokenVersion?: string | number | null;
-  /** Optional endpoint/config generation; URL changes are always detected. */
-  readonly endpointVersion?: string | number | null;
+  readonly bindingGeneration?: string | number | null;
+  readonly showMysteryNames?: boolean;
+  readonly namesResolver?: MessageNamesResolver;
+  /** What a sentence needs to know; without it, times are in UTC. */
+  readonly sentence?: SentenceSettings;
 }
 
 export interface HomeAssistantTransportOptions {
   readonly webSocketFactory?: WebSocketFactory;
-  readonly createWebSocket?: WebSocketFactory;
   readonly connectTimeoutMs?: number;
   readonly authTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
@@ -235,7 +231,7 @@ function bindingGeneration(value: unknown): string | undefined {
 }
 
 function urlInput(destination: HomeAssistantDestination): string {
-  const value = destination.baseUrl ?? destination.url;
+  const value: unknown = destination.baseUrl;
   if (typeof value !== "string" || value.length === 0) {
     throw new TypeError("Home Assistant base URL is invalid");
   }
@@ -364,7 +360,7 @@ function credentialFingerprint(secret: string, headers: Readonly<Record<string, 
 }
 
 function resolveDestination(input: HomeAssistantDestination): BoundDestination {
-  const destinationId = identity(input.destinationId ?? input.id);
+  const destinationId = identity(input.destinationId);
   const destinationVersionId = optionalMetadata(
     input.destinationVersionId,
     "destination version ID",
@@ -374,9 +370,7 @@ function resolveDestination(input: HomeAssistantDestination): BoundDestination {
   const wsUrl = deriveHomeAssistantWebSocketUrl(baseUrl);
   const secret = token(input.token);
   const headers = input.headers ?? {};
-  const generation = bindingGeneration(
-    input.bindingGeneration ?? input.tokenGeneration ?? input.tokenVersion,
-  );
+  const generation = bindingGeneration(input.bindingGeneration);
   const normalizedGeneration = generation ?? "";
   return {
     destinationId,
@@ -410,8 +404,7 @@ export class HomeAssistantConnectionManager {
   #stopped = false;
 
   constructor(options: HomeAssistantTransportOptions = {}) {
-    this.#webSocketFactory =
-      options.webSocketFactory ?? options.createWebSocket ?? nativeWebSocketFactory;
+    this.#webSocketFactory = options.webSocketFactory ?? nativeWebSocketFactory;
     this.#connectTimeoutMs = boundedDuration(options.connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
     this.#authTimeoutMs = boundedDuration(options.authTimeoutMs, DEFAULT_AUTH_TIMEOUT_MS);
     this.#requestTimeoutMs = boundedDuration(options.requestTimeoutMs, DEFAULT_REQUEST_TIMEOUT_MS);
@@ -435,7 +428,13 @@ export class HomeAssistantConnectionManager {
     destinationInput: HomeAssistantDestination,
     envelope: EventEnvelopeInput,
   ): Promise<TransportAttemptResult> {
-    return this.#send(destinationInput, "tapboard_event", () => formatStandardEvent(envelope));
+    return this.#send(destinationInput, "tapboard_event", () =>
+      formatHomeAssistantEvent(envelope, {
+        showMystery: destinationInput.showMysteryNames === true,
+        namesResolver: destinationInput.namesResolver,
+        sentence: destinationInput.sentence ?? DEFAULT_SENTENCE_SETTINGS(),
+      }),
+    );
   }
 
   /** A Tap's or Equipment's current state, as the event `tapboard_state`. */

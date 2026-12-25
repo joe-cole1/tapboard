@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import type { QuietHours } from "./quiet-hours.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { parseBrokerUrl } from "../../shared/network-address.ts";
 import { EVENT_TYPES, type EventType } from "../events/types.ts";
@@ -335,9 +336,29 @@ function validateLiveState(value: LiveStateSettings): LiveStateSettings {
   return result;
 }
 
+function validateQuietHours(value: QuietHours): QuietHours {
+  const { from, until, urgent } = value;
+  const isMinute = (minute: unknown): boolean =>
+    Number.isInteger(minute) && (minute as number) >= 0 && (minute as number) < 1_440;
+  if (!isMinute(from) || !isMinute(until) || typeof urgent !== "boolean")
+    fail("quiet hours", "need a start and an end time");
+  if (from === until) fail("quiet hours", "can't start and end at the same time");
+  return { from, until, urgent };
+}
+
+/** The quiet hours of a stored configuration. Ones that can't be read are none. */
+function readQuietHours({ quietHours }: Record<string, unknown>): QuietHours | null {
+  if (quietHours === undefined) return null;
+  try {
+    return validateQuietHours(quietHours as QuietHours);
+  } catch {
+    return null;
+  }
+}
+
 /** Only what is set, so a configuration saved before these existed is unchanged. */
 function storedSettings(
-  { filter, showMysteryNames, liveState }: SendingSettings,
+  { filter, showMysteryNames, liveState, quietHours }: SendingSettings,
   templates: MessageTemplates,
 ): Record<string, unknown> {
   const set = Object.entries(filter).filter(([, value]) => value !== null);
@@ -346,6 +367,7 @@ function storedSettings(
     ...(set.length === 0 ? {} : { filter: Object.fromEntries(set) }),
     ...(showMysteryNames ? { showMysteryNames } : {}),
     ...(liveState === null ? {} : { liveState }),
+    ...(quietHours === null ? {} : { quietHours }),
     ...(event === null && state === null && !omitEmpty
       ? {}
       : {
@@ -363,6 +385,7 @@ const SETTINGS_KEYS = [
   "filter",
   "showMysteryNames",
   "liveState",
+  "quietHours",
   "templates",
   "topicWord",
   "discovery",
@@ -408,6 +431,7 @@ export function readSettings(
       typeof config.liveState === "object" && config.liveState !== null
         ? { ...DEFAULT_LIVE_STATE, ...(config.liveState as Partial<LiveStateSettings>) }
         : null,
+    quietHours: readQuietHours(config),
     templates: {
       event: template(templates.event),
       state: template(templates.state),
@@ -513,7 +537,10 @@ export type DestinationConfigInput = Pick<
   | "payloadFormat"
   | "allowPrivateNetwork"
 > &
-  Pick<OutboundSettingsInput, "filter" | "showMysteryNames" | "liveState" | "templates">;
+  Pick<
+    OutboundSettingsInput,
+    "filter" | "showMysteryNames" | "liveState" | "quietHours" | "templates"
+  >;
 
 function normalizeBroker({
   brokerUrl,
@@ -574,6 +601,10 @@ export function normalizeDestinationConfig(
       filter: input.filter === undefined ? NO_FILTER : validateFilter(input.filter),
       showMysteryNames: input.showMysteryNames === true,
       liveState,
+      quietHours:
+        input.quietHours == null || transport === "mqtt"
+          ? null
+          : validateQuietHours(input.quietHours),
     },
     transport === "webhook" && input.templates !== undefined
       ? validateTemplates(input.templates)

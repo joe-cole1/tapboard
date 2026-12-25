@@ -9,6 +9,7 @@ import type { EventEnvelope, EventType } from "../events/types.ts";
 import type { EventIdentifiers } from "../events/types.ts";
 import { findActiveAssignmentByTapId } from "../taps/repository.ts";
 import { findFillById } from "../fills/repository.ts";
+import { quietUntil } from "./quiet-hours.ts";
 import type { EventSeverity } from "./filter.ts";
 import type {
   AssignmentClosedEventContext,
@@ -58,7 +59,10 @@ import {
   dismissFailedDestinationDeliveries,
   insertDestinationBase,
   insertVersionConfig,
+  countHeldDeliveries,
   countWaitingDeliveries,
+  recordFillNotice,
+  releaseHeldDeliveries,
   listDeliveryHistory,
   listDestinationProfiles,
   listDestinationConfigJson,
@@ -317,16 +321,11 @@ function healthSeverity(value: string): "none" | "info" | "warning" | "critical"
     : undefined;
 }
 
-function numberEvidence(evidence: unknown, names: readonly string[]): number | undefined {
-  if (typeof evidence !== "object" || evidence === null || Array.isArray(evidence))
-    return undefined;
-  const record = evidence as Record<string, unknown>;
-  for (const name of names) {
-    const value = record[name];
-    if (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100)
-      return value;
-  }
-  return undefined;
+/** A number that a check gives as evidence, if it has it. */
+function numberEvidence(evidence: unknown, name: string): number | undefined {
+  if (typeof evidence !== "object" || evidence === null) return undefined;
+  const value = (evidence as Record<string, unknown>)[name];
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
 function eventEnvelope(
@@ -688,6 +687,10 @@ export class OutboundService implements OutboundAdmissionPort {
     });
   }
 
+  #timeZone(): string {
+    return this.#options.timeZone?.() ?? "UTC";
+  }
+
   get(destinationId: string): OutboundDestination | undefined {
     return readDestination(this.#database, validateOutboundId(destinationId, "destinationId"), {
       secrets: safeSecretDescriptors(this.#options.secrets),
@@ -698,6 +701,15 @@ export class OutboundService implements OutboundAdmissionPort {
   /** The newest deliveries, or the newest in one state. */
   listDeliveries(destinationId: string, limit = 100, state?: OutboundDeliveryHistoryItem["state"]) {
     return listDeliveryHistory(this.#database, destinationId, limit, state);
+  }
+
+  /** Messages that wait for the end of quiet hours, or null when it isn't quiet now. */
+  heldMessages(destinationId: string): { readonly count: number; readonly until: Date } | null {
+    const quiet = this.get(destinationId)?.currentVersion?.config.quietHours ?? null;
+    const until = quietUntil(quiet, new Date(clock(this.#now)), this.#timeZone());
+    if (until === null) return null;
+    const count = countHeldDeliveries(this.#database, destinationId, until.toISOString());
+    return count === 0 ? null : { count, until };
   }
 
   countWaiting(destinationId: string): number {
@@ -742,7 +754,7 @@ export class OutboundService implements OutboundAdmissionPort {
     event: EventEnvelope,
     severities: readonly EventSeverity[] = [],
   ): OutboundAdmissionResult {
-    const targets = resolveTargets(database, event, severities);
+    const targets = resolveTargets(database, event, severities, this.#timeZone());
     if (targets.length === 0) return { status: "no_targets" };
     return this.#admitEnvelope(database, event, targets);
   }
@@ -815,36 +827,78 @@ export class OutboundService implements OutboundAdmissionPort {
         ? {}
         : { fill_id: active.fillId, keg_id: active.kegId, beverage_id: active.beverageId }),
     };
+    const previousState = healthState(context.previousState ?? "");
+    const lost =
+      context.checkId === "slow_leak"
+        ? numberEvidence(context.current.evidence, "lossMl")
+        : undefined;
     const event = eventEnvelope(
       "health.transitioned",
       identifiers,
-      { check_id: context.checkId, state, severity },
+      {
+        check_id: context.checkId,
+        state,
+        severity,
+        ...(previousState === undefined ? {} : { previous_state: previousState }),
+        ...(lost === undefined ? {} : { lost_ml: lost }),
+      },
       context.occurredAt,
       this.#ids,
     );
     const result = this.admit(database, event, severities);
-    if (context.checkId === "low_keg" && state !== "healthy") {
-      const remaining = numberEvidence(context.current.evidence, [
-        "currentPercent",
-        "remainingPercent",
-        "remaining_percent",
-      ]);
-      const threshold = numberEvidence(context.current.evidence, [
-        "thresholdPercent",
-        "threshold_percent",
-      ]);
-      if (remaining !== undefined && threshold !== undefined) {
-        const lowEvent = eventEnvelope(
-          "keg.low",
-          identifiers,
-          { remaining_percent: remaining, threshold_percent: threshold },
-          context.occurredAt,
-          this.#ids,
-        );
-        this.admit(database, lowEvent, severities);
-      }
-    }
+    if (context.checkId === "low_keg" && state === "active" && active !== undefined)
+      this.#kegLow(database, active.fillId, identifiers, severity, context);
     return result;
+  }
+
+  /** Says that a keg is low, and later that it is almost empty: each once in its life. */
+  #kegLow(
+    database: DatabaseExecutor,
+    fillId: string,
+    identifiers: EventIdentifiers,
+    severity: string,
+    { current: { evidence }, occurredAt }: HealthTransitionEventContext,
+  ): void {
+    const remaining = numberEvidence(evidence, "currentPercent");
+    const threshold = numberEvidence(evidence, "thresholdPercent");
+    if (remaining === undefined || threshold === undefined) return;
+    const at = new Date(occurredAt).toISOString();
+    const isCritical = severity === "critical";
+    const isNew = recordFillNotice(database, fillId, isCritical ? "critical" : "low", at);
+    // After "almost empty" there is no news in "low".
+    if (isCritical) recordFillNotice(database, fillId, "low", at);
+    if (!isNew) return;
+    const level = isCritical ? "critical" : "warning";
+    const event = eventEnvelope(
+      "keg.low",
+      identifiers,
+      { remaining_percent: remaining, threshold_percent: threshold, severity: level },
+      occurredAt,
+      this.#ids,
+    );
+    this.admit(database, event, [level]);
+  }
+
+  /** Says once that a keg will probably be empty soon. */
+  kegEmptySoon(
+    database: DatabaseExecutor,
+    context: {
+      readonly tapId: string;
+      readonly fillId: string;
+      readonly daysRemaining: number;
+      readonly thresholdDays: number;
+      readonly occurredAt: string;
+    },
+  ): void {
+    if (!recordFillNotice(database, context.fillId, "empty_soon", context.occurredAt)) return;
+    const event = eventEnvelope(
+      "keg.empty_soon",
+      fillIdentifiers(database, context.fillId, context.tapId),
+      { days_remaining: context.daysRemaining, threshold_days: context.thresholdDays },
+      context.occurredAt,
+      this.#ids,
+    );
+    this.admit(database, event, ["warning"]);
   }
 
   integrationStatusChanged(
@@ -874,7 +928,7 @@ export class OutboundService implements OutboundAdmissionPort {
       this.#ids,
       key,
     );
-    const targets = resolveTargets(database, event);
+    const targets = resolveTargets(database, event, [], this.#timeZone());
     if (targets.length === 0) return { status: "no_targets" };
     return this.#admitEnvelope(database, event, targets, key);
   }
@@ -1023,6 +1077,7 @@ export class OutboundService implements OutboundAdmissionPort {
       change.filter !== undefined ||
       change.showMysteryNames !== undefined ||
       change.liveState !== undefined ||
+      change.quietHours !== undefined ||
       change.templates !== undefined ||
       change.staticHeaders !== undefined ||
       change.secretHeaders !== undefined;
@@ -1075,6 +1130,7 @@ export class OutboundService implements OutboundAdmissionPort {
       filter: change.filter === undefined ? currentConfig.filter : change.filter,
       showMysteryNames: change.showMysteryNames ?? currentConfig.showMysteryNames,
       liveState: change.liveState === undefined ? currentConfig.liveState : change.liveState,
+      quietHours: change.quietHours === undefined ? currentConfig.quietHours : change.quietHours,
       staticHeaders: change.staticHeaders ?? currentConfig.staticHeaders,
       secretHeaders:
         change.secretHeaders ??
@@ -1127,6 +1183,12 @@ export class OutboundService implements OutboundAdmissionPort {
       if (config.secretHeaders.some((header) => header.slot === previous.slot)) continue;
       store?.remove("outbound", id, previous.slot, { now: this.#now });
     }
+    // What waits for the end of the old hours is looked at again under the new ones.
+    if (
+      change.quietHours !== undefined &&
+      JSON.stringify(change.quietHours) !== JSON.stringify(currentConfig.quietHours)
+    )
+      releaseHeldDeliveries(this.#database, id, now);
     // Queued deliveries for the old address are dropped and failed ones made final (no
     // Retry), so they cannot resolve replacement secrets.
     let dismissedDeliveries = 0;

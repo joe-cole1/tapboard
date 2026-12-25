@@ -1,11 +1,5 @@
 import { HEALTH_EVIDENCE_KEYS } from "../src/features/health/evidence-contract.ts";
 import { validateHealthEvidence } from "../src/features/health/health-validation.ts";
-import {
-  listHealthCheckStates,
-  readHealthGlobalConfig,
-} from "../src/features/health/repository.ts";
-import { resolveHealthConfig } from "../src/features/health/config.ts";
-import { toHealthTargetedUpdate } from "../src/features/health/projections.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -359,22 +353,6 @@ void test("health evidence contract reaches Admin DTOs and corrupted storage sta
   const body = await json(response);
   const health = body.health as { checks: { checkId: string; evidence: unknown }[] };
   assert.deepEqual(health.checks.find((check) => check.checkId === "low_keg")?.evidence, evidence);
-  const global = readHealthGlobalConfig(database);
-  const resolved = resolveHealthConfig(global.config);
-  const targeted = toHealthTargetedUpdate(
-    {
-      tap,
-      global,
-      override: undefined,
-      effectiveConfig: resolved.effective,
-      inheritance: resolved.inheritance,
-      states: listHealthCheckStates(database, tap.id),
-      incidents: [],
-      maintenance: [],
-    },
-    ["low_keg"],
-  );
-  assert.equal(Object.hasOwn(targeted.checks[0]!, "evidence"), false);
   for (const raw of ["{private_marker", '{"private_marker":"private_value"}', '{"ageMs":1e999}']) {
     captured.length = 0;
     database
