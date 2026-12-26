@@ -1,5 +1,7 @@
 /** Brewers' words for the codes the flavor model and recipe reader explain themselves with. */
 const FLAVOR_NOTES: Readonly<Record<string, string>> = {
+  adjunct_dose_unknown: "An addition lacks a usable dose, batch size or flavor threshold",
+  lactose_floor: "Lactose sets a minimum sweetness estimate only",
   abv_warmth_proxy: "From the ABV",
   acidulated_malt_requires_review: "Acidulated malt can make this beer more tart than shown",
   all_zero_aroma_meaning_unverified: "Brewfather lists every hop aroma as zero",

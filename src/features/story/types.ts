@@ -334,6 +334,12 @@ export interface PublicBeverageGuidance {
 
 export type FlavorSupport = "supported" | "limited" | "unavailable";
 export interface FlavorAxisResult {
+  /** Admin evidence only. A minimum alone cannot set a public point or finish band. */
+  readonly bound?: {
+    readonly kind: "lower_bound";
+    readonly minimum: number;
+    readonly unit: "proxy_0_5";
+  };
   readonly value: number | null;
   readonly source: SensorySource;
   readonly support: FlavorSupport;
