@@ -13,7 +13,7 @@ Revision 3 replaces revision 2. The swipe deck, its server-built cards, fingerpr
 | PR  | Deliverable                                                                                  | State           |
 | --- | -------------------------------------------------------------------------------------------- | --------------- |
 | 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)   |
-| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Next            |
+| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | In progress     |
 | 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | After 2         |
 | 4   | Calibration report                                                                           | After 3         |
 | 5   | Style notes: the Style lines, the "usual for the style" range and the out-of-style line      | Waiting on BJCP |
@@ -32,7 +32,7 @@ Update this table in each PR.
 - The recipe's pick and its reason are always available on the form.
 - A switch hides the recipe until each bar is answered. With it on, an untouched bar is **skipped**, because nobody can agree with something they haven't seen.
 - Anyone in Admin can taste. Tastings don't record who.
-- The latest tasting is what guests see. Every tasting is kept with its date, so averaging can be added later. **Don't build averaging now.**
+- The latest tasting is what guests see. Every tasting is kept with its date, for the later work in section 10.
 - The style never changes what guests see. It only helps the person tasting.
 - The calibration report stays. Out-of-style notes stay as one plain line, with no badge and nothing to dismiss.
 
@@ -376,4 +376,28 @@ Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 5. PR 3 ch
 
 ## 9. Not part of this
 
-Averaging tastings, naming tasters, guests' own flavor votes, automatic tuning, reminders that notify, swipe gestures, mash temperature or titratable acidity models, and downloading style data. Ask the operator before adding any of them.
+Combining or averaging tastings, naming tasters, guests' own flavor votes, automatic tuning, reminders that notify, swipe gestures, mash temperature or titratable acidity models, and downloading style data. Ask the operator before adding any of them.
+
+## 10. Later: v6
+
+**Don't build any of this in v5.** The operator has agreed the direction below, not a design. It is here so that v5 doesn't block it.
+
+**One brewer, many days: a timeline.** A beer that starts hoppy and fades should show that change. Averaging its tastings would describe a beer that never existed. So v6 shows how each bar moved from tasting to tasting, such as "Hop aroma: Saturated → Pronounced → Moderate". Guests still see the latest. This needs only what v5 already stores.
+
+**Many people, one evening: a tasting party.** Friends taste the same keg and their answers become one result.
+
+- Someone in Admin starts it for a keg and ends it. Guests join by scanning a code, on a guest page of their own. They never enter Admin.
+- The recipe is always hidden and an untouched bar is always skipped, so nobody counts as agreeing by doing nothing. The style lines are hidden too.
+- Each bar takes the **middle** answer, not the average: half Dry and half Sweet isn't Balanced. Admin also sees the spread, such as "7 of 10 said High". Words are the three picked most often.
+- Nobody sees results while it runs. Once it ends, Admin sees them, and **someone in Admin must approve the result before guests see it.** Until then, guests keep seeing what they saw before. A result that is turned down changes nothing.
+- An approved result is saved as **one** tasting, so twelve guests don't outweigh every other tasting of that beer.
+
+Still to decide: how to stop one guest answering many times without identifying anyone, the fewest answers that make a result, what an even split does, and what is kept of single answers.
+
+**What this asks of v5** is only good boundaries, with no extra columns, flags or settings:
+
+- One registry of axes and labels, and one step bar that doesn't depend on an Admin page or session.
+- One place that decides which tasting guests see.
+- The rules that turn a posted form into answers are a pure function, apart from the Admin route.
+
+v6 brings its own migration.
