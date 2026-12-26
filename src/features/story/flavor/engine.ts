@@ -13,6 +13,8 @@ import { ACID_MALT, CATALOG_VERSION, lovibondOf, SOURING_CULTURE } from "./catal
 import { FAMILY_CHARACTER, SUGAR_CHARACTER } from "./catalog-data.ts";
 import type { FermentableFamily } from "./catalog-types.ts";
 import {
+  adjunctDose,
+  batchLitres,
   composition,
   gristPercentScale,
   inGrist,
@@ -248,7 +250,7 @@ function scalar(inputs: BrewingInputs, key: keyof BrewingInputs["scalars"]): num
   return finite(value) ? value : null;
 }
 function refs(rows: readonly ResolvedRow[]): string[] {
-  return rows.map((row) => row.ingredient.sourcePath);
+  return rows.flatMap((row) => row.sourcePaths);
 }
 function predictions(
   inputs: BrewingInputs,
@@ -265,7 +267,7 @@ function predictions(
     og = scalar(inputs, "og"),
     ibu = scalar(inputs, "ibu"),
     abv = scalar(inputs, "abv"),
-    volume = scalar(inputs, "volume");
+    volume = batchLitres(inputs);
   const validFg = fg !== null && fg >= 0.98 && fg <= 1.06 ? fg : null;
   const validOg = og !== null && og > 1 && og <= 1.2 ? og : null;
   const validAbv = abv !== null && abv >= 0 && abv <= 25 ? abv : null;
@@ -285,8 +287,12 @@ function predictions(
     axes.bitterness = result(
       bitterBase - (validFg === null ? 0 : interpolateCurve(validFg, FIXED_CURVE_1)!),
       ["ibu_intensity_proxy"],
-      selected("ibu"),
-      [...limitations("ibu", "fg"), "ibu_is_not_sensory_measurement"],
+      [...selected("ibu"), ...(validFg === null ? [] : selected("fg"))],
+      [
+        ...limitations("ibu"),
+        ...(validFg !== null ? limitations("fg") : []),
+        "ibu_is_not_sensory_measurement",
+      ],
     );
   if (validAbv !== null)
     axes.alcohol = result((validAbv - 3) / 2, ["abv_warmth_proxy"], selected("abv"), [
@@ -301,11 +307,15 @@ function predictions(
     axes.malt = result(null, [reason]);
     axes.roast = result(null, [reason]);
   }
-  const unsupportedExtract = grist.fractions.some(
-    ({ row, fraction }) =>
-      fraction > 0.05 &&
-      (row.resolution.family === "extract_pale" || row.resolution.family === "extract_dark"),
-  );
+  const extractShare = grist.fractions.reduce((total, { row, fraction }) => {
+    const family = row.resolution.family;
+    return family === "extract_pale" ||
+      family === "extract_dark" ||
+      row.ingredient.type?.toLowerCase().includes("extract")
+      ? total + fraction
+      : total;
+  }, 0);
+  const unsupportedExtract = extractShare > 0.05 + 1e-12;
   if (unsupportedExtract) {
     axes.malt = result(null, ["extract_not_grist_equivalent"], refs(features.rows.fermentables));
     axes.roast = result(null, ["extract_not_grist_equivalent"], refs(features.rows.fermentables));
@@ -319,7 +329,10 @@ function predictions(
     axes.malt = result(
       malt * (validOg === null ? 1 : clamp((validOg - 1) / 0.05, 0.65, 1.35)),
       ["classified_grist_flavor_proxy"],
-      refs(features.rows.fermentables),
+      [
+        ...refs(features.rows.fermentables.filter(inGrist)),
+        ...(validOg !== null ? selected("og") : []),
+      ],
       validOg === null ? ["missing_strength_context"] : limitations("og"),
       validOg === null || !grist.absentSupported,
     );
@@ -346,7 +359,7 @@ function predictions(
     hopRows.every(
       (row) => finite(row.ingredient.grams) && row.ingredient.grams >= 0 && row.exposure !== null,
     );
-  if (hopsComplete && volume !== null && volume > 0 && volume <= 10000) {
+  if (hopsComplete && volume !== null) {
     const exposure = hopRows.reduce((sum, row) => sum + (row.exposure ?? 0), 0) / volume;
     axes.hops = result(
       saturate(exposure),
@@ -355,7 +368,7 @@ function predictions(
           ? "complete_schedule_no_conventional_hop_exposure"
           : "process_weighted_hop_dose_proxy",
       ],
-      refs(hopRows),
+      [...refs(hopRows), ...selected("volume")],
       [
         ...limitations("volume"),
         "volume_proxy_not_exact_addition_volume",
@@ -401,25 +414,48 @@ function predictions(
   const lactose = [...features.rows.fermentables, ...features.rows.miscs].filter(
     (row) => row.resolution.family === "lactose" || row.resolution.functions.includes("lactose"),
   );
-  if (volume !== null && volume > 0 && lactose.length > 0 && lactose.every((row) => row.mass > 0)) {
-    const floor = interpolateCurve(
-      lactose.reduce((sum, row) => sum + row.mass, 0) / volume,
-      FIXED_CURVE_5,
-    )!;
-    sweetness = Math.max(sweetness ?? 0, floor);
+  const knownLactose = lactose.filter((row) => row.mass > 0);
+  const floor =
+    volume !== null && knownLactose.length > 0
+      ? interpolateCurve(
+          knownLactose.reduce((sum, row) => sum + row.mass, 0) / volume,
+          FIXED_CURVE_5,
+        )
+      : null;
+  const incompleteLactose =
+    lactose.length > 0 && (volume === null || lactose.some((row) => row.missingMass));
+  if (sweetness !== null || floor !== null) {
+    const reasons =
+      sweetness === null
+        ? []
+        : [attenuationLimited ? "limited_attenuation_finish_proxy" : "fg_residual_extract_proxy"];
+    if (floor !== null) reasons.push("lactose_floor");
+    axes.sweetness = {
+      ...result(
+        sweetness === null ? null : Math.max(sweetness, floor ?? 0),
+        reasons,
+        [
+          ...finishReferences,
+          ...(sweetness !== null && bitterBase !== null ? selected("ibu") : []),
+          ...(floor === null ? [] : [...refs(knownLactose), ...selected("volume")]),
+        ],
+        [
+          ...finishLimitations,
+          ...(bitterBase !== null && sweetness !== null ? limitations("ibu") : []),
+          ...(floor === null ? [] : limitations("volume")),
+          "not_sugar_concentration",
+          ...(attenuationLimited ? ["attenuation_fallback"] : []),
+          ...(incompleteLactose ? ["adjunct_dose_unknown"] : []),
+        ],
+        attenuationLimited || validFg === null || incompleteLactose,
+      ),
+      ...(floor === null
+        ? {}
+        : { bound: { kind: "lower_bound", minimum: floor, unit: "proxy_0_5" } }),
+    };
   }
-  if (sweetness !== null)
-    axes.sweetness = result(
-      sweetness,
-      [attenuationLimited ? "limited_attenuation_finish_proxy" : "fg_residual_extract_proxy"],
-      [...finishReferences, ...refs(lactose)],
-      [
-        ...finishLimitations,
-        "not_sugar_concentration",
-        ...(attenuationLimited ? ["attenuation_fallback"] : []),
-      ],
-      attenuationLimited || validFg === null,
-    );
+  if (sweetness === null && floor === null && incompleteLactose)
+    axes.sweetness = result(null, ["adjunct_dose_unknown"], refs(lactose));
   let body =
     validFg === null
       ? validAttenuation === null
@@ -442,7 +478,11 @@ function predictions(
     axes.body = result(
       body,
       [attenuationLimited ? "limited_attenuation_body_proxy" : "fg_fullness_proxy"],
-      finishReferences,
+      [
+        ...finishReferences,
+        ...(validAbv === null ? [] : selected("abv")),
+        ...(adjunctPercent > 0 ? refs(features.rows.fermentables) : []),
+      ],
       [
         ...finishLimitations,
         ...limitations("abv"),
@@ -474,10 +514,10 @@ function predictions(
     row.resolution.descriptors.some((word) => ["tart", "sour", "acidic"].includes(word)),
   );
   const gristShared = grist.fractions.some(({ fraction }) => fraction > 0);
-  const acidulated = grist.fractions.some(
-    ({ row, fraction }) =>
-      ACID_MALT.test(row.ingredient.name ?? "") && (!gristShared || fraction > 0.03),
-  );
+  const acidRows = grist.fractions.filter(({ row }) => ACID_MALT.test(row.ingredient.name ?? ""));
+  const acidulated =
+    acidRows.length > 0 &&
+    (!gristShared || acidRows.reduce((sum, item) => sum + item.fraction, 0) > 0.03 + 1e-12);
   // Unknown grains, adjuncts, sugars and extracts cannot sour a beer; unknown other material
   // (fruit entered as a fermentable, for example) can.
   const unknownMaterial = features.rows.fermentables.some((row) => {
@@ -541,8 +581,9 @@ function predictions(
 function descriptorSelection(
   inputs: BrewingInputs,
   features: ReturnType<typeof resolveFeatures>,
-): FlavorDescriptor[] {
-  if (inputs.beverageType.toLowerCase() !== "beer") return [];
+): { descriptors: FlavorDescriptor[]; diagnostics: string[] } {
+  if (inputs.beverageType.toLowerCase() !== "beer") return { descriptors: [], diagnostics: [] };
+  const diagnostics = new Set<string>();
   // Linear "units" per (label, role) are summed before one saturation, so splitting an addition
   // never changes the result and each label belongs to its strongest contributor.
   const contributions = new Map<
@@ -553,14 +594,14 @@ function descriptorSelection(
     words: readonly string[],
     role: BrewingIngredientRole,
     units: number,
-    row: ResolvedRow,
+    paths: readonly string[],
   ) => {
     if (!(units > 0)) return;
     words.forEach((label, index) => {
       const entry = contributions.get(label) ?? { units: new Map(), refs: new Set<string>() };
       const weight = POSITION_WEIGHTS[Math.min(index, POSITION_WEIGHTS.length - 1)]!;
       entry.units.set(role, (entry.units.get(role) ?? 0) + units * weight);
-      entry.refs.add(row.ingredient.sourcePath);
+      for (const path of paths) entry.refs.add(path);
       contributions.set(label, entry);
     });
   };
@@ -568,30 +609,34 @@ function descriptorSelection(
   const gravity = clamp(og === null ? 1 : (og - 1) / 0.05, 0.65, 1.75);
   const grist = composition(features.rows.fermentables, features.coverage.fermentables);
   const roastPercent = roastShare(grist);
+  const sugars = grist.fractions.filter(
+    ({ row }) => row.resolution.family === "sugar" && !row.resolution.descriptors.length,
+  );
+  for (const sugar of SUGAR_CHARACTER) {
+    const parts = sugars.filter(({ row }) =>
+      sugar.pattern.test(row.ingredient.name?.toLowerCase() ?? ""),
+    );
+    const share = parts.reduce((sum, part) => sum + part.fraction, 0);
+    if (share + 1e-12 >= sugar.minFraction)
+      add(sugar.words, "fermentables", sugar.potency * share, refs(parts.map((p) => p.row)));
+  }
   for (const { row, fraction } of grist.fractions) {
-    if (row.resolution.family === "sugar" && !row.resolution.descriptors.length) {
-      const name = row.ingredient.name?.toLowerCase() ?? "";
-      const sugar = SUGAR_CHARACTER.find((item) => item.pattern.test(name));
-      if (sugar && fraction >= sugar.minFraction)
-        add(sugar.words, "fermentables", sugar.potency * fraction, row);
-      continue;
-    }
     const character = maltCharacter(row);
     const words = row.resolution.descriptors.length ? row.resolution.descriptors : character.words;
-    add(words, "fermentables", fraction * character.potency * gravity * 2.2, row);
+    add(words, "fermentables", fraction * character.potency * gravity * 2.2, row.sourcePaths);
   }
-  const volume = scalar(inputs, "volume");
-  const litres = volume !== null && volume > 0 && volume <= 10000 ? volume : null;
-  // Flavour adjuncts are dosed per litre wherever Brewfather lists them; an addition without a
-  // usable mass or volume counts as clearly noticeable.
-  const adjunctUnits = (row: ResolvedRow) => {
-    const noticeable = row.resolution.noticeableGPerL;
-    return litres !== null && noticeable !== null && row.mass > 0
-      ? (2.5 * row.mass) / litres / noticeable
-      : 1.5;
-  };
-  for (const row of features.rows.fermentables)
-    if (!inGrist(row)) add(row.resolution.descriptors, "fermentables", adjunctUnits(row), row);
+  const litres = batchLitres(inputs);
+  for (const role of ["fermentables", "miscs"] as const) {
+    for (const row of features.rows[role]) {
+      if ((role === "fermentables" && inGrist(row)) || !row.resolution.descriptors.length) continue;
+      const dose = adjunctDose(row, litres);
+      if (dose.state === "ingredient_present") {
+        diagnostics.add("adjunct_dose_unknown");
+        continue;
+      }
+      add(row.resolution.descriptors, role, dose.salience, row.sourcePaths);
+    }
+  }
   if (litres !== null) {
     const exposure =
       features.rows.hops.reduce((sum, row) => sum + Math.max(0, row.exposure ?? 0), 0) / litres;
@@ -603,16 +648,19 @@ function descriptorSelection(
         [...new Set([...row.resolution.descriptors, ...providerAroma(row)])],
         "hops",
         (Math.max(0, row.exposure ?? 0) / litres) * scale,
-        row,
+        row.sourcePaths,
       );
   }
-  for (const row of features.rows.miscs)
-    add(row.resolution.descriptors, "miscs", adjunctUnits(row), row);
-  // Clean ale and lager strains add no chips; a lager's producer notes describe subtle balance.
-  for (const row of features.rows.yeasts) {
+  // Co-pitching multiple packages of one strain does not multiply its character.
+  const expressive = features.rows.yeasts.filter(
+    (row) =>
+      row.ingredient.type?.trim().toLowerCase() !== "lager" &&
+      row.resolution.descriptors.length > 0,
+  );
+  for (const group of Map.groupBy(expressive, (row) => row.resolution.id).values()) {
+    const row = group[0]!;
     const words = row.resolution.descriptors;
-    if (row.ingredient.type?.trim().toLowerCase() === "lager") continue;
-    add(words, "yeasts", words.some((word) => EXPRESSIVE_YEAST.has(word)) ? 3 : 1.1, row);
+    add(words, "yeasts", words.some((word) => EXPRESSIVE_YEAST.has(word)) ? 3 : 1.1, refs(group));
   }
   const ranked = [...contributions]
     .map(([label, entry]) => {
@@ -633,7 +681,7 @@ function descriptorSelection(
     perRole.set(role, count + 1);
     selected.push({ label, role, evidenceReferences });
   }
-  return selected;
+  return { descriptors: selected, diagnostics: [...diagnostics] };
 }
 /** Roast-weighted grist percent shared by the roast axis and hop-aroma masking. */
 function roastShare(grist: ReturnType<typeof composition>): number {
@@ -760,7 +808,7 @@ export function resolveFlavorProfile(input: SensoryProfileInput): FlavorCalculat
         finite(manual) && manual >= 0 && manual <= 10
           ? { ...result(manual / 2, ["manual_canonical_scale"]), source: "manual" }
           : result(null, ["invalid_manual_override"]);
-    } else if (axes[axis].value === null && baseline[axis] !== undefined)
+    } else if (axes[axis].value === null && !axes[axis].bound && baseline[axis] !== undefined)
       axes[axis] = {
         ...result(
           baseline[axis],
@@ -815,17 +863,22 @@ export function resolveFlavorProfile(input: SensoryProfileInput): FlavorCalculat
       return [axis, publicAxis];
     }),
   ) as FlavorCalculation["profile"];
+  const { descriptors, diagnostics: doseDiagnostics } =
+    inputs && features
+      ? descriptorSelection(inputs, features)
+      : { descriptors: [], diagnostics: [] };
   return {
     profile,
     processFacts: inputs?.processFacts ?? [],
     axes,
-    descriptors: inputs && features ? descriptorSelection(inputs, features) : [],
+    descriptors,
     processTags: inputs
       ? [...new Set(inputs.processFacts.map((fact) => processLabels[fact.kind]))]
       : [],
     coverage,
     scalars: inputs?.scalars ?? null,
     diagnostics: [
+      ...doseDiagnostics,
       ...(inputs?.diagnostics ?? []),
       ...(features ? massPercentageDisagreements(features) : []),
       ...(features

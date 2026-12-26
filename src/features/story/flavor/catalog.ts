@@ -6,7 +6,7 @@ export const CATALOG_VERSION = "tapboard-flavor-catalog-5";
 
 /** Bounded exact identity normalization, never substring matching. Accents fold away so
  * "Mittelfruh" and "Mittelfrüh" are one name. */
-function identity(value: string | null): string {
+export function identity(value: string | null): string {
   return (value ?? "")
     .slice(0, 240)
     .replace(/[®™℠]/g, "")
