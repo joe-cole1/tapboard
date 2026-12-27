@@ -48,16 +48,15 @@
       <table class="table table--wide">
         <caption class="sr-only">Counts for answers given with the recipe showing</caption>
         <thead><tr><th scope="col">Bar</th><th scope="col">Left as is</th><th scope="col">Tapped same</th>
-          <th scope="col">Higher</th><th scope="col">Lower</th><th scope="col">More bars misses</th><th scope="col">No stored estimate</th></tr></thead>
+          <th scope="col">Tapped higher</th><th scope="col">Tapped lower</th><th scope="col">No stored estimate</th></tr></thead>
         <tbody>
           <% for (const { label, visible } of it.report.bars) { %>
             <tr>
               <th scope="row"><%= label %></th>
               <td data-label="Left as is"><%= visible.left %></td>
               <td data-label="Tapped same"><%= visible.tappedSame %></td>
-              <td data-label="Higher"><%= visible.tappedHigher %></td>
-              <td data-label="Lower"><%= visible.tappedLower %></td>
-              <td data-label="More bars misses"><%= visible.moreBarsMisses %></td>
+              <td data-label="Tapped higher"><%= visible.tappedHigher %></td>
+              <td data-label="Tapped lower"><%= visible.tappedLower %></td>
               <td data-label="No stored estimate"><%= visible.missingStored %></td>
             </tr>
           <% } %>
@@ -92,7 +91,8 @@
     <p>Each bar uses the earliest eligible answer for each beer. Green tastings are excluded. A later kept answer may confirm a green tasting if the surviving history connects them without a gap.</p>
     <p>Today uses the current recipe and engine. When tasted uses the estimate saved with the answer.
       Each comparison counts the beers for which its estimate is available. Too low and too high describe the direction of the recipe estimate.</p>
-    <p>More bars misses. The recipe left this bar out, and your answer differed from its estimate. This uses the default display threshold. A previously selected bar can still appear on the form.</p>
+    <p>With predictions on, leaving an estimated bar as is counts as agreement, including None and Subtle. A tapped answer counts as the same, higher or lower than the stored estimate.</p>
+    <p>When predictions are off, the server stores the recipe estimate at save time for each answered bar.</p>
     <p>Agreement across all modes includes accepted recipe predictions. The blind breakdown counts answers given with both kinds of guidance off.
       Flavor can change with age and between Filled Kegs.</p>
   </details>

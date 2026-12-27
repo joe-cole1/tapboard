@@ -2,6 +2,7 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import { ApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
 import { appendActivity } from "../activity/index.ts";
+import type { RecipeFlavor } from "../story/flavor/recipe-flavor.ts";
 import { decide, matchesEdit } from "./answers.ts";
 import { TastingRepository } from "./repository.ts";
 import { parseForm, revision, type Form } from "./tasting-validation.ts";
@@ -71,7 +72,13 @@ export class TastingService {
       details: { change: operation, beverage_id: t.beverageId },
     });
   }
-  save(beverageId: string, form: Form, beer: boolean, editId?: string) {
+  save(
+    beverageId: string,
+    form: Form,
+    beer: boolean,
+    editId?: string,
+    readCurrentEstimates?: () => RecipeFlavor["axes"],
+  ) {
     const p = parseForm(form, beer, editId);
     const result = this.#db.withTransaction(() => {
       this.#requireBeverage(beverageId);
@@ -90,13 +97,16 @@ export class TastingService {
       if (owner && owner !== beverageId) conflict("This Filled Keg belongs to another beverage.");
       if (prior && prior.fillId !== (owner ? p.fillId : null))
         conflict("The Filled Keg has changed.");
-      const answers = decide(p.opening, p.choices, prior);
-      const error =
-        p.error ??
-        (!Object.keys(answers.axes).length && !answers.wordsAnswer
-          ? "Nothing to save yet. Answer at least one, or start over with engine predictions on."
-          : null);
-      if (error) return { id: p.id, changed: false, error };
+      if (p.error) return { id: p.id, changed: false, error: p.error };
+      const currentEstimates = beer && p.opening.hidden ? readCurrentEstimates?.() : undefined;
+      const answers = decide(p.opening, p.choices, prior, currentEstimates);
+      if (!Object.keys(answers.axes).length && !answers.wordsAnswer) {
+        const error =
+          beer && p.opening.hidden
+            ? "Nothing to save yet. Answer at least one, or start over with engine predictions on."
+            : "Nothing to save yet. Answer at least one.";
+        return { id: p.id, changed: false, error };
+      }
       const now = this.#clock();
       const tasting: Tasting = {
         ...answers,

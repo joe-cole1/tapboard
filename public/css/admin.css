@@ -1563,9 +1563,7 @@
   .tasting-style-picker,
   .tasting-style-picker > form,
   .taste-more > .cluster,
-  .taste-private > label,
-  .taste-more > p,
-  .taste-more > .taste-axis {
+  .taste-private > label {
     margin-block-start: var(--space-4);
   }
   .taste-form.form {

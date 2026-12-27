@@ -105,7 +105,12 @@ export function registerTastings(d: WebRouteDependencies) {
       matched,
       edit,
       styleChoice: setup
-        ? { selected: styleOverride, automatic: autoStyle, options: BEER_STYLES }
+        ? {
+            selected: styleOverride,
+            automatic: autoStyle,
+            options: BEER_STYLES,
+            guidance: { showRecipe, showStyle: matched ? styleSwitch : undefined },
+          }
         : null,
       restartHref:
         path +
@@ -131,19 +136,10 @@ export function registerTastings(d: WebRouteDependencies) {
       renderAdmin(d, response, request, context, "/admin/taste", "Tasting", activePath, page);
       return;
     }
-    const details = d.storyService.getAdminBeverageGuidance(id).flavorDetails!;
-    const r = details.recipe;
+    const { flavor: r } = d.storyService.getRecipeFlavor(detail);
     const o =
       parsed?.opening ??
-      opening(
-        r,
-        beer,
-        details.noRecipe,
-        beer && !showRecipe,
-        !!edit,
-        previous,
-        detail.sensoryOverrides,
-      );
+      opening(r, beer, beer && !showRecipe, !!edit, previous, detail.sensoryOverrides);
     const taps = assignedTaps(id);
     const fill = (
       taps.find((t) => t.tapNumber === tap) ?? (taps.length === 1 ? taps[0] : undefined)
@@ -183,7 +179,6 @@ export function registerTastings(d: WebRouteDependencies) {
       tap: tap ? String(tap) : "",
       hidden: o.hidden ? "1" : "0",
       style: style?.code ?? "",
-      more: o.more.join(","),
       initial: o.selectedWords === null ? "" : o.selectedWords.join(",") || "none",
       order: picks.slice(0, 3).join(","),
       top: o.top.join(","),
@@ -191,7 +186,7 @@ export function registerTastings(d: WebRouteDependencies) {
     if (edit) fields.revision = previous!.updatedAt;
     for (const row of rows) {
       const shown = o.shown[row.key];
-      if (shown !== undefined) fields["shown_" + row.key] = String(shown);
+      if (showRecipe && shown !== undefined) fields["shown_" + row.key] = String(shown);
       if (o.selected[row.key] !== undefined)
         fields["initial_" + row.key] = String(o.selected[row.key]);
     }
@@ -204,12 +199,11 @@ export function registerTastings(d: WebRouteDependencies) {
           ? styleNumber(presentation.abv)
           : null,
       ibu: showRecipe && presentation.ibu !== null ? styleNumber(presentation.ibu) : null,
-      styleSummary: style && styleRangeLine(style, presentation),
+      styleSummary: style && styleRangeLine(style, presentation, showRecipe),
       previous: previous ? timestampLabel(previous.tastedAt, display.timeZone) : null,
       action: path + "/tastings" + (edit ? "/" + edit : ""),
       fields: Object.entries(fields).map(([name, value]) => ({ name, value })),
-      bars: rows.filter((b) => !o.more.includes(b.key)),
-      more: rows.filter((b) => o.more.includes(b.key)),
+      bars: rows,
       fold: service.count() >= 3,
       suggestions,
       extra: vocabulary.filter((w) => !suggestions.includes(w)),
@@ -236,8 +230,14 @@ export function registerTastings(d: WebRouteDependencies) {
     root + "/tasting-style",
     (params, form) => {
       const path = base(params.id!);
-      if (form.returnTo === "taste")
-        return path + "/taste" + (/^[1-9]\d{0,8}$/.test(form.tap ?? "") ? "?tap=" + form.tap : "");
+      if (form.returnTo === "taste") {
+        const query = new URLSearchParams();
+        if (form.tap && /^[1-9]\d{0,8}$/.test(form.tap)) query.set("tap", form.tap);
+        if (form.showRecipe === "0" || form.showRecipe === "1")
+          query.set("recipe", form.showRecipe);
+        if (form.showStyle === "0" || form.showStyle === "1") query.set("style", form.showStyle);
+        return path + "/taste" + (query.size ? "?" + query.toString() : "");
+      }
       return path + (form.returnTo === "presentation" ? "/presentation" : "");
     },
     (form, _context, params) => {
@@ -334,6 +334,7 @@ export function registerTastings(d: WebRouteDependencies) {
           form,
           detail.effectivePresentation.beverageType === "beer",
           p.tastingId,
+          () => d.storyService.getRecipeFlavor(detail).flavor.axes,
         );
         if (result.error) return { error: result.error, form };
         return { url: path + "/tastings/" + result.id + tapSuffix(tapNumber(form.tap ?? "")) };

@@ -1,5 +1,5 @@
 import { requireUuid, validationError } from "../../shared/validation.ts";
-import type { Stop, TastingAxis } from "../story/flavor/recipe-flavor.ts";
+import type { Stop } from "../story/flavor/recipe-flavor.ts";
 import { axes, otherAxes, vocabulary } from "./answers.ts";
 import type { Choices, Opening } from "./types.ts";
 export type Form = Readonly<Record<string, string>>;
@@ -33,13 +33,11 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
   const hidden = f.hidden === "1";
   const styleCode = f.style || null;
   if (styleCode && (!beer || !/^[1-9][0-9]?[A-Z]$/.test(styleCode))) invalid();
-  const more = list(f.more, ["hopAroma", "roast", "tartness"]) as TastingAxis[];
   const top = list(f.top, vocabulary);
   const selectedWords =
     f.initial === "" ? null : f.initial === "none" ? [] : list(f.initial, vocabulary);
   const order = list(f.order, vocabulary);
-  if ((hidden && (more.length || selectedWords)) || (!beer && (more.length || top.length)))
-    invalid();
+  if ((hidden && selectedWords) || (!beer && top.length)) invalid();
   const shown: Opening["shown"] = {},
     selected: Opening["selected"] = {},
     stops: Choices["stops"] = {};
@@ -50,6 +48,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     "revision",
     "hidden",
     "style",
+    // Forms opened before the six-bar layout still post this field.
     "more",
     "top",
     "initial",
@@ -65,25 +64,20 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
       ["initial_", selected],
       ["", stops],
     ] as const) {
+      if (hidden && prefix === "shown_") continue;
       const k = prefix + a;
       fields.add(k);
       if (f[k] !== undefined) target[a] = stop(f[k]);
     }
     if (
       ((!beer || a === "tartness") && shown[a] !== undefined) ||
-      ((hidden || more.includes(a)) && selected[a] !== undefined)
-    )
-      invalid();
-    if (
-      more.includes(a) &&
-      a !== "tartness" &&
-      (shown[a] === undefined || shown[a] > (a === "roast" ? 0 : 1))
+      (hidden && selected[a] !== undefined)
     )
       invalid();
   }
   const checked: string[] = [];
   for (const [key, value] of Object.entries(f)) {
-    if (fields.has(key)) continue;
+    if (fields.has(key) || (hidden && key.startsWith("shown_"))) continue;
     if (!key.startsWith("word_") || value !== "1" || !vocabulary.includes(key.slice(5))) invalid();
     checked.push(key.slice(5));
   }
@@ -121,7 +115,6 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
       shown,
       selected,
       hidden,
-      more,
       top,
       selectedWords,
       ...(hidden && styleCode ? { styleGuided: true as const } : {}),

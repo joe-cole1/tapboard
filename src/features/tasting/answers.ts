@@ -39,16 +39,6 @@ export function typedStops(typed?: BeverageSensoryOverrides) {
   }
   return stops;
 }
-export function suggested(a: TastingAxis, r: RecipeFlavor, noRecipe: boolean) {
-  if (noRecipe) return true;
-  if (a === "tartness") return r.souring;
-  const stop = r.axes[a].stop;
-  return stop === null || !belowDisplayThreshold(a, stop);
-}
-
-export function belowDisplayThreshold(axis: TastingAxis, stop: Stop): boolean {
-  return (axis === "hopAroma" && stop <= 1) || (axis === "roast" && stop === 0);
-}
 function equal(a: string[] | null, b: string[] | null) {
   return (
     a === b || (a !== null && b !== null && a.length === b.length && a.every((v, i) => b[i] === v))
@@ -57,26 +47,22 @@ function equal(a: string[] | null, b: string[] | null) {
 export function opening(
   r: RecipeFlavor,
   beer: boolean,
-  noRecipe: boolean,
   hidden: boolean,
   edit: boolean,
   previous?: Answers,
   typed?: BeverageSensoryOverrides,
 ): Opening {
   const shown: Opening["shown"] = {},
-    selected: Opening["selected"] = {},
-    more: TastingAxis[] = [];
+    selected: Opening["selected"] = {};
   const top = hidden ? [] : r.words.slice(0, 3).map((w) => w.word);
   const legacy = typedStops(typed);
   for (const a of beer ? axes : otherAxes) {
+    if (hidden) continue;
     const s = r.axes[a].stop;
     if (s !== null) shown[a] = s;
-    if (hidden) continue;
     const row = previous?.axes[a];
     const stop = previous ? row?.stop : legacy[a];
-    if (stop !== undefined) {
-      if (!edit || row?.answer !== "left" || stop !== s) selected[a] = stop;
-    } else if (beer && !suggested(a, r, noRecipe)) more.push(a);
+    if (stop !== undefined && (!edit || row?.answer !== "left" || stop !== s)) selected[a] = stop;
   }
   const selectedWords =
     hidden ||
@@ -84,7 +70,7 @@ export function opening(
     (edit && previous.wordsAnswer === "left" && equal(top, previous.words))
       ? null
       : previous.words;
-  return { shown, selected, more, top, selectedWords, hidden };
+  return { shown, selected, top, selectedWords, hidden };
 }
 /** Check the opening selections against the unchanged revision and the estimates on the form.
  * A sync can have changed every estimate in the current recipe. */
@@ -92,7 +78,7 @@ export function matchesEdit(o: Opening, prior: Answers, beer: boolean) {
   for (const a of beer ? axes : otherAxes) {
     const row = prior.axes[a];
     const expected = row?.answer === "left" && row.stop === o.shown[a] ? undefined : row?.stop;
-    if (o.selected[a] !== expected || (row && o.more.includes(a))) return false;
+    if (o.selected[a] !== expected) return false;
   }
   const words =
     !prior.wordsAnswer || (prior.wordsAnswer === "left" && equal(o.top, prior.words))
@@ -100,11 +86,16 @@ export function matchesEdit(o: Opening, prior: Answers, beer: boolean) {
       : prior.words;
   return equal(o.selectedWords, words);
 }
-export function decide(o: Opening, c: Choices, edit?: Answers): Answers {
+export function decide(
+  o: Opening,
+  c: Choices,
+  edit?: Answers,
+  currentEstimates?: RecipeFlavor["axes"],
+): Answers {
   const rows: Answers["axes"] = {};
   for (const a of axes) {
     const v = c.stops[a],
-      recipeStop = o.shown[a] ?? null;
+      recipeStop = (o.hidden ? currentEstimates?.[a].stop : o.shown[a]) ?? null;
     if (edit && v === o.selected[a]) {
       const prior = edit.axes[a];
       if (prior) rows[a] = prior;
@@ -116,7 +107,7 @@ export function decide(o: Opening, c: Choices, edit?: Answers): Answers {
           o.hidden && !o.styleGuided ? "blind" : !edit && v === o.selected[a] ? "kept" : "tapped",
         ...(o.styleGuided ? { styleGuided: true } : {}),
       };
-    } else if (!o.hidden && !o.more.includes(a) && recipeStop !== null) {
+    } else if (!o.hidden && recipeStop !== null) {
       rows[a] = { stop: recipeStop, recipeStop, answer: "left" };
     }
   }

@@ -491,6 +491,7 @@ export function seedSimulation(
           },
         });
       } else if (number === 2 || number === 3) {
+        if (number === 3) tastings.setStyleOverride(beverageId, "20A");
         const r = recipeFlavor(readBrewingInputs(JSON.parse(beer.snapshotJson))!);
         for (const days of number === 2 ? [8, 2] : [4]) {
           const at = new Date(now().getTime() - days * DAY_MS).toISOString();
@@ -505,7 +506,12 @@ export function seedSimulation(
             wordsAnswer: "tapped",
             words: number === 2 ? [] : ["chocolate", "coffee"],
             axes: {
-              body: { answer: "tapped", stop: days === 8 ? 1 : 2, recipeStop: r.axes.body.stop },
+              body: {
+                answer: "tapped",
+                stop: days === 8 ? 1 : 2,
+                recipeStop: r.axes.body.stop,
+                ...(number === 3 ? { styleGuided: true } : {}),
+              },
               ...(number === 2 && days === 8 && r.axes.bitterness.stop !== null
                 ? {
                     bitterness: {

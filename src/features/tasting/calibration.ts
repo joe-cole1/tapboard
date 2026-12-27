@@ -1,6 +1,5 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { TASTING_AXES, type RecipeFlavor, type Stop } from "../story/flavor/recipe-flavor.ts";
-import { belowDisplayThreshold } from "./answers.ts";
 import { TastingRepository } from "./repository.ts";
 import type { AxisAnswer, Tasting } from "./types.ts";
 
@@ -46,7 +45,6 @@ function visibleCounts() {
     tappedSame: 0,
     tappedHigher: 0,
     tappedLower: 0,
-    moreBarsMisses: 0,
     missingStored: 0,
   };
 }
@@ -70,13 +68,11 @@ function tallyComparison(
 
 function tallyVisible(
   counts: ReturnType<typeof visibleCounts>,
-  axis: Axis,
   { stop, recipeStop, answer }: AxisRepresentative,
 ) {
   if (recipeStop === null) counts.missingStored++;
   else if (answer === "left") counts.left++;
   else if (stop === recipeStop) counts.tappedSame++;
-  else if (belowDisplayThreshold(axis, recipeStop)) counts.moreBarsMisses++;
   else if (stop > recipeStop) counts.tappedHigher++;
   else counts.tappedLower++;
 }
@@ -128,7 +124,7 @@ export function createCalibrationReader(
         } else if (answer.styleGuided) {
           bar.styleOnly++;
         } else {
-          tallyVisible(bar.visible, bar.axis, answer);
+          tallyVisible(bar.visible, answer);
         }
         const estimateDiffers =
           now !== null && answer.recipeStop !== null && now !== answer.recipeStop;
