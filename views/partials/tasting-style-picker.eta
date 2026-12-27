@@ -1,0 +1,17 @@
+<details class="disclosure tasting-style-picker">
+  <summary><%= it.selected||it.automatic?"Change BJCP tasting style":"Set BJCP tasting style" %></summary>
+  <form class="form" action="<%= it.path %>/tasting-style" method="post">
+    <input type="hidden" name="_csrf" value="<%= it.csrf %>" />
+    <input type="hidden" name="returnTo" value="<%= it.returnTo %>" />
+    <% if(it.tap){ %><input type="hidden" name="tap" value="<%= it.tap %>" /><% } %>
+    <label class="field">BJCP style
+      <select name="style">
+        <option value="">Automatic<%= it.automatic?" · "+it.automatic.name:"" %></option>
+        <% for(const option of it.options){ %>
+          <option value="<%= option.code %>"<% if(option.code===it.selected){ %> selected<% } %>><%= option.name %> (<%= option.code %>)</option>
+        <% } %>
+      </select>
+    </label>
+    <button class="button button--secondary" type="submit">Save BJCP style</button>
+  </form>
+</details>

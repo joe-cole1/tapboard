@@ -153,6 +153,7 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   await page.goto(`/admin/beverages/${manifest.taps[0]!.beverageId}/flavor`);
   await expect(page.getByRole("heading", { name: "What the estimate uses" })).toBeVisible();
   await page.getByRole("link", { name: "Taste this beer" }).click();
+  await page.getByRole("button", { name: "Start tasting" }).click();
   await page.locator('input[name=body][value="4"]').check();
   await page.getByRole("button", { name: "Save tasting" }).click();
   await expect(page.getByText("What guests see")).toBeVisible();

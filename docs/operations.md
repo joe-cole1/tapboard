@@ -414,8 +414,10 @@ docker compose logs -f --tail=200 tapboard
 
 ## Tasting history and upgrades
 
-Run `operator:backup` before the first start on schema 2. Keep the verified version 1 copy separate. An older binary cannot open schema 2. To roll back, stop the service, preserve the newer database, then restore the earlier backup with the matching release. Changes made since that backup will be absent.
+Run `operator:backup` before the first start on schema 3. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
 
 Use **Flavor** to change the latest tasting or permanently delete a tasting. The history belongs to the beverage. Removing a Filled Keg clears its reference. If removal also deletes the beverage, all its tastings go with it. Backups include private notes and should be protected accordingly.
 
-Open **Beverages → Calibration** to compare blind answers with today's recipe estimate and the estimate stored at tasting. Each column counts the beers it can compare and shows exact agreement as a percentage at ten beers per bar. Answers given with the recipe showing contribute counts against the stored estimate. The report follows the active workspace, so enable Simulation to review sample tastings.
+Use **Admin → System → Tasting defaults** to choose whether new tastings start with engine predictions or BJCP style guidance enabled. You can change either for the next tasting on its setup screen. Tapboard matches the beverage's saved style name automatically. To choose a private reference style, use the tasting setup, **Info** for a custom beverage, or **Presentation** for a linked Brewfather batch.
+
+Open **Beverages → Calibration** to compare submitted answers from all tasting modes with today's recipe estimate and the estimate stored at tasting. Submitting a displayed prediction unchanged counts as an exact match against that stored value. Calibration shows a blind breakdown and recipe-showing response counts. Each comparison shows a percentage from ten beers per bar. The report and defaults follow the active workspace.

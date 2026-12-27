@@ -36,7 +36,7 @@ function representative(
   return confirmation;
 }
 
-function blindCounts() {
+function comparisonCounts() {
   return { n: 0, exact: 0, oneOff: 0, twoPlus: 0, tooLow: 0, tooHigh: 0, missingEstimate: 0 };
 }
 
@@ -51,7 +51,11 @@ function visibleCounts() {
   };
 }
 
-function tallyBlind(counts: ReturnType<typeof blindCounts>, answer: Stop, estimate: Stop | null) {
+function tallyComparison(
+  counts: ReturnType<typeof comparisonCounts>,
+  answer: Stop,
+  estimate: Stop | null,
+) {
   if (estimate === null) {
     counts.missingEstimate++;
     return;
@@ -95,8 +99,11 @@ export function createCalibrationReader(
     const bars = axes.map((axis) => ({
       axis,
       label: TASTING_AXES[axis].label,
-      today: blindCounts(),
-      whenTasted: blindCounts(),
+      allToday: comparisonCounts(),
+      allWhenTasted: comparisonCounts(),
+      today: comparisonCounts(),
+      whenTasted: comparisonCounts(),
+      styleOnly: 0,
       visible: visibleCounts(),
     }));
     const evidence: { id: string; name: string; bars: Evidence[] }[] = [];
@@ -112,13 +119,17 @@ export function createCalibrationReader(
       hasEligibleAnswers = true;
       const marked: Evidence[] = [];
       for (const { bar, answer } of selected) {
-        if (answer.answer !== "blind") {
-          tallyVisible(bar.visible, bar.axis, answer);
-          continue;
-        }
         const now = beer.flavor.axes[bar.axis].stop;
-        tallyBlind(bar.today, answer.stop, now);
-        tallyBlind(bar.whenTasted, answer.stop, answer.recipeStop);
+        tallyComparison(bar.allToday, answer.stop, now);
+        tallyComparison(bar.allWhenTasted, answer.stop, answer.recipeStop);
+        if (answer.answer === "blind") {
+          tallyComparison(bar.today, answer.stop, now);
+          tallyComparison(bar.whenTasted, answer.stop, answer.recipeStop);
+        } else if (answer.styleGuided) {
+          bar.styleOnly++;
+        } else {
+          tallyVisible(bar.visible, bar.axis, answer);
+        }
         const estimateDiffers =
           now !== null && answer.recipeStop !== null && now !== answer.recipeStop;
         const recipeSavedSinceTasting =

@@ -111,6 +111,7 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
             servingUnit: unitLabel("pourVolume", unitSystem),
             units: unitSystem,
           },
+          tasting: dependencies.tastingService.guidanceDefaults(),
           display,
           timeZoneGroups: timeZoneGroups(timeZone),
           sessionPolicy: dependencies.authService.getSessionPolicy(),
@@ -162,6 +163,27 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       current: () => ({ current: requireSystemService(dependencies).getCalculationSettings() }),
       validationFields: validationFieldsFor(calculationFields),
     },
+  );
+  registerAdminAction(
+    dependencies,
+    "/admin/system/tasting",
+    "/admin/system",
+    (form) => {
+      const fields = ["recipe", "style"] as const;
+      systemFormFields(
+        form,
+        fields.filter((field) => form[field] !== undefined),
+      );
+      for (const field of fields) {
+        if (form[field] !== undefined && form[field] !== "1")
+          invalidForm("Invalid default.", field);
+      }
+      dependencies.tastingService.updateGuidanceDefaults({
+        showRecipe: form.recipe === "1",
+        showStyle: form.style === "1",
+      });
+    },
+    "Tasting defaults saved.",
   );
   const sessionPolicyFields = ["inactivityMinutes", "absoluteMinutes", "expectedRevision"] as const;
   const saveSessionPolicy = (form: Readonly<Record<string, string>>, context: AdminContext) => {

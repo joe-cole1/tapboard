@@ -9,6 +9,7 @@ import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { createLogger } from "../src/shared/logging.ts";
 import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
 import { ConnectionService } from "../src/features/connectors/service.ts";
+import { TastingService } from "../src/features/tasting/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
 import { NO_EQUIPMENT } from "./fixtures/equipment.ts";
@@ -734,12 +735,14 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       position: () => "run.0",
     },
   } as unknown as WebRouteDependencies;
+  const database = openDatabase(":memory:");
   Object.assign(dependencies, {
+    tastingService: new TastingService(database, () => undefined),
     connectionService: new ConnectionService({
       ...dependencies,
       readKeyService: { list: () => [] },
       maintenanceKeyService: { list: () => [] },
-      database: openDatabase(":memory:"),
+      database,
       outboundService: { list: () => [] },
     }),
   });
@@ -750,7 +753,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     logger: createLogger({ sink: () => undefined }),
     shutdownGraceMs: 250,
   });
-  context.after(() => server.stop());
+  context.after(async () => {
+    await server.stop();
+    database.close();
+  });
   const address = await server.start("127.0.0.1", 0);
   const base = `http://127.0.0.1:${address.port}`;
   const cookie = `tapboard_admin_session=${SESSION_TOKEN}; tapboard_admin_csrf=${CSRF_TOKEN}`;
@@ -1214,6 +1220,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const presentationHtml = await beverageTab("/presentation");
   assert.match(presentationHtml, /From recipe:<\/strong> Source Style/);
   assert.match(presentationHtml, /The recipe.{1,6}s value/);
+  assert.match(presentationHtml, /Set BJCP tasting style/);
   assert.match(presentationHtml, /Your value/);
   assert.match(presentationHtml, /From recipe:<\/strong> 5\.4%/);
   // The colour shows its effective value, which follows Brewfather until overridden.

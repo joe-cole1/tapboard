@@ -25,6 +25,8 @@ Open http://127.0.0.1:3000 and sign in at http://127.0.0.1:3000/admin. `curl -fs
 
 The built-in [Simulation](operations.md#built-in-simulation) is the main way to exercise Tapboard without hardware. When a change adds or alters data Tapboard accepts or shows, update `src/features/simulation/` (seed, sensors, runner) in the same change so the sample workspace produces it.
 
+For tasting guidance, the existing Simulation data covers an in-range match (Porter on Tap 3), an out-of-range match (Oktoberfest on Tap 1), and an unmatched beer (the barrel-aged stout on Tap 7). The style table and corpus checks run offline.
+
 ## Checks and tests
 
 | Command                                      | What it does                                                                                                                      |

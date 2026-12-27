@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 2;
+export const CURRENT_SCHEMA_VERSION = 3;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2236,6 +2236,29 @@ CREATE TABLE beverage_tasting_words (
   PRIMARY KEY (tasting_id, position),
   UNIQUE (tasting_id, word)
 );
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 3,
+    name: "tasting-guidance",
+    apply(database): undefined {
+      database.execute(`
+CREATE TABLE tasting_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  show_recipe INTEGER NOT NULL CHECK (show_recipe IN (0, 1)),
+  show_style INTEGER NOT NULL CHECK (show_style IN (0, 1))
+);
+INSERT INTO tasting_settings VALUES (1, 1, 0);
+
+CREATE TABLE beverage_tasting_styles (
+  beverage_id TEXT PRIMARY KEY REFERENCES beverages(id) ON DELETE CASCADE,
+  style_code TEXT NOT NULL CHECK (style_code GLOB '[1-9][A-Z]' OR style_code GLOB '[1-9][0-9][A-Z]')
+);
+
+ALTER TABLE beverage_tasting_axes ADD COLUMN style_guided INTEGER NOT NULL DEFAULT 0
+  CHECK (style_guided IN (0, 1) AND (style_guided = 0 OR answer = 'tapped'));
 `);
       return undefined;
     },

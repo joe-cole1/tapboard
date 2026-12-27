@@ -66,7 +66,7 @@ export function opening(
   const shown: Opening["shown"] = {},
     selected: Opening["selected"] = {},
     more: TastingAxis[] = [];
-  const top = r.words.slice(0, 3).map((w) => w.word);
+  const top = hidden ? [] : r.words.slice(0, 3).map((w) => w.word);
   const legacy = typedStops(typed);
   for (const a of beer ? axes : otherAxes) {
     const s = r.axes[a].stop;
@@ -112,7 +112,9 @@ export function decide(o: Opening, c: Choices, edit?: Answers): Answers {
       rows[a] = {
         stop: v,
         recipeStop,
-        answer: o.hidden ? "blind" : !edit && v === o.selected[a] ? "kept" : "tapped",
+        answer:
+          o.hidden && !o.styleGuided ? "blind" : !edit && v === o.selected[a] ? "kept" : "tapped",
+        ...(o.styleGuided ? { styleGuided: true } : {}),
       };
     } else if (!o.hidden && !o.more.includes(a) && recipeStop !== null) {
       rows[a] = { stop: recipeStop, recipeStop, answer: "left" };
@@ -124,7 +126,7 @@ export function decide(o: Opening, c: Choices, edit?: Answers): Answers {
     return {
       axes: rows,
       words: c.words,
-      wordsAnswer: o.hidden ? "blind" : !edit && same ? "kept" : "tapped",
+      wordsAnswer: o.hidden && !o.styleGuided ? "blind" : !edit && same ? "kept" : "tapped",
     };
   return {
     axes: rows,

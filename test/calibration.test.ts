@@ -272,9 +272,13 @@ void test("Calibration is Admin-only and renders counts and percentages with no 
   const repo = new TastingRepository(db);
   const count = repo.count();
   const report = await admin.get(path);
-  assert.match(report, /9 beers<\/strong>\s*· 1 more needed/u);
-  assert.match(report, /10 exact \(100%\)/u);
-  assert.equal([...report.matchAll(/\(\d+%\)/gu)].length, 1);
+  const blind = report.match(/id="calibration-blind"[\s\S]*?<\/section>/u)![0];
+  assert.match(blind, /9 beers<\/strong>\s*· 1 more needed/u);
+  assert.match(blind, /10 exact \(100%\)/u);
+  assert.equal([...blind.matchAll(/\(\d+%\)/gu)].length, 1);
+  const overall = report.match(/id="calibration-all"[\s\S]*?<\/section>/u)![0];
+  assert.match(overall, /10 exact \(100%\)/u);
+  assert.match(overall, /0 exact \(0%\)/u);
   assert.match(report, /1 beer without a current estimate/u);
   assert.doesNotMatch(report, /Private calibration fixture note|citrus/u);
   assert.equal(repo.count(), count);

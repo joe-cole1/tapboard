@@ -97,6 +97,9 @@
     </section>
   <% } %>
 
+  <% if(it.styleChoice){ %>
+  <%~ include("/partials/tasting-style-picker", { ...it.styleChoice, path:it.base, returnTo:"info", csrf:it.page.csrfToken }) %>
+  <% } %>
 <% } else if (it.tab === "presentation") { %>
   <section aria-labelledby="presentation-heading">
     <%~ include("/partials/section-heading", {
@@ -206,6 +209,9 @@
       revision: bev.updatedAt, csrfToken: it.page.csrfToken }) %>
   </section>
 
+  <% if(it.styleChoice){ %>
+  <%~ include("/partials/tasting-style-picker", { ...it.styleChoice, path:it.base, returnTo:"presentation", csrf:it.page.csrfToken }) %>
+  <% } %>
 <% } else if (it.tab === "usage") { %>
   <section aria-labelledby="fill-heading">
     <%~ include("/partials/section-heading", {

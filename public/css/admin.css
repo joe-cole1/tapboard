@@ -1560,6 +1560,8 @@
   }
   .taste-sheet > p,
   .taste-sheet > form,
+  .tasting-style-picker,
+  .tasting-style-picker > form,
   .taste-more > .cluster,
   .taste-private > label,
   .taste-more > p,
@@ -1569,6 +1571,14 @@
   .taste-form.form {
     gap: var(--space-5);
     max-inline-size: none;
+  }
+  .taste-setup > button {
+    justify-self: start;
+  }
+  .taste-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 24px;
   }
   .taste-form > button {
     inline-size: 100%;
@@ -1593,6 +1603,25 @@
     inline-size: 2rem;
     block-size: 0.75rem;
     border-radius: 0.2rem;
+  }
+  .taste-range-key {
+    inline-size: 2rem;
+  }
+  .taste-range {
+    margin-block-end: var(--space-1);
+  }
+  .taste-range-key,
+  .taste-range__segment {
+    block-size: 3px;
+    background: var(--muted);
+  }
+  .taste-range__segment--join {
+    margin-inline-end: calc(-1 * var(--space-1));
+  }
+  .taste-chip__style {
+    text-decoration: underline;
+    text-decoration-thickness: 0.15em;
+    text-underline-offset: 0.2em;
   }
   .taste-choice {
     display: grid;
@@ -1666,15 +1695,10 @@
   .taste-words > details {
     margin-block: var(--space-3);
   }
-  .taste-blind :is(.taste-axis, .taste-words):not(:has(:checked)) .taste-reveal,
-  .taste-blind :is(.taste-axis, .taste-words):has(:checked) .taste-wait,
   .taste-axis:has(:checked) .taste-default,
   .taste-value,
   .taste-form [hidden] {
     display: none;
-  }
-  .taste-blind .taste-axis:not(:has(:checked)) .taste-brick {
-    background: var(--surface);
   }
   .taste-axis:has(.taste-choice:nth-child(1) :checked) .taste-value:nth-of-type(1) {
     display: inline;

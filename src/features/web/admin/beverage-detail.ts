@@ -8,6 +8,7 @@ import { beverageDisplayColor } from "../../story/vessels.ts";
 import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
 import { flavorReason } from "./flavor-reasons.ts";
 import { axes, otherAxes } from "../../tasting/answers.ts";
+import { BEER_STYLES, matchStyle } from "../../tasting/styles.ts";
 import { type AdminContext } from "./context.ts";
 import { renderAdmin } from "./layout.ts";
 import {
@@ -144,6 +145,16 @@ export function renderBeverageDetail(
   const display = dependencies.displayService.getSettings();
   const { timeZone } = display;
   const beverage = adminBeverageDetailDto(detail, usage, impacts, guidance, unitSystemOf(display));
+  const linked = detail.beverage.ownershipType === "brewfather";
+  const beer = detail.effectivePresentation.beverageType === "beer";
+  const styleChoice =
+    beer && tab === (linked ? "presentation" : "info")
+      ? {
+          selected: dependencies.tastingService.styleOverride(id),
+          automatic: matchStyle(detail.effectivePresentation.style),
+          options: BEER_STYLES,
+        }
+      : null;
 
   renderAdmin(
     dependencies,
@@ -190,7 +201,8 @@ export function renderBeverageDetail(
             : timestampLabel(detail.brewfatherLink.lastSyncedAt, timeZone),
       },
       beverageTypes: BEVERAGE_TYPE_OPTIONS,
-      linked: detail.beverage.ownershipType === "brewfather",
+      linked,
+      styleChoice,
       forms: beverageForms(id),
       recipeAmount: (row: Parameters<typeof recipeAmount>[0] & { readonly type: string | null }) =>
         recipeAmount(row, unitSystemOf(display), row.type ?? ""),
@@ -198,7 +210,7 @@ export function renderBeverageDetail(
       profile: guidance?.flavorProfile,
       showFlavorProfile: hasFlavorProfileContent(guidance?.flavorProfile),
       base: "/admin/beverages/" + id,
-      beer: detail.effectivePresentation.beverageType === "beer",
+      beer,
       history:
         tab === "flavor"
           ? dependencies.tastingService
