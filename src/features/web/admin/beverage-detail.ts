@@ -4,17 +4,17 @@ import { BREWING_STAGES, BREWING_STAGE_LABELS } from "../../beverages/brewing-st
 import { MAX_RECIPE_FILE_BYTES } from "../../beverages/recipe-files/import.ts";
 import type { BeverageService, BeverageDetailResult } from "../../beverages/service.ts";
 import { beverageDisplayColor } from "../../story/vessels.ts";
-import { SENSORY_LABELS } from "../../story/index.ts";
+import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
+import { flavorReason } from "./flavor-reasons.ts";
+import { axes, otherAxes } from "../../tasting/answers.ts";
 import { type AdminContext } from "./context.ts";
 import { renderAdmin } from "./layout.ts";
 import {
   adminBeverageDetailDto,
   BEVERAGE_TYPE_OPTIONS,
   displayColourPicker,
-  SENSORY_AXIS_OPTIONS,
   fillGlassOptions,
   safeColorForDisplay,
-  sensoryInput,
 } from "./beverage-presentation.ts";
 import { recipeAmount } from "../recipe-presentation.ts";
 import { unitSystemOf } from "./units.ts";
@@ -33,7 +33,7 @@ export const BEVERAGE_TABS = [
   { id: "presentation", label: "Presentation", path: "/presentation" },
   { id: "usage", label: "Current usage", path: "/usage" },
   { id: "recipe", label: "Recipe", path: "/recipe" },
-  { id: "sensory", label: "Sensory", path: "/sensory" },
+  { id: "flavor", label: "Flavor", path: "/flavor" },
   { id: "delete", label: "Delete", path: "/delete" },
 ] as const;
 
@@ -69,7 +69,6 @@ function beverageForms(id: string): Readonly<Record<string, AutosaveForm>> {
       OVERRIDE_FIELDS.flatMap(([field]) => [`${field}Mode`, field]).join(","),
     ),
     recipe: form("recipe", "recipeJson"),
-    sensory: form("sensory", SENSORY_AXIS_OPTIONS.map((axis) => axis.key).join(",")),
   };
 }
 
@@ -133,7 +132,7 @@ export function renderBeverageDetail(
       : { current: 0, total: 0 };
   // Guidance runs the flavor model, so only the tabs that show it ask for it.
   const guidance =
-    (tab === "sensory" || tab === "recipe") &&
+    (tab === "flavor" || tab === "recipe") &&
     typeof dependencies.storyService?.getAdminBeverageGuidance === "function"
       ? dependencies.storyService.getAdminBeverageGuidance(id)
       : undefined;
@@ -192,13 +191,28 @@ export function renderBeverageDetail(
       beverageTypes: BEVERAGE_TYPE_OPTIONS,
       linked: detail.beverage.ownershipType === "brewfather",
       forms: beverageForms(id),
-      sensoryAxes: SENSORY_AXIS_OPTIONS.map((axis) => ({
-        ...axis,
-        value: sensoryInput(detail.sensoryOverrides?.[axis.key]),
-      })),
       recipeAmount: (row: Parameters<typeof recipeAmount>[0] & { readonly type: string | null }) =>
         recipeAmount(row, unitSystemOf(display), row.type ?? ""),
-      axisLabels: SENSORY_LABELS,
+      registry: TASTING_AXES,
+      profile: guidance?.flavorProfile,
+      base: "/admin/beverages/" + id,
+      beer: detail.effectivePresentation.beverageType === "beer",
+      history:
+        tab === "flavor"
+          ? dependencies.tastingService
+              .history(id)
+              .map((t) => ({ ...t, date: timestampLabel(t.tastedAt, timeZone) }))
+          : [],
+      reasons: guidance?.flavorDetails
+        ? (detail.effectivePresentation.beverageType === "beer" ? axes : otherAxes).map((key) => ({
+            label: TASTING_AXES[key].label,
+            text: flavorReason(
+              key,
+              guidance.flavorDetails!.recipe.axes[key],
+              unitSystemOf(display),
+            ),
+          }))
+        : [],
       maxFileBytes: MAX_RECIPE_FILE_BYTES,
       recipeImportHeading:
         beverage.recipeImport === "imported"

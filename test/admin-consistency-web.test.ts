@@ -187,7 +187,7 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     [`${porter}/presentation`, "Porter · Presentation", "Porter"],
     [`${porter}/usage`, "Porter · Current usage", "Porter"],
     [`${porter}/recipe`, "Porter · Recipe", "Porter"],
-    [`${porter}/sensory`, "Porter · Sensory", "Porter"],
+    [`${porter}/flavor`, "Porter · Flavor", "Porter"],
     ["/admin/tap-wars", "Tap Wars", "Tap Wars"],
     ["/admin/connections", "Connections", "Connections"],
     ["/admin/connections/default", "Brewfather · Connections", "Brewfather"],
@@ -452,11 +452,11 @@ void test("Story's title names the beer, and never a hidden one", async (context
   assert.doesNotMatch(hidden.split("<main")[0]!, /Porter/u);
 });
 
-void test("Sensory explains its estimates without the flavor model's own names", async (context) => {
+void test("Flavor explains its estimates without the flavor model's own names", async (context) => {
   const database = openDatabase(":memory:");
   const room = await taproom(context, database);
   const text = visibleText(
-    await room.admin.get(`/admin/beverages/${room.porter.beverage.id}/sensory`),
+    await room.admin.get(`/admin/beverages/${room.porter.beverage.id}/flavor`),
   );
   for (const words of ["Original gravity", "1.050", "Malts and sugars", "Recipe target"])
     assert.match(text, new RegExp(words, "u"));
@@ -498,27 +498,15 @@ void test("Overview says a reading is old instead of claiming the keg is low", a
   assert.doesNotMatch(attention ?? "", /Low keg level/u);
 });
 
-void test("Sensory asks for the 0 to 5 scale it shows, and keeps a value left alone", async (context) => {
+void test("Flavor selects legacy values on the five-stop scale without changing storage", async (context) => {
   const database = openDatabase(":memory:");
   const room = await taproom(context, database);
   const beverages = createBeverageService(database);
   const id = room.porter.beverage.id;
   beverages.updateSensoryOverrides(id, { bitterness: 7.3 });
-  const page = `/admin/beverages/${id}/sensory`;
-  const value = (html: string) => /name="bitterness"[^>]*value="([^"]*)"/u.exec(html)?.[1];
-  const html = await room.admin.get(page);
-  assert.equal(value(html), "3.65");
-  assert.match(html, /name="bitterness"[^>]*max="5"/u);
-  const stored = () => beverages.getBeverage(id).sensoryOverrides?.bitterness;
-  await room.admin.post(`/admin/beverages/${id}/sensory`, { bitterness: "3.65" });
-  assert.equal(stored(), 7.3);
-  await room.admin.post(`/admin/beverages/${id}/sensory`, { bitterness: "4" });
-  assert.equal(stored(), 8);
-  assert.equal(value(await room.admin.get(page)), "4");
-  assert.match(
-    await room.admin.post(`/admin/beverages/${id}/sensory`, { bitterness: "6" }),
-    /error=/u,
-  );
+  const html=await room.admin.get(`/admin/beverages/${id}/taste`);
+  assert.match(html,/name="bitterness" value="3" checked/u);
+  assert.equal(beverages.getBeverage(id).sensoryOverrides?.bitterness,7.3);
 });
 
 void test("the help beside a setting says what the setting really does", async (context) => {

@@ -56,7 +56,7 @@ export class TastingService {
       actorType: "admin",
       entityType: "tasting",
       entityId: t.id,
-      details: { operation, beverage_id: t.beverageId },
+      details: { change: operation, beverage_id: t.beverageId },
     });
   }
   save(beverageId: string, form: Form, beer: boolean, editId?: string) {

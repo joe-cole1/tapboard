@@ -9,6 +9,7 @@
   <% } %>
 
 <% if (it.tab === "card") { %>
+  <% if(it.taste){ %><a class="button button--secondary" href="<%= it.taste.href %>"><%= it.taste.label %></a><% } %>
   <section aria-labelledby="public-preview-heading">
     <%~ include("/partials/section-heading", {
       id: "public-preview-heading",
@@ -472,3 +473,4 @@
 <% } %>
 </main>
 <% if (it.tab === "card") { %><script type="module" src="/assets/js/admin-display.js"></script><% } %>
+  <% if(it.taste){ %><a class="button button--secondary" href="<%= it.taste.href %>"><%= it.taste.label %></a><% } %>

@@ -48,7 +48,7 @@ for (const javaScriptEnabled of [true, false]) {
 
     // Six link tabs, each a real URL that names the Beverage in the breadcrumb.
     const tabs = page.getByRole("navigation", { name: `${name} pages` });
-    for (const label of ["Info", "Presentation", "Current usage", "Recipe", "Sensory", "Delete"])
+    for (const label of ["Info", "Presentation", "Current usage", "Recipe", "Flavor", "Delete"])
       await expect(tabs.getByRole("link", { name: label, exact: true })).toBeVisible();
     const info = page.url();
 
@@ -106,15 +106,11 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(colour).toHaveValue("#530c00");
     if (javaScriptEnabled) await expect(colour).toBeFocused();
 
-    // Your own flavor values save live too.
-    await tabs.getByRole("link", { name: "Sensory", exact: true }).click();
-    const overrides = page.locator("form", {
-      has: page.getByRole("spinbutton", { name: "Malt character" }),
-    });
-    await overrides.getByRole("spinbutton", { name: "Malt character" }).fill("4.5");
-    await saveLive(overrides, "Save your values");
-    await page.reload();
-    await expect(page.getByRole("spinbutton", { name: "Malt character" })).toHaveValue("4.5");
+    await tabs.getByRole("link",{name:"Flavor",exact:true}).click();
+    await page.getByRole("link",{name:"Taste this beer"}).click();
+    await page.locator('input[name="body"][value="4"]').check();
+    await page.getByRole("button",{name:"Save tasting"}).click();
+    await expect(page.getByText("Full",{exact:true}).first()).toBeVisible();
     await page.context().close();
   });
 

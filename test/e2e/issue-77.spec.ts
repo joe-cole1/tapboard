@@ -63,7 +63,7 @@ test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", 
   expect(storyHtml).not.toContain("Measured fixture beer");
   expect(storyHtml).not.toContain("Pale Ale");
   expect(storyHtml).toContain("← Back");
-  expect(storyHtml).toContain("Flavor profile");
+  expect(storyHtml).not.toContain("Flavor profile");
   expect(storyHtml).toContain("Recipe");
   expect(storyHtml).not.toContain('id="story-fill"');
   expect(storyHtml).not.toContain('id="story-history"');

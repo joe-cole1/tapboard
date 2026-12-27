@@ -94,6 +94,23 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
               href: swapPath(tap.id),
             };
       const cleaned = clean("this", "This line cleaned");
+      const a = tap.activeAssignment;
+      const tasted = a && dependencies.tastingService.status(a).tasted;
+      const taste: TagAction[] = a
+        ? [
+            {
+              href: "/admin/beverages/" + a.beverageId + "/taste?tap=" + tap.tapNumber,
+              label: tasted
+                ? "Taste it again"
+                : a.beverageType === "beer"
+                  ? "Taste this beer"
+                  : "Taste this",
+              ...(!tasted ? { detail: "Not tasted yet" } : {}),
+            },
+          ]
+        : [];
+      const due =
+        tap.levelPausedAt !== null || lineDue || (percent !== null && percent <= LOW_PERCENT);
       const swapFirst = fill === undefined || (percent !== null && percent <= LOW_PERCENT);
       renderAdmin(
         dependencies,
@@ -125,6 +142,7 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
             },
           ],
           actions: [
+            ...(!due && !tasted ? taste : []),
             ...(tap.levelPausedAt === null
               ? []
               : [
@@ -135,8 +153,10 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
                   },
                 ]),
             ...(swapFirst && !lineDue ? [swap, cleaned] : [cleaned, swap]),
+            ...(due && !tasted ? taste : []),
           ] satisfies TagAction[],
           more: [
+            ...(tasted ? taste : []),
             clean("all", "All lines cleaned"),
             { label: "Check the scale", href: `/admin/taps/${tap.id}/scale` },
             { label: "All settings", href: tapPagePath(tap.id, "card") },

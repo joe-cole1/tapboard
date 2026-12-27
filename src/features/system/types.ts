@@ -10,6 +10,7 @@ import type { TelemetryService } from "../telemetry/service.ts";
 export const SYSTEM_ACTIVITY_PAGE_SIZE = 50;
 
 export const SYSTEM_ACTIVITY_ENTITY_TYPES = [
+  "tasting",
   "admin_session",
   "auth_session_settings",
   "beverage",

@@ -37,7 +37,7 @@
                 href="/admin/keg-room/fills/<%= tap.assignment.fillId %>"><%= tap.assignmentLabel %></a><% if (tap.assignment.kegId) { %><span
                 class="muted"> · <a href="/admin/keg-room/kegs/<%= tap.assignment.kegId %>">Keg
                 <%= tap.assignment.kegNumber %><% if (tap.assignment.kegLabel) { %> —
-                <%= tap.assignment.kegLabel %><% } %></a></span><% } %><% } else { %>Empty<% } %></td>
+                <%= tap.assignment.kegLabel %><% } %></a></span><% } %><% } else { %>Empty<% } %><% if(tap.tastingReminder){ %><br /><small class="muted"><%= tap.tastingReminder %></small><% } %></td>
               <td data-label="Remaining"><%= tap.remaining %></td>
               <td data-label="Health"><%~ include("/partials/status-badge", tap.healthBadge) %></td>
               <td data-label="Status"><%~ include("/partials/status-badge", tap.statusBadge) %></td>

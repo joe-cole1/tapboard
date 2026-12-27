@@ -33,14 +33,8 @@
       <%~ include("/partials/fill-glass-picker", { label: "Fill glass", name: "fillGlass", id: "new-fill-glass", selected: it.typed.fillGlass ?? "", options: it.fillGlassOptions || [] }) %>
       <label class="field">Description <textarea name="description" maxlength="4000" rows="4"><%= it.typed.description ?? "" %></textarea></label>
     </section>
-    <details class="disclosure"<% if (it.typed.recipeJson || it.sensoryAxes.some((axis) => it.typed[axis.key])) { %> open<% } %>>
-      <summary>Advanced settings<small>Flavor values and a recipe.</small></summary>
-      <h3>Flavor</h3>
-      <p class="muted">From 0 to 5. Leave one blank to let Tapboard estimate it from the recipe.</p>
-      <div class="auto-grid auto-grid--sm">
-        <% for (const axis of it.sensoryAxes) { %><label class="field"><%= axis.label %><input name="<%= axis.key %>"
-          type="number" min="0" max="5" step="any" value="<%= it.typed[axis.key] ?? "" %>" /></label><% } %>
-      </div>
+    <details class="disclosure"<% if (it.typed.recipeJson) { %> open<% } %>>
+      <summary>Advanced settings<small>Custom recipe.</small></summary>
       <h3>Custom recipe</h3>
       <p class="muted">Written as JSON with the keys <code>notes</code>, <code>ingredients</code> and
         <code>steps</code>. Leave it blank to add it later.</p>

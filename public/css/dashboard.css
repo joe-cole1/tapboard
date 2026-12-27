@@ -951,106 +951,6 @@
   .story-recipe-steps li {
     margin-block: var(--space-2);
   }
-  .story-sensory-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-4);
-    align-items: center;
-  }
-  .story-sensory-layout--radar {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  }
-  .sensory-radar-figure {
-    margin: 0;
-    min-width: 0;
-  }
-  .sensory-radar {
-    display: block;
-    width: min(100%, 27rem);
-    margin-inline: auto;
-    overflow: visible;
-  }
-  .sensory-radar-grid,
-  .sensory-radar-axis {
-    fill: none;
-    stroke: var(--border);
-    stroke-width: 1;
-  }
-  .sensory-radar-axis {
-    stroke: var(--muted);
-    stroke-dasharray: 2 3;
-  }
-  .sensory-radar-data {
-    fill: color-mix(in srgb, var(--accent) 30%, transparent);
-    stroke: var(--accent-strong);
-    stroke-width: 3;
-    stroke-linejoin: round;
-  }
-  .sensory-radar-label {
-    fill: var(--text);
-    font-size: 12px;
-    font-weight: var(--weight-bold);
-    text-anchor: middle;
-  }
-  .story-page .sensory-values {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-    margin: 0;
-    min-width: 0;
-  }
-  .sensory-row {
-    display: grid;
-    grid-template-columns: minmax(7.8rem, 0.8fr) minmax(0, 1.5fr);
-    gap: var(--space-2-5);
-    align-items: center;
-    padding-block: var(--space-1-5);
-    border-bottom: 1px solid var(--border);
-  }
-  .sensory-row dt {
-    font-size: var(--text-compact);
-    font-weight: var(--weight-semibold);
-    overflow-wrap: anywhere;
-  }
-  .sensory-row dd {
-    display: grid;
-    grid-template-columns: minmax(2rem, 1fr) minmax(5.5rem, 1fr);
-    gap: var(--space-2-5);
-    align-items: center;
-    margin: 0;
-    min-width: 0;
-  }
-  .sensory-bar {
-    display: block;
-    width: 100%;
-    height: 0.65rem;
-    border: 1px solid var(--muted);
-    border-radius: 0.2rem;
-    background: var(--surface);
-    position: relative;
-    overflow: hidden;
-  }
-  .sensory-bar-fill {
-    display: block;
-    min-height: 100%;
-    fill: var(--accent-strong);
-  }
-  .sensory-band {
-    font-size: var(--text-small);
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-  }
-  .sensory-row--unknown .sensory-bar {
-    border-style: dashed;
-    height: 0.9rem;
-  }
-  .sensory-bar-unknown {
-    display: block;
-    text-align: center;
-    font-size: var(--text-caption);
-    line-height: 0.8rem;
-    color: var(--muted);
-  }
   .flavor-notes,
   .flavor-process-tags {
     list-style: none;
@@ -1066,36 +966,6 @@
     padding: var(--space-1) var(--space-2-5);
     border-radius: var(--radius-sm);
     overflow-wrap: anywhere;
-  }
-  .flavor-character h3 {
-    margin-bottom: var(--space-2);
-    font-size: var(--text-body);
-  }
-  .flavor-disclosure {
-    margin-top: var(--space-4);
-  }
-  .flavor-disclosure summary {
-    cursor: pointer;
-    font-weight: var(--weight-semibold);
-  }
-  .flavor-disclosure p {
-    max-width: 65ch;
-  }
-  @media (max-width: 48rem) {
-    .story-sensory-layout--radar {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .sensory-radar-figure {
-      display: none;
-    }
-    .sensory-row {
-      grid-template-columns: minmax(7rem, 0.9fr) minmax(0, 1.5fr);
-      gap: var(--space-1-5);
-    }
-    .sensory-row dd {
-      grid-template-columns: minmax(1.25rem, 0.65fr) minmax(4.6rem, 1fr);
-      gap: var(--space-1-5);
-    }
   }
   .story-rating {
     margin-bottom: var(--space-5);
@@ -1246,12 +1116,8 @@
   }
   @media (max-width: 48rem) {
     .story-overview,
-    .story-sensory-layout,
     .story-operations .fill-summary {
       grid-template-columns: 1fr;
-    }
-    .sensory-radar {
-      max-width: 20rem;
     }
   }
 

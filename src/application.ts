@@ -1380,6 +1380,7 @@ class FoundationApplication implements Application {
           { kind: "js", file: "admin-shell.js", path: "js/admin-shell.js" },
           { kind: "js", file: "admin-autosave.js", path: "js/admin-autosave.js" },
           { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },
+          { kind: "js", file: "tasting.js", path: "js/tasting.js" },
           { kind: "js", file: "admin-tap-wars.js", path: "js/admin-tap-wars.js" },
           { kind: "js", file: "simulator.js", path: "js/simulator.js" },
           { kind: "js", file: "weigh.js", path: "js/weigh.js" },

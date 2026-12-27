@@ -1,0 +1,27 @@
+<% const b=it.bar; %>
+<fieldset class="taste-axis">
+<legend class="sr-only"><%= b.label %></legend>
+<div class="taste-line">
+<strong aria-hidden="true"><%= b.label %></strong>
+<span class="taste-default muted"><% if(b.skipped||b.shown==null||it.hidden){ %>Not answered<% } %><% if(b.shown!=null&&!it.hidden){ %><%= b.skipped?" · ":"" %><%= b.stops[b.shown] %> (recipe)<% } %></span>
+<% for(const label of b.stops){ %><b class="taste-value"><%= label %></b><% } %>
+<button type="button" class="button button--secondary button--small" data-clear hidden>Clear<span class="sr-only"> <%= b.label %></span></button>
+</div>
+<div class="taste-steps">
+<% for(const [i,label] of b.stops.entries()){ %>
+<label class="taste-choice">
+<input type="radio" name="<%= b.key %>" value="<%= i %>"<% if(b.selected===i){ %> checked<% } %> />
+<span class="sr-only"><%= label %><% if(b.shown===i){ %><span class="taste-reveal"> (recipe)</span><% } %></span>
+<span class="taste-brick"><% if(b.shown===i){ %><span class="taste-dot taste-reveal"></span><% } %></span>
+</label>
+<% } %>
+</div>
+<div class="taste-line muted"><small><%= b.stops[0] %></small><small><%= b.stops[4] %></small></div>
+<% if(it.beer){ %>
+<% if(it.hidden){ %><p class="muted taste-wait">Recipe　Shown once you answer.</p><% } %>
+<details class="taste-why taste-reveal" open>
+<summary>Why the recipe <%= b.shown==null?"can’t say":"says "+b.stops[b.shown].toLowerCase() %></summary>
+<div class="taste-reason"><span class="muted">Recipe</span><span><%= b.reason %></span></div>
+</details>
+<% } %>
+</fieldset>

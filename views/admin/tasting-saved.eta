@@ -1,0 +1,9 @@
+<% layout("/layouts/admin",{page:it.page}) %>
+<%~ include("/partials/admin-nav",{page:it.page,nav:it.nav}) %>
+<main id="main-content" class="admin-page">
+<%~ include("/partials/page-header",it.header) %>
+<p class="notice" role="status">Tasting saved. <%= it.notice %></p>
+<section class="taste-sheet"><h2>What guests see</h2>
+<div class="card"><%~ include("/partials/flavor-profile",it) %></div></section>
+<div class="cluster"><a class="button button--secondary" href="<%= it.editHref %>">Change this tasting</a><a class="button button--secondary" href="<%= it.parent.href %>">Back to <%= it.parent.label %></a></div>
+</main>

@@ -357,44 +357,20 @@
     <p class="muted">The linked Brewfather batch has no recipe to show yet.</p></section>
   <% } %>
 
-<% } else if (it.tab === "sensory") { %>
-  <section aria-labelledby="sensory-heading">
-    <%~ include("/partials/section-heading", {
-      id: "sensory-heading",
-      title: "Flavor",
-      intro: "Estimated from the recipe. A value you type below is used instead.",
-    }) %>
-    <% if (bev.guidance) { %>
-      <dl class="key-value-list">
-        <% for (const axis of it.sensoryAxes) { const result = bev.guidance.sensory[axis.key]; %>
-          <div>
-            <dt><%= axis.label %></dt>
-            <dd><%= result.value === null ? "Unknown" : `${Number(result.value.toFixed(1))} / 5` %> ·
-              <%= result.sourceLabel %></dd>
-          </div>
-        <% } %>
-      </dl>
-      <% } else { %>
-      <p class="muted">Add a recipe, or type values below, to see the flavor.</p>
-    <% } %>
-    <% if (bev.guidance?.brewingEnrichmentPending) { %><p class="muted">Waiting for more recipe details from Brewfather. These values may change.</p><% } %>
-  </section>
-  <section aria-labelledby="sensory-overrides-heading">
-    <%~ include("/partials/section-heading", {
-      id: "sensory-overrides-heading",
-      title: "Your values",
-      intro: "From 0 to 5. Leave one blank to use the estimate.",
-    }) %>
-    <form class="form" <%~ include("/partials/autosave-attributes", it.forms.sensory) %>>
-      <%~ include("/partials/hidden-fields", { fields: revisionFields }) %>
-      <div class="auto-grid auto-grid--sm"><% for (const axis of it.sensoryAxes) { %><label
-        class="field"><%= axis.label %><input name="<%= axis.key %>" type="number" min="0" max="5" step="any"
-        value="<%= axis.value %>" /></label><% } %></div>
-      <div class="form-actions"><button class="button button--secondary button--small" type="submit"
-        data-autosave-fallback>Save your values</button><output class="autosave-status" data-autosave-status
-        aria-live="polite"></output></div>
-    </form>
-  </section>
+<% } else if (it.tab === "flavor") { %>
+<section class="taste-sheet">
+<%~ include("/partials/flavor-profile",it) %>
+<a class="button button--primary" href="<%= it.base %>/taste"><%= it.history.length?"Taste it again":it.beer?"Taste this beer":"Taste this" %></a>
+</section>
+<section><h2>Past tastings</h2>
+<% if(!it.history.length){ %><p>Not tasted yet</p><% } %>
+<% for(const [i,t] of it.history.entries()){ %>
+<article class="card"><h3><%= t.date %> · <%= t.kegNumber==null?"No keg":"Keg "+t.kegNumber %></h3>
+<% if(i===0){ %><a href="<%= it.base %>/taste?tasting=<%= t.id %>">Change this tasting</a><% } %>
+<%~ include("/partials/permanent-action",{id:"delete-"+t.id,blockers:[],action:it.base+"/tastings/"+t.id+"/delete",hiddenFields:[{name:"_csrf",value:it.page.csrfToken},{name:"revision",value:t.updatedAt}],buttonLabel:"Delete tasting",disclosure:"Delete this tasting permanently"}) %>
+</article>
+<% } %>
+</section>
   <% if (bev.guidance?.flavorDetails) { const details = bev.guidance.flavorDetails; %>
     <section aria-labelledby="sensory-why-heading">
       <%~ include("/partials/section-heading", {
@@ -432,17 +408,7 @@
             · <%= Math.round(group.classifiedFraction * 100) %>% by weight<% } %></li>
         <% } %>
       </ul>
-      <h3>How sure each value is</h3>
-      <dl class="key-value-list">
-        <% for (const axis of details.axes) { %>
-          <div>
-            <dt><%= it.axisLabels[axis.key] || axis.key %></dt>
-            <dd><%= axis.supportLabel %><% if (axis.reasonsLabel) { %> ·
-              <%= axis.reasonsLabel %><% } %><% if (axis.limitationsLabel) { %><br
-              /><small><%= axis.limitationsLabel %></small><% } %></dd>
-          </div>
-        <% } %>
-      </dl>
+      <dl class="key-value-list"><% for(const r of it.reasons){ %><div><dt><%= r.label %></dt><dd><%= r.text %></dd></div><% } %></dl>
       <% if (details.catalogGaps.length) { %>
         <h3>Ingredients not in the flavor catalog</h3>
         <p class="muted">Tapboard has no flavor words for these yet.</p>
