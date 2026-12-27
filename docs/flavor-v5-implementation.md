@@ -12,13 +12,13 @@ The swipe deck, its server-built cards, fingerprints, re-taste prompts and gener
 2. **Look at the design before any UI work** (section 2).
 3. Find the next open row below, and check merged PRs to confirm it.
 
-| PR  | Deliverable                                                                                  | State                                |
-| --- | -------------------------------------------------------------------------------------------- | ------------------------------------ |
-| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)                        |
-| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Implemented locally, awaiting review |
-| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | After 2                              |
-| 4   | Calibration report                                                                           | After 3                              |
-| 5   | Style notes: the Style lines, the "usual for the style" range and the out-of-style line      | Waiting on BJCP                      |
+| PR  | Deliverable                                                                                  | State           |
+| --- | -------------------------------------------------------------------------------------------- | --------------- |
+| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)   |
+| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308)   |
+| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | After 2         |
+| 4   | Calibration report                                                                           | After 3         |
+| 5   | Style notes: the Style lines, the "usual for the style" range and the out-of-style line      | Waiting on BJCP |
 
 PR 3 ships as one piece so that nobody saves a tasting that guests can't see. If it is too large to review, the migration and repository may go first, because nothing reads them yet.
 
