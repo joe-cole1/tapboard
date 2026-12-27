@@ -376,6 +376,21 @@ void test("the sample workspace shows its live state, and sends none", async (co
   assert.deepEqual(await read(), []);
 });
 
+void test("Simulation supplies style-only calibration evidence and a private Porter style, with Tap 7 unmatched", async (context) => {
+  const h = await setup(context);
+  await h.post("/admin/simulation/enable");
+  const report = await (await h.request("/admin/beverages/calibration")).text();
+  assert.match(report, /Body\s*<br><small>1 with style guidance only<\/small>/u);
+  for (const tap of [3, 7]) {
+    const tag = await (await h.request("/t/" + tap)).text();
+    const link = tag.match(/href="([^"]+\/taste\?tap=\d+)"/u)?.[1];
+    assert.ok(link);
+    const taste = await (await h.request(link + "&style=1")).text();
+    if (tap === 3) assert.match(taste, /<option value="20A" selected>American Porter/u);
+    else assert.match(taste, /name="style" value="1"\s+disabled/u);
+  }
+});
+
 void test("simulation actions reject absent credentials, hostile origins, malformed controls, and unsafe data paths", async (context) => {
   const h = await setup(context);
   const anonymous = await h.request("/api/admin/simulation", { headers: { Cookie: "" } });

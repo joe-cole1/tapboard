@@ -125,7 +125,7 @@ void test("blind comparisons use independent denominators and recalculate old an
   assert.equal(missing.bars[0]!.whenTasted.n, 10);
 });
 
-void test("visible answers use stored stops and classify unequal omissions in either direction", (ctx) => {
+void test("visible answers use stored stops and classify taps in either direction at every stop", (ctx) => {
   const db = openDatabase(":memory:");
   ctx.after(() => db.close());
   const service = createBeverageService(db);
@@ -158,18 +158,16 @@ void test("visible answers use stored stops and classify unequal omissions in ei
   assert.deepEqual(report.bars[3]!.visible, {
     left: 1,
     tappedSame: 1,
-    tappedHigher: 1,
-    tappedLower: 1,
-    moreBarsMisses: 3,
+    tappedHigher: 3,
+    tappedLower: 2,
     missingStored: 1,
   });
   assert.deepEqual(compare(report.bars[3]!.whenTasted), [1, 0, 1, 0, 1, 0, 0]);
   assert.deepEqual(report.bars[4]!.visible, {
     left: 0,
     tappedSame: 1,
-    tappedHigher: 0,
+    tappedHigher: 1,
     tappedLower: 1,
-    moreBarsMisses: 1,
     missingStored: 0,
   });
 });

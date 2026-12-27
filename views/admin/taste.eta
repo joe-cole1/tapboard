@@ -38,9 +38,6 @@
 <form class="form taste-form" action="<%= it.action %>" method="post" data-fold="<%= String(it.fold) %>">
 <%~ include("/partials/hidden-fields",{fields:[{name:"_csrf",value:it.page.csrfToken},...it.fields]}) %>
 <% for(const bar of it.bars){ %><%~ include("/partials/taste-bar",{bar}) %><% } %>
-<% if(it.more.length){ %><details class="taste-more"<% if(it.more.some(b=>b.selected!=null)){ %> open<% } %>><summary class="button button--secondary button--small">More bars</summary>
-<p class="muted">The recipe doesn’t suggest these. Tap one if you taste it.</p>
-<% for(const bar of it.more){ %><%~ include("/partials/taste-bar",{bar}) %><% } %></details><% } %>
 <section class="taste-words">
 <h2>Flavor words</h2>
 <p class="muted" aria-live="polite" data-hint>Pick up to three, strongest first.<% if(!it.hidden&&it.top.length&&!it.edit){ %>

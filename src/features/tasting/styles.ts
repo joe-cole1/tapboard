@@ -477,6 +477,7 @@ export function styleNumber(value: number) {
 export function styleRangeLine(
   style: BeerStyle,
   facts: { readonly abv: number | null; readonly ibu: number | null; readonly srm: number | null },
+  showBitterness = true,
 ) {
   const measures = [
     {
@@ -506,7 +507,8 @@ export function styleRangeLine(
   ];
   const outside: string[] = [];
   let known = 0;
-  for (const measure of measures) {
+  const compared = showBitterness ? measures : measures.filter(({ gap }) => gap !== "Bitterness");
+  for (const measure of compared) {
     if (measure.value === null || !Number.isFinite(measure.value)) continue;
     known++;
     const value = styleNumber(measure.value);
@@ -519,7 +521,8 @@ export function styleRangeLine(
     else outside.push(measure.gap + " falls between the usual ranges (" + ranges + ").");
   }
   if (outside.length) return outside.join(" ");
-  return known === measures.length
+  if (known !== compared.length) return null;
+  return showBitterness
     ? "Strength, bitterness and color are all usual for the style."
-    : null;
+    : "Strength and color are usual for the style.";
 }

@@ -4,7 +4,7 @@ The [v5 implementation guide](flavor-v5-implementation.md) contains the stop thr
 
 Tapboard computes deterministic guidance from local normalized brewing inputs. This is a transparent heuristic, not measured tasting data, a trained model, or a claim that recipes predict an individual drinker's perception. The offline 107-recipe corpus checks normalization, coverage, regression behavior, and counterfactuals; it is neither training data nor tasting ground truth.
 
-For beer the five stops run from 0 through 4 on Body, Finish, Bitterness, Hop aroma, Roast and Tartness. Other beverages get Body, Finish and Tartness. The axis registry defines labels and order.
+The beer tasting form shows six bars in every guidance mode, in order from Bitterness, Body and Finish to Hop aroma, Roast and Tartness. Each bar has five stops from 0 through 4. Other beverages get Body, Finish and Tartness. The axis registry defines labels and order.
 
 ## Recipe estimates
 
@@ -66,13 +66,13 @@ Sweetness subtracts 0.08 times the IBU base and uses lactose as a floor, not an 
 
 The parser reads at most 30 authorized notes plus batch notes, with 4,000 characters and 40 clauses per text. Explicit completed barrel, wood, spirit or vanilla-extract additions can produce bounded process categories. Negated, planned, uncertain and future clauses are excluded. Contradictory timing is marked inconsistent; no duration, dosage or sensory score is inferred. Raw notes, timestamps and narrative text are not persisted in process facts.
 
-The latest tasting applies across Filled Kegs. A skipped bar falls back to the current recipe. Before any tasting, a legacy typed value wins over the recipe, including zero. A reviewed empty word list suppresses recipe words. The Story shows a single brick per visible value. The summary uses the visible words and Body, Bitterness, positive Tartness and Finish when no description is present. Mystery can suppress the entire profile. Process tags additionally require recipe or description disclosure.
+The latest tasting applies across Filled Kegs. A skipped bar falls back to the current recipe. Before any tasting, a legacy typed value wins over the recipe, including zero. A reviewed empty word list suppresses recipe words. The Story shows a single brick per visible value. Story and `flavorProfile.axes` omit Hop aroma at None or Subtle and omit Roast and Tartness at None. The legacy `sensory` and `flavor` fields retain their existing behavior. The summary uses the visible words and Body, Bitterness, positive Tartness and Finish when no description is present. Mystery can suppress the entire profile. Process tags additionally require recipe or description disclosure.
 
 ## Calibration
 
-Admin Calibration counts one eligible submitted answer per beer and bar across Filled Kegs in every guidance mode. It compares the answer with the current estimate and the estimate stored at tasting. Submitting an unchanged prediction counts as exact in the stored comparison. There is a separate blind breakdown and recipe-showing response counts. Each comparison has its own denominator and shows an exact-agreement percentage from ten beers. A later kept answer can corroborate an earlier green tasting when the surviving history supports that connection. More bars misses use the stored display threshold and require an unequal stop.
+Admin Calibration counts one eligible submitted answer per beer and bar across Filled Kegs in every guidance mode. It compares the answer with the current estimate and the estimate stored at tasting. With predictions on, the form saves the shown stop even if a recipe sync changes it before save. Leaving an estimated bar alone counts as exact, including at None or Subtle. With predictions off, the form carries no recipe stops and the server stores the current estimate for each answered bar at save time. Untouched bars without shown estimates are skipped. Calibration shows a blind breakdown and recipe-showing counts for left as is and taps at the same, higher or lower stops. Each comparison has its own denominator and shows an exact-agreement percentage from ten beers. A later kept answer can corroborate an earlier green tasting when the surviving history supports that connection.
 
-Admin tasting can independently show engine predictions and BJCP-style guidance. A private selection or an exact match for the effective style name selects one entry from the local table. Style ranges and sensory prompts only inform the operator during tasting. The public projection receives the existing tasting values and explicitly picked words.
+Admin tasting can independently show engine predictions and BJCP-style guidance. A private selection or an exact match for the effective style name selects one entry from the local table. Style ranges and sensory prompts only inform the operator during tasting. The comparison omits the beer’s IBU when predictions are off. The public projection receives the existing tasting values and explicitly picked words.
 
 ## Persistence, refresh, and verification
 

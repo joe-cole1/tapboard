@@ -4,6 +4,10 @@
     <input type="hidden" name="_csrf" value="<%= it.csrf %>" />
     <input type="hidden" name="returnTo" value="<%= it.returnTo %>" />
     <% if(it.tap){ %><input type="hidden" name="tap" value="<%= it.tap %>" /><% } %>
+    <% if(it.guidance){ %>
+      <input type="hidden" name="showRecipe" value="<%= it.guidance.showRecipe?"1":"0" %>" />
+      <% if(it.guidance.showStyle!==undefined){ %><input type="hidden" name="showStyle" value="<%= it.guidance.showStyle?"1":"0" %>" /><% } %>
+    <% } %>
     <label class="field">BJCP style
       <select name="style">
         <option value="">Automatic<%= it.automatic?" · "+it.automatic.name:"" %></option>

@@ -2,7 +2,7 @@ import type { BrewingInputs } from "../beverages/brewing-types.ts";
 import type { BeverageSensoryOverrides } from "../beverages/types.ts";
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type { Answers } from "../tasting/types.ts";
-import { axes, otherAxes, typedStops, legacyKey, suggested } from "../tasting/answers.ts";
+import { axes, otherAxes, typedStops, legacyKey } from "../tasting/answers.ts";
 import {
   TASTING_AXES,
   type RecipeFlavor,
@@ -83,9 +83,10 @@ export function effective(
     ]),
   ) as Record<string, SensoryProfile["body"]>;
   for (const key of axes) {
-    const main = beer ? suggested(key, r, input.format === "none") : otherAxes.includes(key);
     const estimate = r.axes[key].stop;
-    if (beer && !tasting && main && estimate === null) incomplete = true;
+    // Keep the legacy incomplete flag independent of which bars guests see.
+    const expectedEstimate = key !== "tartness" || r.souring || input.format === "none";
+    if (beer && !tasting && expectedEstimate && estimate === null) incomplete = true;
     const stop = known[key] ?? estimate;
     if (stop == null) continue;
     const manual = !!tasting || known[key] !== undefined;
@@ -99,8 +100,9 @@ export function effective(
       band: value,
       evidence: manual ? "Manual value" : "Estimated from recipe and batch data",
     };
-    if (!main && known[key] === undefined) continue;
-    if (stop === 0 && ["hopAroma", "roast", "tartness"].includes(key)) continue;
+    if (!beer && !otherAxes.includes(key) && known[key] === undefined) continue;
+    if (key === "hopAroma" && stop <= 1) continue;
+    if (stop === 0 && (key === "roast" || key === "tartness")) continue;
     profile.axes.push({ key, label, stop, value });
     if (!manual) profile.estimated = true;
   }

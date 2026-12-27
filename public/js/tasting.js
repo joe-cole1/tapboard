@@ -1,3 +1,13 @@
+const setup = document.querySelector(".taste-setup");
+if (setup) {
+  const picker = document.querySelector(".tasting-style-picker form");
+  picker.addEventListener("submit", () => {
+    picker.elements.showRecipe.value = setup.elements.recipe.checked ? "1" : "0";
+    if (picker.elements.showStyle)
+      picker.elements.showStyle.value = setup.elements.style.checked ? "1" : "0";
+  });
+}
+
 const form = document.querySelector(".taste-form");
 if (form) {
   const phone = matchMedia("(max-width: 59.99rem)");

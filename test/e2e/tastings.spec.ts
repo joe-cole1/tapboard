@@ -70,3 +70,51 @@ test("blind tasting with no script conceals both recipes and retains a full inva
   }
   await ctx.close();
 });
+
+for (const javaScriptEnabled of [false, true]) {
+  test(`saving a setup style preserves the switch choices with scripting ${javaScriptEnabled ? "on" : "off"}`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ javaScriptEnabled });
+    try {
+      const page = await context.newPage();
+      await page.goto("/admin/login");
+      await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
+      if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(page).toHaveURL(/\/admin\/overview$/u);
+      await page.goto("/admin/simulator");
+      const simulation = page.getByRole("switch", { name: "Enable simulation" });
+      const wasEnabled = (await simulation.getAttribute("aria-checked")) === "true";
+      if (!wasEnabled) await simulation.click();
+      try {
+        await page.goto("/t/3");
+        const link = await page.locator('a[href*="/taste?"]').first().getAttribute("href");
+        await page.goto(link + "&recipe=0&style=1");
+        const recipe = page.getByRole("switch", { name: "Show engine predictions" });
+        const style = page.getByRole("switch", { name: "Show BJCP style" });
+        await expect(recipe).not.toBeChecked();
+        await expect(style).toBeChecked();
+        await recipe.press("Space");
+        await style.press("Space");
+        await page.getByText("Change BJCP tasting style", { exact: true }).press("Enter");
+        await page.getByRole("button", { name: "Save BJCP style" }).press("Enter");
+        await expect(page).toHaveURL(
+          new RegExp(`[?&]recipe=${Number(javaScriptEnabled)}&style=${Number(!javaScriptEnabled)}`),
+        );
+        expect(new URL(page.url()).searchParams.has("_csrf")).toBe(false);
+        await expect(recipe).toBeChecked({ checked: javaScriptEnabled });
+        await expect(style).toBeChecked({ checked: !javaScriptEnabled });
+        await page.getByRole("button", { name: "Start tasting" }).press("Enter");
+        expect(new URL(page.url()).searchParams.has("_csrf")).toBe(false);
+        await expect(page.getByRole("button", { name: "Save tasting" })).toBeVisible();
+      } finally {
+        if (!wasEnabled) {
+          await page.goto("/admin/simulator");
+          await simulation.click();
+        }
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}

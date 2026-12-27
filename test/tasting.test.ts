@@ -79,14 +79,14 @@ const form = {
   order: "",
   top: "pine,citrus",
 };
-void test("visible agreement, typed zero, explicit pick, More, blind, reviewed empty and edit", () => {
+void test("visible agreement including None, typed zero, explicit pick, blind, reviewed empty and edit", () => {
   function answers(overrides: Record<string, string>) {
     const p = parseForm({ ...form, ...overrides }, true);
     return decide(p.opening, p.choices);
   }
   const left = answers({});
   assert.equal(left.axes.body?.answer, "left");
-  assert.equal(left.axes.roast, undefined);
+  assert.deepEqual(left.axes.roast, { answer: "left", stop: 0, recipeStop: 0 });
   assert.equal(answers({ body: "2" }).axes.body?.answer, "tapped");
   assert.equal(answers({ body: "0", initial_body: "0" }).axes.body?.answer, "kept");
   assert.equal(answers({ initial_body: "0" }).axes.body?.answer, "left");
@@ -114,10 +114,10 @@ void test("bounded plain opening fields and complete vocabulary", () => {
     { hidden: "true" },
     { word_fake: "1" },
     { top: "pine,pine" },
-    { more: "finish" },
     { fill: "bad" },
   ])
     assert.throws(() => parseForm({ ...form, ...bad }, true));
+  assert.doesNotThrow(() => parseForm({ ...form, more: "finish" }, true));
   const post = {
     ...form,
     note: "a".repeat(2000),
