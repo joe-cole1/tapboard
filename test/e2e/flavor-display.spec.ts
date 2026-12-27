@@ -176,3 +176,26 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   await noJsContext.close();
   await context.close();
 });
+
+test("wide Story fills the row when Mystery hides flavor", async ({ page }) => {
+  const dashboard = (await (await page.request.get("/api/public/dashboard")).json()) as {
+    taps: { tapNumber: number; storyPath: string | null }[];
+  };
+  const story = dashboard.taps.find((tap) => tap.tapNumber === 1)?.storyPath;
+  if (!story) throw new Error("Missing normal fixture Story.");
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto(story);
+  await expect(page.getByRole("heading", { name: "Flavor profile", exact: true })).toBeVisible();
+  const overview = page.getByRole("region", { name: "Overview" });
+  const main = page.getByRole("main");
+  const fullWidth = (await main.boundingBox())!.width;
+  expect((await overview.boundingBox())!.width).toBeLessThan(fullWidth * 0.65);
+  await page.screenshot({ path: test.info().outputPath("story-1920-with-flavor.png") });
+  const hiddenStory = dashboard.taps.find((tap) => tap.tapNumber === 3)?.storyPath;
+  if (!hiddenStory) throw new Error("Missing Mystery fixture Story.");
+  await page.goto(hiddenStory);
+  await expect(page.getByRole("heading", { name: "Flavor profile", exact: true })).toHaveCount(0);
+  expect((await overview.boundingBox())!.width).toBeGreaterThan(fullWidth * 0.9);
+  await noOverflow(page);
+  await page.screenshot({ path: test.info().outputPath("story-1920-without-flavor.png") });
+});

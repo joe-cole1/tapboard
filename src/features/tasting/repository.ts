@@ -10,6 +10,15 @@ const columns = `SELECT t.id,t.beverage_id AS beverageId,t.fill_id AS fillId,t.t
 t.still_green AS green,t.note,t.words_answer AS wordsAnswer,k.keg_number AS kegNumber
 FROM beverage_tastings t LEFT JOIN fills f ON f.id=t.fill_id LEFT JOIN kegs k ON k.id=f.keg_id`;
 const latest = " ORDER BY t.tasted_at DESC,t.rowid DESC";
+
+type CalibrationTasting = Pick<Tasting, "tastedAt" | "stillGreen" | "axes">;
+type CalibrationRow = {
+  beverageId: string;
+  id: string;
+  tastedAt: string;
+  green: number;
+} & (({ axis: TastingAxis } & AxisAnswer) | { axis: null });
+
 export class TastingRepository {
   readonly #db: DatabaseExecutor;
   constructor(db: DatabaseExecutor) {
@@ -50,6 +59,41 @@ export class TastingRepository {
       )
       .all(beverageId);
   }
+  calibrationHistory(): ReadonlyMap<string, readonly CalibrationTasting[]> {
+    const rows = this.#db
+      .prepare<[], CalibrationRow>(
+        `SELECT t.beverage_id AS beverageId, t.id, t.tasted_at AS tastedAt, t.still_green AS green,
+              a.axis, a.answer, a.stop, a.recipe_stop AS recipeStop
+       FROM beverage_tastings t LEFT JOIN beverage_tasting_axes a
+         ON a.tasting_id = t.id AND a.axis IN ('bitterness', 'body', 'finish', 'hopAroma', 'roast')
+       ORDER BY t.beverage_id, t.tasted_at, t.rowid`,
+      )
+      .all();
+    const byBeverage = new Map<string, CalibrationTasting[]>();
+    let previousId: string | undefined;
+    let tasting: CalibrationTasting | undefined;
+    for (const row of rows) {
+      if (previousId !== row.id) {
+        let history = byBeverage.get(row.beverageId);
+        if (!history) {
+          history = [];
+          byBeverage.set(row.beverageId, history);
+        }
+        tasting = { tastedAt: row.tastedAt, stillGreen: row.green === 1, axes: {} };
+        history.push(tasting);
+        previousId = row.id;
+      }
+      if (row.axis !== null) {
+        tasting!.axes[row.axis] = {
+          answer: row.answer,
+          stop: row.stop,
+          recipeStop: row.recipeStop,
+        };
+      }
+    }
+    return byBeverage;
+  }
+
   count() {
     return this.#db.prepare<[], { n: number }>("SELECT count(*) AS n FROM beverage_tastings").get()!
       .n;

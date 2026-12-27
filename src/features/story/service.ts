@@ -672,23 +672,16 @@ export class PublicStoryService {
       return projectSourceRecipe(parseBoundedSourceRecipe(snapshot.recipeJson), provenance);
     });
 
-    const activeSnapshot = snapshots.find((snapshot) => {
-      const state = safeSnapshotState(snapshot.state);
-      return state === "linked_current" || state === "detached";
-    });
-    const predictionRecipe =
-      detail.customRecipe != null
-        ? boundedFreeze(detail.customRecipe)
-        : activeSnapshot === undefined
-          ? null
-          : parseBoundedSourceRecipe(activeSnapshot.recipeJson);
+    const {
+      activeSnapshot,
+      inputs,
+      flavor: calculation,
+    } = this.#recipeCalculation(detail, snapshots);
     const manualOverrides = detail.sensoryOverrides
       ? (Object.fromEntries(
           BEVERAGE_SENSORY_AXES.map((axis) => [axis, detail.sensoryOverrides![axis]]),
         ) as SensoryPredictionMap)
       : {};
-    const inputs = effectiveBrewingInputs(detail, predictionRecipe);
-    const calculation = recipeFlavor(inputs);
     const publicGuidance: PublicBeverageGuidance = {
       ...effective(
         calculation,
@@ -706,6 +699,42 @@ export class PublicStoryService {
             : sourceLabel(activeSnapshot),
     };
     return { publicGuidance, calculation, inputs, manualOverrides, detail };
+  }
+
+  /** The current recipe calculation without tasting answers or a public projection. */
+  getRecipeFlavor(detail: BeverageDetailResult) {
+    const { flavor, recipeSavedAt } = this.#recipeCalculation(
+      detail,
+      this.#recipeSnapshots(detail, detail.beverage.id),
+    );
+    return { flavor, recipeSavedAt };
+  }
+
+  #recipeCalculation(
+    detail: BeverageDetailResult,
+    snapshots: readonly BeverageSourceRecipeSnapshot[],
+  ) {
+    const activeSnapshot = snapshots.find((snapshot) => {
+      const state = safeSnapshotState(snapshot.state);
+      return state === "linked_current" || state === "detached";
+    });
+    const predictionRecipe =
+      detail.customRecipe != null
+        ? boundedFreeze(detail.customRecipe)
+        : activeSnapshot === undefined
+          ? null
+          : parseBoundedSourceRecipe(activeSnapshot.recipeJson);
+    const inputs = effectiveBrewingInputs(detail, predictionRecipe);
+    const recipeSavedAt =
+      detail.customRecipe?.updatedAt ??
+      (inputs.format === "none" ? null : (activeSnapshot?.createdAt ?? null));
+    const { beverageType, scalars, ingredients, diagnostics } = inputs;
+    return {
+      activeSnapshot,
+      inputs,
+      flavor: recipeFlavor({ beverageType, scalars, ingredients, diagnostics }),
+      recipeSavedAt,
+    };
   }
 
   #recipeSnapshots(

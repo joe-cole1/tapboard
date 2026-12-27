@@ -1,3 +1,4 @@
+import { hasFlavorProfileContent } from "../story/profile.ts";
 import type { ServerResponse } from "node:http";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { readFormBody } from "../../infrastructure/http/form.ts";
@@ -127,6 +128,7 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         recipeMass,
         recipeNumber,
         story,
+        showFlavorProfile: hasFlavorProfileContent(story.flavorProfile),
         ratingButtons: RATING_BUTTONS,
         likes: likesLabel(dependencies.ratingsService.publicLikes(params.tapId!)),
         rated: requestUrl(request).searchParams.get("rated"),

@@ -1,3 +1,4 @@
+import { hasFlavorProfileContent } from "../../story/profile.ts";
 import { randomUUID } from "node:crypto";
 import { renderAdminNotFound } from "./not-found.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
@@ -31,10 +32,10 @@ function missing(): never {
 
 export function registerTastings(d: WebRouteDependencies) {
   const service = d.tastingService;
-  function pouring(id: string) {
+  function assignedTaps(id: string) {
     return d.tapService
       .listTaps()
-      .filter((t) => t.enabled && !t.isRetired && t.activeAssignment?.beverageId === id);
+      .filter((t) => !t.isRetired && t.activeAssignment?.beverageId === id);
   }
   function draw(
     { request, response, context, params }: AdminPageRequest,
@@ -65,7 +66,7 @@ export function registerTastings(d: WebRouteDependencies) {
     const o =
       parsed?.opening ??
       opening(r, beer, details.noRecipe, hide === "1", !!edit, previous, detail.sensoryOverrides);
-    const taps = pouring(id);
+    const taps = assignedTaps(id);
     const fill = (
       taps.find((t) => t.tapNumber === tap) ?? (taps.length === 1 ? taps[0] : undefined)
     )?.activeAssignment?.fillId;
@@ -162,15 +163,21 @@ export function registerTastings(d: WebRouteDependencies) {
       );
       return;
     }
-    const taps = pouring(id);
-    const visible = taps.filter((t) => d.storyService.getStory(t.id)?.flavorProfile);
-    const notice = !taps.length
-      ? "Guests will see it once this is on tap."
-      : !visible.length
-        ? "Guests can't see this while it's a mystery."
-        : visible.length === taps.length
-          ? "Guests see it on the Story now."
-          : "Guests see it on revealed Taps. It stays hidden on Mystery Taps.";
+    const profile = d.storyService.getBeverageGuidance(id).flavorProfile;
+    const showFlavorProfile = hasFlavorProfileContent(profile);
+    const taps = assignedTaps(id).filter((t) => t.enabled);
+    const visible = taps.filter((t) =>
+      hasFlavorProfileContent(d.storyService.getStory(t.id)?.flavorProfile),
+    );
+    const notice = !showFlavorProfile
+      ? null
+      : !taps.length
+        ? "Guests will see it once this is on tap."
+        : !visible.length
+          ? "Guests can't see this while it's a mystery."
+          : visible.length === taps.length
+            ? "Guests see it on the Story now."
+            : "Guests see it on revealed Taps. It stays hidden on Mystery Taps.";
     const parent = tap
       ? { label: "Tap " + tap, href: "/t/" + tap }
       : { label: "Flavor", href: path + "/flavor" };
@@ -188,7 +195,8 @@ export function registerTastings(d: WebRouteDependencies) {
         header: { title: detail.effectivePresentation.name },
         notice,
         parent,
-        profile: d.storyService.getBeverageGuidance(id).flavorProfile,
+        profile,
+        showFlavorProfile,
         editHref: path + "/taste?tasting=" + latest.id + (tap ? "&tap=" + tap : ""),
       },
     );

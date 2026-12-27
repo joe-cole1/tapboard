@@ -506,6 +506,15 @@ export function seedSimulation(
             words: number === 2 ? [] : ["chocolate", "coffee"],
             axes: {
               body: { answer: "tapped", stop: days === 8 ? 1 : 2, recipeStop: r.axes.body.stop },
+              ...(number === 2 && days === 8 && r.axes.bitterness.stop !== null
+                ? {
+                    bitterness: {
+                      answer: "blind",
+                      stop: r.axes.bitterness.stop,
+                      recipeStop: r.axes.bitterness.stop,
+                    },
+                  }
+                : {}),
               ...(number === 2
                 ? { tartness: { answer: "tapped", stop: 1, recipeStop: null } }
                 : {}),

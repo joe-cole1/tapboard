@@ -41,11 +41,13 @@ export function typedStops(typed?: BeverageSensoryOverrides) {
 }
 export function suggested(a: TastingAxis, r: RecipeFlavor, noRecipe: boolean) {
   if (noRecipe) return true;
-  const s = r.axes[a].stop;
-  if (a === "hopAroma") return s === null || s >= 2;
-  if (a === "roast") return s !== 0;
   if (a === "tartness") return r.souring;
-  return true;
+  const stop = r.axes[a].stop;
+  return stop === null || !belowDisplayThreshold(a, stop);
+}
+
+export function belowDisplayThreshold(axis: TastingAxis, stop: Stop): boolean {
+  return (axis === "hopAroma" && stop <= 1) || (axis === "roast" && stop === 0);
 }
 function equal(a: string[] | null, b: string[] | null) {
   return (

@@ -1,4 +1,5 @@
 import { TastingService } from "./features/tasting/service.ts";
+import { createCalibrationReader } from "./features/tasting/calibration.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -1261,6 +1262,14 @@ class FoundationApplication implements Application {
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
         tastingService,
+        readCalibration: createCalibrationReader(this.#database, (id) => {
+          const detail = beverageService.getBeverage(id);
+          if (detail.effectivePresentation.beverageType !== "beer") return undefined;
+          return {
+            name: detail.effectivePresentation.name,
+            ...storyService.getRecipeFlavor(detail),
+          };
+        }),
         router,
         renderer: this.#renderer,
         logger: this.#logger,

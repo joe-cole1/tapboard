@@ -1,3 +1,4 @@
+import { hasFlavorProfileContent } from "../../story/profile.ts";
 import { ratingsTable } from "../rating-presentation.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BREWING_STAGES, BREWING_STAGE_LABELS } from "../../beverages/brewing-stage.ts";
@@ -195,6 +196,7 @@ export function renderBeverageDetail(
         recipeAmount(row, unitSystemOf(display), row.type ?? ""),
       registry: TASTING_AXES,
       profile: guidance?.flavorProfile,
+      showFlavorProfile: hasFlavorProfileContent(guidance?.flavorProfile),
       base: "/admin/beverages/" + id,
       beer: detail.effectivePresentation.beverageType === "beer",
       history:

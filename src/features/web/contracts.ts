@@ -34,6 +34,9 @@ import type { SystemService } from "../system/index.ts";
 
 export interface WebRouteDependencies {
   readonly tastingService: import("../tasting/service.ts").TastingService;
+  readonly readCalibration: ReturnType<
+    typeof import("../tasting/calibration.ts").createCalibrationReader
+  >;
   readonly logger?: Logger;
   readonly router: Router;
   readonly renderer: Renderer;
@@ -152,6 +155,7 @@ export type RegisterEquipmentPagesDependencies = Pick<
 export type RegisterBeveragePagesDependencies = Pick<
   WebRouteDependencies,
   | "tastingService"
+  | "readCalibration"
   | "authService"
   | "beverageService"
   | "brewingService"

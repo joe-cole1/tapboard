@@ -18,6 +18,8 @@ import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { displayThemeColors } from "../src/features/display/palette.ts";
 import { storyLabels } from "../src/features/web/public-routes.ts";
 import { TASTING_AXES } from "../src/features/story/flavor/recipe-flavor.ts";
+import { hasFlavorProfileContent } from "../src/features/story/profile.ts";
+import type { BeverageDetailResult } from "../src/features/beverages/service.ts";
 import type { PublicStoryView } from "../src/features/story/types.ts";
 import { temperature, volume } from "../src/features/web/admin/presentation.ts";
 import { recipeAmount, recipeMass, recipeNumber } from "../src/features/web/recipe-presentation.ts";
@@ -68,6 +70,7 @@ function fixture(
     readonly logger?: Logger;
     readonly now?: Date;
     readonly flavorBatch?: Record<string, unknown>;
+    readonly recipeKind?: "detached" | "scalar";
     readonly presentationPatch?: Partial<EffectiveBeveragePresentation>;
     readonly overrideFlags?: Partial<BrewfatherPresentationOverrides>;
   } = {},
@@ -176,6 +179,10 @@ function fixture(
     assert.ok(snapshot);
     sourceSnapshots[0]!.recipeJson = snapshot.recipeJson;
   }
+  if (options.recipeKind === "detached") {
+    sourceSnapshots[0]!.state = "detached";
+  }
+  if (options.recipeKind === "scalar") sourceSnapshots.length = 0;
   const beverageDetail = {
     beverage: {
       id: BEVERAGE_ID,
@@ -199,7 +206,7 @@ function fixture(
       ...options.presentationPatch,
     },
     density: { source: "fg_derived", value: 1.01 },
-    customRecipe: options.flavorBatch ? undefined : customRecipe,
+    customRecipe: options.flavorBatch || options.recipeKind ? undefined : customRecipe,
     presentationOverrides: options.overrideFlags,
     sensoryOverrides: {
       beverageId: BEVERAGE_ID,
@@ -382,6 +389,7 @@ function fixture(
   const service = new PublicStoryService(dependencies);
   return {
     service,
+    beverageDetail: beverageDetail as unknown as BeverageDetailResult,
     setMystery: (value: TapAssignmentMysteryConfig) => {
       assignmentMystery = value;
     },
@@ -1150,6 +1158,7 @@ void test("flavor summary follows the sensory reveal and renders only without a 
       recipeMass,
       recipeNumber,
       story,
+      showFlavorProfile: hasFlavorProfileContent(story.flavorProfile),
       labels: storyLabels(story, "UTC"),
     });
   const described = fixture({ flavorBatch: batchFixture("B011") });
@@ -1176,4 +1185,34 @@ void test("flavor summary follows the sensory reveal and renders only without a 
   assert.equal(hidden.flavor, null);
   assert.equal(html(hidden).includes(summary!), false);
   assert.equal(JSON.stringify(hidden).includes(summary!), false);
+});
+
+void test("calibration uses the Story recipe estimate and the timestamp of its selected recipe", () => {
+  const flavorBatch = batchFixture("B011");
+  const cases = [
+    { options: { flavorBatch }, savedAt: "2026-08-01T00:00:00.000Z" },
+    {
+      options: { flavorBatch, recipeKind: "detached" as const },
+      savedAt: "2026-08-01T00:00:00.000Z",
+    },
+    { options: {}, savedAt: "2026-08-02T00:00:00.000Z" },
+    { options: { recipeKind: "scalar" as const }, savedAt: null },
+    {
+      options: {
+        flavorBatch,
+        overrideFlags: { overrideIbuPresent: true },
+        presentationPatch: { ibu: null },
+      },
+      savedAt: "2026-08-01T00:00:00.000Z",
+    },
+  ];
+  for (const { options, savedAt } of cases) {
+    const { service, beverageDetail } = fixture(options);
+    const read = service.getRecipeFlavor(beverageDetail);
+    assert.deepEqual(
+      read.flavor,
+      service.getAdminBeverageGuidance(BEVERAGE_ID).flavorDetails?.recipe,
+    );
+    assert.equal(read.recipeSavedAt, savedAt);
+  }
 });
