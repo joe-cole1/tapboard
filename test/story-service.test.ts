@@ -1109,6 +1109,7 @@ void test("Mystery flavor redaction gates process history separately from abstra
   assert.ok(abstract.sensory);
   assert.ok(abstract.flavor);
   assert.deepEqual(abstract.flavor.processTags, []);
+  assert.deepEqual(abstract.flavorProfile?.processTags, []);
   for (const forbidden of [
     "Bourbon barrel",
     "OYL-",
@@ -1127,6 +1128,7 @@ void test("Mystery flavor redaction gates process history separately from abstra
     assert.ok(service.getStory(TAP_ID)?.flavor?.processTags.includes("Bourbon barrel-aged"));
     setMystery(mystery({ enabled: true, [extra]: true }));
     assert.equal(service.getStory(TAP_ID)?.flavor, null);
+    assert.equal(service.getStory(TAP_ID)?.flavorProfile, null);
   }
 });
 

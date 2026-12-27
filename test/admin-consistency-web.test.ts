@@ -469,6 +469,8 @@ void test("Flavor explains its estimates without the flavor model's own names", 
 void test("every code the flavor model explains itself with has words", () => {
   const sources = [
     "story/flavor/engine.ts",
+    "story/flavor/recipe-flavor.ts",
+    "story/flavor/features.ts",
     "story/service.ts",
     "beverages/brewing-inputs.ts",
     "beverages/brewfather/brewing.ts",
@@ -478,7 +480,8 @@ void test("every code the flavor model explains itself with has words", () => {
       [...source.matchAll(/"([a-z]+(?:_[a-z]+){2,})"/gu)].map((match) => match[1]!),
     ),
   );
-  assert.ok(codes.size > 15, `found ${codes.size} codes`);
+  for (const code of ["adjunct_dose_unknown", "unknown_hop_stage", "missing_normalized_inputs"])
+    assert.ok(codes.has(code), code);
   assert.deepEqual(
     // "…_recorded" names a barrel, oak or spirit step, which Story words itself.
     [...codes].filter((code) => !code.endsWith("_recorded") && flavorNotes([code]).length === 0),

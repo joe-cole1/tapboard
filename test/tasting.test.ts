@@ -143,6 +143,15 @@ void test("idempotency, stale edits, deleted fill, private activity and transact
   service.save(beverageId, post, true);
   assert.deepEqual(events, [beverageId]);
   const edit = { ...post, revision: at, note: "changed", body: "2" };
+  assert.throws(
+    () => service.save(beverageId, { ...edit, initial_body: "1" }, true, post.id),
+    /opening selections/,
+  );
+  const other = randomUUID();
+  db.prepare(
+    "INSERT INTO beverages(id,ownership_type,created_at,updated_at) VALUES(?,'custom',?,?)",
+  ).run(other, at, at);
+  assert.throws(() => service.save(other, { ...post, id: randomUUID() }, true), /another beverage/);
   service.save(beverageId, edit, true, post.id);
   assert.equal(service.latest(beverageId)?.axes.body?.answer, "tapped");
   assert.throws(() => service.save(beverageId, edit, true, post.id), /no longer/);
@@ -150,6 +159,16 @@ void test("idempotency, stale edits, deleted fill, private activity and transact
   const next = { ...post, id: randomUUID() };
   service.save(beverageId, next, true);
   assert.equal(service.latest(beverageId)?.fillId, null);
+  assert.throws(
+    () =>
+      service.save(
+        beverageId,
+        { ...edit, revision: new Date(Date.parse(at) + 1).toISOString() },
+        true,
+        post.id,
+      ),
+    /no longer/,
+  );
   assert.equal(service.delete(beverageId, next.id, at), true);
   assert.equal(service.delete(beverageId, next.id, at), false);
   assert.equal(events.length, 4);

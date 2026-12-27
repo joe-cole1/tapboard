@@ -94,3 +94,88 @@ void test("Admin tasting retains all 148 checked words and a full UTF-8 note on 
   assert.match(await admin.post(post, { ...f, body: "1", _csrf: "bad" }), /error=/u);
   assert.equal(new TastingRepository(db).count(), 0);
 });
+
+import { createTapService } from "../src/features/taps/service.ts";
+import { createFillService } from "../src/features/fills/service.ts";
+import { createKegService } from "../src/features/kegs/service.ts";
+import { DetectorService } from "../src/features/telemetry/detector-service.ts";
+
+void test("two lines share answers and keep their keg context, reminder and private fields separate", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const taps = createTapService(db, { extensionPort: new DetectorService(db) });
+  const beverages = createBeverageService(db);
+  const kegs = createKegService(db);
+  const fills = createFillService(db, {
+    beverageService: beverages,
+    assignmentPort: taps.asFillAssignmentPort(),
+  });
+  const { beverage } = beverages.createCustomBeverage({
+    name: "Same beer",
+    beverageType: "beer",
+    ibu: 40,
+    fg: 1.014,
+  });
+  const root = "/admin/beverages/" + beverage.id;
+  const lines = [1, 2].map((n) => {
+    const keg = kegs.createKeg({ kegNumber: n, capacityMl: 19000, currentTareG: 4100 });
+    const fill = fills.createFill({ beverageId: beverage.id, kegId: keg.id });
+    const tap = taps.createTap({ tapNumber: n });
+    taps.assignFill(tap.id, { fillId: fill.id });
+    return { tap, fill };
+  });
+  const post = root + "/tastings";
+  const f = fields(await admin.get(root + "/taste?tap=1&hide=1"));
+  assert.equal(f.fill, lines[0]!.fill.id);
+  assert.equal(fields(await admin.get(root + "/taste")).fill, "");
+  const saved = await admin.post(post, {
+    ...f,
+    green: "1",
+    note: "private sample",
+    body: "4",
+    none: "1",
+  });
+  assert.match(await admin.get(saved), /Guests see it on the Story now/u);
+  assert.match(await admin.get("/t/1"), /Taste it again/u);
+  assert.match(await admin.get("/t/2"), /Not tasted yet/u);
+  for (const { tap } of lines) {
+    const url = "/taps/" + tap.id + "/story";
+    for (const path of [url, "/api/public" + url]) {
+      const response = await admin.request("GET", path);
+      assert.equal(response.status, 200);
+      assert.match(response.body, /Full/u);
+      assert.doesNotMatch(
+        response.body,
+        /private sample|stillGreen|recipeStop|tastedAt|wordsAnswer|Estimated from the recipe/u,
+      );
+    }
+  }
+  const repo = new TastingRepository(db);
+  assert.match(
+    await admin.post(saved.split("?")[0] + "/delete", {
+      revision: repo.latest(beverage.id)!.updatedAt,
+    }),
+    /deleted/u,
+  );
+  assert.match(
+    (await admin.request("GET", "/taps/" + lines[1]!.tap.id + "/story")).body,
+    /Estimated from the recipe/u,
+  );
+});
+void test("a deleted beverage renders the Admin 404, while cider only offers three bars", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const { beverage } = createBeverageService(db).createCustomBeverage({
+    name: "Cider",
+    beverageType: "cider",
+  });
+  const admin = await adminApp(ctx, db);
+  const root = "/admin/beverages/" + beverage.id;
+  const html = await admin.get(root + "/taste");
+  assert.equal((html.match(/class="taste-axis"/gu) ?? []).length, 3);
+  const f = fields(html);
+  await admin.post(root + "/tastings", { ...f, body: "1" });
+  db.prepare("DELETE FROM beverages WHERE id=?").run(beverage.id);
+  const missing = await admin.submit(root + "/tastings", { ...f, body: "1" });
+  assert.equal(missing.status, 404);
+  assert.match(missing.body, /Page not found/u);
+});

@@ -2,7 +2,7 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import { ApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
 import { appendActivity } from "../activity/index.ts";
-import { decide } from "./answers.ts";
+import { decide, matchesEdit } from "./answers.ts";
 import { TastingRepository } from "./repository.ts";
 import { parseForm, revision, type Form } from "./tasting-validation.ts";
 import type { Tasting } from "./types.ts";
@@ -72,6 +72,8 @@ export class TastingService {
         (!prior || prior.updatedAt !== p.revision || this.latest(beverageId)?.id !== p.id)
       )
         conflict("This tasting has changed or is no longer the latest. Reload Flavor.");
+      if (prior && !matchesEdit(p.opening, prior, beer))
+        conflict("Invalid opening selections. Reload Flavor.");
       const owner = p.fillId ? this.#repo.owner(p.fillId) : undefined;
       if (owner && owner !== beverageId) conflict("This Filled Keg belongs to another beverage.");
       if (prior && prior.fillId !== (owner ? p.fillId : null))

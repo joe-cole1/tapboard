@@ -1,10 +1,14 @@
 const form = document.querySelector(".taste-form");
 if (form) {
   const phone = matchMedia("(max-width: 59.99rem)");
-  for (const detail of form.querySelectorAll(".taste-why")) {
-    if (phone.matches && form.dataset.fold === "true") detail.open = false;
-    detail.classList.toggle("taste-why--fold", phone.matches && form.dataset.fold === "true");
+  function sizeReasons() {
+    for (const detail of form.querySelectorAll(".taste-why")) {
+      detail.open = !(phone.matches && form.dataset.fold === "true");
+      detail.classList.toggle("taste-why--fold", phone.matches && form.dataset.fold === "true");
+    }
   }
+  sizeReasons();
+  phone.addEventListener("change", sizeReasons);
   for (const axis of form.querySelectorAll(".taste-axis")) {
     const clear = axis.querySelector("[data-clear]");
     function update() {

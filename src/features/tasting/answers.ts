@@ -84,6 +84,20 @@ export function opening(
       : previous.words;
   return { shown, selected, more, top, selectedWords, hidden };
 }
+/** Check the opening selections against the unchanged revision and the estimates on the form.
+ * A sync can have changed every estimate in the current recipe. */
+export function matchesEdit(o: Opening, prior: Answers, beer: boolean) {
+  for (const a of beer ? axes : otherAxes) {
+    const row = prior.axes[a];
+    const expected = row?.answer === "left" && row.stop === o.shown[a] ? undefined : row?.stop;
+    if (o.selected[a] !== expected || (row && o.more.includes(a))) return false;
+  }
+  const words =
+    !prior.wordsAnswer || (prior.wordsAnswer === "left" && equal(o.top, prior.words))
+      ? null
+      : prior.words;
+  return equal(o.selectedWords, words);
+}
 export function decide(o: Opening, c: Choices, edit?: Answers): Answers {
   const rows: Answers["axes"] = {};
   for (const a of axes) {

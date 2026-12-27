@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { renderAdminNotFound } from "./not-found.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { requireUuid, validationError } from "../../../shared/validation.ts";
@@ -194,6 +195,8 @@ export function registerTastings(d: WebRouteDependencies) {
   });
   for (const suffix of ["", "/:tastingId", "/:tastingId/delete"]) {
     registerAdminFormPage(d, root + "/tastings" + suffix, {
+      notFound: ({ request, response, context }) =>
+        renderAdminNotFound(d, response, request, context, requestUrl(request).pathname),
       readFormOptions: { maxFields: 256, maxBytes: 16384 },
       returnPath: (p) => base(p.id!) + "/flavor",
       failure: "The tasting could not be saved.",

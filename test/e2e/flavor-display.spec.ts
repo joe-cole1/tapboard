@@ -147,7 +147,7 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
     path: "/tmp/tapboard-sensory-preview/screenshots/text-zoom-200.png",
     fullPage: true,
   });
-  await page.goto(`/admin/beverages/${manifest.taps[0]!.beverageId}`);
+  await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin\/overview$/u);
   await page.goto(`/admin/beverages/${manifest.taps[0]!.beverageId}/flavor`);

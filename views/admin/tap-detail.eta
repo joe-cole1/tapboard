@@ -473,4 +473,3 @@
 <% } %>
 </main>
 <% if (it.tab === "card") { %><script type="module" src="/assets/js/admin-display.js"></script><% } %>
-  <% if(it.taste){ %><a class="button button--secondary" href="<%= it.taste.href %>"><%= it.taste.label %></a><% } %>

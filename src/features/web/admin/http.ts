@@ -412,6 +412,7 @@ export function registerAdminFormPage<Result>(
       readonly message: string;
     };
     readonly readFormOptions?: ReadFormOptions;
+    readonly notFound?: (page: AdminPageRequest) => void;
     readonly act: (
       form: Readonly<Record<string, string>>,
       context: AdminContext,
@@ -449,6 +450,15 @@ export function registerAdminFormPage<Result>(
       await options.page(result, { request, response, context, params });
     } catch (error) {
       if (response.headersSent) throw error;
+      if (
+        context &&
+        options.notFound &&
+        isApplicationError(error) &&
+        error.category === "not_found"
+      ) {
+        options.notFound({ request, response, params, context });
+        return;
+      }
       const failure = reportFailure(error, {
         operation: `admin.action:${path}`,
         ...(dependencies.logger ? { logger: dependencies.logger } : {}),

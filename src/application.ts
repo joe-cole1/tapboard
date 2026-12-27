@@ -1110,7 +1110,12 @@ class FoundationApplication implements Application {
       });
       const tastingService = new TastingService(this.#database, publishFillUpdatesForBeverage);
       const storyService = createPublicStoryService({
-        latestTasting: (id) => tastingService.latest(id),
+        latestTasting: (id) => {
+          const latest = tastingService.latest(id);
+          if (!latest) return undefined;
+          const { axes, words, wordsAnswer } = latest;
+          return { axes, words, wordsAnswer };
+        },
         tapService,
         beverageService,
         fillService,
