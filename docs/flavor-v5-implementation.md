@@ -1,768 +1,481 @@
 # Tapboard flavor v5 and guided tasting
 
-## 1. Start here in a new chat
+This is the approved implementation guide, revision 4. It describes the **target**; [Flavor model](flavor-model.md) describes today's code. Where the code and this guide disagree about what exists today, trust the code.
 
-This is the approved engineering guide, revision 2 with the final PR 4 and PR 5 clarifications. It describes the **target**. [Flavor model](flavor-model.md) describes today's implementation. Use the actual code, current migration ledger and merged PRs to determine progress. The reviewed base is [24d90bf](https://github.com/joe-cole1/tapboard/commit/24d90bf21c3fe0fb297567711f3ed64b39f5b402). Keep this guide in the repository and update the handoff table with each change.
+Revision 4 keeps revision 3's design and answers an outside review. For PR 2 it changes only section 4: the Body row, the bitterness fallback, two fields on the words and the reason sentences. For PR 3 it changes how answers are worked out and stored, and adds "None of these" and "More bars".
 
-| Order | Deliverable                                                        | Handoff state                                                                |
-| ----- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| 1     | Dose integrity, aggregation, bounds, provenance and properties     | Implemented on `fix/flavor-evidence-integrity` for review. Runtime stays v4. |
-| 2     | Pure recipe evidence v5, normalization and calculations            | Next after PR 1 review. No public cutover.                                   |
-| 3     | Offline BJCP artifact, 28 coaching overlays and aliases            | Planned                                                                      |
-| 4     | SQLite migration 2, revision repository, legacy adoption           | Planned                                                                      |
-| 5     | Attention, backend deck, preview, submissions, calibration queries | Planned                                                                      |
-| 6     | Guided tasting UI, manual parity, assignment prompts               | Planned                                                                      |
-| 7     | Public Story cutover and breaking JSON replacement                 | Planned                                                                      |
-| 8     | Calibration report UI, corpus, docs and release checks             | Planned                                                                      |
+The swipe deck, its server-built cards, fingerprints, re-taste prompts and generated BJCP dataset of revision 2 are gone. Do not bring them back from git history.
 
-Before continuing, inspect the active branch, working tree and upstream PR status. Read the corresponding row and acceptance checks below. Keep each change independently testable. Report test results and explain corpus changes before advancing to the next PR. The first PR intentionally leaves the existing style fallback, eight-axis UI, measured/estimated gravity curves and v4 API in place until their replacements land.
+## 1. Start here
 
-### Decisions that supersede earlier drafts
+1. **Read [`CLAUDE.md`](../CLAUDE.md) first.** Its rules apply to every coding agent, and some agents don't load it by themselves.
+2. **Look at the design before any UI work** (section 2).
+3. Find the next open row below, and check merged PRs to confirm it.
 
-- Public flavor uses evidence plus brewer confirmation. BJCP is strictly an Admin coach. No automatic style blending. A style-only change must have zero effect on the automatic public flavor payload.
-- Story only. Leave dashboard tiles alone. One consolidated profile, individual provenance labels, five segments and a text label. Omit unknowns. Replace old JSON fields outright.
-- Owner confirmation is beverage-wide, including all later fills. Tap, fill and assignment are the historical context for an observation. A custom fill is the comparison unit for analysis.
-- A reviewed descriptor **set** is authoritative, even when empty. Never pad it with estimated candidates. Skip preserves existing answers and dates. Clear is explicit. Private text never goes public.
-- Disable relative gestures without an anchor. Disable outward endpoint gestures and out-of-range deep gestures. Do not clamp. Prior ratings are muted reference marks only.
-- Keep a separate re-taste reminder on new assignments of confirmed beer. Acknowledging an existing tasting does not create an agreement.
-- Legacy 0–10 overrides are retained solely for Admin review/adoption after cutover. No invented tasting dates.
-- Detached edits and adoption support an all-null tap context and nullable deck fingerprint. Detached custom beverage-only observations cannot enter batch calibration statistics.
-- Compare the first comparable answer per batch and axis. A gap of at least two stops is a major miss, irrespective of gesture or pill input. Report later observations separately.
-- No production packages, third-party runtime calls, automatic learning, tasting panels, mash-temperature inference or titratable-acidity workflow.
+| PR  | Deliverable                                                                                  | State                                |
+| --- | -------------------------------------------------------------------------------------------- | ------------------------------------ |
+| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)                        |
+| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Implemented locally, awaiting review |
+| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | After 2                              |
+| 4   | Calibration report                                                                           | After 3                              |
+| 5   | Style notes: the Style lines, the "usual for the style" range and the out-of-style line      | Waiting on BJCP                      |
 
-## 2. Repository map and boundaries
+PR 3 ships as one piece so that nobody saves a tasting that guests can't see. If it is too large to review, the migration and repository may go first, because nothing reads them yet.
 
-Read [architecture](architecture.md) and the repository's development instructions. This is a Node 24 ESM application using TypeScript type stripping, the built-in HTTP server and exact-match router, Eta SSR and progressively enhanced browser JS. It has no Express router. Use the native route registration, authenticated Admin context, Origin/CSRF validation, body limits, error mapping and post-commit observers.
+PR 5 waits for the BJCP's permission (section 7). Until then the form works without anything that comes from a style.
 
-| Area       | Existing starting point                                                                                                     | Ownership                                                                       |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| Inputs     | `src/features/beverages/{brewing-types,brewing-inputs}.ts`, `brewfather/{brewing,sanitizer}.ts`, `recipe-files/beerjson.ts` | Bounded provider normalization, units, snapshots and provenance                 |
-| Evidence   | `src/features/story/flavor/{engine,features,catalog,catalog-data,math}.ts`                                                  | Pure deterministic transformation, no DB, network, clock, style or owner input  |
-| Projection | `src/features/story/{profile,service,types,radar}.ts`                                                                       | Effective scalar overrides, evidence plus owner observations, disclosure policy |
-| Tasting    | New `src/features/tasting/`                                                                                                 | Revision repository, coach, signals, deck, submissions and reporting            |
-| Admin      | `src/features/web/admin/{taps,overview,beverages,beverage-detail,beverage-presentation,flavor-notes}.ts`, `views/admin/`    | Form parity, prompts, badges, coaching                                          |
-| Public     | `src/features/web/public-routes.ts`, `views/public/story.eta`                                                               | Render a pre-redacted profile, no model or benchmark logic in templates         |
-| Runtime    | `src/application.ts`, `src/infrastructure/database/migrations.ts`                                                           | Composition, invalidations, append-only schema                                  |
+Update this table in each PR.
 
-Beverages supplies normalized inputs. Story computes evidence without invoking Tasting. Tasting consumes pure evidence and a separate Admin style match. Inject the confirmation reader into Story at the application boundary. Avoid a Story ↔ Tasting service dependency cycle. Keep shared data contracts free of runtime imports. Domain SQL belongs in feature repositories. Only the existing connection imports better-sqlite3.
+### What the operator decided
 
-The current Story service applies presentation overrides, recomputes attenuation when gravities change, and restores presentation style even when the no-recipe helper omitted it. Strip style from the pure engine's input/fingerprint. Feed it separately to the coach. Keep the input snapshot, automatic evidence, current owner answers and effective public projection distinct. No effective flavor values are persisted as source facts.
+- Guests see one result per property. Before the first tasting, one line says it is estimated from the recipe. After it, nothing says where a value came from or whether it differs from the recipe.
+- A value is a **point**, not an amount: each bar highlights exactly one of five bricks, in Admin and for guests. Bars never fill up to the value.
+- **What you see is what gets saved.** An untouched bar means "I agree with the recipe". That holds even when nothing was touched: saving straight away agrees with every bar, and the saved page shows the result.
+- "None of these" says that none of the flavor words fit. "More bars" lets someone rate a bar that the recipe left out.
+- The recipe's pick and its reason are always available on the form.
+- A switch hides the recipe until each bar is answered. With it on, an untouched bar is **skipped**, because nobody can agree with something they haven't seen. Turning it on starts the form empty, also when tasting again.
+- Anyone in Admin can taste. Tastings don't record who.
+- The latest tasting is what guests see. Every tasting is kept with its date, for the later work in section 10.
+- The style never changes what guests see. It only helps the person tasting.
+- The calibration report stays. Out-of-style notes stay as one plain line, with no badge and nothing to dismiss.
 
-## 3. PR 1 — evidence integrity in v4
+## 2. The design
 
-Reproduce via the actual sanitizer and envelope reader using `evaluateFixture` as well as direct normalized tests. Keep raw row counts and source paths for coverage. Ingredient evidence must be independent of how an equivalent quantity is split across accepted rows.
+**The approved design is the claude.ai artifact [Tapboard tasting form](https://claude.ai/artifact/Sjn4ovz3fRkCK2BiDrGxzw).** It is private to the operator, so an agent usually can't open it. The same design is in this repository:
 
-- Explicit zero mass contributes nothing. Missing or non-mass amounts, missing thresholds or unusable volume supply presence only. Do not assign the former 1.5 fallback. Known partial mass is a minimum, never a complete dose. No package-to-grams or liquid-to-mass guesses.
-- Resolve first, combine equivalent products by role, normalized identity/supplier/code, family, classification, form and preparation. Keep distinct concentrations and stages separate. Sum mass and percentage independently. Maintain all contributing source paths. Keep provider collection limits and completeness checks on raw rows.
-- Use positive complete masses or complete percentages totaling 100 ± 0.5%, with the existing processing/fruit rescaling. Require 85% classified and no combined unresolved product above 5%. Total unsupported extract above 5% blocks malt and roast. Total acidulated malt above 3% prevents an absence conclusion. Honey and maple start at 4%, molasses/treacle at 1%. Distinct yeast strains retain their own words. Repeating one strain never multiplies its salience. Hop contributions stay stage-specific.
-- Use finite 0 < L ≤ 10,000 everywhere. Preserve the internal lactose floor as a lower bound with its own dose and volume references. With no independent finish proxy, omit sweetness and finish even if a style supplies a v4 fallback. Do not attribute the floor to FG. Retain source references for measured, estimated or target gravity, attenuation candidate, IBU, ABV, grist and dose calculations actually used.
-- Never compare raw fingerprints or evidence row numbers for semantic split invariance. Compare numeric results, support, labels, rank and availability. Distinct physical inputs can legitimately produce distinct source hashes.
+| File in [`docs/design/tasting-form/`](design/tasting-form/)      | Shows                                                   |
+| ---------------------------------------------------------------- | ------------------------------------------------------- |
+| [`index.html`](design/tasting-form/index.html)                   | **The working form.** Open it in a browser and use it   |
+| [`1-tag-page.png`](design/tasting-form/1-tag-page.png)           | The page a phone tag opens, with "Taste this beer"      |
+| [`2-first-tasting.png`](design/tasting-form/2-first-tasting.png) | First tasting: the lighter brick is the recipe's        |
+| [`3-tasting-again.png`](design/tasting-form/3-tasting-again.png) | Tasting again: last answers filled in, reasons folded   |
+| [`4-saved.png`](design/tasting-form/4-saved.png)                 | After saving, with what guests see                      |
+| [`5-dark.png`](design/tasting-form/5-dark.png)                   | Part-way, in Admin's dark colors                        |
+| [`6-computer.png`](design/tasting-form/6-computer.png)           | Part-way, on a computer, with "More bars" open          |
+| [`7-recipe-hidden.png`](design/tasting-form/7-recipe-hidden.png) | "Hide the recipe until I answer", with one bar answered |
 
-Reviewed baseline: 61 batches + 46 saved recipes. The standard report excludes descriptor lists. Compare those separately by fixture ID. In PR 1 the affected fixtures are B002, B005, B010, B029, B046, B059, R033, R034, R041 and R045. Their item-count or teaspoon doses lose automatic words. Other previously eligible candidates may move into the v4 six-word shortlist. See the PR checks for the exact comparison.
+The comment at the top of `index.html` lists the addresses of its other states, such as `?start=again&reasons=folded` and `?beer=Porter`. It loads the app's own stylesheets from `public/css/`.
 
-## 4. PR 2 — engine contracts and calculation rules
+How to use it:
 
-The following are intended TypeScript contracts. Keep the enums, discriminants and null semantics stable. Bind recipe and coaching code to one shared scale registry. Retain precise internal values for calculation. Round only for presentation.
+- **Match it** for layout, order, wording, spacing and states. Compare your own screenshots at 390 px and 1280 px, light and dark, with these files before asking for review.
+- **This guide wins on behavior and numbers.** The beers in the design are made up. Every sentence and value on a real page comes from the engine.
+- **Don't copy its code.** The reference uses inline styles, which the app's Content-Security-Policy blocks, and a small client-side renderer. Build the form in Eta with classes in `public/css/`, using tokens and existing components (`page-header`, `form`, `switch`, `button`, `disclosure`, `notice`, `card`, `tag-actions`). The new parts are the step bar and the word chip. One stylesheet block draws the step bar for both the form and the Story.
+- On the Story, the bars use the current display theme's tokens. `4-saved.png` shows them in Admin's colors.
+- If something must differ from the design, or needs a screen it doesn't show, ask the operator. Sections 5 and 6 list what it leaves out, such as changing a saved tasting.
+
+## 3. Scale and vocabulary
+
+A stop is 0 to 4. Keep one registry of axes and labels, and use it everywhere.
+
+| Axis       | 0          | 1      | 2        | 3           | 4         |
+| ---------- | ---------- | ------ | -------- | ----------- | --------- |
+| Bitterness | Very low   | Low    | Moderate | High        | Assertive |
+| Body       | Very light | Light  | Medium   | Medium-full | Full      |
+| Finish     | Bone dry   | Dry    | Balanced | Off-dry     | Sweet     |
+| Hop aroma  | None       | Subtle | Moderate | Pronounced  | Saturated |
+| Roast      | None       | Hint   | Moderate | Strong      | Intense   |
+| Tartness   | None       | Crisp  | Moderate | Tart        | Puckering |
+
+Malt and alcohol warmth are no longer rated. ABV stays on the Story as a number.
+
+**Which bars appear**, on the form and for guests, in the order above:
+
+- **Beer:** Bitterness, Body and Finish always. Hop aroma unless the recipe puts it at None or Subtle. Roast unless the recipe puts it at None. Tartness when the recipe contains a recognized souring culture or a finished-beer acid, or when there is no recipe.
+- **Anything else:** Body, Finish and Tartness, without recipe estimates.
+- A bar with a saved or typed value always appears on the form.
+- For beer, the form offers the bars left out above in a closed fold, **More bars**. While the recipe is hidden it shows all six instead (section 5).
+- Guests see the bars above that have a value, plus any other bar with a saved or typed value, but never Hop aroma, Roast or Tartness at None.
+
+"Unless" matters: a beer without a recipe can't rule anything out, so it gets every bar. On the 107-recipe corpus, 58 beers get three bars, 48 get four and one gets five.
+
+## 4. PR 2: engine v5
+
+The engine stays pure: no database, network, clock, style or tasting input. Changing only a beer's style must not change its output. Reuse the v4 resolution, coverage rules, curves and hop and roast weights as merged in PR 1. This PR adds the v5 result beside v4; PR 3 switches the callers and deletes the parts of v4 that nothing uses.
 
 ```ts
 type Stop = 0 | 1 | 2 | 3 | 4;
-type CoreAxis = "bitterness" | "body" | "finish";
-type TastingAxis = CoreAxis | "hopAroma" | "roast" | "tartness";
-type RecipeAxis = "bitterness" | "hopLoading" | "roast";
-type ScalarOrigin =
-  | "batch_measured"
-  | "batch_reported"
-  | "batch_calculated"
-  | "batch_estimate"
-  | "recipe_target"
-  | "operator_override"
-  | "derived";
-type EvidenceReason =
-  | "supplied_ibu"
-  | "bugu_balance"
-  | "rbr_balance"
-  | "measured_fg"
-  | "estimated_fg"
-  | "target_fg"
-  | "reported_attenuation"
-  | "recipe_attenuation"
-  | "lactose_floor"
-  | "classified_grist"
-  | "weighted_roast"
-  | "weighted_hop_dose"
-  | "ingredient_identity"
-  | "recorded_process"
-  | "finished_acidity"
-  | "brewer_confirmation";
-interface EvidenceRef {
-  reason: EvidenceReason;
-  sourcePath: string | null;
-  origin: ScalarOrigin | null;
-  ingredientKey?: string;
+type TastingAxis = "bitterness" | "body" | "finish" | "hopAroma" | "roast" | "tartness";
+
+interface RecipeEstimate {
+  /** null: the recipe can't say. Never a guessed middle, and never zero for "missing". */
+  readonly stop: Stop | null;
+  /** The facts used, for the sentence and nothing else. The presenter writes the words. */
+  readonly reason: EstimateReason;
 }
-interface EvidenceMeta {
-  refs: readonly EvidenceRef[];
-  limitations: readonly string[];
-}
-type Estimate =
-  | { kind: "unknown"; reason: string }
-  | { kind: "lower_bound"; minimum: number; unit: "proxy_0_5" | "g_per_l"; evidence: EvidenceMeta }
-  | { kind: "band"; stop: Stop; evidence: EvidenceMeta }
-  | { kind: "range"; low: Stop; high: Stop; evidence: EvidenceMeta }
-  | { kind: "confirmed"; stop: Stop; tastedAt: string; revisionId: string };
-type RecipeEstimate = Exclude<Estimate, { kind: "confirmed" }>;
-type ConfirmedEstimate = Extract<Estimate, { kind: "confirmed" }>;
-type CharacterFamily = "hop" | "malt" | "yeast" | "fruit" | "spice" | "smoke" | "barrel";
-interface CharacterCandidate {
-  id: string;
-  label: string;
-  family: CharacterFamily;
-  source: "ingredient" | "process";
-  expression: "potential" | "recorded";
-  salience: number | null;
-  evidence: EvidenceMeta;
-  publicEligible: boolean;
-}
-type PresenceSignal =
-  | { kind: "souring_detected"; evidence: EvidenceMeta }
-  | {
-      kind: "expressive_yeast" | "unknown_dose_adjunct";
-      ingredientKey: string;
-      evidence: EvidenceMeta;
-    };
-interface RecipeEvidenceV5 {
-  modelVersion: "recipe-flavor-5";
-  catalogVersion: string;
-  fingerprint: string;
-  applicable: boolean;
-  estimates: Readonly<Record<RecipeAxis, RecipeEstimate>>;
-  balance: {
-    ibu: number | null;
-    gravityUnits: number | null;
-    apparentAttenuation: number | null;
-    buGu: number | null;
-    rbr: number | null;
-    method: "rbr" | "bugu" | "ibu" | "unknown";
-  };
-  context: {
-    fg: number | null;
-    lactoseGPerL: number | null;
-    sweetnessFloor: RecipeEstimate;
-    weightedHopGPerL: number | null;
-    dryHopGPerL: number | null;
-    weightedRoastPercent: number | null;
-    flakedOatsPercent: number | null;
-    wheatPercent: number | null;
-    sulfateMgL: number | null;
-    chlorideMgL: number | null;
-    sulfateChlorideRatio: number | null;
-    carbonationVolumes: number | null;
-    servingTemperatureC: number | null;
-    finishedPh: number | null;
-  };
-  candidates: readonly CharacterCandidate[];
-  signals: readonly PresenceSignal[];
-  diagnostics: readonly string[];
+interface RecipeFlavor {
+  readonly modelVersion: "recipe-flavor-5";
+  readonly catalogVersion: string;
+  readonly axes: Readonly<Record<TastingAxis, RecipeEstimate>>;
+  /** Strongest first. `role` is the strongest contributor's; only the old public JSON needs it. */
+  readonly words: readonly {
+    readonly word: string;
+    readonly role: BrewingIngredientRole;
+    readonly ingredients: readonly string[];
+  }[];
+  /** From ingredients whose dose is unknown and not already in `words`. For the form only. */
+  readonly unknownDoseWords: readonly string[];
+  readonly souring: boolean;
 }
 ```
 
-For unknown and lower-bound states never infer a midpoint, a public stop, absence or an Agree anchor. Ranges require low < high. Keep unsupported ranges Admin-only until a public range representation is explicitly introduced. Never convert missing into zero. No confidence percentages. Preserve manual zero.
+`EstimateReason` is a discriminated union with one member per case in "Reasons" below. Keep the existing diagnostics and catalog gaps for the "Why these estimates?" section.
 
-### Canonical stop labels
+### Estimates
 
-| Axis        | 0          | 1      | 2        | 3           | 4         |
-| ----------- | ---------- | ------ | -------- | ----------- | --------- |
-| Bitterness  | Very Low   | Low    | Moderate | High        | Assertive |
-| Body        | Very Light | Light  | Medium   | Medium-Full | Full      |
-| Finish      | Bone Dry   | Dry    | Balanced | Off-Dry     | Sweet     |
-| Hop loading | None       | Low    | Moderate | High        | Very High |
-| Hop aroma   | None       | Subtle | Moderate | Pronounced  | Saturated |
-| Roast       | None       | Hint   | Moderate | Strong      | Intense   |
-| Tartness    | None       | Crisp  | Moderate | Tart        | Puckering |
+Each stop starts at the listed boundary. Compare unrounded values with a 1e-9 tolerance.
 
-### Balance and dose rules
+| Axis       | Compared value                                                                  | Stops 1, 2, 3, 4 start at |
+| ---------- | ------------------------------------------------------------------------------- | ------------------------- |
+| Bitterness | The mean of two positions, below                                                | 1, 2, 3, 4                |
+| Body       | v4 body value, below                                                            | 1.0, 1.6, 2.3, 3.3        |
+| Finish     | v4 sweetness value (FG curve or attenuation, less 0.08 × the v4 IBU base)       | 0.3, 1.0, 1.9, 2.8        |
+| Hop aroma  | Weighted hop dose E in g/L: Σ(grams × stage weight) ÷ liters, before saturation | 0.25, 1.5, 4, 12          |
+| Roast      | Weighted roasted grain: 100 × Σ(fraction × class weight), before the v4 curve   | 0.5, 2, 5, 10             |
+| Tartness   | Never estimated. `souring` only decides whether the bar appears                 | —                         |
 
-1. Validate OG (1, 1.200], FG [0.980, 1.060], ABV [0, 25], IBU [0, 200] and liters (0, 10,000]. Operator override by presence wins, including null suppression. Maintain measured versus target provenance. No fallback from bottling volume, display density or unrelated temperature/pH.
-2. GU = 1000 × (OG − 1). Require GU ≥ 10. BU:GU = IBU / GU. ADF = (OG − FG) / (OG − 1), expressed as a fraction. For 0 ≤ ADF ≤ 1.50 compute RBR = BU:GU × (1 + ADF − 0.7655). See [Brewfather](https://docs.brewfather.app/recipes/designer/relative-bitterness-ratio). Valid below-water FG is allowed. Absent or implausible ADF uses BU:GU. Missing/unstable OG uses coarse IBU potential. Missing IBU yields unknown. Attenuation fallbacks remain separate context. Remove both v4 subtraction masks.
-3. For RBR or BU:GU the lower boundaries of stops 1–4 are 0.25, 0.45, 0.70, 1.00. For IBU-only they are 10, 20, 40, 65. Values below the first boundary use stop 0. Unconfirmed label is always **Bitterness potential**. Show the balance method and source quality without raw paths. These are provisional ordinal heuristics, not sensory calibration.
-4. Hop exposure E = Σ(grams × stage weight) / L. Preserve H = 5 × (1 − exp(−E/5)). Stage weights: dry 1, whirlpool 0.6, first wort 0.02, mash 0. Boil minutes 0/5/10/20/30/60 use 0.50/0.25/0.15/0.06/0.03/0.02, linearly interpolated and endpoint-clamped. No contact-day multiplier. Require complete defensible timing, dose, conventional form and liters. Unknown identity may retain loading. Unsupported concentrates never impersonate pellets. Partial schedules can only provide Admin bounds. E = 0 is None, (0,1.5) Low, [1.5,4) Moderate, [4,8) High, ≥8 Very High.
-5. Actual conventional dry-hop grams/L > 6 triggers an Admin cue about humulinones, polyphenols, drying character and hop burn. Enable bitterness-quality controls. No numerical IBU bonus. Distinguish actual dry dose from weighted E. Hop loading is an anchor proxy for Hop Aroma, never an engine prediction of perceived aroma.
-6. Roast uses 100 × Σ(fraction × class weight). Black = 1, chocolate = 0.8, dehusked = 0.35. Interpolate (0,0), (0.5,0.4), (2,1.3), (5,2.8), (10,4.2), (15,5). Stop 0 at zero, 1 above zero to <1, 2 at [1,2.5), 3 at [2.5,4), 4 at ≥4. Require complete composition for public roast. Preserve incomplete known contributions as Admin bounds only. Finished color must never enter the roast formula.
-7. Retire automatic numeric malt, alcohol warmth, sweetness, body and tartness. Retain supported malt, smoke, fruit/spice, hop and yeast vocabulary as **potential**. Retain explicit barrel/process exposure under the existing disclosure rules. ABV remains a statistic. A yeast supplier's vocabulary cannot establish actual expression.
-8. Lactose floor interpolation in g/L uses (0,0), (5,0.2), (10,0.4), (20,0.8), (40,1.5). Admin-only context. A minimum cannot establish dryness. No mash temperature, dextrin sweetness or TA proxy.
-9. A recognized souring culture, explicit finished-beer acid, completed souring process or finished pH <3.6 triggers an Admin-only souring prompt. A culture plus low pH supports stronger explanatory wording. Fruit alone is insufficient. Never infer intensity or use water/mash pH.
-10. Show sulfate and chloride concentrations together. Ratio needs both known and chloride >0. If both <25 ppm omit interpretation. Otherwise <0.67 may prompt softer-balance review, >1.5 sharper-balance review. Treat oats, wheat, lactose, carbonation and serving temperature as cues only.
+**Bitterness** combines how much bitterness there is with how much the beer balances. IBU alone calls a 65 IBU imperial stout Assertive. Balance alone calls a 25 IBU saison High.
 
-### Provider compatibility
+1. GU = 1000 × (OG − 1). With GU ≥ 10, BU:GU = IBU ÷ GU.
+2. ADF = (OG − FG) ÷ (OG − 1). With 0 ≤ ADF ≤ 1.5, balance = BU:GU × (1 + ADF − 0.7655), the [relative bitterness ratio](https://docs.brewfather.app/recipes/designer/relative-bitterness-ratio). Without a usable ADF, balance = BU:GU.
+3. Turn IBU into a position with boundaries 10, 20, 40, 65, and balance into one with 0.25, 0.45, 0.70, 1.00. A position is the stop plus how far the value is toward the next boundary. The first stop starts at 0. Above the last boundary, use the width of the stop before it and stop at 4.99.
+4. The estimate is the mean of the two positions, rounded down after adding the 1e-9 tolerance. Without a usable balance (no OG, or GU below 10), use the IBU position alone. Without an IBU, the stop is null.
 
-Introduce normalized snapshot payload v3 alongside the v2 reader. Do not force refresh or rewrite detached snapshots. Preserve old manual scalar and explicit-null behavior. Verify actual provider units with fixtures before admitting each field. Brewfather already retains treated ions and carbonation targets. BeerJSON currently extracts numeric carbonation and style name. Add validated style guide/code, water concentrations, finished beer pH, serving temperature and actual-versus-target metadata when genuinely available. Never treat a provider internal ID as a BJCP code, a fermentation step as serving temperature, or a target as a reading. No extra API fetch. Continue respecting provider bounds, rejection diagnostics, truncation, timeouts and privacy allowlists.
+**Body** is v4's whole formula, unchanged: the FG curve (or the attenuation curve without an FG), plus 0.08 for each point of ABV above 3% up to 0.6, plus the adjunct bonus × (1 − curve value ÷ 5). A missing ABV adds nothing. Keep the ABV part: without it, 36 of the 107 corpus beers land on another stop.
 
-## 5. PR 3 — offline BJCP coach
+**Lactose** keeps its v4 floor: it can raise Finish, but never sets it alone. **Hop aroma** is null when a dose, stage or the batch volume is unusable, or for unsupported concentrates. **Roast** is null when the grain bill is incomplete. Domain limits stay as in v4: OG above 1 to 1.200, FG 0.980–1.060, IBU 0–200, liters above 0 to 10,000. An operator's gravity, IBU or ABV override still wins, including a cleared one.
 
-Use [beerjson/bjcp-json at fe9063d](https://github.com/beerjson/bjcp-json/blob/fe9063dff1e86c3aa9d8c65a1c730b4a807e48c3/styles/bjcp_styleguide-2021.json). The inspected file has Git blob ID `9f0187271cc51ffefb798a115d1981b64f2b0d84`, 110 unique style IDs and 17 entries without numerical vitals. Categories 27 and 33 are missing. The source is attractive because its fields and units can be checked directly, without adding a runtime dependency. Record upstream license, revision, source URL, SHA-256 of downloaded bytes and generator version in a manifest. Review [BJCP use terms](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/) separately from the repository MIT license. Preserve applicable attribution, avoid verbatim sensory narratives, examples, historical text and artwork. Use independently authored teaching material. Verify rights before bundling data or claiming permission.
+These boundaries are provisional rules of thumb, chosen so the corpus lands in sensible places. They are not measurements. The calibration report exists to improve them.
 
-Build `npm run build:bjcp-priors` as a deterministic maintainer operation. Read the pinned file locally, verify checksum, require the supported `beerjson.version` (inspected 2.01), validate `beerjson.styles`, unique canonical IDs, numeric endpoints, min ≤ max and units. Parse `style_id`, `name`, `category`, comma-separated tags, `original_gravity`/sg, `final_gravity`/sg, `international_bitterness_units`/IBUs, `color`/SRM and `alcohol_by_volume`/%. Normalize tags, deduplicate, sort and emit a compact whitelist only. Missing vitals stay null. Reject malformed or inconsistent values with a source location. Commit the generated Admin-only JSON and coverage report. Test deterministic output and absence of narrative fields. Normal application builds, CI and runtime need no network fetch.
+Reference results for tests:
 
-```ts
-interface NumericRange {
-  min: number;
-  max: number;
-}
-interface StylePrior {
-  id: string;
-  name: string;
-  category: string;
-  vitals: Record<"og" | "fg" | "ibu" | "srm" | "abv", NumericRange | null>;
-  rbrRange: NumericRange | null;
-  tags: readonly string[];
-}
-type StylePriorCatalog = Readonly<Record<string, StylePrior>>;
-interface StyleCoachOverlay {
-  aliases: readonly string[];
-  bitterness?: Stop;
-  body?: Stop;
-  finish?: Stop;
-  hopAroma?: Stop;
-  roast?: Stop;
-  tartness?: Stop;
-  suggestedDescriptors: readonly string[];
-  cues: Partial<Record<TastingAxis | "yeast", string>>;
-}
-```
+| Input                                                | Expected                                            |
+| ---------------------------------------------------- | --------------------------------------------------- |
+| 48 IBU, OG 1.088, FG 1.014                           | Positions 3.320 and 2.546, mean 2.933, **Moderate** |
+| 36 IBU, OG 1.060, FG 1.015                           | Positions 2.800 and 2.563, mean 2.681, **Moderate** |
+| 50 IBU, OG 1.065, FG 1.012                           | Balance 0.8076, positions 3.400 and 3.359, **High** |
+| B026, imperial stout, 65 IBU                         | **High**                                            |
+| R042, saison, 25.2 IBU, OG 1.033                     | **Moderate**                                        |
+| FG 1.014, 5% ABV, 15% oats                           | Body 2.4, **Medium-full**                           |
+| FG 1.014, no ABV, 15% oats                           | Body 2.24, **Medium**                               |
+| 30 IBU, OG 1.005                                     | IBU position alone, 2.5, **Moderate**               |
+| FG 1.014 with 48 IBU                                 | Finish 1.471, **Balanced**                          |
+| 6 oz of dry hops and 2 oz in the whirlpool, 5 US gal | E 10.8, **Pronounced**                              |
+| 6% chocolate malt and 3% black malt                  | Weighted 7.8%, **Strong**                           |
 
-### Derived RBR envelope
+Corpus counts for stops 0 to 4, from a prototype of these rules: Bitterness 4, 25, 49, 18, 11. Body 2, 22, 52, 25, 6. Finish 7, 45, 36, 17, 2. Hop aroma 39, 39, 9, 14, 6. Roast 86, 11, 0, 8, 2. Explain any difference in the PR.
 
-Label this as a Tapboard calculation. It is not an official BJCP vital. Evaluate valid FG/IBU endpoint combinations over the valid OG interval, including the GU guard and ADF boundaries. With x = OG − 1 and f = FG − 1, RBR is (IBU / 1000) × (1.2345 / x − f / x²). At fixed FG, include x = 2f / 1.2345 if within the domain. Check intersections of the ADF bounds with the gravity ranges. Include viable values at clipped endpoints. Store the minimum and maximum of valid results only. Missing required ranges or no admissible gravity pairs produces null. Sanity check 21A ≈ 0.59–1.36, 21C ≈ 0.31–1.07, 15B ≈ 0.56–1.30 and 16A ≈ 0.28–0.87. These loose envelopes serve as conservative prompts only.
+### Words
 
-### Initial overlay breadth
+Use the v4 word salience and floor, but rank all words together: no limit per ingredient role. The first **three** are the recipe's words for guests. The form tints up to **five**. An ingredient with an unknown dose adds no ranked word. Its words go in `unknownDoseWords`: the form offers them untinted after the others, and guests never see them unless someone picks one.
 
-Seed `style-priors-overlay.ts` with 28 entries. The first six anchors are approved examples. The remaining IDs are the initial implementation selection to meet the 25–30 target. Review each against its reference, write original concise body/finish cues and controlled descriptor IDs, and test every alias. A missing reliable anchor requires explicit selection, never a guessed middle stop.
+Words come only from ingredient makers' text or from an ingredient that names its flavor. A style word never becomes a recipe word.
 
-| ID  | Names and aliases                   | Body        | Finish   |
-| --- | ----------------------------------- | ----------- | -------- |
-| 21C | Hazy IPA, NEIPA, New England IPA    | Medium-Full | Balanced |
-| 21A | American IPA, WCIPA, West Coast IPA | Medium      | Dry      |
-| 15B | Irish Stout, Dry Irish Stout        | Light       | Dry      |
-| 16A | Sweet Stout, Milk Stout             | Medium-Full | Off-Dry  |
-| 10A | Weissbier, Hefeweizen               | Medium      | Dry      |
-| 26C | Belgian Tripel, Tripel              | Medium      | Dry      |
+### Reasons
 
-Additional 22 IDs: 1B American Lager, 1C Cream Ale, 1D American Wheat Beer, 3B Czech Premium Pale Lager, 4A Munich Helles, 5D German Pils, 6A Märzen, 7A Vienna Lager, 9A Doppelbock, 11B Best Bitter, 13C English Porter, 16B Oatmeal Stout, 18A Blonde Ale, 18B American Pale Ale, 20A American Porter, 20C Imperial Stout, 22A Double IPA, 23A Berliner Weisse, 23G Gose, 25B Saison, 33A Wood-Aged Beer and 33B Specialty Wood-Aged Beer. Supply the missing Category 33 IDs as reviewed local references. Prompt for base beer character and oak versus spirit expression. Do not invent universal wood-aged vital ranges or body/finish anchors. Record missing Category 27 coverage explicitly.
+Every estimate explains itself in one short sentence that uses only what the calculation used. Write them in a presenter beside `src/features/web/admin/flavor-notes.ts`, with the operator's units. Say "stopped at" for a measured FG and "should stop at" for a target or estimate.
 
-Match owner-selected 2021 ID first, then verified source guide plus code, then exact normalized canonical name, then exact curated alias. Fold accents, punctuation, case and whitespace. Avoid substring and title matching. Conflicting recognized evidence without owner resolution suppresses drift and asks Admin to disambiguate. Unmatched styles still get a complete manual tasting path. Changing guide data must never affect recipe computation or public serialization.
+| Axis                       | Sentence                                                                                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitterness                 | "Moderate: 48 IBU is middling for a beer this strong (1.088)." See the two choices below. Without a usable balance: "Moderate: 48 IBU. The strength isn't known." At 0 IBU: "Very low: 0 IBU." |
+| Body                       | "Medium-full: it stopped at 1.014, oats are 15% of the grain, and 9.7% alcohol adds a little." Name the largest body grain from 5% up, and the alcohol only if it moved the stop               |
+| Finish                     | "Balanced: 1.014 leaves a little sweetness, and the hops offset it." Mention hops only if they moved the stop or took off 0.2 or more, and lactose only if it raised the value                 |
+| Body, Finish without an FG | "Balanced: 82% attenuation. The final gravity isn't known." At 86%: "Dry: 86% attenuation. The final gravity isn't known." Add the same endings as above                                       |
+| Hop aroma                  | "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz in the whirlpool." The two largest contributions. At None: "None: the hops boiled too long to leave much aroma.", or "None: no hops."         |
+| Roast                      | "Strong: 6% chocolate malt and 3% black malt." At None: "None: no roasted malt.", or "None: only 0.3% roasted malt."                                                                           |
+| Tartness                   | "Soured with [ingredient]. The recipe can't say how tart it is." Otherwise: "The recipe can't say how tart it is."                                                                             |
+| Words                      | "Citra gives citrus and tropical fruit." One sentence per ingredient, up to three                                                                                                              |
+| No value                   | "The recipe can't say:" and what is missing, such as "no final gravity"                                                                                                                        |
 
-## 6. PR 4 — persistence and beverage ownership
+Bitterness makes two choices:
 
-### Confirmation state
+- **How much**, from the balance stop: 0 or 1 "not much", 2 "middling", 3 or 4 "a lot".
+- **For what beer**, from the OG: below 1.045 "for a beer this light (1.038)", 1.045 to 1.064 "for a 1.052 beer", from 1.065 "for a beer this strong (1.088)".
 
-```ts
-type BitternessQuality = "soft_juicy" | "crisp_biting" | "green_hop_burn";
-type BodyTexture = "crisp" | "smooth" | "creamy" | "syrupy";
-type YeastBalance = "phenolic" | "balanced" | "estery";
-type YeastTag = "clove" | "peppery" | "banana" | "bubblegum" | "funk" | "clean";
-interface ConfirmedValue<T> {
-  value: T;
-  tastedAt: string;
-  revisionId: string;
-}
-interface BrewerConfirmed {
-  axes: Partial<Record<TastingAxis, ConfirmedEstimate>>;
-  bitternessQuality: ConfirmedValue<BitternessQuality> | null;
-  bodyTexture: ConfirmedValue<BodyTexture> | null;
-  yeastBalance: ConfirmedValue<YeastBalance> | null;
-  yeastTags: ConfirmedValue<readonly YeastTag[]> | null;
-  descriptorReview: "unreviewed" | "confirmed";
-  descriptors: readonly ConfirmedValue<string>[];
-  rejectedDescriptors: readonly string[];
-  signalResolutions: Readonly<Record<string, "present" | "absent" | "acknowledged">>;
-  privateNote: string | null;
-}
-```
+## 5. PR 3: tastings
 
-The latest beverage revision is the current shared state. Each revision stores the complete effective owner state, with dates preserved per field. Store no estimated public profile. Skip leaves previous answers in the state but has null confirmed index in that session's axis observation. Clear removes the answer without creating a comparison. Descriptor review state is independent of the length of the confirmed list. Explicitly resetting descriptor review returns to the estimate path.
+New feature folder `src/features/tasting/`: `service.ts`, `repository.ts`, `tasting-validation.ts`, `types.ts`. Story gets the latest tasting through a reader passed in `src/application.ts`. Neither service imports the other's runtime code.
 
-### Keys and contexts
+### What a tasting holds
 
-- `beverage_id` owns answers across taps, split batches and later fills. Warn in Admin when a change affects multiple taps.
-- On a tap, persist the three context IDs as historical facts. Check assignment/fill/beverage relationships inside the transaction. A moved keg keeps its beverage state. A reassigned tap rejects any stale open deck.
-- Detached edit/adoption has all three IDs null and may omit the deck fingerprint. Never synthesize a tap. The database must reject mixed-null contexts. All guided initial/re-taste rows require complete context.
-- `batch_id` groups analytics, not ownership. Use `brewfather:<hash>` over the canonical account plus upstream batch ID, including reliably retained origin for detached imports. Otherwise use `fill:<fill-id>` for genuine fills. Offline/custom edits without a genuine upstream batch or fill use `beverage:<beverage-id>`. Exclude the latter explicitly from batch SQL. Do not relabel a detached edit later to claim a comparison for an unrelated fill.
-- Never expose upstream keys, internal IDs, recipe fingerprints or private notes publicly. The context IDs intentionally have no cascading FK to historical physical entities. Deleting a beverage through normal safeguards deletes its tasting data. Assignment reminder rows follow the assignment lifecycle.
+A tasting belongs to a **beverage**, so it covers every Tap and later Keg of that beer. It also remembers which Filled Keg it was tasted from, if any.
 
-### Migration 2 SQL
+Each saved bar records its stop, what the recipe said at that moment, and how the answer came about:
 
-At the reviewed base only version 1 exists. Check the current ledger before implementation. Append `guided-tasting-revisions`, bump CURRENT_SCHEMA_VERSION and leave the shipped initial schema unchanged. The synchronous migration runner owns BEGIN, ledger entries, user_version, reference DDL comparison and rollback. The following DDL is for PR 4 only.
+| `answer` | Meaning                                                                   |
+| -------- | ------------------------------------------------------------------------- |
+| `blind`  | The person chose a brick while the recipe was hidden                      |
+| `tapped` | The person chose a brick with the recipe showing, even if it was the same |
+| `left`   | Untouched with the recipe showing: agreement                              |
+| `kept`   | Already selected when the form opened, and not changed                    |
+| no row   | Skipped: the person didn't answer it                                      |
+
+Each bar carries its own `blind`, rather than the tasting carrying one flag. So a bar changed later, with the recipe in view, can't pass as a blind answer.
+
+Never show guests these differences. They exist because an untouched form would otherwise make the engine look right every time.
+
+### Migration 2
+
+**The operator must approve this SQL before the PR is written; use plan mode.** Check the current ledger first, append the version, and leave version 1 alone.
 
 ```sql
-CREATE TABLE beverage_tasting_revisions (
-  id TEXT PRIMARY KEY NOT NULL CHECK(length(CAST(id AS BLOB)) = 36),
+CREATE TABLE beverage_tastings (
+  id TEXT PRIMARY KEY CHECK (length(CAST(id AS BLOB)) = 36),
   beverage_id TEXT NOT NULL REFERENCES beverages(id) ON DELETE CASCADE,
-  revision INTEGER NOT NULL CHECK(revision >= 1),
-  tap_id TEXT CHECK(tap_id IS NULL OR length(CAST(tap_id AS BLOB)) = 36),
-  fill_id TEXT CHECK(fill_id IS NULL OR length(CAST(fill_id AS BLOB)) = 36),
-  assignment_id TEXT CHECK(assignment_id IS NULL OR length(CAST(assignment_id AS BLOB)) = 36),
-  batch_id TEXT NOT NULL CHECK(length(CAST(batch_id AS BLOB)) BETWEEN 1 AND 256),
-  session_kind TEXT NOT NULL CHECK(session_kind IN ('initial','retaste','edit','legacy_adoption')),
-  engine_version TEXT NOT NULL CHECK(length(engine_version) BETWEEN 1 AND 64),
-  catalog_version TEXT NOT NULL CHECK(length(catalog_version) BETWEEN 1 AND 128),
-  recipe_fingerprint TEXT NOT NULL CHECK(length(recipe_fingerprint) = 64),
-  deck_fingerprint TEXT CHECK(deck_fingerprint IS NULL OR length(deck_fingerprint) = 64),
-  engine_snapshot TEXT NOT NULL CHECK(json_valid(engine_snapshot)
-    AND json_type(engine_snapshot) = 'object' AND length(CAST(engine_snapshot AS BLOB)) <= 65536),
-  brewer_confirmed TEXT NOT NULL CHECK(json_valid(brewer_confirmed)
-    AND json_type(brewer_confirmed) = 'object' AND length(CAST(brewer_confirmed AS BLOB)) <= 16384),
-  request_id TEXT NOT NULL UNIQUE CHECK(length(CAST(request_id AS BLOB)) = 36),
-  request_hash TEXT NOT NULL CHECK(length(request_hash) = 64),
+  fill_id TEXT REFERENCES fills(id) ON DELETE SET NULL,
   tasted_at TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  UNIQUE (beverage_id, revision),
-  CHECK (
-    (tap_id IS NULL AND fill_id IS NULL AND assignment_id IS NULL)
-    OR (tap_id IS NOT NULL AND fill_id IS NOT NULL AND assignment_id IS NOT NULL)
-  ),
-  CHECK (session_kind IN ('edit','legacy_adoption') OR
-    (tap_id IS NOT NULL AND fill_id IS NOT NULL AND assignment_id IS NOT NULL)),
-  CHECK (deck_fingerprint IS NOT NULL OR
-    (session_kind IN ('edit','legacy_adoption') AND tap_id IS NULL))
-);
-CREATE INDEX idx_tasting_revisions_batch
-  ON beverage_tasting_revisions(batch_id,tasted_at,revision);
-CREATE INDEX idx_tasting_revisions_tap
-  ON beverage_tasting_revisions(tap_id,tasted_at);
-
-CREATE TABLE beverage_tasting_axis_results (
-  tasting_id TEXT NOT NULL REFERENCES beverage_tasting_revisions(id) ON DELETE CASCADE,
-  axis TEXT NOT NULL CHECK(axis IN ('bitterness','body','finish','hopAroma','roast','tartness')),
-  anchor_source TEXT NOT NULL CHECK(anchor_source IN ('engine','loading_proxy','style','none')),
-  anchor_index INTEGER CHECK(anchor_index IN (0,1,2,3,4)),
-  confirmed_index INTEGER CHECK(confirmed_index IN (0,1,2,3,4)),
-  resolution_method TEXT NOT NULL CHECK(resolution_method IN
-    ('swipe_agree','swipe_tweak','manual_override','skipped')),
-  step_delta INTEGER GENERATED ALWAYS AS (confirmed_index - anchor_index) STORED,
-  CHECK ((anchor_source = 'none' AND anchor_index IS NULL)
-    OR (anchor_source <> 'none' AND anchor_index IS NOT NULL)),
-  CHECK ((resolution_method = 'skipped' AND confirmed_index IS NULL)
-    OR (resolution_method <> 'skipped' AND confirmed_index IS NOT NULL)),
-  CHECK (resolution_method <> 'swipe_agree' OR
-    (anchor_index IS NOT NULL AND confirmed_index = anchor_index)),
-  CHECK (resolution_method <> 'swipe_tweak' OR
-    (anchor_index IS NOT NULL AND abs(confirmed_index-anchor_index) BETWEEN 1 AND 2)),
-  PRIMARY KEY(tasting_id,axis)
-);
-CREATE INDEX idx_tasting_axis_metrics
-  ON beverage_tasting_axis_results(axis,anchor_source,resolution_method);
-CREATE TABLE tasting_assignment_reviews (
-  assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES tap_assignment_lifecycles(id) ON DELETE CASCADE,
-  disposition TEXT NOT NULL CHECK(disposition IN ('later','keep_prior','tasted')),
+  still_green INTEGER NOT NULL CHECK (still_green IN (0, 1)),
+  note TEXT CHECK (note IS NULL OR length(CAST(note AS BLOB)) BETWEEN 1 AND 2000),
+  words_answer TEXT CHECK (words_answer IN ('blind', 'tapped', 'left', 'kept')),
   updated_at TEXT NOT NULL
 );
-CREATE TRIGGER trg_tasting_no_update BEFORE UPDATE ON beverage_tasting_revisions
-BEGIN SELECT RAISE(ABORT,'Tasting revisions are immutable'); END;
-CREATE TRIGGER trg_tasting_result_no_update BEFORE UPDATE ON beverage_tasting_axis_results
-BEGIN SELECT RAISE(ABORT,'Tasting responses are immutable'); END;
+CREATE INDEX idx_beverage_tastings_latest ON beverage_tastings (beverage_id, tasted_at);
+CREATE INDEX idx_beverage_tastings_fill ON beverage_tastings (fill_id);
+
+CREATE TABLE beverage_tasting_axes (
+  tasting_id TEXT NOT NULL REFERENCES beverage_tastings(id) ON DELETE CASCADE,
+  axis TEXT NOT NULL
+    CHECK (axis IN ('bitterness', 'body', 'finish', 'hopAroma', 'roast', 'tartness')),
+  stop INTEGER NOT NULL CHECK (stop BETWEEN 0 AND 4),
+  answer TEXT NOT NULL CHECK (answer IN ('blind', 'tapped', 'left', 'kept')),
+  recipe_stop INTEGER CHECK (recipe_stop IS NULL OR recipe_stop BETWEEN 0 AND 4),
+  PRIMARY KEY (tasting_id, axis),
+  CHECK (answer <> 'left' OR (recipe_stop IS NOT NULL AND stop = recipe_stop))
+);
+
+CREATE TABLE beverage_tasting_words (
+  tasting_id TEXT NOT NULL REFERENCES beverage_tastings(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
+  word TEXT NOT NULL CHECK (length(CAST(word AS BLOB)) BETWEEN 1 AND 64),
+  PRIMARY KEY (tasting_id, position),
+  UNIQUE (tasting_id, word)
+);
 ```
 
-No backfill from v4. Preserve `beverage_sensory_overrides` as historical Admin data. Offer a labeled preview of `round(oldValue * 4 / 10)` for core values. Respect zero versus null. Require owner review before mapping sweetness to Finish or hops to Hop Aroma. Keep retired malt and warmth as reference. Adoption is excluded from calibration.
+`words_answer` is null when the words were skipped. "None of these" is an answer with no word rows.
 
-Back up and verify restore before upgrading. In tests, verify reverse-order removal of assignment reviews, axis results and revisions (their indices/triggers drop with tables) and transactional restoration of the previous ledger/user_version against the exact reference schema. Production rollback uses a verified old backup with matching binary. Preserve newer tasting data separately before rolling back if needed. Never expose downgrade SQL over HTTP.
+"Latest" is `ORDER BY tasted_at DESC, rowid DESC`, and "earliest" is the reverse. IDs are random, so they can't break a tie.
 
-## 7. PR 5 — attention, server deck and HTTP
+**Typed values from today's Sensory tab.** Don't convert or backfill them. `beverage_sensory_overrides` becomes read-only. Until a beverage's first tasting, its typed values, which are 0 to 10, still win over the recipe, at `round(value × 4 ÷ 10)`: hops become Hop aroma and sweetness becomes Finish. Typed malt and alcohol are no longer shown. The first tasting replaces all of them, and its form opens with them selected (below). The eight number fields leave the Add beverage form, the Sensory tab and the Admin JSON input.
 
-### Attention and lifecycle
+### The form
+
+| Method and route                                       | Does                                                                                                                        |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| GET `/admin/beverages/:id/taste`                       | The form. `?tap=2` names the Tap it was opened from; `?hide=1` hides the recipe; `?tasting=<id>` changes the latest tasting |
+| POST `/admin/beverages/:id/tastings`                   | Saves a new tasting, then redirects to its saved page                                                                       |
+| GET `/admin/beverages/:id/tastings/:tastingId`         | The saved page: what guests see                                                                                             |
+| POST `/admin/beverages/:id/tastings/:tastingId`        | Changes that tasting in place and keeps its date                                                                            |
+| POST `/admin/beverages/:id/tastings/:tastingId/delete` | Deletes it                                                                                                                  |
+
+Use the existing Admin helpers for sign-in, CSRF, limits, notices and errors. There is no JSON API: nothing needs one.
+
+**What is selected when the form opens**
+
+| Form                          | Selected                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| First tasting                 | Nothing, except bars with a typed value, which start on that value                         |
+| Tasting again                 | Every bar and word of the latest tasting, whatever its `answer` was. Bars it skipped: none |
+| Recipe hidden, first or again | Nothing                                                                                    |
+| Changing a saved tasting      | See "Changing a saved tasting"                                                             |
+
+"Still tastes green" and the note start empty in every new tasting.
+
+**Working out the answers.** Each bar is a radio group. When the recipe has a value, the bar also posts the recipe stop **that was shown**. The form posts whether the recipe was hidden, and which bars were in More bars. For a new tasting the server decides, for each bar:
+
+1. A brick was posted: `blind` if the recipe was hidden, `kept` if that brick was selected when the form opened, otherwise `tapped`.
+2. No brick was posted, a shown stop was posted, the recipe was not hidden and the bar was not in More bars: `left`, saved at the shown stop.
+3. Otherwise the bar is skipped.
+
+Whatever the answer, `recipe_stop` is the posted shown stop, or null if the recipe had none.
+
+Save the stop that was shown even if a recipe sync has changed the estimate since. The person agreed with what they saw. So a sync never rejects a save. Words work the same way: the form also posts the recipe's top three as they were shown.
+
+**Clear** takes the selection off and returns to the recipe's value.
+
+**Nothing answered** means no bar and no `words_answer` to save. With the recipe showing, an untouched form agrees with it, so this happens with the recipe hidden or missing. A note or "still green" alone doesn't count. Show the error in the design and keep what was typed.
+
+**Changing a saved tasting.** "Change this tasting" on the saved page edits the same tasting; it isn't a new one. Its date and keg stay. The form opens with the recipe showing, without the hide switch, and says "Only what you change is updated." Then, for each bar:
+
+- Saved as `blind`, `tapped` or `kept`: its brick is selected. Saved as `left`: untouched, or selected if today's recipe says something else, so that the form still shows what was saved.
+- Not changed: its row stays exactly as it was, `answer` and `recipe_stop` included. A skipped bar stays skipped; show it as "Not answered" beside the recipe's value.
+- Another brick chosen: `tapped`, with the shown stop.
+- Cleared: `left` at the shown stop, or no row if the recipe has no value.
+
+Words follow the same four rules as one set. Only the latest tasting can be changed. If a newer one was saved meanwhile, change nothing and say so.
+
+**Which keg.** With `?tap=`, the tasting belongs to the keg on that Tap, if it holds this beverage. Without it, or if it doesn't, use the keg that is on a Tap with this beverage when there is exactly one, otherwise none. The form posts that Filled Keg, so a swap before saving doesn't change it.
+
+**More bars** is a closed fold below the bars, for the beer bars that section 3 leaves out while the recipe is showing. It says "The recipe doesn't suggest these. Tap one if you taste it." Its bars look and work like the others, but an untouched one is skipped. Leave the fold out when there is nothing to put in it. A bar saved this way is an ordinary bar from then on.
+
+**Flavor words** are checkboxes, three at most, numbered as they are tapped. Order: the recipe's words, then the style's, then the unknown-dose ones; a different list while the recipe is hidden (below). "More words" opens the full list of catalog words (135 today), alphabetical, with a filter box when JavaScript is on. Only catalog words can be saved. Work out the set as one answer:
+
+1. Words posted: `blind`, `kept` (the same words in the same order as when the form opened) or `tapped`, as for a bar.
+2. **"None of these"** posted, the last chip before "More words": the same three answers, with no word rows. Picking it clears the words, and picking a word clears it. Without JavaScript, both together is an error that keeps every answer.
+3. Nothing posted: `left` with the shown top three, or skipped if the recipe was hidden or has no words.
+
+Checkboxes post in page order, so a hidden field holds the order. It starts with the order already saved, and JavaScript updates it. Words it doesn't name come after, in page order.
+
+**"Hide the recipe until I answer"** is off each time the form opens. It is the existing `switch` component as a submit button that loads the form again by GET, with or without `hide=1`. So the server draws an empty form, and it works without JavaScript. Switching starts the answers again, so the switch comes before the first bar. With `hide=1`:
+
+- CSS `:has()` hides each bar's recipe brick, dot, value and reason until that bar is answered, and the words' reasons until a word or "None of these" is picked. Hide them from screen readers too, with `display: none`.
+- A beer gets **all six bars**, and no More bars fold. Leaving some out would say what the recipe thinks.
+- The words are a **fixed list of about 20 common ones**, the same for every beer, in alphabetical order, then "None of these" and "More words". The recipe's own words would give it away in any order. Tint nothing, even after a pick. Use the list in the reference (`COMMON`), keep it beside the axis registry, and test that every word is in the catalog.
+
+**Reasons** are open on a computer. On a phone they are open for the first three tastings ever saved, then folded behind "Why the recipe says moderate". Render them open and let JavaScript fold them.
+
+**"Still tastes green, or burns the throat"** appears when the recipe puts Hop aroma at Pronounced or more, and for every beer while the recipe is hidden. Like the note, it is never shown to guests.
+
+**Without JavaScript** the form must still save. "More bars" and "More words" are `<details>` that look like the buttons in the design. Clear is hidden, newly picked words rank in the order listed, and choosing more than three gives an error that keeps every answer.
+
+**Double taps.** The form carries the new tasting's ID, made when the page is drawn. Posting an ID that already exists for that beverage leads to its saved page and changes nothing.
+
+**Accessibility.** Each bar is a `fieldset` with a legend and native radios, so arrow keys work. Every brick is at least 44 px high to tap and names its stop to screen readers, and the recipe's brick adds "(recipe)". Color is never the only signal: the recipe has a dot, the choice has its name beside the title. Focus is visible, and nothing scrolls sideways at 320 px.
+
+### Where it is offered
+
+- **Phone tag page (`/t/:number`).** "Taste this beer", with "Not tasted yet", is the first action while the keg on that Tap has not been tasted, unless something is due: an unfinished scale check, line cleaning, or a keg at 10% or less. Then it comes last. Once tasted, it moves to the small buttons as "Taste it again". Say "Taste this" for drinks that aren't beer. Keep the page's other labels.
+- **"Has been tasted"** means that a tasting names that Filled Keg, or that a tasting of the beverage without a keg was saved after this one went on the Tap.
+- **The Beverage page.** The Sensory tab becomes **Flavor**, at `/flavor`. It shows the current values, "Taste this beer", past tastings with their dates and kegs, and the existing "Why these estimates?" section. Each past tasting can be deleted, and the latest can be changed.
+- **The Tap's page** links to the form.
+- **The Taps list** shows the muted words "Not tasted yet" once a keg has been on for seven days without a tasting. If the beverage has any other tasting, say "Last tasted on an earlier keg". This is worked out when the page is drawn: no table, no job, no notification, and nothing under "Needs attention".
+
+The saved page says "Guests see it on the Story now." only when that is true. If the beer isn't on tap: "Guests will see it once this is on tap." If a Mystery Tap hides the flavor: "Guests can't see this while it's a mystery." The profile is still shown there to Admin.
+
+### What guests see
+
+For each bar: the latest tasting's value, else the typed value before any tasting, else the recipe's estimate. A bar that was skipped keeps the recipe's estimate. Words follow the same order as one set. "None of these" is a value: guests then see no words, not the recipe's.
+
+- Before any tasting, if a recipe estimate is shown, one line reads "Estimated from the recipe." After a tasting, no line, label or tooltip mentions the recipe, the date or a difference.
+- The radar chart, the old number bars, "Expected character" and "How this is estimated" go. The generated summary sentence stays where it is today, only when there is no description, without alcohol warmth: "Citrus and pine character with a medium-full body, moderate bitterness and a dry finish." It uses the words, Body, Bitterness, Tartness above None, and Finish, from the values guests see, in lower case. Leave out what has no value, and leave out the sentence when it would hold neither a word nor two bars. Recorded process tags stay.
+- Dashboard cards don't change.
+- Mystery's flavor setting hides the whole profile and the summary sentence, in HTML, JSON and accessible text, before the response is built. Process tags also need the recipe or description to be revealed, as today: otherwise `processTags` is empty in both `flavorProfile` and `flavor`.
+- After a save, change or delete commits, send the existing live update for every Tap pouring that beverage. It carries IDs only.
+
+**Public JSON** is an external contract, so add to it and keep the old shape:
 
 ```ts
-type AttentionReason =
-  | { kind: "core_unconfirmed"; axis: CoreAxis }
-  | {
-      kind: "souring_detected" | "expressive_yeast" | "unknown_dose_adjunct";
-      signalId: string;
-      ingredientKey?: string;
-    }
-  | {
-      kind: "style_drift";
-      metric: "rbr" | "abv" | "srm";
-      actual: number;
-      expected: NumericRange;
-      direction: "below" | "above";
-      acknowledgementKey: string;
-    }
-  | { kind: "retaste_suggested"; assignmentId: string };
-interface AttentionReport {
-  applicable: boolean;
-  needsAttention: boolean;
-  needsCalibration: boolean;
-  retasteSuggested: boolean;
-  reasons: readonly AttentionReason[];
-  unresolvedCoreCount: number;
-  unresolvedSignalCount: number;
-  styleDriftCount: number;
+interface PublicFlavorProfile {
+  readonly estimated: boolean;
+  readonly axes: readonly {
+    readonly key: TastingAxis;
+    readonly label: string;
+    readonly stop: Stop;
+    readonly value: string;
+  }[];
+  readonly words: readonly string[];
+  readonly processTags: readonly string[];
 }
 ```
 
-Evaluate every active tapped beer from current evidence, owner state and assignment disposition. Non-beer yields no beer prompts. Return distinct reasons for unconfirmed core axes, unknown-dose flavor adjuncts, souring and expressive yeast. Persist resolutions by stable semantic identity, independent of row order. Evaluate drift only on valid data and reliably matched styles. Use the actual metric and compare without display rounding. Flag below min − tolerance or above max + tolerance. At equality do not flag.
+Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fill them from the same values:
 
-| Metric | Tolerance outside style interval                 |
-| ------ | ------------------------------------------------ |
-| ABV    | max(0.5 percentage points, 10% × interval width) |
-| SRM    | max(2 SRM, 15% × interval width)                 |
-| RBR    | max(0.10, 15% × interval width)                  |
+- A value is stop × 1.25, with hops from Hop aroma and sweetness from Finish. Use every known value, also for a bar that guests don't see: None is 0. Only a bar without a value is unavailable. Malt and alcohol become unavailable, which clients already handle.
+- `descriptors` are the words. Before a tasting, each has its recipe `role`. After one, every word has `miscs`, because a picked word has no ingredient.
+- `incomplete` is true only before a tasting, when one of the beer's bars has no estimate.
+- `source` is `manual` for every value once a beer is tasted, so the JSON doesn't reveal which bars were skipped.
 
-For a 6–9% ABV and 3–7 SRM Hazy IPA range, trigger above 9.5% or above 9 SRM. Use deviations as tasting questions, never as failures. The acknowledgement key includes style code, guide edition, metric, effective value and interval. Only relevant changes reopen a prompt. Avoid hand-maintained mutable needs-attention flags.
+### The rest of the PR
 
-After successful commit of assignment, replacement or move, offer **Calibrate Now (~30s)** and **Still Carbing / Later**. Never block tapping or undo a successful assignment if the user exits. Existing tapped beers at upgrade receive badges, not startup modals. Missing observations retain **Needs Tasting Calibration**. For a new assignment carrying a complete shared tasting, show **Re-taste suggested** until a tasting or **Keep prior tasting**. Keep prior closes only that assignment reminder. Saving incomplete answers leaves unresolved requirements visible. Closing an assignment expires its reminder. Keep tasting attention separate from equipment and operational health. No pour-triggered nag in the initial release.
+- **Simulation:** taste some sample beers and leave some untasted, give one two tastings, and replace the cider's typed values with a tasting. Include one bar from More bars and one "None of these". Keep one beer with typed values only.
+- **Activity:** entries for a saved, changed and deleted tasting. Never include the note.
+- **Deleting:** count tastings in a beverage's deletion impact. The setting that deletes a beverage with its last Filled Keg removes its tastings too, so its help text must say so.
+- **Docs:** README, architecture, operations, development and flavor-model.
+- **Design system:** name the new step bar and word chip in the PR and offer to add them.
 
-### Deck and input contracts
+## 6. PR 4: calibration report
 
-```ts
-type AnchorSource = "engine" | "loading_proxy" | "style" | "none";
-interface TastingAnchor {
-  source: AnchorSource;
-  stop: Stop | null;
-  label: string | null;
-}
-interface CardBase {
-  id: string;
-  recipeCues: readonly string[];
-  styleCues: readonly string[];
-  attentionKeys: readonly string[];
-}
-type TastingCard =
-  | (CardBase & {
-      kind: "axis";
-      axis: TastingAxis;
-      anchor: TastingAnchor;
-      previous: ConfirmedEstimate | null;
-      stops: readonly string[];
-      allowQuality: boolean;
-      allowTexture: boolean;
-    })
-  | (CardBase & {
-      kind: "yeast";
-      candidateTags: readonly YeastTag[];
-      previous: YeastBalance | null;
-    })
-  | (CardBase & {
-      kind: "descriptor" | "adjunct";
-      descriptorId: string;
-      label: string;
-      candidateSource: "recipe" | "style" | "owner";
-      signalId?: string;
-    })
-  | { id: "preview"; kind: "preview" };
-interface TastingCardDeck {
-  version: 1;
-  tapId: string;
-  assignmentId: string;
-  fillId: string;
-  beverageId: string;
-  batchId: string;
-  mode: "initial" | "retaste";
-  deckFingerprint: string;
-  baseRevision: number;
-  recipe: RecipeEvidenceV5;
-  style: StylePrior | null;
-  attention: AttentionReport;
-  existing: BrewerConfirmed;
-  cards: readonly TastingCard[];
-}
-type ResolutionMethod = "swipe_agree" | "swipe_tweak" | "manual_override" | "skipped";
-type AxisDecision =
-  | {
-      action: "confirm";
-      axis: TastingAxis;
-      stop: Stop;
-      method: Exclude<ResolutionMethod, "skipped">;
-    }
-  | { action: "skip"; axis: TastingAxis; method: "skipped" }
-  | { action: "clear"; axis: TastingAxis };
-interface CharacterDecision {
-  id: string;
-  action: "present" | "absent" | "skip" | "clear";
-}
-interface TastingChanges {
-  requestId: string;
-  beverageId: string;
-  baseRevision: number;
-  axes: readonly AxisDecision[];
-  character: readonly CharacterDecision[];
-  dominantDescriptors?: readonly string[];
-  resetDescriptorReview?: boolean;
-  bitternessQuality?: BitternessQuality | null;
-  bodyTexture?: BodyTexture | null;
-  yeastBalance?: YeastBalance | null;
-  yeastTags?: readonly YeastTag[];
-  acknowledge: readonly string[];
-  privateNote?: string | null;
-}
-type TastingSubmission = TastingChanges &
-  (
-    | {
-        mode: "initial" | "retaste" | "edit" | "legacy_adoption";
-        assignmentId: string;
-        fillId: string;
-        deckFingerprint: string;
-      }
-    | { mode: "edit" | "legacy_adoption"; assignmentId: null; fillId: null; deckFingerprint: null }
-  );
-```
+One Admin page, linked from the Beverages list, that answers: how close are the recipe estimates to what we taste? **The design doesn't include it.** Build it from existing table and card components, and show the operator a screenshot before asking for review.
 
-The route supplies the tap ID if present. Resolve all other authority from the server. An omitted field leaves its previous answer and date intact. Explicit null clears a nullable micro-tag or note. Explicit empty dominant descriptor selection is a reviewed empty set. Reject conflicting reset plus explicit selection. Each answer must reference a valid axis/card or an allowed controlled picker ID. Reject duplicates and illegal combinations. Do not trust client snapshots, anchor sources, computed deltas, timestamps or batch IDs.
+- **Only `blind` answers give an accuracy figure.** Compare them with **today's engine** on that beverage's current recipe, so an engine change shows its effect on every past tasting at once. Show the stored `recipe_stop` comparison beside it, as "when tasted". Mark a beer whose recipe has changed since the tasting.
+- **With the recipe showing, give counts, never a percentage.** People tap mostly when they disagree, so the tapped answers alone would make a good engine look bad, and the untouched ones would make a bad engine look good. Per bar: left as is, tapped the same, tapped higher, tapped lower. Count these against the stored `recipe_stop` only: agreeing with last year's estimate says nothing about today's.
+- **Tapped bars from More bars are counted apart**, as "the recipe missed it", because people tap them only when the recipe is wrong. They are the `tapped` answers whose stored `recipe_stop` would have left the bar out. A `blind` answer on such a bar counts like any other, because the hidden form always shows it.
+- One beverage counts once per bar. Leave out tastings marked still green, then take the earliest `blind`, `tapped` or `left` answer. If there is none, but a later `kept` answer repeats one from a green tasting, count that one as the answer it repeats. Never count a `kept` answer that repeats a typed value.
+- Leave out beverages without an estimate for that bar.
+- Cover Bitterness, Body, Finish, Hop aroma and Roast. For each: the same, one step off, two or more off, and whether the engine guesses too low or too high.
+- Below ten counted `blind` beers for a bar, show counts only, and say how many more blind tastings are needed.
+- Nothing adjusts the engine automatically. The simulation workspace keeps its own database, so it never mixes with real tastings.
 
-### Fingerprints and safe saves
+## 7. PR 5: style notes
 
-Compute separate evidence and deck fingerprints. The evidence hash describes the normalized recipe snapshot and model/catalog versions without style or owner state. Never use the full source or evidence hash as a save concurrency condition. Hash a canonical, sorted whitelist of the effective cards, anchor stops and sources, open signal/acknowledgement IDs, candidate IDs, model, catalog and overlay versions. Exclude sync timestamps, live serving temperature, keg telemetry, MQTT readings, volatile diagnostics, formatting and source-array order. Capture contextual readings in the snapshot only as clearly attributed facts. Assignment identity and baseRevision are separate concurrency checks.
+**Blocked until the BJCP answers.** Their [reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/) allow names, numbers, style parameters and the overall impression to be reused, but not the full text. For brewing software they ask for permission first, with screenshots, a credit inside the app and use of the current edition. The operator sends that request. Don't state or imply permission before it arrives, and use the credit wording they ask for. The footer line in the design is a placeholder.
 
-1. Authenticate, verify exact Origin and session CSRF, validate bounded JSON once. Reuse existing Admin HTTP helpers. Use private, non-cacheable responses.
-2. Use a request UUID and canonical payload hash including route target. Inside a synchronous transaction replay the identical already-committed request before checking staleness. A reused ID with different contents returns 409.
-3. Verify the active context if supplied. Check the beverage's latest revision against baseRevision. Recompute current pure evidence and applicable deck from local snapshots. Reject changed tasting-relevant fingerprint with 409 and offer reload/review. Never transfer a draft silently to a different beer.
-4. Construct the pre-confirmation snapshot from **pure** evidence, with anchors/sources, RBR, loading, roast, candidate IDs, attention and relevant versions. Exclude credentials, raw notes and large source objects. Validate bounded snapshot payloads before insert.
-5. Merge only deliberate changes. Record the whole effective owner state with field-level timestamps. Insert per-axis session rows only for submitted observations or explicit skips. No inferred agreement for untouched axes. Clear/acknowledgement alone cannot manufacture measurements.
-6. A single-axis PATCH confirming an engine-supported axis records the **current** pre-edit engine prediction and `manual_override`, even if it equals the chosen value. Style, loading reference and no-anchor selections retain their real sources. Detached beverage-only custom observations remain outside batch comparisons.
-7. Insert revision, axis rows and applicable assignment disposition atomically. No awaits in the SQLite transaction. On success publish existing dirty-ID live updates for every affected assignment after commit. Never broadcast sensory payloads or Admin notes over SSE. No notification on rollback or duplicate replay.
+The current beer edition is [2021](https://www.bjcp.org/bjcp-style-guidelines/). Many recipes carry 2015 tags because Brewfather writes them.
 
-### HTTP surface
+**The data** is a hand-written table, `src/features/tasting/styles.ts`: about 23 styles, no build step, download or dependency. Each entry has the 2021 code and name, aliases, the OG, FG, IBU, color and ABV ranges, a **first and last stop** for each relevant axis, up to five catalog words, and one short sentence per axis. Write the sentences in our own words. Copy the numbers from the style's page on bjcp.org and have the operator review the table.
 
-| Method and route                             | Contract                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------- |
-| GET /admin/taps/:id/tasting                  | Eta guided session shell with usable form fallback                  |
-| GET /api/admin/taps/:id/tasting              | TastingCardDeck including prior confirmations                       |
-| GET /api/admin/taps/:id/tasting/attention    | AttentionReport                                                     |
-| POST /api/admin/taps/:id/tasting/preview     | Validate draft, build same policy-redacted Story profile, no writes |
-| POST /api/admin/taps/:id/tasting             | Initial tasting or re-taste                                         |
-| PATCH /api/admin/taps/:id/tasting            | Partial edit or explicit clear                                      |
-| PATCH /api/admin/beverages/:id/tasting       | Detached edit or legacy adoption with all-null context              |
-| POST /api/admin/taps/:id/tasting/disposition | Later or keep_prior for the current assignment                      |
-| GET /api/admin/beverages/:id/tastings        | Paginated revision history, newest first                            |
-| GET /api/admin/tasting/calibration           | Local aggregated statistics, comparable counts and exclusions       |
-| Existing public Story route                  | Replacement flavorProfile in PR 7                                   |
+Start with what the corpus contains: 1D American Wheat Beer, 2A International Pale Lager, 4A Munich Helles, 4B Festbier, 4C Helles Bock, 5B Kölsch, 6A Märzen, 7A Vienna Lager, 7B Altbier, 10A Weissbier, 12A British Golden Ale, 15A Irish Red Ale, 17C Wee Heavy, 18A Blonde Ale, 18B American Pale Ale, 19A American Amber Ale, 20A American Porter, 20C Imperial Stout, 21A American IPA, 21C Hazy IPA, 24A Witbier, 25B Saison and 26D Belgian Dark Strong Ale.
 
-Use 201 for new guided revision, 200 for identical replay/partial edit, 401/403 existing auth guards, 404 missing resources, 409 stale state/reassigned tap/request conflict, 422 invalid choices and existing body-limit responses. Return revision ID, revision number, effective updated profile and remaining attention on success. Cap private notes at 500 Unicode characters. Escape everything at the rendering boundary.
+**Matching** uses the beverage's style name as Tapboard shows it, so the operator's own style always wins. Fold case, accents and punctuation, then match a name or alias exactly: "New England IPA" and "Hazy IPA (New England / NEIPA)" are 21C, and "American-Style Maerzen/Oktoberfest" is 6A. Never match part of a name, the recipe's title, or a code alone: 21B means something else in each edition. Seasonal styles such as 30B and 30C depend on a base beer, so they have no entry.
 
-## 8. PR 6 — guided tasting and manual parity
+**On the form**, with a match:
 
-### Deterministic deck
+- The style's name and code, with "Change style" linking to where the style is edited: Info for a custom beverage, Presentation for a Brewfather one. The link is there without a match too, as "Set the style" when there is none. It can ship in PR 3.
+- A thin line under each bar from the style's first to last stop, and a Style sentence under the Recipe one.
+- Style words are offered and underlined. They reach guests only if someone picks them.
+- One plain line when ABV, IBU or color is outside the range, at the precision shown: "Stronger than usual for the style (6–9%)." When all are inside, say so. Nothing is flagged, counted or dismissed.
 
-Order: Bitterness, Body, Finish, Hop Aroma, Roast, Tartness, expressive yeast, unresolved adjuncts, rapid dominant flavors, preview. Always offer the three core axes. For each card show the current automatic estimate if applicable, recipe cues, a separate style benchmark if available, and an outline at the real anchor. Body, Finish and Tartness say **No recipe prediction**. The style may give a calibration example, never a saved answer. On re-tastes mark previous confirmations as muted rings.
+Without a match, leave all of this out, including its legend entry. The style is public knowledge, so it stays visible while the recipe is hidden, but hide the beer's own IBU and the out-of-style line about it. The hidden page leaves out both, rather than hiding them with CSS.
 
-| Card             | Trigger                                                                      | Anchor in priority order            |
-| ---------------- | ---------------------------------------------------------------------------- | ----------------------------------- |
-| Bitterness       | Always                                                                       | RBR, BU:GU, coarse IBU, style, none |
-| Body and Finish  | Always                                                                       | Style, none                         |
-| Hop Aroma        | Positive loading, aromatic hop addition, relevant overlay or previous answer | Loading reference, style, none      |
-| Roast            | Positive evidence, relevant overlay or previous answer                       | Recipe, style, none                 |
-| Tartness         | Souring evidence, style cue or previous answer                               | Style, none                         |
-| Expressive yeast | Identified expressive strain, relevant overlay or previous answer            | Categorical selection               |
-| Adjunct          | Each unresolved perceptibility signal                                        | Binary                              |
-| Dominant flavor  | Prior choice, eligible recipe or style suggestion                            | Binary                              |
+## 8. Checks
 
-Show up to three rapid adjunct questions. List remaining unresolved signals in preview and retain them in attention. Rank flavors by prior selections, then recipe salience, then overlay suggestions. Deduplicate semantic aliases, break ties by stable ID. Exclude previously rejected suggestions from the rapid deck but offer them in Edit Tags. Aim for four to six rapid cards, maximum six, never pad with invented choices. Maximum three published chips. Detailed Brewfather data enables evidenced cards. Stats-only entries get core and relevant style coaching. A minimal unmatched beer gets three unanchored pill selections plus optional tags and preview.
+Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 5. PR 3 changes a migration and transactions, so `CLAUDE.md` also asks for a code review and a security review.
 
-### Interactions
+**PR 2**
 
-- Top: axis name, anchor source, obvious distinction between recipe and style, compact cues and progress. Middle: swipe area, live stamp preview, button equivalents. Bottom: always-visible absolute pills, optional quality/texture/tags, Undo. No preselected answers.
-- Use Pointer Events. Establish intent after 12 CSS px and a 1.2 dominant-to-perpendicular ratio. Horizontal commit at 22% card width for one step and 45% for two. Vertical commit at 22% height. Below threshold or pointercancel returns to rest. Do not interfere with scrolling outside the gesture area.
-- Left reduces one or two, right increases one or two. **Disable**, never clamp, any out-of-range displacement. At 0 no left, at 4 no right. At 1 a deep left is unavailable, at 3 a deep right is unavailable. Show the actual proposed stop before release. Up accepts a real anchor. Down skips, preserves any prior answer and leaves an unanswered axis hidden. Without an anchor disable Left/Right/Up. A pill always chooses an exact stop.
-- Binary flavor/adjunct: left Not there, right Taste it, down skip, no up. Yeast: left Spicy/Phenolic, up Balanced, right Fruity/Estery. Optional multi-tags Clove, Peppery, Banana, Bubblegum, Funk, Clean. Use a controlled searchable chip grid and private free text. A rejection suppresses the character claim but preserves factual ingredients/loading.
-- Quality when heavy dry hopped: Soft/juicy, Crisp/biting, Green/hop burn. Body texture: Crisp, Smooth, Creamy, Syrupy. Allow micro-tag edits in preview after auto-advance.
-- Keyboard: Left/Right ±1, Shift+Left/Right ±2, Up/Space accept anchor, Down skip, Z undo, Enter focused action. Do not hijack input, filter or note typing. Keep visible buttons, 44 px targets, focus management, screen reader announcements, reduced motion and usable no-JS manual forms.
-- Choices advance the draft only. Undo restores the entire previous draft state. Warn on unsaved exit. The last card uses the real public projection for preview. Confirm Save explicitly. Regular tap edit must reuse these pills, options and validation for single-axis edits. Beverage-level Admin editing works without a current tap. Retain legacy adoption entry points. No network request per swipe.
+- The reference results above, and each boundary just below, at and just above.
+- A value a hair below a boundary, within the tolerance, on the Bitterness mean too. OG 1.005 uses the IBU alone. Body with and without an ABV.
+- An ingredient with an unknown dose is in `unknownDoseWords` and not in `words`.
+- Each reason sentence, including None, no FG, and the three strengths of beer.
+- The same output for any style, and for one hop addition split into two.
+- Missing OG, FG, IBU, volume and grain give null, never 0. A real 0 IBU gives Very low.
+- `node scripts/report-flavor-corpus.ts <file outside the checkout>`: report the counts and every change in words.
+- v4 results, the Story and its JSON are unchanged.
 
-## 9. PR 7 — public Story cutover
+**PR 3**
 
-Replace the existing Story JSON fields `sensory` and `flavor` outright with `flavorProfile: PublicTapProfileV5 | null`. This is a breaking change. Document it and update consumers together. Remove the default eight-axis radar, required radar availability and old numeric bars from the Story path. Do not fabricate a legacy projection. Dashboard tiles remain untouched.
+- A fresh database and an upgraded version 1 database, with typed values including 0, several Filled Kegs of one beer, a detached recipe and the simulation workspace. Backup and restore still work.
+- Every row of the answer rules: tapped on the recipe's brick, left alone, kept, cleared, skipped, blind, hidden and untouched, in More bars and untouched, and no recipe. Then the same for tasting again, for typed values, and for tasting again with the recipe hidden.
+- Changing a saved tasting: only the note, one bar, a cleared bar, a skipped bar and the words. Unchanged rows, the date and the keg stay the same, also after a sync changed the recipe. An older tasting is refused.
+- Words: tapped order, an unchanged order without JavaScript, "None of these" alone and with a word, and guests seeing no words after it.
+- A note or "still green" alone, with the recipe hidden, is refused and keeps what was typed.
+- The keg: from its Tap, from the Beverage page, with the beer on two Taps, and with it on none. Both Taps update live.
+- Two tastings in the same millisecond have one clear order. Drinks that aren't beer get their three bars and "Taste this".
+- A sync between opening and saving saves what was shown. A double post makes one tasting. A bad stop, an unknown word, a fourth word, or a Filled Keg of another beverage is rejected.
+- Deleting the latest tasting brings back the one before, then typed values, then the recipe.
+- Guests: the estimate line before tasting and nothing after. Every Mystery combination in HTML, JSON and accessible text. The note, "still green", answers and dates never leave Admin.
+- The old `sensory` and `flavor` JSON keep their shape: None is 0, no value is unavailable, and a picked word has a role.
+- With `hide=1` and JavaScript off, two different beers get the same bars and the same words, and nothing visible or read aloud gives the recipe away before an answer.
+- Browser: exactly one brick on for each bar, keyboard only, JavaScript off, 320 px to desktop, light and dark, and every display theme on the Story.
 
-```ts
-type RecipeSource = {
-  source: "recipe";
-  basis:
-    "ibu" | "bugu" | "rbr" | "hop_schedule" | "roasted_grain" | "ingredient" | "recorded_process";
-  inputQuality?: "measured" | "estimated" | "mixed";
-};
-type OwnerSource = { source: "brewer"; confirmedOn: string };
-type PublicProvenance = RecipeSource | OwnerSource;
-interface PublicBand<P extends PublicProvenance = PublicProvenance> {
-  stop: Stop;
-  label: string;
-  provenance: P;
-}
-interface PublicCharacter {
-  label: string;
-  family: CharacterFamily;
-  expression: "potential" | "confirmed" | "recorded";
-  provenance: PublicProvenance;
-}
-interface PublicTapProfileV5 {
-  version: "recipe-flavor-5";
-  core: {
-    bitterness: PublicBand | null;
-    body: PublicBand<OwnerSource> | null;
-    finish: PublicBand<OwnerSource> | null;
-  };
-  properties: {
-    hopLoading: PublicBand<RecipeSource> | null;
-    hopAroma: PublicBand<OwnerSource> | null;
-    roast: PublicBand | null;
-    tartness: PublicBand<OwnerSource> | null;
-    bitternessQuality: string | null;
-    bodyTexture: string | null;
-  };
-  character: readonly PublicCharacter[];
-  processTags: readonly string[];
-}
-```
+**PR 4:** each exclusion and group, a green tasting followed by a kept answer, no percentage for tapped or untouched answers, the ten-beer limit, and a changed engine changing the result for an old blind tasting but not for one that was left as is.
 
-- One consolidated profile with five horizontal segments per band, accessible semantic labels and the source beside each property. Show “Estimated from recipe” or “Brewer-confirmed · [date]”. Retain original dates across partial edits. Respect the existing privacy-safe public date rules. Do not publish numerical confidence or internal floats.
-- Display **Bitterness potential** before confirmation, **Bitterness** after. Display **Hop loading** for recipe evidence, **Hop aroma** for actual confirmation. A loading fact may remain separate from a perception when appropriate. Show a confirmed zero as its meaningful label. Leave unknowns null and hidden. Omit unavailable summaries. ABV remains a direct statistic.
-- Use the brewer's observation before an estimate. Body, Finish, actual Hop Aroma, yeast expression and tartness intensity require the owner. Otherwise show only potential ingredient character with appropriate labeling. Recorded barrel contact indicates process, never intensity. No style interpolation, warmth prose, automatic malt rating or implication that a lower bound establishes dryness.
-- When descriptorReview is unreviewed, select at most three public-eligible, unrejected recipe words by salience with deterministic ID tie-break and semantic deduplication. Once confirmed, publish **only** the owner's ordered selection, zero to three chips. No automatic filler in leftover slots. Confirmed yeast flavor tags count toward that limit. Explicit reset re-enables recipe suggestions. Skipping preserves prior state. Keep owner free text and all unconfirmed style cues private.
-- Apply Mystery visibility before constructing any public response, including preview, HTML, JSON, targeted refreshes and accessible SVG/ARIA. Hidden sensory means a null profile. Process history requires recipe or description disclosure as well. Do not expose ingredient identity, source paths, provider URLs, private dates with household zone data, attention reasons, overlay cues, source metrics, fingerprints, notes or internal IDs. Reuse the existing server-side projection and disclosure enforcement. Keep SSE restricted to dirty identifiers.
+**PR 5:** every alias, no partial matches, old tags, no match, and proof that style data never reaches a public response.
 
-## 10. PR 5 analytics queries and PR 8 reporting
+## 9. Not part of this
 
-Record signed delta as confirmed stop minus original anchor stop. Positive means the engine underestimated, negative means it overestimated. Zero is agreement even for an explicit manual selection. Nonzero counts as correction. Absolute gap ≥2 is a major miss. Track method independently. No auto-tuning.
+Combining or averaging tastings, naming tasters, guests' own flavor votes, automatic tuning, reminders that notify, swipe gestures, mash temperature or titratable acidity models, and downloading style data. Ask the operator before adding any of them.
 
-Only genuine engine anchors (Bitterness and Roast) count in prediction statistics. Hop loading versus aroma is a separate proxy comparison. Body, Finish, Tartness and any other style-only anchor belong to style agreement only. No-anchor observations measure coverage. Do not turn a skipped, inherited, cleared, unreviewed or adopted value into a match. Report conditioning separately. These statistics describe owner corrections after seeing anchors. They cannot establish blind panel validity.
+## 10. Later: v6
 
-### First comparable observation
+**Don't build any of this in v5.** The operator has agreed the direction below, not a design. It is here so that v5 doesn't block it.
 
-Run the following from a feature repository. Rank **before** filtering for dates or versions. The explicit beverage prefix exclusion is required even when other context checks are present. A genuine upstream batch can be comparable without a local fill. A custom fill is comparable only with a genuine fill context.
+**One brewer, many days: a timeline.** A beer that starts hoppy and fades should show that change. Averaging its tastings would describe a beer that never existed. So v6 shows how each bar moved from tasting to tasting, such as "Hop aroma: Saturated → Pronounced → Moderate". Guests still see the latest. This needs only what v5 already stores.
 
-```sql
-WITH comparable AS (
-  SELECT r.id, r.batch_id, r.engine_version, r.tasted_at,
-         a.axis, a.resolution_method, a.step_delta,
-         ROW_NUMBER() OVER (
-           PARTITION BY r.batch_id, a.axis
-           ORDER BY r.tasted_at, r.revision, r.id
-         ) AS observation_number
-  FROM beverage_tasting_revisions r
-  JOIN beverage_tasting_axis_results a ON a.tasting_id = r.id
-  WHERE a.anchor_source = 'engine'
-    AND a.confirmed_index IS NOT NULL AND a.anchor_index IS NOT NULL
-    AND r.session_kind <> 'legacy_adoption'
-    AND r.batch_id NOT LIKE 'beverage:%'
-    AND (r.batch_id LIKE 'brewfather:%' OR
-      (r.fill_id IS NOT NULL AND r.batch_id = 'fill:' || r.fill_id))
-)
-SELECT engine_version, axis, COUNT(*) AS comparable_batches,
-       SUM(step_delta = 0) AS agreements,
-       SUM(step_delta <> 0) AS corrections,
-       SUM(ABS(step_delta) >= 2) AS major_misses,
-       ROUND(100.0 * AVG(step_delta <> 0),1) AS override_rate_pct,
-       ROUND(AVG(step_delta),2) AS signed_bias_steps,
-       ROUND(AVG(ABS(step_delta)),2) AS mean_absolute_steps
-FROM comparable
-WHERE observation_number = 1
-GROUP BY engine_version, axis
-ORDER BY engine_version, axis;
-```
+**Many people, one evening: a tasting party.** Friends taste the same keg and their answers become one result.
 
-### Input method and direction
+- Someone in Admin starts it for a keg and ends it. Guests join by scanning a code, on a guest page of their own. They never enter Admin.
+- The recipe is always hidden and an untouched bar is always skipped, so nobody counts as agreeing by doing nothing. The style lines are hidden too.
+- Each bar takes the **middle** answer, not the average: half Dry and half Sweet isn't Balanced. Admin also sees the spread, such as "7 of 10 said High". Words are the three picked most often.
+- Nobody sees results while it runs. Once it ends, Admin sees them, and **someone in Admin must approve the result before guests see it.** Until then, guests keep seeing what they saw before. A result that is turned down changes nothing.
+- An approved result is saved as **one** tasting, so twelve guests don't outweigh every other tasting of that beer.
 
-```sql
-WITH ranked AS (
-  SELECT r.engine_version, a.axis, a.resolution_method, a.step_delta,
-         ROW_NUMBER() OVER (
-           PARTITION BY r.batch_id, a.axis ORDER BY r.tasted_at, r.revision, r.id
-         ) AS n
-  FROM beverage_tasting_revisions r
-  JOIN beverage_tasting_axis_results a ON a.tasting_id = r.id
-  WHERE a.anchor_source = 'engine'
-    AND a.confirmed_index IS NOT NULL AND a.anchor_index IS NOT NULL
-    AND r.session_kind <> 'legacy_adoption'
-    AND r.batch_id NOT LIKE 'beverage:%'
-    AND (r.batch_id LIKE 'brewfather:%' OR
-      (r.fill_id IS NOT NULL AND r.batch_id = 'fill:' || r.fill_id))
-)
-SELECT engine_version, axis, resolution_method, COUNT(*) AS observations,
-       SUM(step_delta > 0) AS underestimated,
-       SUM(step_delta < 0) AS overestimated,
-       SUM(step_delta = 0) AS matched,
-       SUM(ABS(step_delta) >= 2) AS major_misses,
-       ROUND(AVG(step_delta),2) AS mean_delta
-FROM ranked
-WHERE n = 1
-GROUP BY engine_version, axis, resolution_method;
-```
+Still to decide: how to stop one guest answering many times without identifying anyone, the fewest answers that make a result, what an even split does, and what is kept of single answers.
 
-### Conditioning within the same physical fill
+**What this asks of v5** is only good boundaries, with no extra columns, flags or settings:
 
-```sql
-WITH observations AS (
-  SELECT r.batch_id, r.fill_id, r.tasted_at, a.axis, a.confirmed_index,
-         LAG(a.confirmed_index) OVER (
-           PARTITION BY r.batch_id, r.fill_id, a.axis
-           ORDER BY r.tasted_at, r.revision, r.id
-         ) AS previous_index
-  FROM beverage_tasting_revisions r
-  JOIN beverage_tasting_axis_results a ON a.tasting_id = r.id
-  WHERE a.confirmed_index IS NOT NULL
-    AND r.session_kind IN ('initial','retaste')
-    AND r.fill_id IS NOT NULL
-    AND r.batch_id NOT LIKE 'beverage:%'
-    AND (r.batch_id LIKE 'brewfather:%' OR r.batch_id = 'fill:' || r.fill_id)
-)
-SELECT axis, COUNT(*) AS repeat_observations,
-       SUM(confirmed_index <> previous_index) AS changed,
-       ROUND(AVG(confirmed_index - previous_index),2) AS mean_change_steps
-FROM observations
-WHERE previous_index IS NOT NULL
-GROUP BY axis;
-```
+- One registry of axes and labels, and one step bar that doesn't depend on an Admin page or session.
+- One place that decides which tasting guests see.
+- The rules that turn a posted form into answers are a pure function, apart from the Admin route.
 
-Show counts of unique batches, comparable observations, abstentions, unreviewed axes, matches, corrections, major misses, directional bias, method mix and within-fill changes. Keep style agreement and loading comparisons separately labeled. Below ten comparable batches show counts and “Collecting observations”. At 10–15 show preliminary directional trends with sample sizes. No cloud analytics. Exclude simulation history from real reports.
-
-## 11. Verification and release checklist
-
-### By PR
-
-1. Run `node test/flavor-integrity.test.ts`, the existing model, property, normalization, catalog, corpus, refresh and Story tests. Exercise raw Brewfather exports through sanitizer and persisted-envelope reader. Compare before/after scores, bands, diagnostics, sources, coverage, descriptors and concentrations across all 107 cases. Preserve each finding in the PR body.
-2. Verify v2 reads, v3 round-trips and truthful units. Remove style data entirely and compare recipe evidence. Change owner values without changing the unmodified estimate. Test every threshold just below, exactly at and just above boundaries. Test FG below 1, zero IBU, missing quantities and invalid attenuation. Numeric references: OG 1.065, FG 1.012 and IBU 50 yield GU 65, BU:GU ≈0.76923, ADF ≈0.81538, RBR ≈0.80760 and High. A 100 g dry hop in 20 L gives E 5, H ≈3.16060 and High. Black roast at 8% gives 3.64 and Strong.
-3. Regenerate twice and compare bytes. Test alias collisions, guide mismatches, missing references, null vitals, RBR bounds, coverage gaps, Category 33 and missing artifact behavior. Assert that public code and payloads contain no coach imports or unconfirmed style candidates.
-4. Test a fresh DB and a genuine upgraded v1 DB with tapped and detached beverages, manual zero values, multiple fills, mixed ownership and simulated state. Check reference schema equality, backup/restore, failed upgrade rollback, immutable rows and FK deletion behavior. Explicitly accept detached edits/adoption with null fingerprint, reject every partially null context and reject initial/re-taste with no tap.
-5. Exercise authenticated API routes, wrong Origin, invalid CSRF, oversize bodies, malformed stops, stale assignment, concurrent edits, replay, changed input under same UUID and forced rollback. Assert no side effects on failure. Verify volatile readings and provider timestamps do not change deck fingerprints. Verify changed anchors, signals and candidate IDs do. Test a manual match, deep miss, skip, later re-taste, legacy adoption, sibling fill and detached custom edit in reporting SQL.
-6. Test mobile Pointer Events, deep swipes, endpoint locks, unanchored cards, keyboard-only navigation, focus, undo, skip, tag picker, scroll, pointercancel, reduced motion and no-JS forms. Exercise 320 px through desktop. Ensure preview matches saved public projection. Cover normal and quick edit, multiple active taps, moving a keg, shared later fills, keep-prior and partial retaste dates.
-7. Test SSR, JSON, accessible labels, SSE refresh and every Mystery sensory/process disclosure combination. Confirm one consolidated profile, no numeric confidence, no synthetic body/finish, reviewed-empty chips, single confirmed chip with no filler and reset. Verify old properties are gone and dashboard tiles untouched. Update the breaking API documentation.
-8. Verify all real and simulated paths, backup/restore and production container smoke checks. Refresh docs, corpus reporting and PR evidence. Add v5 coverage by balance method, loading and roast bands, unknown and bound counts, style match rates, attention counts, candidate counts and deck sizes. Replace incompatible v4 behavior assertions with explicit v5 abstention tests at cutover.
-
-### Reusable scenarios
-
-| Scenario                            | Public acceptance                                                                                      | Admin acceptance                                       |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| Equal-stats West Coast and Hazy IPA | With identical inputs except style, identical automatic flavor. Distinct schedules may change loading. | Different coaching. >6 g/L dry hop raises quality cue. |
-| Dry Irish and Milk Stout            | Equal roast where weighted shares match. No predicted Finish.                                          | Lactose and gravity context, no lower-bound dryness.   |
-| Hefeweizen without yeast            | No invented banana/clove.                                                                              | Optional 10A benchmark and manual confirmation.        |
-| Minimal American IPA                | Coarse IBU potential only if valid, no inferred Body.                                                  | Style anchors if recognized, pill-only otherwise.      |
-| Fruited sour                        | Potential only for quantified fruit. No automatic tartness.                                            | Souring prompt and unknown-dose review when relevant.  |
-| Wood-aged strong stout              | Recorded contact subject to privacy. ABV alone cannot assert warmth.                                   | 33A/B questions without generic numeric drift.         |
-
-### Standard checks
-
-Use the repository's pinned Node 24 environment and locked dependencies. Run the following from the checkout. Write trial reports outside the checkout until reviewed.
-
-```sh
-npm ci
-node --test test/flavor-*.test.ts test/story-*.test.ts
-node scripts/report-flavor-corpus.ts /tmp/flavor-corpus-after.json
-git diff --check
-npm run check
-npm run test:e2e
-```
-
-Run browser tests for the UI phases and release. Use the configured Chromium path where available. The full check requires loopback listeners and subprocess support. A sandbox EPERM is an environment failure to diagnose and rerun with the necessary permissions.
-
-To compare descriptor changes, run this against each checkout and diff by case ID. The ordinary report intentionally does not record these labels.
-
-```sh
-node --input-type=module <<'JS'
-import { corpus, evaluateFixture } from "./test/fixtures/flavor/corpus.ts";
-for (const group of ["batches", "recipes"]) {
-  for (const { caseId, input } of corpus[group]) {
-    const result = evaluateFixture(input, group === "batches" ? "batch" : "recipe");
-    console.log(caseId, JSON.stringify(result.calculation.descriptors.map(d => [d.role, d.label])));
-  }
-}
-JS
-```
-
-For each handoff, record the base and topic commit, tests actually executed, remaining failures, fixture deltas, migration/rollback impact, new decisions and next PR. Never describe passing behavioral tests as measured sensory accuracy.
+v6 brings its own migration.

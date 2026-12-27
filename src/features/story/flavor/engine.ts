@@ -20,6 +20,7 @@ import {
   inGrist,
   resolveFeatures,
   ROLES,
+  type RecipeInputs,
   type ResolvedRow,
 } from "./features.ts";
 import { clamp, finite, defineCurve, interpolateCurve, stableSerialize } from "./math.ts";
@@ -245,12 +246,114 @@ function result(
     modelVersion: MODEL_VERSION,
   };
 }
-function scalar(inputs: BrewingInputs, key: keyof BrewingInputs["scalars"]): number | null {
+function scalar(inputs: RecipeInputs, key: keyof BrewingInputs["scalars"]): number | null {
   const value = inputs.scalars[key].value;
   return finite(value) ? value : null;
 }
 function refs(rows: readonly ResolvedRow[]): string[] {
   return rows.flatMap((row) => row.sourcePaths);
+}
+/** Shared recipe calculations before either version applies its scales and presentation rules. */
+export function recipeMetrics(inputs: RecipeInputs, features: ReturnType<typeof resolveFeatures>) {
+  const fg = scalar(inputs, "fg"),
+    og = scalar(inputs, "og"),
+    ibu = scalar(inputs, "ibu"),
+    abv = scalar(inputs, "abv"),
+    volume = batchLitres(inputs);
+  const validFg = fg !== null && fg >= 0.98 && fg <= 1.06 ? fg : null;
+  const validOg = og !== null && og > 1 && og <= 1.2 ? og : null;
+  const validAbv = abv !== null && abv >= 0 && abv <= 25 ? abv : null;
+  const validIbu = ibu !== null && ibu >= 0 && ibu <= 200 ? ibu : null;
+  const bitterBase = validIbu === null ? null : interpolateCurve(validIbu, FIXED_CURVE_0)!;
+  const grist = composition(features.rows.fermentables, features.coverage.fermentables);
+  const extractShare = grist.fractions.reduce((total, { row, fraction }) => {
+    const family = row.resolution.family;
+    return family === "extract_pale" ||
+      family === "extract_dark" ||
+      row.ingredient.type?.toLowerCase().includes("extract")
+      ? total + fraction
+      : total;
+  }, 0);
+  const unsupportedExtract = extractShare > 0.05 + 1e-12;
+  const hopRows = features.rows.hops;
+  const hopsComplete =
+    features.coverage.hops.complete &&
+    hopRows.every(
+      (row) => finite(row.ingredient.grams) && row.ingredient.grams >= 0 && row.exposure !== null,
+    );
+  const attenuationKey = (
+    ["apparentAttenuation", "reportedAttenuation", "recipeAttenuation"] as const
+  ).find((key) => {
+    const value = scalar(inputs, key);
+    return value !== null && value >= 0 && value <= 150;
+  });
+  const validAttenuation = attenuationKey === undefined ? null : scalar(inputs, attenuationKey);
+  let sweetness =
+    validFg === null
+      ? validAttenuation === null
+        ? null
+        : interpolateCurve(validAttenuation, FIXED_CURVE_3)
+      : interpolateCurve(validFg, FIXED_CURVE_4);
+  const beforeHops = sweetness;
+  if (sweetness !== null && bitterBase !== null)
+    sweetness = Math.max(0, sweetness - 0.08 * bitterBase);
+  const lactose = [...features.rows.fermentables, ...features.rows.miscs].filter(
+    (row) => row.resolution.family === "lactose" || row.resolution.functions.includes("lactose"),
+  );
+  const knownLactose = lactose.filter((row) => row.mass > 0);
+  const floor =
+    volume !== null && knownLactose.length > 0
+      ? interpolateCurve(
+          knownLactose.reduce((sum, row) => sum + row.mass, 0) / volume,
+          FIXED_CURVE_5,
+        )
+      : null;
+  const incompleteLactose =
+    lactose.length > 0 && (volume === null || lactose.some((row) => row.missingMass));
+  let body =
+    validFg === null
+      ? validAttenuation === null
+        ? null
+        : interpolateCurve(validAttenuation, FIXED_CURVE_6)
+      : interpolateCurve(validFg, FIXED_CURVE_7);
+
+  const adjunctPercent =
+    grist.supported && !unsupportedExtract
+      ? 100 *
+        grist.fractions.reduce(
+          (sum, { row, fraction }) =>
+            sum +
+            fraction * (row.resolution.bodyClass === null ? 0 : BODY[row.resolution.bodyClass]),
+          0,
+        )
+      : 0;
+  const bonus = interpolateCurve(adjunctPercent, FIXED_CURVE_8)!;
+  const alcohol = validAbv === null ? 0 : clamp((validAbv - 3) * 0.08, 0, 0.6);
+  const withoutAlcohol = body === null ? null : body + bonus * (1 - body / 5);
+  if (body !== null) body += alcohol + bonus * (1 - body / 5);
+  return {
+    validFg,
+    validOg,
+    validIbu,
+    validAbv,
+    volume,
+    bitterBase,
+    grist,
+    unsupportedExtract,
+    hopRows,
+    hopsComplete,
+    attenuationKey,
+    validAttenuation,
+    sweetness,
+    beforeHops,
+    lactose,
+    knownLactose,
+    floor,
+    incompleteLactose,
+    body,
+    withoutAlcohol,
+    adjunctPercent,
+  };
 }
 function predictions(
   inputs: BrewingInputs,
@@ -263,15 +366,26 @@ function predictions(
     return Object.fromEntries(
       BEVERAGE_SENSORY_AXES.map((axis) => [axis, result(null, ["non_beer_model_not_applicable"])]),
     ) as Record<SensoryAxis, FlavorAxisResult>;
-  const fg = scalar(inputs, "fg"),
-    og = scalar(inputs, "og"),
-    ibu = scalar(inputs, "ibu"),
-    abv = scalar(inputs, "abv"),
-    volume = batchLitres(inputs);
-  const validFg = fg !== null && fg >= 0.98 && fg <= 1.06 ? fg : null;
-  const validOg = og !== null && og > 1 && og <= 1.2 ? og : null;
-  const validAbv = abv !== null && abv >= 0 && abv <= 25 ? abv : null;
-  const validIbu = ibu !== null && ibu >= 0 && ibu <= 200 ? ibu : null;
+  const {
+    validFg,
+    validOg,
+    validAbv,
+    volume,
+    bitterBase,
+    grist,
+    unsupportedExtract,
+    hopRows,
+    hopsComplete,
+    attenuationKey,
+    validAttenuation,
+    sweetness,
+    lactose,
+    knownLactose,
+    floor,
+    incompleteLactose,
+    body,
+    adjunctPercent,
+  } = recipeMetrics(inputs, features);
   const selected = (key: keyof BrewingInputs["scalars"]) =>
     inputs.scalars[key].sourcePath ? [inputs.scalars[key].sourcePath] : [];
   const limitations = (...keys: (keyof BrewingInputs["scalars"])[]) =>
@@ -282,7 +396,6 @@ function predictions(
         ? ["target_or_estimated_input"]
         : []),
     ]);
-  const bitterBase = validIbu === null ? null : interpolateCurve(validIbu, FIXED_CURVE_0)!;
   if (bitterBase !== null)
     axes.bitterness = result(
       bitterBase - (validFg === null ? 0 : interpolateCurve(validFg, FIXED_CURVE_1)!),
@@ -299,7 +412,6 @@ function predictions(
       ...limitations("abv"),
       "does_not_model_fusel_aging_or_temperature",
     ]);
-  const grist = composition(features.rows.fermentables, features.coverage.fermentables);
   if (!grist.supported) {
     const reason = features.coverage.fermentables.complete
       ? "unclassified_or_invalid_grist_denominator"
@@ -307,15 +419,6 @@ function predictions(
     axes.malt = result(null, [reason]);
     axes.roast = result(null, [reason]);
   }
-  const extractShare = grist.fractions.reduce((total, { row, fraction }) => {
-    const family = row.resolution.family;
-    return family === "extract_pale" ||
-      family === "extract_dark" ||
-      row.ingredient.type?.toLowerCase().includes("extract")
-      ? total + fraction
-      : total;
-  }, 0);
-  const unsupportedExtract = extractShare > 0.05 + 1e-12;
   if (unsupportedExtract) {
     axes.malt = result(null, ["extract_not_grist_equivalent"], refs(features.rows.fermentables));
     axes.roast = result(null, ["extract_not_grist_equivalent"], refs(features.rows.fermentables));
@@ -353,12 +456,6 @@ function predictions(
         !roastComplete,
       );
   }
-  const hopRows = features.rows.hops;
-  const hopsComplete =
-    features.coverage.hops.complete &&
-    hopRows.every(
-      (row) => finite(row.ingredient.grams) && row.ingredient.grams >= 0 && row.exposure !== null,
-    );
   if (hopsComplete && volume !== null) {
     const exposure = hopRows.reduce((sum, row) => sum + (row.exposure ?? 0), 0) / volume;
     axes.hops = result(
@@ -383,13 +480,6 @@ function predictions(
       [!hopsComplete ? "incomplete_or_unsupported_hop_schedule" : "missing_defensible_volume"],
       refs(hopRows),
     );
-  const attenuationKey = (
-    ["apparentAttenuation", "reportedAttenuation", "recipeAttenuation"] as const
-  ).find((key) => {
-    const value = scalar(inputs, key);
-    return value !== null && value >= 0 && value <= 150;
-  });
-  const validAttenuation = attenuationKey === undefined ? null : scalar(inputs, attenuationKey);
   const finishReferences =
     validFg !== null
       ? selected("fg")
@@ -403,27 +493,6 @@ function predictions(
         ? []
         : limitations(attenuationKey);
   const attenuationLimited = validFg === null && validAttenuation !== null;
-  let sweetness =
-    validFg === null
-      ? validAttenuation === null
-        ? null
-        : interpolateCurve(validAttenuation, FIXED_CURVE_3)
-      : interpolateCurve(validFg, FIXED_CURVE_4);
-  if (sweetness !== null && bitterBase !== null)
-    sweetness = Math.max(0, sweetness - 0.08 * bitterBase);
-  const lactose = [...features.rows.fermentables, ...features.rows.miscs].filter(
-    (row) => row.resolution.family === "lactose" || row.resolution.functions.includes("lactose"),
-  );
-  const knownLactose = lactose.filter((row) => row.mass > 0);
-  const floor =
-    volume !== null && knownLactose.length > 0
-      ? interpolateCurve(
-          knownLactose.reduce((sum, row) => sum + row.mass, 0) / volume,
-          FIXED_CURVE_5,
-        )
-      : null;
-  const incompleteLactose =
-    lactose.length > 0 && (volume === null || lactose.some((row) => row.missingMass));
   if (sweetness !== null || floor !== null) {
     const reasons =
       sweetness === null
@@ -456,25 +525,7 @@ function predictions(
   }
   if (sweetness === null && floor === null && incompleteLactose)
     axes.sweetness = result(null, ["adjunct_dose_unknown"], refs(lactose));
-  let body =
-    validFg === null
-      ? validAttenuation === null
-        ? null
-        : interpolateCurve(validAttenuation, FIXED_CURVE_6)
-      : interpolateCurve(validFg, FIXED_CURVE_7);
   if (body !== null) {
-    const adjunctPercent =
-      grist.supported && !unsupportedExtract
-        ? 100 *
-          grist.fractions.reduce(
-            (sum, { row, fraction }) =>
-              sum +
-              fraction * (row.resolution.bodyClass === null ? 0 : BODY[row.resolution.bodyClass]),
-            0,
-          )
-        : 0;
-    const bonus = interpolateCurve(adjunctPercent, FIXED_CURVE_8)!;
-    body += (validAbv === null ? 0 : clamp((validAbv - 3) * 0.08, 0, 0.6)) + bonus * (1 - body / 5);
     axes.body = result(
       body,
       [attenuationLimited ? "limited_attenuation_body_proxy" : "fg_fullness_proxy"],
@@ -578,11 +629,14 @@ function predictions(
     ]);
   return axes;
 }
-function descriptorSelection(
-  inputs: BrewingInputs,
+export function rankedDescriptors(
+  inputs: RecipeInputs,
   features: ReturnType<typeof resolveFeatures>,
-): { descriptors: FlavorDescriptor[]; diagnostics: string[] } {
-  if (inputs.beverageType.toLowerCase() !== "beer") return { descriptors: [], diagnostics: [] };
+  source: "catalog" | "includeProviderAroma",
+) {
+  const unknownDoseWords = new Set<string>();
+  if (inputs.beverageType.toLowerCase() !== "beer")
+    return { ranked: [], diagnostics: [], unknownDoseWords };
   const diagnostics = new Set<string>();
   // Linear "units" per (label, role) are summed before one saturation, so splitting an addition
   // never changes the result and each label belongs to its strongest contributor.
@@ -623,6 +677,8 @@ function descriptorSelection(
   for (const { row, fraction } of grist.fractions) {
     const character = maltCharacter(row);
     const words = row.resolution.descriptors.length ? row.resolution.descriptors : character.words;
+    if (!fraction && row.missingMass && row.ingredient.percentage !== 0)
+      for (const word of words) unknownDoseWords.add(word);
     add(words, "fermentables", fraction * character.potency * gravity * 2.2, row.sourcePaths);
   }
   const litres = batchLitres(inputs);
@@ -632,10 +688,18 @@ function descriptorSelection(
       const dose = adjunctDose(row, litres);
       if (dose.state === "ingredient_present") {
         diagnostics.add("adjunct_dose_unknown");
+        for (const word of row.resolution.descriptors) unknownDoseWords.add(word);
         continue;
       }
       add(row.resolution.descriptors, role, dose.salience, row.sourcePaths);
     }
+  }
+  for (const row of features.rows.hops) {
+    if (
+      row.ingredient.amount !== 0 &&
+      (litres === null || row.missingMass || row.exposure === null)
+    )
+      for (const word of row.resolution.descriptors) unknownDoseWords.add(word);
   }
   if (litres !== null) {
     const exposure =
@@ -645,7 +709,9 @@ function descriptorSelection(
       exposure > 0 ? (saturate(exposure) / exposure) * (1 - Math.min(0.5, roastPercent / 20)) : 0;
     for (const row of features.rows.hops)
       add(
-        [...new Set([...row.resolution.descriptors, ...providerAroma(row)])],
+        source === "catalog"
+          ? row.resolution.descriptors
+          : [...new Set([...row.resolution.descriptors, ...providerAroma(row)])],
         "hops",
         (Math.max(0, row.exposure ?? 0) / litres) * scale,
         row.sourcePaths,
@@ -672,10 +738,18 @@ function descriptorSelection(
     })
     .sort((a, b) => b.salience - a.salience || a.label.localeCompare(b.label, "en"));
   const floor = ranked.filter((item) => item.salience >= 0.75).length >= 3 ? 0.75 : 0.6;
+  return {
+    ranked: ranked.filter((item) => item.salience >= floor),
+    diagnostics: [...diagnostics],
+    unknownDoseWords,
+  };
+}
+function descriptorSelection(inputs: BrewingInputs, features: ReturnType<typeof resolveFeatures>) {
+  const { ranked, diagnostics } = rankedDescriptors(inputs, features, "includeProviderAroma");
   const perRole = new Map<BrewingIngredientRole, number>();
   const selected: FlavorDescriptor[] = [];
-  for (const { label, role, salience, evidenceReferences } of ranked) {
-    if (salience < floor || selected.length === 6) break;
+  for (const { label, role, evidenceReferences } of ranked) {
+    if (selected.length === 6) break;
     const count = perRole.get(role) ?? 0;
     if (count === 3) continue;
     perRole.set(role, count + 1);
@@ -684,7 +758,7 @@ function descriptorSelection(
   return { descriptors: selected, diagnostics: [...diagnostics] };
 }
 /** Roast-weighted grist percent shared by the roast axis and hop-aroma masking. */
-function roastShare(grist: ReturnType<typeof composition>): number {
+export function roastShare(grist: ReturnType<typeof composition>): number {
   return (
     100 *
     grist.fractions.reduce(
@@ -727,7 +801,7 @@ const GAP_ROLE: Readonly<Record<BrewingIngredientRole, string>> = {
 /** Named ingredients a catalog entry would improve: unresolved rows of any role. Property-classified
  * malts and spice classes are complete, and an unnamed row needs a name in Brewfather rather than
  * a catalog entry. */
-function catalogGaps(features: ReturnType<typeof resolveFeatures>): string[] {
+export function catalogGaps(features: ReturnType<typeof resolveFeatures>): string[] {
   const gaps = new Set<string>();
   for (const role of ROLES)
     for (const { ingredient, resolution } of features.rows[role]) {
@@ -760,6 +834,20 @@ function massPercentageDisagreements(features: ReturnType<typeof resolveFeatures
       (row) =>
         `${row.ingredient.sourcePath}: mass/percentage disagreement; eligible positive mass selected.`,
     );
+}
+export function recipeDiagnostics(
+  inputs: RecipeInputs | null,
+  features: ReturnType<typeof resolveFeatures> | null,
+  doseDiagnostics: readonly string[],
+) {
+  return [
+    ...doseDiagnostics,
+    ...(inputs?.diagnostics ?? []),
+    ...(features ? massPercentageDisagreements(features) : []),
+    ...(features
+      ? ROLES.flatMap((role) => features.rows[role].flatMap((row) => row.resolution.diagnostics))
+      : []),
+  ].slice(0, 100);
 }
 /** Version changes invalidate derived guidance even when provider inputs are unchanged. */
 export function flavorInputFingerprint(
@@ -877,14 +965,7 @@ export function resolveFlavorProfile(input: SensoryProfileInput): FlavorCalculat
       : [],
     coverage,
     scalars: inputs?.scalars ?? null,
-    diagnostics: [
-      ...doseDiagnostics,
-      ...(inputs?.diagnostics ?? []),
-      ...(features ? massPercentageDisagreements(features) : []),
-      ...(features
-        ? ROLES.flatMap((role) => features.rows[role].flatMap((row) => row.resolution.diagnostics))
-        : []),
-    ].slice(0, 100),
+    diagnostics: recipeDiagnostics(inputs, features, doseDiagnostics),
     catalogGaps: features ? catalogGaps(features) : [],
     modelVersion: MODEL_VERSION,
     catalogVersion: CATALOG_VERSION,

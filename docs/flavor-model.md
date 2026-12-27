@@ -6,6 +6,12 @@ Tapboard computes deterministic guidance from local normalized brewing inputs. T
 
 The fixed axis order is malt, hops, bitterness, sweetness, body, roast, tartness, alcohol. Public values use 0–5. Stored manual overrides use 0–10 and are divided by two at projection time. Each axis independently chooses manual, recipe prediction, a reviewed exact style baseline, then unavailable. Invalid stored manual values remain unavailable. Clearing a sensory override exposes the next layer. Style is not ingredient evidence; recipe titles and style substrings do not identify products or supply numeric predictions. Non-beer recipes have no beer-formula predictions, although manual values remain available.
 
+## Parallel v5 engine
+
+Story, public JSON and Admin still use v4. The standalone `recipeFlavor` calculation in `src/features/story/flavor/recipe-flavor.ts` takes the existing normalized recipe after scalar overrides. It shares ingredient resolution, dose weights, Body and Finish calculations with v4. It ignores style and tasting answers. Each axis has a five-stop estimate or null and a typed reason. The standalone Admin presenter formats those facts in the operator's units.
+
+Bitterness averages continuous IBU and gravity-adjusted balance positions before flooring. Without usable gravity it uses the IBU position alone. Hop aroma uses weighted grams per liter before saturation and Roast uses weighted grist percentage before the curve. Tartness stays null. The souring flag records evidence from a culture or finished-beer acid. Words above the existing salience floor rank together without role caps. Unknown-dose suggestions stay separate. See [the calculation rules](flavor-v5-implementation.md#4-pr-2-engine-v5).
+
 ## Inputs and source selection
 
 Beverages owns normalization and persisted source snapshots; Story owns calculation and privacy projections. Snapshot payload schema version 2 contains `brewingInputs`. This payload version is independent of the source record's revision. A beverage without a recipe uses only its own type and numbers; it and an incomplete Custom ingredient schedule cannot establish absence.
