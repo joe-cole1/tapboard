@@ -642,20 +642,33 @@ export function rankedDescriptors(
   // never changes the result and each label belongs to its strongest contributor.
   const contributions = new Map<
     string,
-    { units: Map<BrewingIngredientRole, number>; refs: Set<string> }
+    { units: Map<BrewingIngredientRole, number>; refs: Set<string>; credit: Map<string, number> }
   >();
   const add = (
     words: readonly string[],
     role: BrewingIngredientRole,
     units: number,
-    paths: readonly string[],
+    sourceRows: ResolvedRow | readonly { row: ResolvedRow; share: number }[],
+    allPaths?: readonly string[],
   ) => {
     if (!(units > 0)) return;
+    const contributors = "ingredient" in sourceRows ? [{ row: sourceRows, share: 1 }] : sourceRows;
+    const paths = allPaths ?? contributors.flatMap(({ row }) => row.sourcePaths);
     words.forEach((label, index) => {
-      const entry = contributions.get(label) ?? { units: new Map(), refs: new Set<string>() };
+      const entry = contributions.get(label) ?? {
+        units: new Map(),
+        refs: new Set<string>(),
+        credit: new Map<string, number>(),
+      };
       const weight = POSITION_WEIGHTS[Math.min(index, POSITION_WEIGHTS.length - 1)]!;
       entry.units.set(role, (entry.units.get(role) ?? 0) + units * weight);
+      // Keep v4 paths in insertion order. Credit uses the same linear units before saturation.
       for (const path of paths) entry.refs.add(path);
+      if (source === "catalog")
+        for (const { row, share } of contributors) {
+          const name = row.ingredient.name ?? row.ingredient.productId;
+          if (name) entry.credit.set(name, (entry.credit.get(name) ?? 0) + units * weight * share);
+        }
       contributions.set(label, entry);
     });
   };
@@ -670,16 +683,27 @@ export function rankedDescriptors(
     const parts = sugars.filter(({ row }) =>
       sugar.pattern.test(row.ingredient.name?.toLowerCase() ?? ""),
     );
+    if (
+      parts.some(
+        ({ row, fraction }) => !fraction && row.missingMass && row.ingredient.percentage !== 0,
+      )
+    )
+      for (const word of sugar.words) unknownDoseWords.add(word);
     const share = parts.reduce((sum, part) => sum + part.fraction, 0);
     if (share + 1e-12 >= sugar.minFraction)
-      add(sugar.words, "fermentables", sugar.potency * share, refs(parts.map((p) => p.row)));
+      add(
+        sugar.words,
+        "fermentables",
+        sugar.potency * share,
+        parts.map(({ row, fraction }) => ({ row, share: fraction / share })),
+      );
   }
   for (const { row, fraction } of grist.fractions) {
     const character = maltCharacter(row);
     const words = row.resolution.descriptors.length ? row.resolution.descriptors : character.words;
     if (!fraction && row.missingMass && row.ingredient.percentage !== 0)
       for (const word of words) unknownDoseWords.add(word);
-    add(words, "fermentables", fraction * character.potency * gravity * 2.2, row.sourcePaths);
+    add(words, "fermentables", fraction * character.potency * gravity * 2.2, row);
   }
   const litres = batchLitres(inputs);
   for (const role of ["fermentables", "miscs"] as const) {
@@ -691,7 +715,7 @@ export function rankedDescriptors(
         for (const word of row.resolution.descriptors) unknownDoseWords.add(word);
         continue;
       }
-      add(row.resolution.descriptors, role, dose.salience, row.sourcePaths);
+      add(row.resolution.descriptors, role, dose.salience, row);
     }
   }
   for (const row of features.rows.hops) {
@@ -714,7 +738,7 @@ export function rankedDescriptors(
           : [...new Set([...row.resolution.descriptors, ...providerAroma(row)])],
         "hops",
         (Math.max(0, row.exposure ?? 0) / litres) * scale,
-        row.sourcePaths,
+        row,
       );
   }
   // Co-pitching multiple packages of one strain does not multiply its character.
@@ -726,7 +750,13 @@ export function rankedDescriptors(
   for (const group of Map.groupBy(expressive, (row) => row.resolution.id).values()) {
     const row = group[0]!;
     const words = row.resolution.descriptors;
-    add(words, "yeasts", words.some((word) => EXPRESSIVE_YEAST.has(word)) ? 3 : 1.1, refs(group));
+    add(
+      words,
+      "yeasts",
+      words.some((word) => EXPRESSIVE_YEAST.has(word)) ? 3 : 1.1,
+      row,
+      refs(group),
+    );
   }
   const ranked = [...contributions]
     .map(([label, entry]) => {
@@ -734,7 +764,17 @@ export function rankedDescriptors(
         (entry.units.get(candidate) ?? 0) > (entry.units.get(best) ?? 0) ? candidate : best,
       );
       const units = [...entry.units.values()].reduce((sum, value) => sum + value, 0);
-      return { label, role, salience: saturate(units), evidenceReferences: [...entry.refs] };
+      const ingredients = [...entry.credit]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "en"))
+        .filter(([, amount], index) => index === 0 || amount / units >= 0.2 - 1e-12)
+        .map(([name]) => name);
+      return {
+        label,
+        role,
+        ingredients,
+        salience: saturate(units),
+        evidenceReferences: [...entry.refs],
+      };
     })
     .sort((a, b) => b.salience - a.salience || a.label.localeCompare(b.label, "en"));
   const floor = ranked.filter((item) => item.salience >= 0.75).length >= 3 ? 0.75 : 0.6;

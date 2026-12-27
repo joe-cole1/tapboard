@@ -14,6 +14,7 @@ const missing = {
   volume: "no batch size",
   hops: "incomplete or unsupported hop schedule",
   grist: "incomplete grain bill",
+  extract: "too much malt extract to judge the grain",
   beer: "estimates are for beer only",
 };
 const bodyGrain = {
@@ -24,32 +25,27 @@ const bodyGrain = {
   chit: "chit malt",
   carapils: "Carapils",
 };
-const roastGrain = {
-  black: "black malt",
-  chocolate: "chocolate malt",
-  dehusked: "dehusked roasted malt",
-};
+const sweetness = ["very little", "a little", "a little", "some", "a lot of"] as const;
 const list = new Intl.ListFormat("en", { type: "conjunction" });
 function hopText(reason: Extract<EstimateReason, { kind: "hopAroma" }>, units: UnitSystem) {
   const volume = measurementText("kegVolume", reason.litres * 1000, units);
-  return reason.additions
-    .map(({ stage, grams, minutes }, i) => {
-      const amount = recipeMass(grams, units, "hops");
-      const timing =
-        stage === "dry_hop"
-          ? "of dry hops"
-          : stage === "whirlpool"
-            ? "in the whirlpool"
-            : stage === "first_wort"
-              ? "in the first wort"
-              : stage === "mash"
-                ? "in the mash"
-                : minutes === 0
-                  ? "at flameout"
-                  : `with ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
-      return `${amount} ${timing}${i === 0 ? " in " + volume : ""}`;
-    })
-    .join(", and ");
+  const amounts = reason.additions.map(({ stage, grams, minutes }, i) => {
+    const amount = recipeMass(grams, units, "hops");
+    const timing =
+      stage === "dry_hop"
+        ? "of dry hops"
+        : stage === "whirlpool"
+          ? "in the whirlpool"
+          : stage === "first_wort"
+            ? "in the first wort"
+            : stage === "mash"
+              ? "in the mash"
+              : minutes === 0
+                ? "at flameout"
+                : `with ${minutes} ${minutes === 1 ? "minute" : "minutes"} left`;
+    return `${amount} ${timing}${i === 0 ? " in " + volume : ""}`;
+  });
+  return amounts.length > 2 ? list.format(amounts) : amounts.join(", and ");
 }
 function sentence(reason: EstimateReason, stop: number | null, units: UnitSystem): string {
   switch (reason.kind) {
@@ -79,13 +75,7 @@ function sentence(reason: EstimateReason, stop: number | null, units: UnitSystem
         parts.push(`it ${basis.measured ? "stopped at" : "should stop at"} ${basis.fg.toFixed(3)}`);
       else {
         const verb = basis.measured ? "leaves" : "should leave";
-        const sweetness =
-          basis.fg <= 1
-            ? "very little sweetness"
-            : basis.fg <= 1.015
-              ? "a little sweetness"
-              : "some sweetness";
-        parts.push(`${basis.fg.toFixed(3)} ${verb} ${sweetness}`);
+        parts.push(`${basis.fg.toFixed(3)} ${verb} ${sweetness[reason.beforeHops]} sweetness`);
       }
       if (reason.kind === "body") {
         if (reason.grain)
@@ -107,21 +97,23 @@ function sentence(reason: EstimateReason, stop: number | null, units: UnitSystem
     case "hopAroma":
       if (stop === 0) {
         if (!reason.additions.length) return "no hops.";
-        if (reason.additions.every((a) => a.stage === "boil"))
+        if (
+          reason.additions.every(
+            (a) =>
+              (a.stage === "boil" && (a.minutes ?? 0) > 0) ||
+              a.stage === "first_wort" ||
+              a.stage === "mash",
+          )
+        )
           return "the hops boiled too long to leave much aroma.";
       }
       return hopText(reason, units) + ".";
     case "roast":
       if (!reason.grains.length) return "no roasted malt.";
-      if (stop === 0)
-        return `only ${recipeNumber(
-          reason.grains.reduce((n, g) => n + g.percent, 0),
-          2,
-        )}% roasted malt.`;
       return (
-        list.format(
-          reason.grains.map((g) => `${recipeNumber(g.percent)}% ${roastGrain[g.grain]}`),
-        ) + "."
+        (stop === 0 ? "only " : "") +
+        list.format(reason.grains.map((g) => `${recipeNumber(g.percent, 1)}% ${g.grain}`)) +
+        "."
       );
     case "missing":
       return "The recipe can't say: " + missing[reason.fact] + ".";
@@ -142,14 +134,12 @@ export function flavorReason(
   return prefix + sentence(reason, stop, units);
 }
 export function wordReasons(words: RecipeFlavor["words"]): string[] {
-  const byIngredient = new Map<string, string[]>();
-  for (const { word, ingredients } of words.slice(0, 5))
-    for (const ingredient of ingredients) {
-      const labels = byIngredient.get(ingredient) ?? [];
-      labels.push(word);
-      byIngredient.set(ingredient, labels);
-    }
-  return [...byIngredient]
-    .slice(0, 3)
-    .map(([name, labels]) => `${name} gives ${list.format(labels)}.`);
+  const leaders = new Set(words.slice(0, 3).flatMap((w) => w.ingredients.slice(0, 1)));
+  return [...leaders].map((name) => {
+    const labels = words
+      .slice(0, 5)
+      .filter((w) => w.ingredients.includes(name))
+      .map((w) => w.word);
+    return `${name}: ${list.format(labels)}.`;
+  });
 }

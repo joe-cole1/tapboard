@@ -7,7 +7,7 @@ import {
   rankedDescriptors,
   roastShare,
 } from "./engine.ts";
-import { resolveFeatures, ROLES, type RecipeInputs, type ResolvedRow } from "./features.ts";
+import { resolveFeatures, type RecipeInputs, type ResolvedRow } from "./features.ts";
 import { defineCurve, interpolateCurve } from "./math.ts";
 
 export const TASTING_AXES = {
@@ -26,17 +26,16 @@ export type Stop = 0 | 1 | 2 | 3 | 4;
 type Basis =
   { kind: "gravity"; fg: number; measured: boolean } | { kind: "attenuation"; percent: number };
 type BodyGrain = NonNullable<ResolvedRow["resolution"]["bodyClass"]>;
-type RoastGrain = Exclude<ResolvedRow["resolution"]["roastClass"], "unknown" | "none">;
 type Portion<T> = { grain: T; percent: number };
 type Addition = { stage: HopStage; minutes: number | null; grams: number };
 export type EstimateReason =
-  | { kind: "missing"; fact: "ibu" | "gravity" | "volume" | "hops" | "grist" | "beer" }
+  | { kind: "missing"; fact: "ibu" | "gravity" | "volume" | "hops" | "grist" | "extract" | "beer" }
   | { kind: "ibu"; ibu: number }
   | { kind: "balance"; ibu: number; og: number; balanceStop: Stop }
   | { kind: "body"; basis: Basis; grain: Portion<BodyGrain> | null; abv: number | null }
-  | { kind: "finish"; basis: Basis; hops: boolean; lactose: boolean }
+  | { kind: "finish"; basis: Basis; beforeHops: Stop; hops: boolean; lactose: boolean }
   | { kind: "hopAroma"; litres: number; additions: readonly Addition[] }
-  | { kind: "roast"; grains: readonly Portion<RoastGrain>[] }
+  | { kind: "roast"; grains: readonly Portion<string>[] }
   | { kind: "tartness"; ingredient: string | null };
 export interface RecipeEstimate {
   readonly stop: Stop | null;
@@ -153,6 +152,7 @@ function finish({ sweetness, beforeHops, floor }: Metrics, basis: Basis | null):
     stop,
     reason: {
       kind: "finish",
+      beforeHops: recipeStop("finish", beforeHops),
       basis,
       hops: recipeStop("finish", withoutHops) !== stop || withoutHops - value + tolerance >= 0.2,
       lactose: value > sweetness,
@@ -175,39 +175,50 @@ function hopAroma({ volume, hopRows, hopsComplete }: Metrics): RecipeEstimate {
   }
   const ranked = [...groups.values()].sort((a, b) => b.exposure - a.exposure);
   const dose = ranked.reduce((sum, item) => sum + item.exposure, 0) / volume;
-  const additions = ranked
-    .slice(0, 2)
-    .map(({ stage, minutes, grams }) => ({ stage, minutes, grams: Number(grams.toPrecision(15)) }));
+  const stop = recipeStop("hopAroma", dose);
+  // At None even a small late addition rules out a long-boil explanation.
+  const additions = (stop === 0 ? ranked : ranked.slice(0, 2)).map(({ stage, minutes, grams }) => ({
+    stage,
+    minutes,
+    grams: Number(grams.toPrecision(15)),
+  }));
   return {
-    stop: recipeStop("hopAroma", dose),
+    stop,
     reason: { kind: "hopAroma", litres: volume, additions },
   };
 }
 function roast(m: Metrics): RecipeEstimate {
+  if (m.unsupportedExtract) return missing("extract");
   if (
     !m.grist.absentSupported ||
-    m.unsupportedExtract ||
     m.grist.fractions.some(({ row }) => row.resolution.roastClass === "unknown")
   )
     return missing("grist");
   const grains = portions(m, (r) => {
     const kind = r.resolution.roastClass;
-    return kind === "unknown" || kind === "none" ? null : kind;
+    return kind === "unknown" || kind === "none" ? null : (r.ingredient.name ?? "roasted malt");
   });
   return { stop: recipeStop("roast", roastShare(m.grist)), reason: { kind: "roast", grains } };
 }
-function souringIngredient({ rows }: Features) {
+function souringIngredient({ rows }: Features, ingredients: RecipeInputs["ingredients"]) {
   const culture = rows.yeasts.find(
     (r) =>
       r.ingredient.amount !== 0 &&
       (r.resolution.souring === true ||
         /\b(lactobacillus|pediococcus|lachancea|philly sour)\b/i.test(r.ingredient.name ?? "")),
   );
+  // A grouped liquid addition keeps the first row's amount. Check all physical doses.
+  const zeroAmounts = new Set(
+    [...ingredients.miscs.items, ...ingredients.fermentables.items]
+      .filter((item) => item.amount === 0)
+      .map((item) => item.sourcePath),
+  );
   const acid = [...rows.miscs, ...rows.fermentables].find(
     (r) =>
-      r.resolution.functions.includes("finished_acid") ||
-      (/^(bottling|packaging|finished beer)$/i.test(r.ingredient.use ?? "") &&
-        /\b(lactic|phosphoric|citric|malic|tartaric) acid\b/i.test(r.ingredient.name ?? "")),
+      r.sourcePaths.some((path) => !zeroAmounts.has(path)) &&
+      (r.resolution.functions.includes("finished_acid") ||
+        (/^(secondary|bottling|packaging|finished beer)$/i.test(r.ingredient.use ?? "") &&
+          /\b(lactic|phosphoric|citric|malic|tartaric) acid\b/i.test(r.ingredient.name ?? ""))),
   );
   return culture ?? acid;
 }
@@ -226,19 +237,9 @@ export function recipeFlavor(inputs: RecipeInputs): RecipeFlavor {
       : m.validAttenuation !== null
         ? { kind: "attenuation", percent: m.validAttenuation }
         : null;
-  const sour = beer ? souringIngredient(features) : undefined;
+  const sour = beer ? souringIngredient(features, inputs.ingredients) : undefined;
   const { ranked, unknownDoseWords, diagnostics } = rankedDescriptors(inputs, features, "catalog");
-  const names = new Map<string, string>();
-  for (const role of ROLES)
-    for (const row of features.rows[role]) {
-      const name = row.ingredient.name ?? row.ingredient.productId;
-      if (name) for (const path of row.sourcePaths) names.set(path, name);
-    }
-  const words = ranked.map(({ label, role, evidenceReferences }) => ({
-    word: label,
-    role,
-    ingredients: [...new Set(evidenceReferences.flatMap((path) => names.get(path) ?? []))],
-  }));
+  const words = ranked.map(({ label, role, ingredients }) => ({ word: label, role, ingredients }));
   for (const { word } of words) unknownDoseWords.delete(word);
   return {
     modelVersion: "recipe-flavor-5",

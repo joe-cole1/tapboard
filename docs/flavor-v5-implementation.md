@@ -163,29 +163,37 @@ Reference results for tests:
 | 6 oz of dry hops and 2 oz in the whirlpool, 5 US gal | E 10.8, **Pronounced**                              |
 | 6% chocolate malt and 3% black malt                  | Weighted 7.8%, **Strong**                           |
 
-Corpus counts for stops 0 to 4, from a prototype of these rules: Bitterness 4, 25, 49, 18, 11. Body 2, 22, 52, 25, 6. Finish 7, 45, 36, 17, 2. Hop aroma 39, 39, 9, 14, 6. Roast 86, 11, 0, 8, 2. Explain any difference in the PR.
+Corpus counts for stops 0 to 4 using unrounded positions: Bitterness 4, 26, 48, 18, 11. Body 2, 22, 52, 25, 6. Finish 7, 45, 36, 17, 2. Hop aroma 39, 39, 9, 14, 6. Roast 86, 11, 0, 8, 2. Explain any difference in the PR.
 
 ### Words
 
 Use the v4 word salience and floor, but rank all words together: no limit per ingredient role. The first **three** are the recipe's words for guests. The form tints up to **five**. An ingredient with an unknown dose adds no ranked word. Its words go in `unknownDoseWords`: the form offers them untinted after the others, and guests never see them unless someone picks one.
 
+For each word, sum each named ingredient's weighted contributions before saturation. List contributors strongest first in `ingredients`. Keep the strongest and any others supplying at least 20% of that word. The `role` remains the largest contributing role. Keep v4 evidence references in their original order.
+
+The unknown-dose rule includes honey, maple and molasses or treacle. Omit explicit zero doses and remove any suggestion already in the ranked words.
+
 Words come only from ingredient makers' text or from an ingredient that names its flavor. A style word never becomes a recipe word.
 
 ### Reasons
 
-Every estimate explains itself in one short sentence that uses only what the calculation used. Write them in a presenter beside `src/features/web/admin/flavor-notes.ts`, with the operator's units. Say "stopped at" for a measured FG and "should stop at" for a target or estimate.
+Every estimate explains itself in one short sentence that uses only what the calculation used. Write them in a presenter beside `src/features/web/admin/flavor-notes.ts`, with the operator's units. Say "stopped at" for a measured or operator-entered FG and "should stop at" for a target or estimate.
 
-| Axis                       | Sentence                                                                                                                                                                                       |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bitterness                 | "Moderate: 48 IBU is middling for a beer this strong (1.088)." See the two choices below. Without a usable balance: "Moderate: 48 IBU. The strength isn't known." At 0 IBU: "Very low: 0 IBU." |
-| Body                       | "Medium-full: it stopped at 1.014, oats are 15% of the grain, and 9.7% alcohol adds a little." Name the largest body grain from 5% up, and the alcohol only if it moved the stop               |
-| Finish                     | "Balanced: 1.014 leaves a little sweetness, and the hops offset it." Mention hops only if they moved the stop or took off 0.2 or more, and lactose only if it raised the value                 |
-| Body, Finish without an FG | "Balanced: 82% attenuation. The final gravity isn't known." At 86%: "Dry: 86% attenuation. The final gravity isn't known." Add the same endings as above                                       |
-| Hop aroma                  | "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz in the whirlpool." The two largest contributions. At None: "None: the hops boiled too long to leave much aroma.", or "None: no hops."         |
-| Roast                      | "Strong: 6% chocolate malt and 3% black malt." At None: "None: no roasted malt.", or "None: only 0.3% roasted malt."                                                                           |
-| Tartness                   | "Soured with [ingredient]. The recipe can't say how tart it is." Otherwise: "The recipe can't say how tart it is."                                                                             |
-| Words                      | "Citra gives citrus and tropical fruit." One sentence per ingredient, up to three                                                                                                              |
-| No value                   | "The recipe can't say:" and what is missing, such as "no final gravity"                                                                                                                        |
+| Axis                       | Sentence                                                                                                                                                                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitterness                 | "Moderate: 48 IBU is middling for a beer this strong (1.088)." See the two choices below. Without a usable balance: "Moderate: 48 IBU. The strength isn't known." At 0 IBU: "Very low: 0 IBU."                                                    |
+| Body                       | "Medium-full: it stopped at 1.014, oats are 15% of the grain, and 9.7% alcohol adds a little." Name the largest body grain from 5% up, and the alcohol only if it moved the stop                                                                  |
+| Finish                     | "Balanced: 1.014 leaves a little sweetness, and the hops offset it." Use the Finish stop before hops for the sweetness phrase (below). Mention hops only if they moved the stop or took off 0.2 or more, and lactose only if it raised the value. |
+| Body, Finish without an FG | "Balanced: 82% attenuation. The final gravity isn't known." At 86%: "Dry: 86% attenuation. The final gravity isn't known." Add the same endings as above                                                                                          |
+| Hop aroma                  | "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz in the whirlpool." Show the two largest contributions. At None use the full schedule (below).                                                                                                    |
+| Roast                      | "Strong: 6% Chocolate Malt and 3% Black Malt." Combine the recipe's own grain names, largest actual share first, to one decimal as for Body. At None use "None: no roasted malt." or "None: only 0.3% Black Malt."                                |
+| Tartness                   | "Soured with [ingredient]. The recipe can't say how tart it is." Otherwise omit the first sentence. Ignore zero-dose acids. Secondary, bottling, packaging and finished-beer additions count as finished beer.                                    |
+| Words                      | "Citra: citrus and tropical fruit." Take the strongest ingredient of each of the first three words in order, without repeats. For each, list all the first five words crediting it, in rank order.                                                |
+| No value                   | "The recipe can't say:" and what is missing, such as "no final gravity". For extract above 5% use "The recipe can't say: too much malt extract to judge the grain."                                                                               |
+
+Finish uses "very little sweetness" at stop 0, "a little sweetness" at 1 or 2, "some sweetness" at 3 and "a lot of sweetness" at 4. With attenuation alone and an effective hop offset, end with "and the hops offset some sweetness."
+
+For Hop aroma at None, say "None: no hops." for an empty schedule. Say "None: the hops boiled too long to leave much aroma." only when all positive additions were boiled for more than zero minutes, first wort or mash. If any were at flameout, in the whirlpool or dry hopped, list the amounts instead.
 
 Bitterness makes two choices:
 

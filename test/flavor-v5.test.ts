@@ -249,14 +249,14 @@ void test("roast compares weighted percentage, explains actual shares, and absta
     fermentables: [pale(91), black(3), { name: "Chocolate Malt", amount: 6, lovibond: 350 }],
   };
   close(roastShare(metrics(r).grist), 7.8);
-  assert.equal(reason(beer(r), "roast"), "Strong: 6% chocolate malt and 3% black malt.");
+  assert.equal(reason(beer(r), "roast"), "Strong: 6% Chocolate Malt and 3% Black Malt.");
   assert.equal(
     reason(beer({ color: 90, fermentables: [pale(100)] }), "roast"),
     "None: no roasted malt.",
   );
   assert.equal(
     reason(beer({ fermentables: [pale(99.7), black(0.3)] }), "roast"),
-    "None: only 0.3% roasted malt.",
+    "None: only 0.3% Black Malt.",
   );
   assert.equal(beer({ fermentables: [black(10), { name: "Unknown" }] }).axes.roast.stop, null);
 });
@@ -295,7 +295,7 @@ void test("style and splitting a hop addition leave the entire result unchanged"
     );
   }
   assert.deepEqual(single, beer({ batchSize: 20, hops: [dry(120)] }));
-  assert.deepEqual(wordReasons(single.words), ["Citra gives citrus and tropical fruit."]);
+  assert.deepEqual(wordReasons(single.words), ["Citra: citrus and tropical fruit."]);
   assert.deepEqual(single.words[0], { word: "citrus", role: "hops", ingredients: ["Citra"] });
 });
 
@@ -331,4 +331,155 @@ void test("unquantified hops offer catalog words only and carry no estimated aro
   });
   assert.equal(unknown.axes.hopAroma.stop, 3);
   assert.deepEqual(unknown.words, []);
+});
+
+void test("credit follows strength, while v4 retains source order and weak words stay below the floor", () => {
+  const fixture = corpus.recipes.find((x) => x.caseId === "R042")!;
+  const { inputs, calculation } = evaluateFixture(fixture.input, "recipe");
+  const saison = recipeFlavor(inputs);
+  assert.deepEqual(
+    saison.words.map(({ word, ingredients }) => [word, ingredients]),
+    [
+      ["pepper", ["French Saison"]],
+      ["spicy", ["French Saison"]],
+      ["citrus", ["French Saison"]],
+    ],
+  );
+  assert.deepEqual(wordReasons(saison.words), ["French Saison: pepper, spicy, and citrus."]);
+  assert.match(calculation.descriptors[0]!.evidenceReferences[0]!, /^recipe\.hops/);
+  const ipa = recipeFlavor(evaluateFixture(batchFixture("B001")).inputs);
+  assert.deepEqual(ipa.words[0]?.ingredients, ["Citra", "Voss Kveik", "Simcoe"]);
+  assert.deepEqual(wordReasons(ipa.words), [
+    "Citra: citrus and tropical fruit.",
+    "Pale Ale Malt 2-Row: malty and biscuit.",
+  ]);
+  assert.deepEqual(beer({ batchSize: 20, hops: [dry(1)] }).words, []);
+});
+
+void test("sugar credits combine split doses, include exactly 20%, and keep a leader even below 20%", () => {
+  const honey = (name: string, amount: number) => ({
+    name: name + " Honey",
+    type: "Sugar",
+    amount,
+  });
+  const credits = (...fermentables: Row[]) => beer({ fermentables }).words[0]?.ingredients;
+  assert.deepEqual(
+    credits(honey("Raw", 19), honey("Clover", 10), honey("Forest", 61), honey("Clover", 10)),
+    ["Forest Honey", "Clover Honey"],
+  );
+  assert.deepEqual(
+    credits(
+      ...["Raw", "Forest", "Clover", "Acacia", "Wildflower", "Orange Blossom"].map((n, i) =>
+        honey(n, 10 + i * 0.2),
+      ),
+    ),
+    ["Orange Blossom Honey"],
+  );
+  const sugars = ["Honey", "Maple Syrup", "Treacle"].map((name) => ({ name, type: "Sugar" }));
+  const missing = beer({ fermentables: [pale(4), ...sugars] });
+  assert.deepEqual(missing.words, []);
+  assert.deepEqual(missing.unknownDoseWords, ["honey", "maple", "molasses"]);
+  assert.deepEqual(
+    beer({ fermentables: sugars.map((row) => ({ ...row, amount: 0 })) }).unknownDoseWords,
+    [],
+  );
+});
+
+void test("roast names the actual grains, combines like names and distinguishes excessive extract from catalog gaps", () => {
+  const barley = { name: "Roasted Barley", lovibond: 500 };
+  const mixed = beer({
+    fermentables: [
+      pale(92.64),
+      { ...barley, amount: 2 },
+      black(3),
+      { ...barley, amount: 2.36, supplier: "Other" },
+    ],
+  });
+  assert.equal(reason(mixed, "roast"), "Strong: 4.4% Roasted Barley and 3% Black Malt.");
+  const unknown = beer({
+    fermentables: [pale(95), black(4), { name: "Mystery X", type: "Grain", amount: 1 }],
+  });
+  assert.equal(unknown.axes.roast.stop, null);
+  assert.ok(unknown.catalogGaps.some((g) => g.includes("Mystery X")));
+  assert.ok(unknown.diagnostics.includes("Ingredient identity is outside the reviewed catalog."));
+  const extract = beer({
+    fermentables: [
+      pale(90),
+      black(4),
+      { name: "Golden Light DME", supplier: "Briess", type: "Dry Extract", amount: 6 },
+    ],
+  });
+  assert.equal(extract.axes.roast.stop, null);
+  assert.equal(
+    reason(extract, "roast"),
+    "The recipe can't say: too much malt extract to judge the grain.",
+  );
+});
+
+void test("bitterness positions continue with the previous width above the last threshold", () => {
+  close(bitternessPositions(77.5, null, null).ibuPosition, 4.5);
+  close(bitternessPositions(90, null, null).ibuPosition, 4.99);
+  close(bitternessPositions(57.5, 1.05, null).balancePosition, 4.5);
+  close(bitternessPositions(65, 1.05, null).balancePosition, 4.99);
+});
+
+void test("finish wording follows the unmasked sweetness, with gravity provenance and attenuation endings", () => {
+  for (const [fg, phrase] of [
+    [1, "very little"],
+    [1.004, "a little"],
+    [1.014, "a little"],
+    [1.015, "some"],
+    [1.021, "a lot of"],
+  ] as const) {
+    const line = reason(beer({ fg, ibu: 100 }), "finish");
+    assert.ok(line.includes(phrase + " sweetness"), line);
+  }
+  const original = input({ fg: 1.01 });
+  const overridden = recipeFlavor({
+    ...original,
+    scalars: {
+      ...original.scalars,
+      fg: { ...original.scalars.fg, value: 1.014, provenance: "operator_override" },
+    },
+  });
+  assert.equal(reason(overridden, "body"), "Medium: it stopped at 1.014.");
+  assert.equal(
+    reason(beer({ attenuation: 0.82, ibu: 48 }), "finish"),
+    "Balanced: 82% attenuation. The final gravity isn't known, and the hops offset some sweetness.",
+  );
+});
+
+void test("None explains early hops only when every positive addition is early", () => {
+  const line = (...hops: Row[]) => reason(beer({ batchSize: 20, hops }), "hopAroma", "metric");
+  const first = { ...dry(10), use: "First Wort" };
+  const boil = { ...dry(50), use: "Boil", time: 60 };
+  assert.equal(
+    line(first, boil, { ...dry(1), use: "Mash" }),
+    "None: the hops boiled too long to leave much aroma.",
+  );
+  assert.equal(line({ ...boil, time: 0, amount: 2 }), "None: 2 g at flameout in 20 L.");
+  assert.equal(line({ ...first, amount: 300 }), "Subtle: 300 g in the first wort in 20 L.");
+  assert.equal(
+    line(first, boil, dry(0.1)),
+    "None: 50 g with 60 minutes left in 20 L, 10 g in the first wort, and 0.1 g of dry hops.",
+  );
+  assert.equal(line({ ...dry(1), use: "Whirlpool" }), "None: 1 g in the whirlpool in 20 L.");
+});
+
+void test("secondary and bottling acids require a nonzero or unspecified dose", () => {
+  for (const use of ["Secondary", "Bottling"]) {
+    const acid = { use, name: "Lactic Acid", unit: "ml" };
+    assert.equal(beer({ miscs: [{ ...acid, amount: 0 }] }).souring, false);
+    assert.equal(beer({ miscs: [{ ...acid, amount: 1 }] }).souring, true);
+    assert.equal(beer({ miscs: [acid] }).souring, true);
+    assert.equal(
+      beer({
+        miscs: [
+          { ...acid, amount: 0 },
+          { ...acid, amount: 1 },
+        ],
+      }).souring,
+      true,
+    );
+  }
 });
