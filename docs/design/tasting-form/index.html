@@ -1,0 +1,990 @@
+<!doctype html>
+<!--
+  Design reference for the tasting form in docs/flavor-v5-implementation.md. Not part of the app.
+  Open it in a browser from a checkout: it uses the app's own stylesheets and works offline.
+
+    index.html                              first tasting
+    index.html?start=tap                    the page a phone tag opens
+    index.html?start=answered               part-way through
+    index.html?start=again&reasons=folded   tasting again, on a phone
+    index.html?start=saved                  after saving
+    &bars=open                              with More bars open
+    &beer=Porter                            a beer with roast instead of hop aroma
+    &theme=dark                             Admin in dark
+
+  The template and the Component class come from the design artifact. The small renderer at the end
+  only makes them work here. The beers and their numbers are made up.
+-->
+<html lang="en" data-theme="admin_light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tasting form: design reference</title>
+    <link rel="stylesheet" href="../../../public/css/tokens.css" />
+    <link rel="stylesheet" href="../../../public/css/components.css" />
+    <link rel="stylesheet" href="../../../public/css/admin.css" />
+    <link rel="stylesheet" href="../../../public/css/dashboard.css" />
+    <style>
+      /* The app generates Admin's light colors at runtime (src/features/display/palette.ts). This copy
+   is only so that the page shows them on its own. */
+      [data-theme="admin_light"] .admin-shell {
+        --background: #f4f7fb;
+        --surface: #ffffff;
+        --surface-raised: #eaf0f7;
+        --surface-accent: #ecece5;
+        --text: #132033;
+        --muted: #53657a;
+        --border: rgba(19, 32, 51, 0.18);
+        --control-border: #898a8c;
+        --accent: #fbc02d;
+        --accent-readable: #866618;
+        --accent-strong: #a9811e;
+        --accent-hover: #a9811e;
+        --on-accent: #000000;
+        --on-accent-hover: #000000;
+        --secondary: #1769aa;
+        --shadow: 0 0.75rem 2rem rgba(36, 55, 78, 0.12);
+        --shadow-color: rgba(36, 55, 78, 0.22);
+        --font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        --font-heading: var(--font-family);
+        color-scheme: light;
+        --danger: #bb303d;
+        --on-danger: #ffffff;
+        --warning: #8c5000;
+        --success: #0f6b40;
+        --radius-sm: 0.5rem;
+        --radius-md: 0.75rem;
+        --radius-lg: 1rem;
+        --radius-xl: 1.5rem;
+        --density: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <template id="form"
+      ><div class="admin-shell admin-shell--js">
+        <header class="admin-header">
+          <button class="button button--icon" type="button" aria-label="Admin menu">
+            <svg class="admin-menu-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16"></path>
+            </svg>
+          </button>
+          <div class="admin-header__identity">
+            <a class="admin-brand" href="#top">Tapboard</a
+            ><span class="admin-header__context">Admin</span>
+          </div>
+        </header>
+        <aside class="admin-sidebar">
+          <nav aria-label="Admin">
+            <div class="admin-nav-group">
+              <p class="admin-nav-group__label">Overview</p>
+              <ul>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Overview</span></a>
+                </li>
+              </ul>
+            </div>
+            <div class="admin-nav-group">
+              <p class="admin-nav-group__label">Manage</p>
+              <ul>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Keg Room</span></a>
+                </li>
+                <li>
+                  <a href="#top" aria-current="page"><span class="admin-nav-label">Taps</span></a>
+                </li>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Equipment</span></a>
+                </li>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Beverages</span></a>
+                </li>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Tap Wars</span></a>
+                </li>
+              </ul>
+            </div>
+            <div class="admin-nav-group">
+              <p class="admin-nav-group__label">Configure</p>
+              <ul>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Connections</span></a>
+                </li>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Display</span></a>
+                </li>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">System</span></a>
+                </li>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Logs</span></a>
+                </li>
+                <li>
+                  <a href="#top"><span class="admin-nav-label">Simulation</span></a>
+                </li>
+              </ul>
+            </div>
+          </nav>
+        </aside>
+        <nav class="admin-breadcrumbs" aria-label="Breadcrumb">
+          <a class="admin-breadcrumbs__back" href="#top" onClick="{{ goBack }}"
+            ><span aria-hidden="true">←</span>{{ backLabel }}</a
+          >
+          <ol class="admin-breadcrumbs__trail">
+            <li><a href="#top">Taps</a></li>
+            <li><a href="#top" onClick="{{ goTap }}">Tap 2</a></li>
+            <li><span aria-current="page">Tasting</span></li>
+          </ol>
+        </nav>
+
+        <main class="admin-page" id="top">
+          <sc-if value="{{ onTap }}" hint-placeholder-val="{{ false }}">
+            <header class="page-header"><h1>Tap 2 — Garage left</h1></header>
+            <dl class="key-value-list">
+              <div>
+                <dt>Pouring</dt>
+                <dd><a href="#top">{{ beer.name }} (Keg 4)</a></dd>
+              </div>
+              <div>
+                <dt>Left</dt>
+                <dd>82%</dd>
+              </div>
+              <div>
+                <dt>Line cleaned</dt>
+                <dd>12 days ago</dd>
+              </div>
+            </dl>
+            <section class="tag-actions" aria-label="Actions">
+              <a class="button button--primary" href="#top" onClick="{{ goForm }}"
+                ><span>Taste this beer<small>Not tasted yet</small></span></a
+              >
+              <a class="button button--secondary" href="#top"
+                ><span>Swap the keg<small>Kick this one and put the next one on.</small></span></a
+              >
+              <button class="button button--secondary" type="button">This line cleaned</button>
+            </section>
+            <div class="cluster" style="margin-top: var(--space-4)">
+              <button class="button button--secondary button--small" type="button">
+                All lines cleaned</button
+              ><a class="button button--secondary button--small" href="#top">Check the scale</a
+              ><a class="button button--secondary button--small" href="#top">All settings</a>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ onForm }}" hint-placeholder-val="{{ true }}">
+            <header class="page-header" style="margin-bottom: var(--space-4)">
+              <h1>Taste {{ beer.name }}</h1>
+              <p>{{ facts }} · <a href="#top" style="white-space: nowrap">Change style</a></p>
+              <sc-if value="{{ outside }}" hint-placeholder-val="{{ true }}"
+                ><p class="muted">{{ outside }}</p></sc-if
+              >
+              <sc-if value="{{ again }}" hint-placeholder-val="{{ false }}"
+                ><p class="muted">
+                  Last tasted 3 weeks ago. Saving replaces what guests see.
+                </p></sc-if
+              >
+            </header>
+            <ul
+              aria-label="What the bars show"
+              style="
+                display: flex;
+                flex-wrap: wrap;
+                gap: var(--space-2) var(--space-4);
+                margin: 0;
+                padding: 0;
+                list-style: none;
+                font-size: var(--text-compact);
+              "
+            >
+              <li style="display: flex; align-items: center; gap: var(--space-2)">
+                <span
+                  aria-hidden="true"
+                  style="
+                    width: 1.5rem;
+                    height: 0.8rem;
+                    border-radius: 0.2rem;
+                    background: var(--accent-strong);
+                  "
+                ></span
+                >You
+              </li>
+              <li style="display: flex; align-items: center; gap: var(--space-2)">
+                <span
+                  aria-hidden="true"
+                  style="
+                    display: grid;
+                    place-items: center;
+                    width: 1.5rem;
+                    height: 0.8rem;
+                    border-radius: 0.2rem;
+                    background: color-mix(in srgb, var(--accent-strong) 38%, var(--surface));
+                  "
+                  ><span
+                    style="
+                      width: 0.4rem;
+                      height: 0.4rem;
+                      border-radius: var(--radius-pill);
+                      background: var(--text);
+                    "
+                  ></span></span
+                >Recipe
+              </li>
+              <li style="display: flex; align-items: center; gap: var(--space-2)">
+                <span
+                  aria-hidden="true"
+                  style="width: 1.5rem; height: 3px; background: var(--muted)"
+                ></span
+                >Usual for the style
+              </li>
+            </ul>
+            <form class="form" onSubmit="{{ save }}" style="gap: var(--space-5)">
+              <div
+                style="
+                  display: grid;
+                  gap: var(--space-1);
+                  padding-bottom: var(--space-4);
+                  border-bottom: 1px solid var(--border);
+                "
+              >
+                <p style="margin: 0" aria-live="polite">{{ rule }}</p>
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  aria-checked="{{ hidden }}"
+                  onClick="{{ toggleHide }}"
+                  style="min-height: 2.75rem"
+                >
+                  <span class="switch__control" aria-hidden="true"></span>Hide the recipe until I
+                  answer
+                </button>
+              </div>
+              <sc-for list="{{ groups }}" as="group" hint-placeholder-count="1">
+                <sc-if value="{{ group.fold }}" hint-placeholder-val="{{ false }}">
+                  <div style="display: grid; gap: var(--space-2); justify-items: start">
+                    <button
+                      class="button button--small"
+                      type="button"
+                      onClick="{{ toggleBars }}"
+                      aria-expanded="{{ bars }}"
+                      style="min-height: 2.75rem"
+                    >
+                      {{ barsLabel }}
+                    </button>
+                    <sc-if value="{{ bars }}" hint-placeholder-val="{{ false }}"
+                      ><p class="muted" style="margin: 0">
+                        The recipe doesn’t suggest these. Tap one if you taste it.
+                      </p></sc-if
+                    >
+                  </div>
+                </sc-if>
+                <sc-for list="{{ group.axes }}" as="axis" hint-placeholder-count="4">
+                  <fieldset
+                    class="fieldset"
+                    style="
+                      gap: 0;
+                      padding-bottom: var(--space-4);
+                      border-bottom: 1px solid var(--border);
+                    "
+                  >
+                    <legend class="sr-only">{{ axis.label }}</legend>
+                    <div
+                      style="
+                        display: flex;
+                        align-items: center;
+                        gap: var(--space-3);
+                        min-height: 2.75rem;
+                      "
+                    >
+                      <strong aria-hidden="true" style="flex: 1; font-size: var(--text-title)"
+                        >{{ axis.label }}</strong
+                      >
+                      <sc-if value="{{ axis.answered }}" hint-placeholder-val="{{ false }}"
+                        ><strong aria-live="polite">{{ axis.value }}</strong
+                        ><button
+                          class="button button--small"
+                          type="button"
+                          onClick="{{ axis.clear }}"
+                          aria-label="{{ axis.clearLabel }}"
+                        >
+                          Clear
+                        </button></sc-if
+                      >
+                      <sc-if value="{{ axis.open }}" hint-placeholder-val="{{ true }}"
+                        ><span class="muted">{{ axis.openValue }}</span></sc-if
+                      >
+                    </div>
+                    <div style="display: flex; gap: 3px">
+                      <sc-for list="{{ axis.options }}" as="option" hint-placeholder-count="5">
+                        <label
+                          class="fill-glass-picker__option"
+                          title="{{ option.label }}"
+                          style="
+                            flex: 1;
+                            display: flex;
+                            flex-direction: column;
+                            justify-content: center;
+                            gap: 5px;
+                            min-height: 2.75rem;
+                            padding: 0;
+                            border: 0;
+                            background: transparent;
+                            position: relative;
+                          "
+                        >
+                          <input
+                            class="sr-only"
+                            type="radio"
+                            name="{{ axis.key }}"
+                            checked="{{ option.on }}"
+                            onChange="{{ option.pick }}"
+                          />
+                          <span class="sr-only">{{ option.spoken }}</span>
+                          <span
+                            aria-hidden="true"
+                            style="display: grid; place-items: center; width: 100%; height: 1.25rem; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 0.2rem; background: {{ option.fill }}"
+                            ><span
+                              style="width: 0.5rem; height: 0.5rem; border-radius: var(--radius-pill); background: {{ option.dot }}"
+                            ></span
+                          ></span>
+                          <span
+                            aria-hidden="true"
+                            style="width: {{ option.lineWidth }}; height: 3px; background: {{ option.line }}"
+                          ></span>
+                        </label>
+                      </sc-for>
+                    </div>
+                    <div
+                      class="muted"
+                      aria-hidden="true"
+                      style="
+                        display: flex;
+                        justify-content: space-between;
+                        font-size: var(--text-small);
+                      "
+                    >
+                      <span>{{ axis.low }}</span><span>{{ axis.high }}</span>
+                    </div>
+                    <sc-if value="{{ whyShown }}" hint-placeholder-val="{{ true }}"
+                      ><dl
+                        style="
+                          display: grid;
+                          grid-template-columns: 3.5rem minmax(0, 1fr);
+                          gap: var(--space-1-5) var(--space-2);
+                          margin: var(--space-3) 0 0;
+                          font-size: var(--text-compact);
+                          line-height: 1.4;
+                        "
+                      >
+                        <dt class="muted">Recipe</dt>
+                        <dd style="margin: 0">{{ axis.recipeWhy }}</dd>
+                        <dt class="muted">Style</dt>
+                        <dd style="margin: 0">{{ axis.styleWhy }}</dd>
+                      </dl></sc-if
+                    >
+                    <sc-if value="{{ whyFolded }}" hint-placeholder-val="{{ false }}"
+                      ><details class="disclosure" style="margin-block: var(--space-1) 0">
+                        <summary
+                          style="
+                            min-height: 2.75rem;
+                            box-sizing: border-box;
+                            padding-block: var(--space-2-5);
+                          "
+                        >
+                          {{ axis.whyTitle }}
+                        </summary>
+                        <dl
+                          style="
+                            display: grid;
+                            grid-template-columns: 3.5rem minmax(0, 1fr);
+                            gap: var(--space-1-5) var(--space-2);
+                            margin: 0;
+                            font-size: var(--text-compact);
+                            line-height: 1.4;
+                          "
+                        >
+                          <dt class="muted">Recipe</dt>
+                          <dd style="margin: 0">{{ axis.recipeWhy }}</dd>
+                          <dt class="muted">Style</dt>
+                          <dd style="margin: 0">{{ axis.styleWhy }}</dd>
+                        </dl>
+                      </details></sc-if
+                    >
+                  </fieldset>
+                </sc-for>
+              </sc-for>
+
+              <fieldset
+                class="fieldset"
+                style="
+                  gap: var(--space-3);
+                  padding-bottom: var(--space-5);
+                  border-bottom: 1px solid var(--border);
+                "
+              >
+                <legend style="margin-bottom: var(--space-1); font-size: var(--text-title)">
+                  Flavor words
+                </legend>
+                <p class="muted" aria-live="polite">{{ wordHelp }}</p>
+                <div style="display: flex; flex-wrap: wrap; gap: var(--space-2)">
+                  <sc-for list="{{ words }}" as="word" hint-placeholder-count="6">
+                    <label
+                      class="fill-glass-picker__option"
+                      style="min-height: 2.75rem; box-sizing: border-box; padding: var(--space-1) var(--space-3); border: 1px solid var(--control-border); position: relative; background: {{ word.fill }}; color: {{ word.ink }}"
+                    >
+                      <input
+                        class="sr-only"
+                        type="checkbox"
+                        checked="{{ word.on }}"
+                        disabled="{{ word.off }}"
+                        onChange="{{ word.toggle }}"
+                      />
+                      <sc-if value="{{ word.on }}" hint-placeholder-val="{{ false }}"
+                        ><strong>{{ word.rank }}</strong></sc-if
+                      >
+                      <span style="padding-block: 2px; border-bottom: 3px solid {{ word.line }}"
+                        >{{ word.label }}</span
+                      >
+                    </label>
+                  </sc-for>
+                </div>
+                <button
+                  class="button button--small"
+                  type="button"
+                  onClick="{{ toggleMore }}"
+                  aria-expanded="{{ more }}"
+                  style="min-height: 2.75rem"
+                >
+                  {{ moreLabel }}
+                </button>
+                <dl
+                  style="
+                    display: grid;
+                    grid-template-columns: 3.5rem minmax(0, 1fr);
+                    gap: var(--space-1-5) var(--space-2);
+                    margin: 0;
+                    font-size: var(--text-compact);
+                    line-height: 1.4;
+                  "
+                >
+                  <dt class="muted">Recipe</dt>
+                  <dd style="margin: 0">{{ wordsRecipe }}</dd>
+                  <dt class="muted">Style</dt>
+                  <dd style="margin: 0">{{ beer.wordsStyle }}</dd>
+                </dl>
+              </fieldset>
+
+              <fieldset class="fieldset">
+                <legend style="margin-bottom: 0; font-size: var(--text-title)">Just for you</legend>
+                <p class="muted">Guests never see this part.</p>
+                <sc-if value="{{ green }}" hint-placeholder-val="{{ true }}">
+                  <label class="choice"
+                    ><input
+                      type="checkbox"
+                      style="flex: none; width: 1.15rem; height: 1.15rem; margin: 0"
+                    /><span>Still tastes green, or burns the throat</span></label
+                  >
+                </sc-if>
+                <label class="field"
+                  ><span>Note</span><textarea maxlength="500" rows="3"></textarea>
+                </label>
+              </fieldset>
+
+              <sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}"
+                ><p class="error" role="alert" style="margin: 0">
+                  Nothing to save yet. Answer at least one, or show the recipe again.
+                </p></sc-if
+              >
+              <button
+                class="button button--primary"
+                type="submit"
+                style="width: 100%; max-width: 28rem; min-height: 3.25rem"
+              >
+                Save tasting
+              </button>
+              <p class="muted" style="margin: 0; font-size: var(--text-small)">
+                Style ranges are from the BJCP 2021 Beer Style Guidelines. The current edition is at
+                bjcp.org.
+              </p>
+            </form>
+          </sc-if>
+
+          <sc-if value="{{ onSaved }}" hint-placeholder-val="{{ false }}">
+            <header class="page-header"><h1>{{ beer.name }}</h1></header>
+            <p class="notice" role="status">Tasting saved. Guests see it on the Story now.</p>
+            <section style="max-width: 44rem">
+              <h2 style="font-size: var(--text-title); margin-bottom: var(--space-2)">
+                What guests see
+              </h2>
+              <div class="card">
+                <h3 style="margin: 0 0 var(--space-1); font-size: var(--text-title)">
+                  Flavor profile
+                </h3>
+                <sc-if value="{{ hasWords }}" hint-placeholder-val="{{ true }}"
+                  ><ul class="flavor-notes" style="margin-block: var(--space-3) 0">
+                    <sc-for list="{{ chosenWords }}" as="chosen" hint-placeholder-count="3"
+                      ><li>{{ chosen.label }}</li></sc-for
+                    >
+                  </ul></sc-if
+                >
+                <dl style="display: grid; gap: var(--space-3); margin: var(--space-4) 0 0">
+                  <sc-for list="{{ results }}" as="row" hint-placeholder-count="4">
+                    <div style="display: grid; gap: var(--space-1-5)">
+                      <div
+                        style="
+                          display: flex;
+                          flex-wrap: wrap;
+                          justify-content: space-between;
+                          column-gap: var(--space-3);
+                        "
+                      >
+                        <dt>{{ row.label }}</dt>
+                        <dd style="margin: 0; font-weight: var(--weight-strong)">
+                          {{ row.value }}
+                        </dd>
+                      </div>
+                      <div aria-hidden="true" style="display: flex; gap: 3px">
+                        <sc-for list="{{ row.steps }}" as="step" hint-placeholder-count="5"
+                          ><span
+                            style="flex: 1; height: 0.75rem; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 0.2rem; background: {{ step.fill }}"
+                          ></span
+                        ></sc-for>
+                      </div>
+                      <div
+                        class="muted"
+                        aria-hidden="true"
+                        style="
+                          display: flex;
+                          justify-content: space-between;
+                          font-size: var(--text-small);
+                        "
+                      >
+                        <span>{{ row.low }}</span><span>{{ row.high }}</span>
+                      </div>
+                    </div>
+                  </sc-for>
+                </dl>
+              </div>
+            </section>
+            <div class="cluster" style="margin-top: var(--space-6)">
+              <button class="button button--secondary" type="button" onClick="{{ goForm }}">
+                Change this tasting</button
+              ><button class="button button--secondary" type="button" onClick="{{ goTap }}">
+                Back to Tap 2
+              </button>
+            </div>
+          </sc-if>
+        </main>
+      </div>
+    </template>
+    <script>
+      class DCLogic {
+        constructor(props) {
+          this.props = props;
+        }
+        setState(next) {
+          Object.assign(this.state, typeof next === "function" ? next(this.state) : next);
+          draw();
+        }
+      }
+      const AXES = {
+        bitterness: ["Bitterness", ["Very low", "Low", "Moderate", "High", "Assertive"]],
+        body: ["Body", ["Very light", "Light", "Medium", "Medium-full", "Full"]],
+        finish: ["Finish", ["Bone dry", "Dry", "Balanced", "Off-dry", "Sweet"]],
+        hop: ["Hop aroma", ["None", "Subtle", "Moderate", "Pronounced", "Saturated"]],
+        roast: ["Roast", ["None", "Hint", "Moderate", "Strong", "Intense"]],
+        tart: ["Tartness", ["None", "Crisp", "Moderate", "Tart", "Puckering"]],
+      };
+      // Each axis: the recipe's stop (null: it can't say), why, the style's first and last stop, what the
+      // style says. `extra` holds the bars that the recipe leaves out.
+      const BEERS = {
+        "Hazy IPA": {
+          name: "Sample Hazy IPA",
+          hoppy: true,
+          facts: "Hazy IPA (BJCP 21C) · 9.7% · 48 IBU",
+          outside: "Stronger than usual for the style (6–9%).",
+          axes: {
+            bitterness: [
+              2,
+              "Moderate: 48 IBU is middling for a beer this strong (1.088).",
+              1,
+              3,
+              "Low to high, 25–60 IBU. Often tastes softer than the number.",
+            ],
+            body: [
+              3,
+              "Medium-full: it stopped at 1.014, oats are 15% of the grain, and 9.7% alcohol adds a little.",
+              2,
+              3,
+              "Medium to medium-full. Smooth, never thick.",
+            ],
+            finish: [
+              2,
+              "Balanced: 1.014 leaves a little sweetness, and the hops offset it.",
+              2,
+              3,
+              "Balanced to off-dry. A crisp, dry end points to an American IPA.",
+            ],
+            hop: [
+              3,
+              "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz in the whirlpool.",
+              3,
+              4,
+              "Pronounced to saturated, and fruity.",
+            ],
+          },
+          extra: {
+            roast: [0, "None: no roasted malt.", 0, 0, "None."],
+            tart: [null, "The recipe can’t say how tart it is.", 0, 0, "None."],
+          },
+          fromRecipe: ["Citrus", "Tropical fruit", "Peach", "Passion fruit", "Stone fruit"],
+          fromStyle: ["Citrus", "Tropical fruit", "Stone fruit", "Bready"],
+          wordsRecipe:
+            "Citra gives citrus and tropical fruit. Galaxy gives passion fruit and peach. The Vermont Ale yeast adds stone fruit.",
+          wordsStyle: "Stone fruit, tropical fruit and citrus, with light bready malt behind.",
+          answers: { bitterness: 3, body: 3, finish: 1 },
+          picked: ["Tropical fruit", "Peach", "Pineapple"],
+        },
+        Porter: {
+          name: "Sample Porter",
+          hoppy: false,
+          facts: "American Porter (BJCP 20A) · 5.9% · 36 IBU",
+          outside: "Strength, bitterness and color are all usual for the style.",
+          axes: {
+            bitterness: [
+              2,
+              "Moderate: 36 IBU is middling for a 1.060 beer.",
+              2,
+              3,
+              "Moderate to high, 25–50 IBU. Dark malt can sharpen it.",
+            ],
+            body: [
+              3,
+              "Medium-full: it stopped at 1.015, and 5.9% alcohol adds a little.",
+              2,
+              3,
+              "Medium to medium-full.",
+            ],
+            finish: [
+              2,
+              "Balanced: 1.015 leaves a little sweetness, and the hops offset it.",
+              1,
+              3,
+              "Dry to off-dry. A wide style.",
+            ],
+            roast: [
+              3,
+              "Strong: 6% chocolate malt and 3% black malt.",
+              2,
+              3,
+              "Moderate to strong, never harsh.",
+            ],
+          },
+          extra: {
+            hop: [1, "Subtle: 1 oz with 10 minutes left in 5 gal.", 0, 2, "None to moderate."],
+            tart: [null, "The recipe can’t say how tart it is.", 0, 0, "None."],
+          },
+          fromRecipe: ["Coffee", "Chocolate", "Roast", "Toffee"],
+          fromStyle: ["Coffee", "Chocolate", "Toffee", "Caramel", "Earthy"],
+          wordsRecipe:
+            "Chocolate malt gives chocolate and coffee. Black malt gives roast. Crystal malt gives toffee.",
+          wordsStyle: "Chocolate and light coffee, sometimes caramel or toffee, with earthy hops.",
+          answers: { bitterness: 2, body: 2, finish: 1 },
+          picked: ["Coffee", "Chocolate", "Nutty"],
+        },
+      };
+      const MORE = [
+        "Apricot",
+        "Banana",
+        "Berry",
+        "Biscuit",
+        "Clove",
+        "Floral",
+        "Grapefruit",
+        "Herbal",
+        "Honey",
+        "Mango",
+        "Nutty",
+        "Pine",
+        "Pineapple",
+        "Spicy",
+        "Vanilla",
+      ];
+      // Offered while the recipe is hidden: the same words for every beer, so they give nothing away.
+      const COMMON = [
+        "Banana",
+        "Berry",
+        "Biscuit",
+        "Bready",
+        "Caramel",
+        "Chocolate",
+        "Citrus",
+        "Clove",
+        "Coffee",
+        "Dark fruit",
+        "Earthy",
+        "Floral",
+        "Grassy",
+        "Herbal",
+        "Honey",
+        "Pine",
+        "Roast",
+        "Spicy",
+        "Stone fruit",
+        "Toasty",
+        "Tropical fruit",
+      ];
+      const YOU = "var(--accent-strong)";
+      const RECIPE = "color-mix(in srgb, var(--accent-strong) 38%, var(--surface))";
+      class Component extends DCLogic {
+        constructor(props) {
+          super(props);
+          const start = props.start ?? "blank";
+          const full = start === "answered" || start === "saved" || start === "again";
+          const beer = BEERS[props.beer ?? "Hazy IPA"];
+          this.state = {
+            screen: start === "saved" ? "saved" : start === "tap" ? "tap" : "form",
+            hide: false,
+            answers: full
+              ? {
+                  ...beer.answers,
+                  ...(start === "again"
+                    ? { [Object.keys(beer.axes)[3]]: beer.axes[Object.keys(beer.axes)[3]][0] }
+                    : {}),
+                }
+              : {},
+            picked: full ? [...beer.picked] : [],
+            none: false,
+            bars: props.bars === "open",
+            more: false,
+            empty: false,
+          };
+          this.first = { answers: this.state.answers, picked: this.state.picked };
+        }
+        go(screen) {
+          return (event) => {
+            if (event && event.preventDefault) event.preventDefault();
+            this.setState({ screen, empty: false });
+            window.scrollTo(0, 0);
+          };
+        }
+        renderVals() {
+          const beer = BEERS[this.props.beer ?? "Hazy IPA"];
+          const { screen, answers, picked, none, bars, more, empty, hide } = this.state;
+          const again = (this.props.start ?? "blank") === "again";
+          const set = (key, value) =>
+            this.setState((s) => ({ answers: { ...s.answers, [key]: value }, empty: false }));
+          const all = { ...beer.axes, ...beer.extra };
+          const keys = Object.keys(AXES).filter((k) => hide || beer.axes[k]);
+          const extraKeys = Object.keys(AXES).filter((k) => !keys.includes(k) && beer.extra[k]);
+          const chosen = picked.length > 0 || none;
+          const suggested = hide ? COMMON : [...new Set([...beer.fromRecipe, ...beer.fromStyle])];
+          const top = beer.fromRecipe.slice(0, 3);
+          const extra = more
+            ? MORE.filter((w) => !suggested.includes(w))
+            : picked.filter((w) => !suggested.includes(w));
+          const tasted = Object.keys(all).filter((k) => answers[k] !== undefined).length;
+          return {
+            beer,
+            more,
+            empty,
+            again,
+            bars,
+            hidden: String(hide),
+            green: hide || beer.hoppy,
+            facts: hide ? beer.facts.replace(/ · \d+ IBU/, "") : beer.facts,
+            outside: hide && beer.outside.includes("bitterness") ? "" : beer.outside,
+            toggleHide: () =>
+              this.setState({
+                hide: !hide,
+                empty: false,
+                none: false,
+                ...(hide ? this.first : { answers: {}, picked: [] }),
+              }),
+            toggleBars: () => this.setState({ bars: !bars }),
+            barsLabel: bars ? "Fewer bars" : "More bars",
+            rule: hide
+              ? "Anything you don’t answer is skipped."
+              : again
+                ? "What you see is what gets saved. Tap only what has changed."
+                : "What you see is what gets saved. Leave a bar alone if you agree with the recipe.",
+            whyShown: (this.props.reasons ?? "shown") === "shown",
+            whyFolded: this.props.reasons === "folded",
+            wordsRecipe: hide && !chosen ? "Shown once you pick a word." : beer.wordsRecipe,
+            onTap: screen === "tap",
+            onForm: screen === "form",
+            onSaved: screen === "saved",
+            backLabel: screen === "tap" ? "Taps" : "Tap 2",
+            goBack: this.go("tap"),
+            goTap: this.go("tap"),
+            goForm: this.go("form"),
+            groups: [
+              { fold: false, axes: keys },
+              { fold: extraKeys.length > 0, axes: bars ? extraKeys : [] },
+            ].map((group) => ({
+              fold: group.fold,
+              axes: group.axes.map((key) => {
+                const [label, labels] = AXES[key];
+                const [recipe, recipeWhy, from, to, styleWhy] = all[key];
+                const own = answers[key];
+                const secret = hide && own === undefined;
+                return {
+                  key,
+                  label,
+                  styleWhy,
+                  recipeWhy: secret ? "Shown once you answer." : recipeWhy,
+                  whyTitle: secret
+                    ? "About this style"
+                    : recipe === null
+                      ? "Why the recipe can’t say"
+                      : "Why the recipe says " + labels[recipe].toLowerCase(),
+                  openValue:
+                    secret || recipe === null ? "Not answered" : labels[recipe] + " (recipe)",
+                  low: labels[0],
+                  high: labels[4],
+                  clearLabel: "Clear " + label.toLowerCase(),
+                  clear: () => set(key, undefined),
+                  answered: own !== undefined,
+                  open: own === undefined,
+                  value: labels[own ?? recipe],
+                  options: labels.map((text, i) => ({
+                    label: text,
+                    spoken: text + (i === recipe && !secret ? " (recipe)" : ""),
+                    on: own === i,
+                    pick: () => set(key, i),
+                    fill: i === own ? YOU : i === recipe && !secret ? RECIPE : "var(--surface)",
+                    dot:
+                      i === recipe && !secret
+                        ? i === own
+                          ? "var(--surface)"
+                          : "var(--text)"
+                        : "transparent",
+                    line: i >= from && i <= to ? "var(--muted)" : "transparent",
+                    lineWidth: i === to ? "100%" : "calc(100% + 3px)",
+                  })),
+                };
+              }),
+            })),
+            wordHelp: none
+              ? "Guests won’t see any words."
+              : picked.length === 3
+                ? "That’s three. Tap one again to remove it."
+                : picked.length > 0 || hide
+                  ? "Pick up to three, strongest first."
+                  : "Pick up to three, strongest first. Leave them alone to keep the recipe’s: " +
+                    top.join(", ").toLowerCase() +
+                    ".",
+            words: [
+              ...[...suggested, ...extra].map((label) => {
+                const at = picked.indexOf(label);
+                const off = at < 0 && picked.length === 3;
+                return {
+                  label,
+                  on: at >= 0,
+                  rank: at + 1,
+                  off,
+                  fill:
+                    at >= 0
+                      ? "var(--accent)"
+                      : beer.fromRecipe.includes(label) && !hide
+                        ? "color-mix(in srgb, var(--accent-strong) 18%, var(--surface))"
+                        : "var(--surface)",
+                  ink: at >= 0 ? "var(--on-accent)" : "var(--text)",
+                  line: beer.fromStyle.includes(label) ? "currentColor" : "transparent",
+                  toggle: () =>
+                    this.setState((s) => ({
+                      empty: false,
+                      none: false,
+                      picked: s.picked.includes(label)
+                        ? s.picked.filter((w) => w !== label)
+                        : [...s.picked, label].slice(0, 3),
+                    })),
+                };
+              }),
+              {
+                label: "None of these",
+                on: none,
+                rank: "✓",
+                off: false,
+                line: "transparent",
+                fill: none ? "var(--accent)" : "var(--surface)",
+                ink: none ? "var(--on-accent)" : "var(--text)",
+                toggle: () => this.setState({ empty: false, none: !none, picked: [] }),
+              },
+            ],
+            moreLabel: more ? "Fewer words" : "More words",
+            toggleMore: () => this.setState({ more: !more }),
+            save: (event) => {
+              event.preventDefault();
+              if (hide && tasted === 0 && !chosen) {
+                this.setState({ empty: true });
+                return;
+              }
+              this.go("saved")();
+            },
+            hasWords: !none,
+            chosenWords: (none ? [] : picked.length > 0 ? picked : top).map((label) => ({ label })),
+            results: Object.keys(AXES)
+              .filter((k) => beer.axes[k] || answers[k] > 0)
+              .map((key) => {
+                const [label, labels] = AXES[key];
+                const own = answers[key];
+                const at = own ?? all[key][0];
+                return {
+                  label,
+                  value: labels[at],
+                  low: labels[0],
+                  high: labels[4],
+                  steps: labels.map((_, i) => ({ fill: i === at ? YOU : "var(--surface)" })),
+                };
+              }),
+          };
+        }
+      }
+      const query = Object.fromEntries(new URLSearchParams(location.search));
+      if (query.theme === "dark") document.documentElement.dataset.theme = "admin_dark";
+      const app = document.getElementById("app");
+      const component = new Component(query);
+      const HOLE = /\{\{\s*([\w.]+)\s*\}\}/g;
+      const read = (scope, path) => path.split(".").reduce((value, key) => value?.[key], scope);
+      const fill = (text, scope) => text.replace(HOLE, (_, path) => read(scope, path) ?? "");
+      function children(node, scope) {
+        return [...node.childNodes].flatMap((child) => build(child, scope));
+      }
+      function build(node, scope) {
+        if (node.nodeType === Node.TEXT_NODE)
+          return [document.createTextNode(fill(node.data, scope))];
+        if (node.nodeType !== Node.ELEMENT_NODE) return [];
+        const raw = (name) => read(scope, node.getAttribute(name).replace(HOLE, "$1"));
+        if (node.localName === "sc-if") return raw("value") ? children(node, scope) : [];
+        if (node.localName === "sc-for")
+          return raw("list").flatMap((item) =>
+            children(node, { ...scope, [node.getAttribute("as")]: item }),
+          );
+        const copy = node.cloneNode(false);
+        for (const { name, value } of node.attributes) {
+          if (name.startsWith("on")) {
+            copy.removeAttribute(name);
+            copy.addEventListener(name.slice(2), raw(name));
+          } else if ((name === "checked" || name === "disabled") && value.includes("{{"))
+            copy.toggleAttribute(name, Boolean(raw(name)));
+          else copy.setAttribute(name, fill(value, scope));
+        }
+        copy.append(...children(node, scope));
+        return [copy];
+      }
+      function draw() {
+        const controls = () => [...app.querySelectorAll("input, button, a, textarea")];
+        const focused = controls().indexOf(document.activeElement);
+        const note = app.querySelector("textarea")?.value;
+        app.replaceChildren(
+          ...children(document.getElementById("form").content, component.renderVals()),
+        );
+        if (note) app.querySelector("textarea")?.append(note);
+        if (focused >= 0) controls()[focused]?.focus();
+      }
+      draw();
+    </script>
+  </body>
+</html>

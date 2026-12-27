@@ -7,6 +7,10 @@ import type { FlavorCoverage } from "../types.ts";
 import { CONCENTRATED_HOP, identity, resolveIngredient } from "./catalog.ts";
 import type { IngredientResolution } from "./catalog-types.ts";
 import { finite, defineCurve, interpolateCurve } from "./math.ts";
+export type RecipeInputs = Pick<
+  BrewingInputs,
+  "beverageType" | "scalars" | "ingredients" | "diagnostics"
+>;
 // A 0-minute addition steeps like a short whirlpool; rolling boil strips volatiles quickly.
 const FIXED_CURVE_0 = defineCurve([
   [0, 0.5],
@@ -61,7 +65,7 @@ export function conventionalHop(item: BrewingIngredient): boolean {
     ["pellet", "pellets", "t-90", "t90", "whole", "leaf", "whole leaf"].includes(form)
   );
 }
-export function batchLitres(inputs: BrewingInputs): number | null {
+export function batchLitres(inputs: RecipeInputs): number | null {
   const volume = inputs.scalars.volume.value;
   return finite(volume) && volume > 0 && volume <= 10000 ? volume : null;
 }
@@ -134,7 +138,7 @@ function aggregate(rows: ResolvedRow[]): ResolvedRow[] {
   });
 }
 
-export function resolveFeatures(inputs: BrewingInputs): {
+export function resolveFeatures(inputs: RecipeInputs): {
   rows: Readonly<Record<BrewingIngredientRole, readonly ResolvedRow[]>>;
   coverage: Readonly<Record<BrewingIngredientRole, FlavorCoverage>>;
 } {
