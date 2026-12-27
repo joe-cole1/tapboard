@@ -58,15 +58,14 @@ void test("a refused Add form comes back with everything typed, in the units it 
     displayColorCustom: "true",
     displayColor: "#123456",
     description: "Crisp",
-    malt: "2",
     recipeJson: '{"notes":"kept"}',
   });
   assert.equal(beverage.status, 400);
   assert.match(beverage.body, /role="alert">Original gravity must be between 0\.5 and 2\./u);
   assert.ok(chosen(beverage.body, "cider"));
   assert.deepEqual(
-    ["name", "og", "srmExact", "displayColor", "malt"].map((name) => typed(beverage.body, name)),
-    ["Typed Cider", "3", "7.5", "#123456", "2"],
+    ["name", "og", "srmExact", "displayColor"].map((name) => typed(beverage.body, name)),
+    ["Typed Cider", "3", "7.5", "#123456"],
   );
   assert.match(beverage.body, /name="displayColorCustom"[^>]*checked/u);
   assert.match(beverage.body, /Crisp<\/textarea>/u);

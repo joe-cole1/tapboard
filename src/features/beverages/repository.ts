@@ -1,3 +1,4 @@
+import { tastingCount } from "../tasting/repository.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
@@ -2037,6 +2038,8 @@ export function calculateBeverageDeletionImpact(
 
   if (fillCount > 0) impacts.push({ code: "fills", count: fillCount });
   if (recipeCount > 0) impacts.push({ code: "custom_recipes", count: recipeCount });
+  const tastings = tastingCount(database, beverageId);
+  if (tastings) impacts.push({ code: "beverage_tastings", count: tastings });
   if (sensoryCount > 0) impacts.push({ code: "beverage_sensory_overrides", count: sensoryCount });
   if (snapshotCount > 0)
     impacts.push({ code: "beverage_source_recipe_snapshots", count: snapshotCount });

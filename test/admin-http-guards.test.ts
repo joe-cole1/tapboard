@@ -422,12 +422,9 @@ void test("Admin mutation guard fails closed when Auth has no configured canonic
   assert.deepEqual(fillService.getSettings(), before);
 });
 
-void test("sensory Admin form preserves zero and clears only submitted axes", async () => {
-  const { sensoryOverridesFromForm, safeAdminFlavorDetails } =
+void test("Flavor diagnostics bound and redact Admin inputs", async () => {
+  const { safeAdminFlavorDetails } =
     await import("../src/features/web/admin/beverage-presentation.ts");
-  assert.deepEqual(sensoryOverridesFromForm({ malt: "0", hops: "" }), { malt: 0, hops: null });
-  assert.equal(sensoryOverridesFromForm({}), undefined);
-  assert.throws(() => sensoryOverridesFromForm({ hops: "malformed" }));
   const details = {
     modelVersion: "model",
     diagnostics: Array(100).fill("bounded"),

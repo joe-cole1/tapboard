@@ -78,7 +78,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   if (!barrelStory) throw new Error("Missing history sample Story.");
   const story = await context.newPage();
   await story.goto(barrelStory);
-  await expect(story.locator("[data-sensory-axis]")).toHaveCount(8);
+  await expect(story.locator(".flavor-result").first()).toBeVisible();
   await expect(story.getByText("Bourbon barrel-aged", { exact: true })).toBeVisible();
   await story.close();
   await sensor.getByRole("button", { name: "Pour 12 fl oz from Tap 1", exact: true }).click();

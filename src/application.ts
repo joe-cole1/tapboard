@@ -1,3 +1,4 @@
+import { TastingService } from "./features/tasting/service.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -1107,7 +1108,14 @@ class FoundationApplication implements Application {
             liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
         },
       });
+      const tastingService = new TastingService(this.#database, publishFillUpdatesForBeverage);
       const storyService = createPublicStoryService({
+        latestTasting: (id) => {
+          const latest = tastingService.latest(id);
+          if (!latest) return undefined;
+          const { axes, words, wordsAnswer } = latest;
+          return { axes, words, wordsAnswer };
+        },
         tapService,
         beverageService,
         fillService,
@@ -1252,6 +1260,7 @@ class FoundationApplication implements Application {
       });
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
+        tastingService,
         router,
         renderer: this.#renderer,
         logger: this.#logger,
@@ -1376,6 +1385,7 @@ class FoundationApplication implements Application {
           { kind: "js", file: "admin-shell.js", path: "js/admin-shell.js" },
           { kind: "js", file: "admin-autosave.js", path: "js/admin-autosave.js" },
           { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },
+          { kind: "js", file: "tasting.js", path: "js/tasting.js" },
           { kind: "js", file: "admin-tap-wars.js", path: "js/admin-tap-wars.js" },
           { kind: "js", file: "simulator.js", path: "js/simulator.js" },
           { kind: "js", file: "weigh.js", path: "js/weigh.js" },

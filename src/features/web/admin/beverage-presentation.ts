@@ -3,7 +3,7 @@ import type { AdminBrewingItem, BrewingStageSwitches } from "../../beverages/bre
 import type { RecipeChoice } from "../../beverages/recipe-files/library.ts";
 import type { BottomLineSettings } from "../../display/types.ts";
 import { deletionImpactSentence } from "./blockers.ts";
-import { SENSORY_LABELS, VESSEL_IDS } from "../../story/index.ts";
+import { VESSEL_IDS } from "../../story/index.ts";
 import { OFFLINE_RECIPE_ACCOUNT_ID } from "../../beverages/recipe-files/import.ts";
 import {
   beverageDisplayColor,
@@ -22,7 +22,7 @@ import {
   type UpdateCustomBeverageInput,
 } from "../../beverages/types.ts";
 import type { BeverageDetailResult } from "../../beverages/service.ts";
-import { invalidForm, nullableNumber } from "./forms.ts";
+import { invalidForm } from "./forms.ts";
 import { catalogGapLabel, flavorNotes } from "./flavor-notes.ts";
 import { volume } from "./presentation.ts";
 import type { UnitSystem } from "./units.ts";
@@ -50,12 +50,6 @@ export const BEVERAGE_TYPE_OPTIONS: readonly {
   readonly value: BeverageType;
   readonly label: string;
 }[] = BEVERAGE_TYPES.map((value) => ({ value, label: BEVERAGE_TYPE_LABELS[value] }));
-
-/** The sensory axes in display order, with the names Story and Admin show. */
-export const SENSORY_AXIS_OPTIONS = BEVERAGE_SENSORY_AXES.map((key) => ({
-  key,
-  label: SENSORY_LABELS[key],
-}));
 
 export function safeSensoryOverride(value: unknown): number | null {
   return typeof value === "number" &&
@@ -86,33 +80,6 @@ export function recipeFromForm(
     invalidForm("Recipe must be a JSON object.");
   }
   return parsed;
-}
-
-/** Flavor values are stored from 0 to 10 and shown everywhere from 0 to 5. */
-const SENSORY_STORED_PER_SHOWN = 2;
-
-/** A stored flavor value as the form shows it; empty when the recipe decides. */
-export function sensoryInput(stored: number | null | undefined): string {
-  return stored === null || stored === undefined ? "" : String(stored / SENSORY_STORED_PER_SHOWN);
-}
-
-export function sensoryOverridesFromForm(
-  form: Readonly<Record<string, string>>,
-): UpdateCustomBeverageInput["sensoryOverrides"] | undefined {
-  if (!BEVERAGE_SENSORY_AXES.some((axis) => form[axis] !== undefined)) return undefined;
-  return Object.fromEntries(
-    BEVERAGE_SENSORY_AXES.flatMap((axis) => {
-      const typed = nullableNumber(form[axis]);
-      if (typed === undefined) return [];
-      const value = typed === null ? null : typed * SENSORY_STORED_PER_SHOWN;
-      if (
-        value !== null &&
-        !(value >= BEVERAGE_SENSORY_CANONICAL_MIN && value <= BEVERAGE_SENSORY_CANONICAL_MAX)
-      )
-        invalidForm("Use a number from 0 to 5.", axis);
-      return [[axis, value]];
-    }),
-  );
 }
 
 export function vesselFromForm(

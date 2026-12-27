@@ -306,6 +306,11 @@ const SHARED_WRITERS: Readonly<
     ])[]
   >
 > = {
+  "tasting/service.ts": [
+    ["entity_changed", "tasting", "saved"],
+    ["entity_changed", "tasting", "changed"],
+    ["deletion", "tasting", "deleted"],
+  ],
   "telemetry/service.ts": [
     ["entity_changed", "tap", undefined, { role: "level" }],
     ["entity_changed", "tap", "went_silent", { role: "level", previousName: "Keg scale" }],

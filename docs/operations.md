@@ -411,3 +411,9 @@ Follow the production logs with the same environment file and project:
 ```sh
 docker compose logs -f --tail=200 tapboard
 ```
+
+## Tasting history and upgrades
+
+Run `operator:backup` before the first start on schema 2. Keep the verified version 1 copy separate. An older binary cannot open schema 2. To roll back, stop the service, preserve the newer database, then restore the earlier backup with the matching release. Changes made since that backup will be absent.
+
+Use **Flavor** to change the latest tasting or permanently delete a tasting. The history belongs to the beverage. Removing a Filled Keg clears its reference. If removal also deletes the beverage, all its tastings go with it. Backups include private notes and should be protected accordingly.

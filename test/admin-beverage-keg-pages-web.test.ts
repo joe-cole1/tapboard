@@ -64,7 +64,7 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
     ["/presentation", "Presentation"],
     ["/usage", "Current usage"],
     ["/recipe", "Recipe"],
-    ["/sensory", "Sensory"],
+    ["/flavor", "Flavor"],
     ["/delete", "Delete"],
   ] as const;
   for (const [path, label] of tabs) {
@@ -93,7 +93,7 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
   back(await admin.post(`${base}/update`, { description: "Hazy." }), "/presentation");
   back(await admin.post(`${base}/update`, { srm: "exact", srmExact: "7.5" }), "/presentation");
   back(await admin.post(`${base}/update`, { displayColor: "" }), "/presentation");
-  back(await admin.post(`${base}/sensory`, { malt: "4" }), "/sensory");
+  assert.match(await admin.get(base + "/flavor"), /Taste this/u);
   back(await admin.post(`${base}/recipe`, { recipeJson: "" }), "/recipe");
   back(await admin.post(`${base}/create-fill`, { kegId: "" }), "/usage");
   // A refused deletion stays on Delete; a deletion goes back to the list.
@@ -111,7 +111,7 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
   );
 });
 
-void test("Beverage settings save live: identity, the colour picker, sensory and the recipe", async (context) => {
+void test("Beverage settings save live: identity, the colour picker, and the recipe", async (context) => {
   const database = openDatabase(":memory:");
   const { beverages } = services(database);
   const beer = beverages.createCustomBeverage({
@@ -200,22 +200,7 @@ void test("Beverage settings save live: identity, the colour picker, sensory and
   assert.match(stalePostRecipe, /\?error=.*changed/u);
   assert.equal(beverages.getBeverage(id).customRecipe, undefined);
 
-  // Sensory overrides save the whole form and answer with the new revision.
-  const sensory = await admin.autosave(path("sensory"), {
-    updatedAt: revision(),
-    malt: "3",
-    hops: "",
-    bitterness: "1.25",
-  });
-  assert.equal(sensory.status, 200);
-  assert.equal(sensory.body.revision, revision());
-  const overrides = beverages.getBeverage(id).sensoryOverrides;
-  assert.equal(overrides?.malt, 6);
-  assert.equal(overrides?.hops, null);
-  assert.equal(overrides?.bitterness, 2.5);
-  const outOfRange = await admin.autosave(path("sensory"), { updatedAt: revision(), malt: "5.5" });
-  assert.equal(outOfRange.status, 422);
-  assert.ok(Object.hasOwn(outOfRange.body.fields as object, "malt"));
+  assert.doesNotMatch(await admin.get(path("flavor")), /name="malt"/u);
 
   // The custom recipe saves live, beyond the usual 16 KiB JSON limit, and rejects bad JSON.
   const recipe = {

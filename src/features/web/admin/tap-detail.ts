@@ -101,6 +101,13 @@ export function renderTapDetail(
       tab,
       documentTitle: `Tap ${tap.tapNumber} · ${current.label}`,
       header: tapPageHeader(tap),
+      taste: tap.activeAssignment
+        ? {
+            href:
+              "/admin/beverages/" + tap.activeAssignment.beverageId + "/taste?tap=" + tap.tapNumber,
+            label: tap.activeAssignment.beverageType === "beer" ? "Taste this beer" : "Taste this",
+          }
+        : null,
       tabs: {
         label: tapTitle,
         items: TAP_TABS.map((item) => ({

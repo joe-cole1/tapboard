@@ -157,6 +157,12 @@ export function registerBeverageRoutes(dependencies: BeverageRouteDependencies):
     async (request: IncomingMessage, response: ServerResponse) => {
       const session = requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
+      if (body && typeof body === "object" && "sensoryOverrides" in body)
+        throw new ApplicationError({
+          category: "validation",
+          code: "beverage.retired_field",
+          clientMessage: "Use Flavor to save a tasting.",
+        });
 
       // If sourceBatchId is present, it's a Brewfather linking request; otherwise Custom creation
       let result: BeverageDetailResult;
@@ -319,6 +325,12 @@ export function registerBeverageRoutes(dependencies: BeverageRouteDependencies):
       const session = requireMutationAuth(request, authService);
       const id = params.id ?? "";
       const body = await readJsonBody(request);
+      if (body && typeof body === "object" && "sensoryOverrides" in body)
+        throw new ApplicationError({
+          category: "validation",
+          code: "beverage.retired_field",
+          clientMessage: "Use Flavor to save a tasting.",
+        });
 
       const { expectedUpdatedAt, payload } = splitExpectedUpdatedAt(body);
       const actor = { actorType: "admin" as const, sessionId: session.id };

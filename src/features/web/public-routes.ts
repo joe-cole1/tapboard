@@ -6,7 +6,7 @@ import { requireMutationOrigin } from "../../infrastructure/http/security/origin
 import { ApplicationError, isApplicationError } from "../../shared/errors.ts";
 import { errorStatus, reportFailure } from "../../shared/diagnostics.ts";
 import { displayStylesheetHref, displayThemeColors } from "../display/palette.ts";
-import { buildSensoryRadar } from "../story/index.ts";
+import { TASTING_AXES } from "../story/flavor/recipe-flavor.ts";
 import { adminContext, messageLocation, requestUrl } from "./admin/context.ts";
 import {
   dateLabel,
@@ -120,7 +120,7 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
         livePosition,
         tapId: params.tapId,
         isAdmin,
-        sensoryRadar: buildSensoryRadar(story.sensory),
+        registry: TASTING_AXES,
         temperature,
         volume,
         recipeAmount,

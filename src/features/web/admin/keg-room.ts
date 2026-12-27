@@ -1015,10 +1015,13 @@ function fillDeletionImpact(
   fillId: string,
 ): string | null {
   try {
-    return deletionImpactSentence(
-      dependencies.fillService.getDeletionImpact(fillId).impacts,
-      "fills",
-    );
+    const impact = dependencies.fillService.getDeletionImpact(fillId);
+    const sentence = deletionImpactSentence(impact.impacts, "fills");
+    return impact.beverageAutoDeleted
+      ? [sentence, "Deleting the last Filled Keg also deletes its beverage and all its tastings."]
+          .filter(Boolean)
+          .join(" ")
+      : sentence;
   } catch (error) {
     reportFailure(error, {
       operation: "admin.fill.deletion_impact",

@@ -1,3 +1,4 @@
+import { registerTastings } from "./admin/tastings.ts";
 import { registerAdminNotFound } from "./admin/not-found.ts";
 import { registerPublicRoutes } from "./public-routes.ts";
 import { registerAuthenticationRoutes } from "./authentication-routes.ts";
@@ -35,6 +36,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerOverviewPages(dependencies);
   registerConnectionPages(dependencies);
   registerBeveragePages(dependencies);
+  registerTastings(dependencies);
   registerKegRoomPages(dependencies);
   registerTapPages(dependencies);
   registerScalePages(dependencies);

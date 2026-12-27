@@ -1,0 +1,119 @@
+import { requireUuid, validationError } from "../../shared/validation.ts";
+import type { Stop, TastingAxis } from "../story/flavor/recipe-flavor.ts";
+import { axes, otherAxes, vocabulary } from "./answers.ts";
+import type { Choices, Opening } from "./types.ts";
+export type Form = Readonly<Record<string, string>>;
+function invalid(): never {
+  throw validationError("tasting", "Invalid tasting fields.");
+}
+function stop(v: string): Stop {
+  return /^[0-4]$/.test(v) ? (Number(v) as Stop) : invalid();
+}
+function list(v: string | undefined, allowed: readonly string[]) {
+  if (v === undefined) invalid();
+  const items = v ? v.split(",") : [];
+  if (
+    items.length > 3 ||
+    new Set(items).size !== items.length ||
+    items.some((w) => !allowed.includes(w))
+  )
+    invalid();
+  return items;
+}
+export function revision(v: string | undefined) {
+  if (!v || !Number.isFinite(Date.parse(v)) || new Date(v).toISOString() !== v) invalid();
+  return v;
+}
+export function parseForm(f: Form, beer: boolean, editId?: string) {
+  const id = requireUuid(f.id, "id");
+  const fillId = f.fill === "" ? null : requireUuid(f.fill, "fill");
+  if (editId !== undefined ? editId !== id || f.hidden !== "0" : f.revision !== undefined)
+    invalid();
+  if (f.hidden !== "1" && f.hidden !== "0") invalid();
+  const hidden = f.hidden === "1";
+  const more = list(f.more, ["hopAroma", "roast", "tartness"]) as TastingAxis[];
+  const top = list(f.top, vocabulary);
+  const selectedWords =
+    f.initial === "" ? null : f.initial === "none" ? [] : list(f.initial, vocabulary);
+  const order = list(f.order, vocabulary);
+  if ((hidden && (more.length || selectedWords)) || (!beer && (more.length || top.length)))
+    invalid();
+  const shown: Opening["shown"] = {},
+    selected: Opening["selected"] = {},
+    stops: Choices["stops"] = {};
+  const fields = new Set([
+    "_csrf",
+    "id",
+    "fill",
+    "revision",
+    "hidden",
+    "more",
+    "top",
+    "initial",
+    "order",
+    "green",
+    "note",
+    "none",
+    "tap",
+  ]);
+  for (const a of beer ? axes : otherAxes) {
+    for (const [prefix, target] of [
+      ["shown_", shown],
+      ["initial_", selected],
+      ["", stops],
+    ] as const) {
+      const k = prefix + a;
+      fields.add(k);
+      if (f[k] !== undefined) target[a] = stop(f[k]);
+    }
+    if (
+      ((!beer || a === "tartness") && shown[a] !== undefined) ||
+      ((hidden || more.includes(a)) && selected[a] !== undefined)
+    )
+      invalid();
+    if (
+      more.includes(a) &&
+      a !== "tartness" &&
+      (shown[a] === undefined || shown[a] > (a === "roast" ? 0 : 1))
+    )
+      invalid();
+  }
+  const checked: string[] = [];
+  for (const [key, value] of Object.entries(f)) {
+    if (fields.has(key)) continue;
+    if (!key.startsWith("word_") || value !== "1" || !vocabulary.includes(key.slice(5))) invalid();
+    checked.push(key.slice(5));
+  }
+  const words = [
+    ...order.filter((w) => checked.includes(w)),
+    ...checked.filter((w) => !order.includes(w)),
+  ];
+  const none = f.none !== undefined,
+    stillGreen = f.green !== undefined;
+  if (
+    (none && f.none !== "1") ||
+    (stillGreen && (f.green !== "1" || !beer || (!editId && !hidden && (shown.hopAroma ?? 0) < 3)))
+  )
+    invalid();
+  if (f.tap && !/^[1-9]\d{0,8}$/.test(f.tap)) invalid();
+  const note = f.note?.trim() ? f.note : null;
+  const error =
+    words.length > 3
+      ? "Choose three at most."
+      : none && words.length
+        ? "Choose words or None of these, not both."
+        : note && Buffer.byteLength(note) > 2000
+          ? "Keep your note within 2,000 bytes."
+          : null;
+  return {
+    id,
+    fillId,
+    revision: editId ? revision(f.revision) : null,
+    note,
+    stillGreen,
+    none,
+    error,
+    opening: { shown, selected, hidden, more, top, selectedWords },
+    choices: { stops, words: words.length || none ? words : null },
+  };
+}

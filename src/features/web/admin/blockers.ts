@@ -175,6 +175,7 @@ const IMPACT_NOUNS: Readonly<Record<string, readonly [string, string]>> = {
   fill_ratings: ["guest rating", "guest ratings"],
   custom_recipes: ["custom recipe", "custom recipes"],
   beverage_sensory_overrides: ["typed flavor value", "typed flavor values"],
+  beverage_tastings: ["tasting", "tastings"],
   beverage_source_recipe_snapshots: ["imported recipe", "imported recipes"],
   keg_tare_history: ["weight correction", "weight corrections"],
   keg_maintenance_records: ["maintenance record", "maintenance records"],

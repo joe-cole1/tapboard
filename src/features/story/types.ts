@@ -314,6 +314,7 @@ export interface PublicStoryView {
   readonly vessel: PublicStoryVesselView;
   readonly currentFill: PublicStoryCurrentFillView;
   readonly sensory: SensoryProfile | null;
+  readonly flavorProfile?: import("./profile.ts").PublicFlavorProfile | null;
   readonly flavor?: PublicFlavorGuidance | null;
   readonly recipes: PublicStoryRecipesView | null;
   readonly history: readonly PublicStoryHistoryItem[] | null;
@@ -325,6 +326,7 @@ export interface PublicStoryView {
  * source JSON.
  */
 export interface PublicBeverageGuidance {
+  readonly flavorProfile?: import("./profile.ts").PublicFlavorProfile;
   readonly flavor?: PublicFlavorGuidance;
   readonly sensory: SensoryProfile;
   readonly customRecipe: PublicRecipeProjection | null;
@@ -388,7 +390,8 @@ export interface PublicFlavorGuidance {
 export interface AdminFlavorGuidance {
   readonly scalars: Partial<Readonly<Record<BrewingScalarKey, BrewingScalar>>>;
   readonly coverage: FlavorCalculation["coverage"];
-  readonly axes: FlavorCalculation["axes"];
+  readonly recipe: import("./flavor/recipe-flavor.ts").RecipeFlavor;
+  readonly noRecipe: boolean;
   readonly diagnostics: readonly string[];
   readonly catalogGaps: readonly string[];
   readonly manualOverrides: SensoryPredictionMap;

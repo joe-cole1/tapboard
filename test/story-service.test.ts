@@ -17,7 +17,7 @@ import { batchFixture } from "./fixtures/flavor/corpus.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { displayThemeColors } from "../src/features/display/palette.ts";
 import { storyLabels } from "../src/features/web/public-routes.ts";
-import { buildSensoryRadar } from "../src/features/story/index.ts";
+import { TASTING_AXES } from "../src/features/story/flavor/recipe-flavor.ts";
 import type { PublicStoryView } from "../src/features/story/types.ts";
 import { temperature, volume } from "../src/features/web/admin/presentation.ts";
 import { recipeAmount, recipeMass, recipeNumber } from "../src/features/web/recipe-presentation.ts";
@@ -1090,7 +1090,9 @@ void test("explicit scalar overrides including null replace source inputs indepe
   assert.equal(cleared.flavorDetails?.scalars.fg?.value, null);
   assert.equal(cleared.flavorDetails?.scalars.fg?.provenance, "operator_override");
   assert.equal(cleared.flavorDetails?.scalars.apparentAttenuation?.value, null);
-  assert.equal(cleared.flavorDetails?.axes.sweetness.support, "limited");
+  const reason = cleared.flavorDetails?.recipe.axes.finish.reason;
+  assert.ok(reason?.kind === "finish" && reason.basis.kind === "attenuation");
+  assert.equal(cleared.flavorDetails?.recipe.axes.finish.stop, 0);
   assert.equal(
     cleared.flavorDetails?.scalars.abv?.value,
     changed.flavorDetails?.scalars.abv?.value,
@@ -1107,6 +1109,7 @@ void test("Mystery flavor redaction gates process history separately from abstra
   assert.ok(abstract.sensory);
   assert.ok(abstract.flavor);
   assert.deepEqual(abstract.flavor.processTags, []);
+  assert.deepEqual(abstract.flavorProfile?.processTags, []);
   for (const forbidden of [
     "Bourbon barrel",
     "OYL-",
@@ -1125,6 +1128,7 @@ void test("Mystery flavor redaction gates process history separately from abstra
     assert.ok(service.getStory(TAP_ID)?.flavor?.processTags.includes("Bourbon barrel-aged"));
     setMystery(mystery({ enabled: true, [extra]: true }));
     assert.equal(service.getStory(TAP_ID)?.flavor, null);
+    assert.equal(service.getStory(TAP_ID)?.flavorProfile, null);
   }
 });
 
@@ -1139,7 +1143,7 @@ void test("flavor summary follows the sensory reveal and renders only without a 
       tapId: TAP_ID,
       isAdmin: false,
       ratingButtons: [],
-      sensoryRadar: buildSensoryRadar(story.sensory),
+      registry: TASTING_AXES,
       temperature,
       volume,
       recipeAmount,

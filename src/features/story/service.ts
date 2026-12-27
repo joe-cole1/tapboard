@@ -27,7 +27,10 @@ import type {
 import type { DetectorService } from "../telemetry/detector-service.ts";
 import { showsNumber } from "./drink-numbers.ts";
 import { MAX_SOURCE_JSON_BYTES, projectCustomRecipe, projectSourceRecipe } from "./recipe.ts";
-import { resolveFlavorProfile, publicFlavorGuidance } from "./profile.ts";
+import { effective } from "./profile.ts";
+import { recipeFlavor } from "./flavor/recipe-flavor.ts";
+import { resolveFeatures } from "./flavor/features.ts";
+import type { Answers } from "../tasting/types.ts";
 import {
   readBrewingInputs,
   normalizeCustomBrewingInputs,
@@ -79,6 +82,7 @@ const POURING_PHASES: readonly string[] = ["candidate", "pouring", "cooldown"];
 const NOTHING_ON_TAP = "Nothing on this Tap";
 
 export interface PublicStoryServiceDependencies {
+  readonly latestTasting?: (id: string) => Answers | undefined;
   readonly tapService: TapService;
   readonly beverageService: BeverageService;
   readonly fillService: FillService;
@@ -637,14 +641,15 @@ export class PublicStoryService {
 
   /** Authenticated callers receive bounded input provenance and model diagnostics. */
   getAdminBeverageGuidance(beverageId: string): AdminBeverageGuidance {
-    const { publicGuidance, calculation, manualOverrides, detail } =
+    const { publicGuidance, calculation, inputs, manualOverrides, detail } =
       this.#beverageGuidance(beverageId);
     return {
       ...publicGuidance,
       flavorDetails: {
-        scalars: calculation.scalars ?? {},
-        coverage: calculation.coverage,
-        axes: calculation.axes,
+        scalars: inputs.scalars,
+        coverage: resolveFeatures(inputs).coverage,
+        recipe: calculation,
+        noRecipe: inputs.format === "none",
         diagnostics: calculation.diagnostics,
         catalogGaps: calculation.catalogGaps,
         manualOverrides,
@@ -682,14 +687,15 @@ export class PublicStoryService {
           BEVERAGE_SENSORY_AXES.map((axis) => [axis, detail.sensoryOverrides![axis]]),
         ) as SensoryPredictionMap)
       : {};
-    const calculation = resolveFlavorProfile({
-      brewingInputs: effectiveBrewingInputs(detail, predictionRecipe),
-      manualOverrides,
-    });
-
+    const inputs = effectiveBrewingInputs(detail, predictionRecipe);
+    const calculation = recipeFlavor(inputs);
     const publicGuidance: PublicBeverageGuidance = {
-      sensory: calculation.profile,
-      flavor: publicFlavorGuidance(calculation, true),
+      ...effective(
+        calculation,
+        inputs,
+        detail.sensoryOverrides,
+        this.#dependencies.latestTasting?.(beverageId),
+      ),
       customRecipe,
       sourceRecipes,
       activeSourceLabel:
@@ -699,7 +705,7 @@ export class PublicStoryService {
             ? null
             : sourceLabel(activeSnapshot),
     };
-    return { publicGuidance, calculation, manualOverrides, detail };
+    return { publicGuidance, calculation, inputs, manualOverrides, detail };
   }
 
   #recipeSnapshots(
@@ -1088,6 +1094,16 @@ export class PublicStoryService {
       presentation: visiblePresentation,
       vessel,
       currentFill,
+      flavorProfile:
+        visible(policy, "sensory") && guidance.flavorProfile
+          ? {
+              ...guidance.flavorProfile,
+              processTags:
+                visible(policy, "recipe") || visible(policy, "description")
+                  ? guidance.flavorProfile.processTags
+                  : [],
+            }
+          : null,
       sensory: visible(policy, "sensory") ? guidance.sensory : null,
       flavor:
         visible(policy, "sensory") && guidance.flavor

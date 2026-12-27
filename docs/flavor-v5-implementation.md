@@ -16,7 +16,7 @@ The swipe deck, its server-built cards, fingerprints, re-taste prompts and gener
 | --- | -------------------------------------------------------------------------------------------- | --------------- |
 | 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)   |
 | 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308)   |
-| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | After 2         |
+| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | In review       |
 | 4   | Calibration report                                                                           | After 3         |
 | 5   | Style notes: the Style lines, the "usual for the style" range and the out-of-style line      | Waiting on BJCP |
 
@@ -224,7 +224,7 @@ Never show guests these differences. They exist because an untouched form would 
 
 ### Migration 2
 
-**The operator must approve this SQL before the PR is written; use plan mode.** Check the current ledger first, append the version, and leave version 1 alone.
+**The operator approved migration 2, `beverage-tastings`, exactly as shown. Changes need new approval.** Check the current ledger first, append the version, and leave version 1 alone.
 
 ```sql
 CREATE TABLE beverage_tastings (
@@ -316,7 +316,7 @@ Words follow the same four rules as one set. Only the latest tasting can be chan
 
 **More bars** is a closed fold below the bars, for the beer bars that section 3 leaves out while the recipe is showing. It says "The recipe doesn't suggest these. Tap one if you taste it." Its bars look and work like the others, but an untouched one is skipped. Leave the fold out when there is nothing to put in it. A bar saved this way is an ordinary bar from then on.
 
-**Flavor words** are checkboxes, three at most, numbered as they are tapped. Order: the recipe's words, then the style's, then the unknown-dose ones; a different list while the recipe is hidden (below). "More words" opens the full list of catalog words (135 today), alphabetical, with a filter box when JavaScript is on. Only catalog words can be saved. Work out the set as one answer:
+**Flavor words** are checkboxes, three at most, numbered as they are tapped. Order: the recipe's words, then the style's, then the unknown-dose ones; a different list while the recipe is hidden (below). "More words" opens the full list of catalog words (148 today), alphabetical, with a filter box when JavaScript is on. Only catalog words can be saved. Work out the set as one answer:
 
 1. Words posted: `blind`, `kept` (the same words in the same order as when the form opened) or `tapped`, as for a bar.
 2. **"None of these"** posted, the last chip before "More words": the same three answers, with no word rows. Picking it clears the words, and picking a word clears it. Without JavaScript, both together is an error that keeps every answer.
@@ -387,7 +387,7 @@ Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fil
 
 - **Simulation:** taste some sample beers and leave some untasted, give one two tastings, and replace the cider's typed values with a tasting. Include one bar from More bars and one "None of these". Keep one beer with typed values only.
 - **Activity:** entries for a saved, changed and deleted tasting. Never include the note.
-- **Deleting:** count tastings in a beverage's deletion impact. The setting that deletes a beverage with its last Filled Keg removes its tastings too, so its help text must say so.
+- **Deleting:** count tastings in a beverage's deletion impact. The setting that deletes a beverage with its last Filled Keg removes its tastings too, so warn about this on the Filled Keg deletion confirmation.
 - **Docs:** README, architecture, operations, development and flavor-model.
 - **Design system:** name the new step bar and word chip in the PR and offer to add them.
 

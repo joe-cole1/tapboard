@@ -68,6 +68,16 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
       const health = tapHealth(dependencies.healthService, item, dependencies.logger);
       return {
         ...item,
+        tastingReminder: (() => {
+          const a = item.assignment;
+          if (!a?.beverageId || Date.now() - Date.parse(a.assignedAt) < 7 * 86400000) return null;
+          const status = dependencies.tastingService.status({ ...a, beverageId: a.beverageId });
+          return status.tasted
+            ? null
+            : status.any
+              ? "Last tasted on an earlier keg"
+              : "Not tasted yet";
+        })(),
         assignmentLabel:
           item.assignment === null ? "Empty" : (item.assignment.beverageName ?? "Filled Keg"),
         kegLabel:

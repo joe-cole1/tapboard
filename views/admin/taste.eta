@@ -1,0 +1,50 @@
+<% layout("/layouts/admin",{page:it.page}) %>
+<%~ include("/partials/admin-nav",{page:it.page,nav:it.nav}) %>
+<main id="main-content" class="admin-page">
+<div class="taste-sheet">
+<%~ include("/partials/page-header",it.header) %>
+<%~ include("/partials/admin-messages",{page:it.page}) %>
+<% const p=it.presentation; %>
+<p><%= [p.style,p.abv!=null?p.abv+"%":null,!it.hidden&&it.beer&&p.ibu!=null?p.ibu+" IBU":null].filter(Boolean).join(" · ") %> <a href="<%= it.styleHref %>"><%= p.style?"Change style":"Set the style" %></a></p>
+<% if(it.previous&&!it.edit){ %><p class="muted">Last tasted <%= it.previous %>. Saving replaces what guests see.</p><% } %>
+<p class="cluster"><span class="taste-key taste-brick--chosen"></span> You <% if(it.beer){ %><span class="taste-key taste-chip--recipe"><span class="taste-dot"></span></span> Recipe<% } %></p>
+<p><%= it.edit?"Only what you change is updated.":it.hidden?"Anything you don’t answer is skipped.":it.previous?"What you see is what gets saved. Tap only what has changed.":it.beer?"What you see is what gets saved. Leave a bar alone if you agree with the recipe.":"Choose the values you taste." %></p>
+<% if(!it.edit&&it.beer){ %>
+<form method="get" action="<%= it.path %>/taste">
+<% if(it.tap){ %><input type="hidden" name="tap" value="<%= it.tap %>" /><% } %>
+<button type="submit" role="switch" aria-checked="<%= String(it.hidden) %>" class="switch"<% if(!it.hidden){ %> name="hide" value="1"<% } %>><span class="switch__control" aria-hidden="true"></span>Hide the recipe until I answer</button>
+</form>
+<% } %>
+<form class="form taste-form<%= it.hidden?' taste-blind':'' %>" action="<%= it.action %>" method="post" data-fold="<%= String(it.fold) %>">
+<%~ include("/partials/hidden-fields",{fields:[{name:"_csrf",value:it.page.csrfToken},...it.fields]}) %>
+<% for(const bar of it.bars){ %><%~ include("/partials/taste-bar",{bar,hidden:it.hidden,beer:it.beer}) %><% } %>
+<% if(it.more.length){ %><details class="taste-more"<% if(it.more.some(b=>b.selected!=null)){ %> open<% } %>><summary class="button button--secondary button--small">More bars</summary>
+<p class="muted">The recipe doesn’t suggest these. Tap one if you taste it.</p>
+<% for(const bar of it.more){ %><%~ include("/partials/taste-bar",{bar,beer:true}) %><% } %></details><% } %>
+<section class="taste-words">
+<h2>Flavor words</h2>
+<p class="muted" aria-live="polite" data-hint>Pick up to three, strongest first.<% if(!it.hidden&&it.top.length&&!it.edit){ %> Leave them alone to keep the recipe’s: <%= it.top.join(", ") %>.<% } %></p>
+<div class="cluster">
+<%~ include("/partials/word-chips",{...it,words:it.suggestions}) %>
+<label class="taste-chip"><input type="checkbox" name="none" value="1"<% if(it.none){ %> checked<% } %> />None of these</label>
+</div>
+<details class="taste-more"<% if(it.extra.some(w=>it.picks.includes(w))){ %> open<% } %>>
+<summary class="button button--secondary button--small">More words</summary>
+<label class="field" data-filter hidden>Filter words<input type="search" /></label>
+<div class="cluster"><%~ include("/partials/word-chips",{...it,words:it.extra}) %></div>
+</details>
+<% if(it.beer){ %>
+<% if(it.hidden){ %><p class="muted taste-wait">Recipe　Shown once you pick a word.</p><% } %>
+<div class="taste-reason taste-reveal"><span class="muted">Recipe</span><span><%= it.reasons.join(" ")||"The recipe can’t say." %></span></div>
+<% } %>
+</section>
+<section class="taste-private"><h2>Just for you</h2><p class="muted">Guests never see this part.</p>
+<% if(it.showGreen){ %><label class="cluster"><input type="checkbox" name="green" value="1"<% if(it.green){ %> checked<% } %> />Still tastes green, or burns the throat</label><% } %>
+<label class="field">Note<textarea name="note" rows="3"><%= it.note??"" %></textarea></label>
+</section>
+<% if(it.error){ %><p class="error" role="alert" tabindex="-1"><%= it.error %></p><% } %>
+<button class="button button--primary" type="submit">Save tasting</button>
+</form>
+</div>
+</main>
+<script type="module" src="/assets/js/tasting.js"></script>

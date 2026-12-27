@@ -1,0 +1,126 @@
+import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
+import type { TastingAxis } from "../story/flavor/recipe-flavor.ts";
+import type { Tasting, AxisAnswer } from "./types.ts";
+
+type Parent = Omit<Tasting, "words" | "axes" | "stillGreen"> & {
+  green: number;
+  kegNumber: number | null;
+};
+const columns = `SELECT t.id,t.beverage_id AS beverageId,t.fill_id AS fillId,t.tasted_at AS tastedAt,t.updated_at AS updatedAt,
+t.still_green AS green,t.note,t.words_answer AS wordsAnswer,k.keg_number AS kegNumber
+FROM beverage_tastings t LEFT JOIN fills f ON f.id=t.fill_id LEFT JOIN kegs k ON k.id=f.keg_id`;
+const latest = " ORDER BY t.tasted_at DESC,t.rowid DESC";
+export class TastingRepository {
+  readonly #db: DatabaseExecutor;
+  constructor(db: DatabaseExecutor) {
+    this.#db = db;
+  }
+  #load(row: Parent) {
+    const { green, ...parent } = row;
+    const axes: Tasting["axes"] = {};
+    for (const { axis, ...answer } of this.#db
+      .prepare<[string], AxisAnswer & { axis: TastingAxis }>(
+        "SELECT axis,stop,answer,recipe_stop AS recipeStop FROM beverage_tasting_axes WHERE tasting_id=?",
+      )
+      .all(row.id))
+      axes[axis] = answer;
+    const words = this.#db
+      .prepare<[string], { word: string }>(
+        "SELECT word FROM beverage_tasting_words WHERE tasting_id=? ORDER BY position",
+      )
+      .all(row.id)
+      .map((x) => x.word);
+    return { ...parent, stillGreen: green === 1, axes, words };
+  }
+  get(id: string) {
+    const row = this.#db.prepare<[string], Parent>(columns + " WHERE t.id=?").get(id);
+    return row && this.#load(row);
+  }
+  latest(beverageId: string) {
+    const row = this.#db
+      .prepare<[string], Parent>(columns + " WHERE t.beverage_id=?" + latest + " LIMIT 1")
+      .get(beverageId);
+    return row && this.#load(row);
+  }
+  history(beverageId: string) {
+    return this.#db
+      .prepare<[string], Pick<Parent, "id" | "updatedAt" | "tastedAt" | "kegNumber">>(
+        "SELECT t.id,t.updated_at AS updatedAt,t.tasted_at AS tastedAt,k.keg_number AS kegNumber FROM beverage_tastings t LEFT JOIN fills f ON f.id=t.fill_id LEFT JOIN kegs k ON k.id=f.keg_id WHERE t.beverage_id=?" +
+          latest,
+      )
+      .all(beverageId);
+  }
+  count() {
+    return this.#db.prepare<[], { n: number }>("SELECT count(*) AS n FROM beverage_tastings").get()!
+      .n;
+  }
+  status(a: { beverageId: string; fillId: string; assignedAt: string }) {
+    const row = this.#db
+      .prepare<[string, string, string], { anyTaste: number; tasted: number | null }>(
+        "SELECT count(*) AS anyTaste,max(fill_id=? OR (fill_id IS NULL AND tasted_at>?)) AS tasted FROM beverage_tastings WHERE beverage_id=?",
+      )
+      .get(a.fillId, a.assignedAt, a.beverageId)!;
+    return { any: row.anyTaste > 0, tasted: row.tasted === 1 };
+  }
+  exists(id: string) {
+    return !!this.#db.prepare("SELECT 1 FROM beverages WHERE id=?").get(id);
+  }
+  owner(id: string) {
+    return this.#db
+      .prepare<[string], { beverage_id: string }>("SELECT beverage_id FROM fills WHERE id=?")
+      .get(id)?.beverage_id;
+  }
+  remove(id: string) {
+    this.#db.prepare("DELETE FROM beverage_tastings WHERE id=?").run(id);
+  }
+  write(t: Tasting, previous?: Tasting) {
+    const db = this.#db;
+    if (previous)
+      db.prepare(
+        "UPDATE beverage_tastings SET updated_at=?,note=?,still_green=?,words_answer=? WHERE id=?",
+      ).run(t.updatedAt, t.note, Number(t.stillGreen), t.wordsAnswer, t.id);
+    else
+      db.prepare(
+        "INSERT INTO beverage_tastings(id,beverage_id,fill_id,tasted_at,updated_at,still_green,note,words_answer) VALUES(?,?,?,?,?,?,?,?)",
+      ).run(
+        t.id,
+        t.beverageId,
+        t.fillId,
+        t.tastedAt,
+        t.updatedAt,
+        Number(t.stillGreen),
+        t.note,
+        t.wordsAnswer,
+      );
+    for (const axis of Object.keys(previous?.axes ?? {}) as TastingAxis[]) {
+      if (!t.axes[axis])
+        db.prepare("DELETE FROM beverage_tasting_axes WHERE tasting_id=? AND axis=?").run(
+          t.id,
+          axis,
+        );
+    }
+    for (const [axis, row] of Object.entries(t.axes)) {
+      if (previous?.axes[axis as TastingAxis] === row) continue;
+      db.prepare(
+        `INSERT INTO beverage_tasting_axes(tasting_id,axis,stop,answer,recipe_stop) VALUES(?,?,?,?,?)
+ ON CONFLICT(tasting_id,axis) DO UPDATE SET stop=excluded.stop, answer=excluded.answer,recipe_stop=excluded.recipe_stop`,
+      ).run(t.id, axis, row.stop, row.answer, row.recipeStop);
+    }
+    if (previous?.words !== t.words) {
+      if (previous) db.prepare("DELETE FROM beverage_tasting_words WHERE tasting_id=?").run(t.id);
+      t.words.forEach((word, i) =>
+        db
+          .prepare("INSERT INTO beverage_tasting_words(tasting_id,position,word) VALUES(?,?,?)")
+          .run(t.id, i + 1, word),
+      );
+    }
+  }
+}
+
+export function tastingCount(db: DatabaseExecutor, id: string) {
+  return db
+    .prepare<[string], { n: number }>(
+      "SELECT count(*) AS n FROM beverage_tastings WHERE beverage_id=?",
+    )
+    .get(id)!.n;
+}
