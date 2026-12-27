@@ -4,6 +4,11 @@ export interface AxisAnswer {
   stop: Stop;
   answer: Answer;
   recipeStop: Stop | null;
+  styleGuided?: true;
+}
+export interface TastingGuidance {
+  readonly showRecipe: boolean;
+  readonly showStyle: boolean;
 }
 export interface Answers {
   axes: Partial<Record<TastingAxis, AxisAnswer>>;
@@ -21,6 +26,7 @@ export interface Tasting extends Answers {
 }
 export interface Opening {
   hidden: boolean;
+  styleGuided?: true;
   more: TastingAxis[];
   shown: Partial<Record<TastingAxis, Stop>>;
   selected: Partial<Record<TastingAxis, Stop>>;

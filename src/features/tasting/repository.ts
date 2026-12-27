@@ -1,6 +1,6 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import type { TastingAxis } from "../story/flavor/recipe-flavor.ts";
-import type { Tasting, AxisAnswer } from "./types.ts";
+import type { Tasting, AxisAnswer, TastingGuidance } from "./types.ts";
 
 type Parent = Omit<Tasting, "words" | "axes" | "stillGreen"> & {
   green: number;
@@ -17,7 +17,9 @@ type CalibrationRow = {
   id: string;
   tastedAt: string;
   green: number;
-} & (({ axis: TastingAxis } & AxisAnswer) | { axis: null });
+} & (
+  ({ axis: TastingAxis; styleGuided: number } & Omit<AxisAnswer, "styleGuided">) | { axis: null }
+);
 
 export class TastingRepository {
   readonly #db: DatabaseExecutor;
@@ -27,12 +29,16 @@ export class TastingRepository {
   #load(row: Parent) {
     const { green, ...parent } = row;
     const axes: Tasting["axes"] = {};
-    for (const { axis, ...answer } of this.#db
-      .prepare<[string], AxisAnswer & { axis: TastingAxis }>(
-        "SELECT axis,stop,answer,recipe_stop AS recipeStop FROM beverage_tasting_axes WHERE tasting_id=?",
+    for (const { axis, styleGuided, ...answer } of this.#db
+      .prepare<
+        [string],
+        Omit<AxisAnswer, "styleGuided"> & { axis: TastingAxis; styleGuided: number }
+      >(
+        `SELECT axis, stop, answer, recipe_stop AS recipeStop, style_guided AS styleGuided
+         FROM beverage_tasting_axes WHERE tasting_id=?`,
       )
       .all(row.id))
-      axes[axis] = answer;
+      axes[axis] = styleGuided ? { ...answer, styleGuided: true } : answer;
     const words = this.#db
       .prepare<[string], { word: string }>(
         "SELECT word FROM beverage_tasting_words WHERE tasting_id=? ORDER BY position",
@@ -59,11 +65,45 @@ export class TastingRepository {
       )
       .all(beverageId);
   }
+  guidanceDefaults(): TastingGuidance {
+    const row = this.#db
+      .prepare<[], { show_recipe: number; show_style: number }>(
+        "SELECT show_recipe, show_style FROM tasting_settings WHERE id=1",
+      )
+      .get()!;
+    return { showRecipe: row.show_recipe === 1, showStyle: row.show_style === 1 };
+  }
+  updateGuidanceDefaults(defaults: TastingGuidance) {
+    this.#db
+      .prepare("UPDATE tasting_settings SET show_recipe=?, show_style=? WHERE id=1")
+      .run(Number(defaults.showRecipe), Number(defaults.showStyle));
+  }
+  styleOverride(beverageId: string) {
+    return (
+      this.#db
+        .prepare<[string], { style_code: string }>(
+          "SELECT style_code FROM beverage_tasting_styles WHERE beverage_id=?",
+        )
+        .get(beverageId)?.style_code ?? null
+    );
+  }
+  setStyleOverride(beverageId: string, code: string | null) {
+    if (code === null) {
+      this.#db.prepare("DELETE FROM beverage_tasting_styles WHERE beverage_id=?").run(beverageId);
+      return;
+    }
+    this.#db
+      .prepare(
+        `INSERT INTO beverage_tasting_styles (beverage_id, style_code) VALUES (?, ?)
+      ON CONFLICT(beverage_id) DO UPDATE SET style_code=excluded.style_code`,
+      )
+      .run(beverageId, code);
+  }
   calibrationHistory(): ReadonlyMap<string, readonly CalibrationTasting[]> {
     const rows = this.#db
       .prepare<[], CalibrationRow>(
         `SELECT t.beverage_id AS beverageId, t.id, t.tasted_at AS tastedAt, t.still_green AS green,
-              a.axis, a.answer, a.stop, a.recipe_stop AS recipeStop
+              a.axis, a.answer, a.stop, a.recipe_stop AS recipeStop, a.style_guided AS styleGuided
        FROM beverage_tastings t LEFT JOIN beverage_tasting_axes a
          ON a.tasting_id = t.id AND a.axis IN ('bitterness', 'body', 'finish', 'hopAroma', 'roast')
        ORDER BY t.beverage_id, t.tasted_at, t.rowid`,
@@ -88,6 +128,7 @@ export class TastingRepository {
           answer: row.answer,
           stop: row.stop,
           recipeStop: row.recipeStop,
+          ...(row.styleGuided ? { styleGuided: true } : {}),
         };
       }
     }
@@ -146,9 +187,11 @@ export class TastingRepository {
     for (const [axis, row] of Object.entries(t.axes)) {
       if (previous?.axes[axis as TastingAxis] === row) continue;
       db.prepare(
-        `INSERT INTO beverage_tasting_axes(tasting_id,axis,stop,answer,recipe_stop) VALUES(?,?,?,?,?)
- ON CONFLICT(tasting_id,axis) DO UPDATE SET stop=excluded.stop, answer=excluded.answer,recipe_stop=excluded.recipe_stop`,
-      ).run(t.id, axis, row.stop, row.answer, row.recipeStop);
+        `INSERT INTO beverage_tasting_axes(tasting_id,axis,stop,answer,recipe_stop,style_guided)
+         VALUES(?,?,?,?,?,?) ON CONFLICT(tasting_id,axis) DO UPDATE SET
+         stop=excluded.stop, answer=excluded.answer, recipe_stop=excluded.recipe_stop,
+         style_guided=excluded.style_guided`,
+      ).run(t.id, axis, row.stop, row.answer, row.recipeStop, Number(row.styleGuided === true));
     }
     if (previous?.words !== t.words) {
       if (previous) db.prepare("DELETE FROM beverage_tasting_words WHERE tasting_id=?").run(t.id);

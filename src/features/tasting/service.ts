@@ -5,7 +5,7 @@ import { appendActivity } from "../activity/index.ts";
 import { decide, matchesEdit } from "./answers.ts";
 import { TastingRepository } from "./repository.ts";
 import { parseForm, revision, type Form } from "./tasting-validation.ts";
-import type { Tasting } from "./types.ts";
+import type { Tasting, TastingGuidance } from "./types.ts";
 
 function conflict(message: string): never {
   throw new ApplicationError({
@@ -40,6 +40,18 @@ export class TastingService {
   }
   count() {
     return this.#repo.count();
+  }
+  guidanceDefaults() {
+    return this.#repo.guidanceDefaults();
+  }
+  updateGuidanceDefaults(defaults: TastingGuidance) {
+    this.#repo.updateGuidanceDefaults(defaults);
+  }
+  styleOverride(id: string) {
+    return this.#repo.styleOverride(id);
+  }
+  setStyleOverride(id: string, code: string | null) {
+    this.#repo.setStyleOverride(id, code);
   }
   #requireBeverage(id: string) {
     if (!this.#repo.exists(id))
@@ -82,7 +94,7 @@ export class TastingService {
       const error =
         p.error ??
         (!Object.keys(answers.axes).length && !answers.wordsAnswer
-          ? "Nothing to save yet. Answer at least one, or show the recipe again."
+          ? "Nothing to save yet. Answer at least one, or start over with engine predictions on."
           : null);
       if (error) return { id: p.id, changed: false, error };
       const now = this.#clock();

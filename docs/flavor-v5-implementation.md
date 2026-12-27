@@ -1,6 +1,8 @@
 # Tapboard flavor v5 and guided tasting
 
-This is the approved implementation guide, revision 4. It describes the **target**; [Flavor model](flavor-model.md) describes today's code. Where the code and this guide disagree about what exists today, trust the code.
+This is the approved implementation guide, revision 5. [Flavor model](flavor-model.md) describes the running code. Where the code and this guide disagree about what exists today, trust the code.
+
+Revision 5 adds independent tasting guidance switches, private BJCP style selection, and calibration across all submitted tasting modes.
 
 Revision 4 keeps revision 3's design and answers an outside review. For PR 2 it changes only section 4: the Body row, the bitterness fallback, two fields on the words and the reason sentences. For PR 3 it changes how answers are worked out and stored, and adds "None of these" and "More bars".
 
@@ -12,17 +14,15 @@ The swipe deck, its server-built cards, fingerprints, re-taste prompts and gener
 2. **Look at the design before any UI work** (section 2).
 3. Find the next open row below, and check merged PRs to confirm it.
 
-| PR  | Deliverable                                                                                  | State           |
-| --- | -------------------------------------------------------------------------------------------- | --------------- |
-| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)   |
-| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308)   |
-| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | Merged (#309)   |
-| 4   | Calibration report                                                                           | Implemented     |
-| 5   | Style notes: the Style lines, the "usual for the style" range and the out-of-style line      | Waiting on BJCP |
+| PR  | Deliverable                                                                                  | State         |
+| --- | -------------------------------------------------------------------------------------------- | ------------- |
+| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307) |
+| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308) |
+| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | Merged (#309) |
+| 4   | Calibration report                                                                           | Merged (#310) |
+| 5   | Style notes, tasting guidance defaults and calibration across all modes                      | In review     |
 
 PR 3 ships as one piece so that nobody saves a tasting that guests can't see. If it is too large to review, the migration and repository may go first, because nothing reads them yet.
-
-PR 5 waits for the BJCP's permission (section 7). Until then the form works without anything that comes from a style.
 
 Update this table in each PR.
 
@@ -32,8 +32,7 @@ Update this table in each PR.
 - A value is a **point**, not an amount: each bar highlights exactly one of five bricks, in Admin and for guests. Bars never fill up to the value.
 - **What you see is what gets saved.** An untouched bar means "I agree with the recipe". That holds even when nothing was touched: saving straight away agrees with every bar, and the saved page shows the result.
 - "None of these" says that none of the flavor words fit. "More bars" lets someone rate a bar that the recipe left out.
-- The recipe's pick and its reason are always available on the form.
-- A switch hides the recipe until each bar is answered. With it on, an untouched bar is **skipped**, because nobody can agree with something they haven't seen. Turning it on starts the form empty, also when tasting again.
+- The recipe's pick and its reason are available when **Show engine predictions** is on. With it off, an untouched bar is **skipped**, and the form starts empty even when tasting again.
 - Anyone in Admin can taste. Tastings don't record who.
 - The latest tasting is what guests see. Every tasting is kept with its date, for the later work in section 10.
 - The style never changes what guests see. It only helps the person tasting.
@@ -210,13 +209,13 @@ A tasting belongs to a **beverage**, so it covers every Tap and later Keg of tha
 
 Each saved bar records its stop, what the recipe said at that moment, and how the answer came about:
 
-| `answer` | Meaning                                                                   |
-| -------- | ------------------------------------------------------------------------- |
-| `blind`  | The person chose a brick while the recipe was hidden                      |
-| `tapped` | The person chose a brick with the recipe showing, even if it was the same |
-| `left`   | Untouched with the recipe showing: agreement                              |
-| `kept`   | Already selected when the form opened, and not changed                    |
-| no row   | Skipped: the person didn't answer it                                      |
+| `answer` | Meaning                                                       |
+| -------- | ------------------------------------------------------------- |
+| `blind`  | The person chose a brick with both kinds of guidance off      |
+| `tapped` | The person chose a brick with either kind of guidance showing |
+| `left`   | Untouched with the recipe showing: agreement                  |
+| `kept`   | Already selected when the form opened, and not changed        |
+| no row   | Skipped: the person didn't answer it                          |
 
 Each bar carries its own `blind`, rather than the tasting carrying one flag. So a bar changed later, with the recipe in view, can't pass as a blind answer.
 
@@ -291,7 +290,7 @@ Use the existing Admin helpers for sign-in, CSRF, limits, notices and errors. Th
 
 **Working out the answers.** Each bar is a radio group. When the recipe has a value, the bar also posts the recipe stop **that was shown**. The form posts whether the recipe was hidden, and which bars were in More bars. For a new tasting the server decides, for each bar:
 
-1. A brick was posted: `blind` if the recipe was hidden, `kept` if that brick was selected when the form opened, otherwise `tapped`.
+1. A brick was posted: `blind` with both kinds of guidance off, `kept` if that brick was selected when the form opened, otherwise `tapped`. An answer given with BJCP guidance alone carries that evidence separately.
 2. No brick was posted, a shown stop was posted, the recipe was not hidden and the bar was not in More bars: `left`, saved at the shown stop.
 3. Otherwise the bar is skipped.
 
@@ -324,11 +323,11 @@ Words follow the same four rules as one set. Only the latest tasting can be chan
 
 Checkboxes post in page order, so a hidden field holds the order. It starts with the order already saved, and JavaScript updates it. Words it doesn't name come after, in page order.
 
-**"Hide the recipe until I answer"** is off each time the form opens. It is the existing `switch` component as a submit button that loads the form again by GET, with or without `hide=1`. So the server draws an empty form, and it works without JavaScript. Switching starts the answers again, so the switch comes before the first bar. With `hide=1`:
+**Show engine predictions** and **Show BJCP style** start from **Admin → System → Tasting defaults**. Both are independent, and a new workspace starts with predictions on and style guidance off. **Start tasting** loads the selected mode by GET. **Start over** returns to setup. With predictions off:
 
-- CSS `:has()` hides each bar's recipe brick, dot, value and reason until that bar is answered, and the words' reasons until a word or "None of these" is picked. Hide them from screen readers too, with `display: none`.
+- The server omits the engine prediction, recipe reason and recipe word cues throughout the tasting. The opening snapshot still records recipe stops for the submitted answer's historical comparison.
 - A beer gets **all six bars**, and no More bars fold. Leaving some out would say what the recipe thinks.
-- The words are a **fixed list of about 20 common ones**, the same for every beer, in alphabetical order, then "None of these" and "More words". The recipe's own words would give it away in any order. Tint nothing, even after a pick. Use the list in the reference (`COMMON`), keep it beside the axis registry, and test that every word is in the catalog.
+- The words are a **fixed list of 21 common ones**, the same for every beer, in alphabetical order, then **None of these** and **More words**. The list stays fixed and plain even with BJCP guidance on.
 
 **Reasons** are open on a computer. On a phone they are open for the first three tastings ever saved, then folded behind "Why the recipe says moderate". Render them open and let JavaScript fold them.
 
@@ -395,18 +394,16 @@ Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fil
 
 One Admin page, linked from the Beverages list, that answers: how close are the recipe estimates to what we taste? **The design doesn't include it.** Build it from existing table and card components, and show the operator a screenshot before asking for review.
 
-- **Only `blind` answers give an accuracy figure.** Compare them with **today's engine** on that beverage's current recipe, so an engine change shows its effect on every past tasting at once. Show the stored `recipe_stop` comparison beside it, as "when tasted". Use an independent denominator for each comparison and show its missing estimates. The evidence list marks an estimate difference and a recipe saved since the tasting date. Neither identifies the recipe shown to the taster.
-- **With the recipe showing, give counts, never a percentage.** People tap mostly when they disagree, so the tapped answers alone would make a good engine look bad, and the untouched ones would make a bad engine look good. Per bar: left as is, tapped the same, tapped higher, tapped lower. Count these against the stored `recipe_stop` only: agreeing with last year's estimate says nothing about today's.
+- **Every submitted tasting mode counts.** Compare each eligible beer and bar with **today's engine** and the stored `recipe_stop` from when tasted. Submitting an untouched shown recipe prediction records an exact match against the stored prediction. Opening the form changes neither comparison. Each column has its own denominator and shows missing estimates.
+- The blind breakdown shows answers given with both switches off. Keep the existing recipe-showing counts for left as is, tapped the same, tapped higher, tapped lower, and More bars misses. Identify style-only answers in the all-modes comparison. The evidence list marks a difference between estimates or a recipe saved since the tasting date.
 - **More bars misses** counts a `tapped` answer that differs in either direction from a stored estimate below the default display threshold (Hop aroma 0 or 1, Roast 0). Equal answers count as tapped the same. Higher and lower count unequal answers at or above the threshold. A previously selected bar can appear outside More bars. A `blind` answer on such a bar counts like any other, because the hidden form always shows it.
 - One beverage counts once per bar. Leave out tastings marked still green, then take the earliest `blind`, `tapped` or `left` answer. If there is none, but a later `kept` answer repeats one from a green tasting, count that one as the answer it repeats. Never count a `kept` answer that repeats a typed value.
 - Leave out a beverage from each comparison for which it has no estimate. A stored estimate alone can still support the historical comparison.
 - Cover Bitterness, Body, Finish, Hop aroma and Roast. For each: the same, one step off, two or more off, and whether the engine guesses too low or too high.
-- Below ten counted `blind` beers in a comparison for a bar, show counts only and say how many more blind beers are needed.
+- Show exact-agreement percentages from ten beers for each comparison. Include the number still needed below ten.
 - Nothing adjusts the engine automatically. The simulation workspace keeps its own database, so it never mixes with real tastings.
 
 ## 7. PR 5: style notes
-
-**Blocked until the BJCP answers.** Their [reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/) allow names, numbers, style parameters and the overall impression to be reused, but not the full text. For brewing software they ask for permission first, with screenshots, a credit inside the app and use of the current edition. The operator sends that request. Don't state or imply permission before it arrives, and use the credit wording they ask for. The footer line in the design is a placeholder.
 
 The current beer edition is [2021](https://www.bjcp.org/bjcp-style-guidelines/). Many recipes carry 2015 tags because Brewfather writes them.
 
@@ -414,16 +411,16 @@ The current beer edition is [2021](https://www.bjcp.org/bjcp-style-guidelines/).
 
 Start with what the corpus contains: 1D American Wheat Beer, 2A International Pale Lager, 4A Munich Helles, 4B Festbier, 4C Helles Bock, 5B Kölsch, 6A Märzen, 7A Vienna Lager, 7B Altbier, 10A Weissbier, 12A British Golden Ale, 15A Irish Red Ale, 17C Wee Heavy, 18A Blonde Ale, 18B American Pale Ale, 19A American Amber Ale, 20A American Porter, 20C Imperial Stout, 21A American IPA, 21C Hazy IPA, 24A Witbier, 25B Saison and 26D Belgian Dark Strong Ale.
 
-**Matching** uses the beverage's style name as Tapboard shows it, so the operator's own style always wins. Fold case, accents and punctuation, then match a name or alias exactly: "New England IPA" and "Hazy IPA (New England / NEIPA)" are 21C, and "American-Style Maerzen/Oktoberfest" is 6A. Never match part of a name, the recipe's title, or a code alone: 21B means something else in each edition. Seasonal styles such as 30B and 30C depend on a base beer, so they have no entry.
+**Matching** tries the private Admin choice first, then the beverage's effective style name. Tapboard already saves the Brewfather recipe's style name. Fold case, accents and punctuation and match a complete name or alias. “New England IPA” and “Hazy IPA (New England / NEIPA)” resolve to 21C, and “American-Style Maerzen/Oktoberfest” resolves to 6A. Codes and recipe titles supply no automatic match. Seasonal styles have no entry. Offer a private selection on the linked batch’s Presentation tab, the custom beverage’s Info tab and the tasting setup. The brewer can choose Saison for a specialty beer when the base style fits.
 
-**On the form**, with a match:
+**On the form**, when **Show BJCP style** is on and a beer matches:
 
 - The style's name and code, with "Change style" linking to where the style is edited: Info for a custom beverage, Presentation for a Brewfather one. The link is there without a match too, as "Set the style" when there is none. It can ship in PR 3.
 - A thin line under each bar from the style's first to last stop, and a Style sentence under the Recipe one.
-- Style words are offered and underlined. They reach guests only if someone picks them.
+- When engine predictions are also on, show recipe words, style words and unknown-dose words in that order, without duplicates. Underline style words. They reach guests only if someone picks them.
 - One plain line when ABV, IBU or color is outside the range, at the precision shown: "Stronger than usual for the style (6–9%)." When all are inside, say so. Nothing is flagged, counted or dismissed.
 
-Without a match, leave all of this out, including its legend entry. The style is public knowledge, so it stays visible while the recipe is hidden, but hide the beer's own IBU and the out-of-style line about it. The hidden page leaves out both, rather than hiding them with CSS.
+The server leaves out the style guidance and comparison line when style is off or there is no match. When both switches are off, it also leaves out the style name and batch metrics. Range text names the endpoints so readers can use it without interpreting the line under the bricks.
 
 ## 8. Checks
 
@@ -453,12 +450,12 @@ Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 5. PR 3 ch
 - Deleting the latest tasting brings back the one before, then typed values, then the recipe.
 - Guests: the estimate line before tasting and nothing after. Every Mystery combination in HTML, JSON and accessible text. The note, "still green", answers and dates never leave Admin.
 - The old `sensory` and `flavor` JSON keep their shape: None is 0, no value is unavailable, and a picked word has a role.
-- With `hide=1` and JavaScript off, two different beers get the same bars and the same words, and nothing visible or read aloud gives the recipe away before an answer.
+- With both switches off and JavaScript off, different beers get the same bars and words. Recipe guidance stays absent after an answer.
 - Browser: exactly one brick on for each bar, keyboard only, JavaScript off, 320 px to desktop, light and dark, and every display theme on the Story.
 
-**PR 4:** each exclusion and group, a green tasting followed by a kept answer, no percentage for tapped or untouched answers, the ten-beer limit, and a changed engine changing the result for an old blind tasting but not for one that was left as is.
+**Calibration:** each exclusion and group, a green tasting followed by a kept answer, the ten-beer limit, and a changed engine moving the current comparison while the saved comparison stays fixed. Verify that opening a form contributes no evidence and that submitting its engine predictions counts as exact against the saved estimates.
 
-**PR 5:** every alias, no partial matches, old tags, no match, and proof that style data never reaches a public response.
+**PR 5:** every alias, no partial matches, old tags, no match, all four guidance defaults, saved private style choices, displayed range boundaries, and proof that style guidance stays out of public responses.
 
 ## 9. Not part of this
 

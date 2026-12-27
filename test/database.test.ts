@@ -177,12 +177,12 @@ function assertDefaultSettings(database: DatabaseExecutor): void {
   ]);
 }
 
-void test("a new database is version 2 and holds the whole schema", (context) => {
+void test("a new database holds the whole current schema", (context) => {
   const path = makeDatabasePath(context);
   const database = openDatabase(path);
 
   try {
-    assert.equal(database.pragma<number>("user_version", { simple: true }), 2);
+    assert.equal(database.pragma<number>("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
     assert.deepEqual(
       database
         .prepare<[], SchemaObjectRow>(
@@ -267,6 +267,7 @@ void test("a new database is version 2 and holds the whole schema", (context) =>
         { type: "table", name: "beverage_settings" },
         { type: "table", name: "beverage_source_recipe_snapshots" },
         { type: "table", name: "beverage_tasting_axes" },
+        { type: "table", name: "beverage_tasting_styles" },
         { type: "table", name: "beverage_tasting_words" },
         { type: "table", name: "beverage_tastings" },
         { type: "table", name: "beverages" },
@@ -343,6 +344,7 @@ void test("a new database is version 2 and holds the whole schema", (context) =>
         { type: "table", name: "tap_war_competitors" },
         { type: "table", name: "tap_wars" },
         { type: "table", name: "taps" },
+        { type: "table", name: "tasting_settings" },
         { type: "table", name: "telemetry_epoch_flow_state" },
         { type: "table", name: "telemetry_epoch_samples" },
         { type: "table", name: "telemetry_epoch_state" },
@@ -410,6 +412,7 @@ void test("a new database is version 2 and holds the whole schema", (context) =>
       [
         { version: 1, name: "starting-schema" },
         { version: 2, name: "beverage-tastings" },
+        { version: 3, name: "tasting-guidance" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -434,7 +437,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      205,
+      207,
     );
     assert.equal(
       database
@@ -938,13 +941,13 @@ void test("a database that isn't exactly the schema is refused, and its file isn
   }
 });
 
-void test("the next migration upgrades a version 2 database and keeps its rows, or changes nothing", (context) => {
+void test("the next migration upgrades the current database and keeps its rows, or changes nothing", (context) => {
   const path = makeDatabasePath(context);
   const original = openDatabase(path);
   seedFill(original);
   original.close();
   const next: MigrationDefinition = {
-    version: 3,
+    version: CURRENT_SCHEMA_VERSION + 1,
     name: "cellar",
     apply(database) {
       database.execute(`
@@ -984,7 +987,7 @@ void test("the next migration upgrades a version 2 database and keeps its rows, 
   for (const start of ["upgrade", "restart"]) {
     const database = openDatabase(path, { migrations });
     try {
-      assert.equal(database.pragma<number>("user_version", { simple: true }), 3, start);
+      assert.equal(database.pragma<number>("user_version", { simple: true }), next.version, start);
       assert.deepEqual(database.prepare("SELECT id, keg_number, cellar FROM kegs").all(), [
         { id: ids.keg, keg_number: 1, cellar: null },
       ]);
@@ -996,7 +999,7 @@ void test("the next migration upgrades a version 2 database and keeps its rows, 
       database.close();
     }
   }
-  // An application that only knows version 2 refuses it.
+  // An application that only knows the shipped migrations refuses it.
   assert.throws(() => openDatabase(path), /schema version is not supported by this application/);
 });
 
@@ -2526,4 +2529,40 @@ void test("migration 2 preserves version 1 fills and typed zero, without backfil
     db.close();
   }
   assert.throws(() => openDatabase(path, { migrations }), /schema version is not supported/);
+});
+
+void test("migration 3 preserves prior tasting evidence and initializes the guidance defaults", (context) => {
+  const path = makeDatabasePath(context);
+  const original = openDatabase(path, { migrations: MIGRATIONS.slice(0, 2) });
+  seedFill(original);
+  const id = "e0000000-0000-4000-8000-000000000000";
+  original
+    .prepare(
+      `INSERT INTO beverage_tastings(id, beverage_id, tasted_at, still_green, updated_at)
+    VALUES (?, ?, ?, 0, ?)`,
+    )
+    .run(id, ids.beverage, timestamp, timestamp);
+  original
+    .prepare(
+      `INSERT INTO beverage_tasting_axes(tasting_id,axis,stop,answer,recipe_stop)
+    VALUES (?, 'body', 2, 'blind', 1)`,
+    )
+    .run(id);
+  original.close();
+  const upgraded = openDatabase(path);
+  try {
+    assert.deepEqual(
+      upgraded.prepare("SELECT show_recipe, show_style FROM tasting_settings").all(),
+      [{ show_recipe: 1, show_style: 0 }],
+    );
+    assert.deepEqual(
+      upgraded
+        .prepare("SELECT stop, answer, recipe_stop, style_guided FROM beverage_tasting_axes")
+        .all(),
+      [{ stop: 2, answer: "blind", recipe_stop: 1, style_guided: 0 }],
+    );
+    assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
+  } finally {
+    upgraded.close();
+  }
 });

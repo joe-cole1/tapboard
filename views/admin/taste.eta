@@ -4,26 +4,48 @@
 <div class="taste-sheet">
 <%~ include("/partials/page-header",it.header) %>
 <%~ include("/partials/admin-messages",{page:it.page}) %>
-<% const p=it.presentation; %>
-<p><%= [p.style,p.abv!=null?p.abv+"%":null,!it.hidden&&it.beer&&p.ibu!=null?p.ibu+" IBU":null].filter(Boolean).join(" · ") %> <a href="<%= it.styleHref %>"><%= p.style?"Change style":"Set the style" %></a></p>
-<% if(it.previous&&!it.edit){ %><p class="muted">Last tasted <%= it.previous %>. Saving replaces what guests see.</p><% } %>
-<p class="cluster"><span class="taste-key taste-brick--chosen"></span> You <% if(it.beer){ %><span class="taste-key taste-chip--recipe"><span class="taste-dot"></span></span> Recipe<% } %></p>
-<p><%= it.edit?"Only what you change is updated.":it.hidden?"Anything you don’t answer is skipped.":it.previous?"What you see is what gets saved. Tap only what has changed.":it.beer?"What you see is what gets saved. Leave a bar alone if you agree with the recipe.":"Choose the values you taste." %></p>
-<% if(!it.edit&&it.beer){ %>
-<form method="get" action="<%= it.path %>/taste">
+<% if(it.setup){ %>
+<form method="get" action="<%= it.path %>/taste" class="form taste-setup">
 <% if(it.tap){ %><input type="hidden" name="tap" value="<%= it.tap %>" /><% } %>
-<button type="submit" role="switch" aria-checked="<%= String(it.hidden) %>" class="switch"<% if(!it.hidden){ %> name="hide" value="1"<% } %>><span class="switch__control" aria-hidden="true"></span>Hide the recipe until I answer</button>
+<input type="hidden" name="start" value="1" />
+<label class="switch">
+<input class="switch__control" type="checkbox" role="switch" name="recipe" value="1" <% if(it.showRecipe){ %>checked<% } %> />Show engine predictions
+</label>
+<label class="switch">
+<input class="switch__control" type="checkbox" role="switch" name="style" value="1"
+  <% if(!it.matched){ %>disabled<% }else if(it.style){ %>checked<% } %> />Show BJCP style
+</label>
+<% if(!it.matched){ %><p class="muted">Set a BJCP style below to use style guidance.</p><% } %>
+<button type="submit" class="button button--primary">Start tasting</button>
 </form>
+<%~ include("/partials/tasting-style-picker", { ...it.styleChoice, path:it.path, returnTo:"taste", tap:it.tap, csrf:it.page.csrfToken }) %>
+<p><a class="taste-link" href="<%= it.styleHref %>"><%= it.styleName?"Change style":"Set the style" %></a></p>
+<% }else{ %>
+<% if(!it.hidden||it.style){ %>
+<% const facts=[it.style?it.style.name+" (BJCP "+it.style.code+")":it.styleName,it.abv!=null?it.abv+"%":null,it.ibu!=null?it.ibu+" IBU":null].filter(Boolean).join(" · "); %>
+<p><% if(facts){ %><%= facts %> · <% } %><a class="taste-link" href="<%= it.styleHref %>"><%= it.styleName?"Change style":"Set the style" %></a></p>
 <% } %>
-<form class="form taste-form<%= it.hidden?' taste-blind':'' %>" action="<%= it.action %>" method="post" data-fold="<%= String(it.fold) %>">
+<% if(it.styleSummary){ %><p class="muted"><%= it.styleSummary %></p><% } %>
+<% if(it.previous&&!it.edit){ %><p class="muted">Last tasted <%= it.previous %>. Saving replaces what guests see.</p><% } %>
+<p class="cluster"><span class="taste-key taste-brick--chosen" aria-hidden="true"></span> You
+<% if(it.showRecipe){ %><span class="taste-key taste-chip--recipe" aria-hidden="true"><span class="taste-dot"></span></span> Recipe<% } %>
+<% if(it.style){ %><span class="taste-range-key" aria-hidden="true"></span> Usual for the style<% } %></p>
+<p><%= it.edit?"Only what you change is updated.":it.hidden?"Anything you don’t answer is skipped."
+  :it.previous?"What you see is what gets saved. Tap only what has changed."
+  :it.beer?"What you see is what gets saved. Leave a bar alone if you agree with the recipe.":"Choose the values you taste." %></p>
+<% if(it.editStyleHref){ %><p><a class="taste-link" href="<%= it.editStyleHref %>"><%= it.style?"Hide BJCP style":"Show BJCP style" %></a></p>
+<% }else if(!it.edit&&it.beer){ %><p><a class="taste-link" href="<%= it.restartHref %>">Start over</a></p><% } %>
+<form class="form taste-form" action="<%= it.action %>" method="post" data-fold="<%= String(it.fold) %>">
 <%~ include("/partials/hidden-fields",{fields:[{name:"_csrf",value:it.page.csrfToken},...it.fields]}) %>
-<% for(const bar of it.bars){ %><%~ include("/partials/taste-bar",{bar,hidden:it.hidden,beer:it.beer}) %><% } %>
+<% for(const bar of it.bars){ %><%~ include("/partials/taste-bar",{bar}) %><% } %>
 <% if(it.more.length){ %><details class="taste-more"<% if(it.more.some(b=>b.selected!=null)){ %> open<% } %>><summary class="button button--secondary button--small">More bars</summary>
 <p class="muted">The recipe doesn’t suggest these. Tap one if you taste it.</p>
-<% for(const bar of it.more){ %><%~ include("/partials/taste-bar",{bar,beer:true}) %><% } %></details><% } %>
+<% for(const bar of it.more){ %><%~ include("/partials/taste-bar",{bar}) %><% } %></details><% } %>
 <section class="taste-words">
 <h2>Flavor words</h2>
-<p class="muted" aria-live="polite" data-hint>Pick up to three, strongest first.<% if(!it.hidden&&it.top.length&&!it.edit){ %> Leave them alone to keep the recipe’s: <%= it.top.join(", ") %>.<% } %></p>
+<p class="muted" aria-live="polite" data-hint>Pick up to three, strongest first.<% if(!it.hidden&&it.top.length&&!it.edit){ %>
+  Leave them alone to keep the recipe’s: <%= it.top.join(", ") %>.<% } %></p>
+<% if(it.styleWords.length){ %><p class="muted">Underlined words are usual for the style.</p><% } %>
 <div class="cluster">
 <%~ include("/partials/word-chips",{...it,words:it.suggestions}) %>
 <label class="taste-chip"><input type="checkbox" name="none" value="1"<% if(it.none){ %> checked<% } %> />None of these</label>
@@ -33,9 +55,8 @@
 <label class="field" data-filter hidden>Filter words<input type="search" /></label>
 <div class="cluster"><%~ include("/partials/word-chips",{...it,words:it.extra}) %></div>
 </details>
-<% if(it.beer){ %>
-<% if(it.hidden){ %><p class="muted taste-wait">Recipe　Shown once you pick a word.</p><% } %>
-<div class="taste-reason taste-reveal"><span class="muted">Recipe</span><span><%= it.reasons.join(" ")||"The recipe can’t say." %></span></div>
+<% if(it.showRecipe){ %>
+<div class="taste-reason"><span class="muted">Recipe</span><span><%= it.reasons.join(" ")||"The recipe can’t say." %></span></div>
 <% } %>
 </section>
 <section class="taste-private"><h2>Just for you</h2><p class="muted">Guests never see this part.</p>
@@ -44,7 +65,9 @@
 </section>
 <% if(it.error){ %><p class="error" role="alert" tabindex="-1"><%= it.error %></p><% } %>
 <button class="button button--primary" type="submit">Save tasting</button>
+<% if(it.style){ %><p class="muted">Style reference <a href="<%= it.style.source %>">BJCP 2021 Beer Style Guidelines</a>.</p><% } %>
 </form>
+<% } %>
 </div>
 </main>
 <script type="module" src="/assets/js/tasting.js"></script>

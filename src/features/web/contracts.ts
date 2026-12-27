@@ -262,6 +262,7 @@ export type RegisterSystemPagesDependencies = Pick<
   | "renderer"
   | "router"
   | "systemService"
+  | "tastingService"
   | "trustedProxies"
 >;
 export type RegisterAdminEventRoutesDependencies = Pick<
@@ -279,7 +280,7 @@ export type RegisterAdminTapWarsApiDependencies = Pick<
 >;
 export type RegisterSystemMutationsDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "logger" | "router" | "systemService"
+  "authService" | "canonicalOrigin" | "logger" | "router" | "systemService" | "tastingService"
 >;
 export type RegisterDisplayMutationsDependencies = Pick<
   WebRouteDependencies,

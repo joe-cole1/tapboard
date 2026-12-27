@@ -29,8 +29,9 @@ void test("an open tasting survives restart with the same valid session and keep
   });
   const root = "/admin/beverages/" + beverage.id;
   const first = await adminApp(ctx, db);
-  const initial = fields(await first.get(root + "/taste"));
+  const initial = fields(await first.get(root + "/taste?start=1&recipe=1"));
   assert.equal(initial.shown_bitterness, "3");
+  await first.post("/admin/system/tasting", { style: "1" });
   const existingLogin = await first.stopForRestart();
   const reopened = openDatabase(path);
   const second = await adminApp(ctx, reopened, { existingLogin });
@@ -42,6 +43,7 @@ void test("an open tasting survives restart with the same valid session and keep
   assert.equal(await second.post(post, initial), saved);
   assert.match(await second.get(saved), /Guests will see it once this is on tap/u);
   const repo = new TastingRepository(reopened);
+  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: false, showStyle: true });
   assert.deepEqual(repo.latest(beverage.id)?.axes.bitterness, {
     stop: 3,
     recipeStop: 3,
@@ -72,7 +74,7 @@ void test("Admin tasting retains all 148 checked words and a full UTF-8 note on 
   });
   const root = "/admin/beverages/" + beverage.id;
   const admin = await adminApp(ctx, db);
-  const f = fields(await admin.get(root + "/taste?hide=1"));
+  const f = fields(await admin.get(root + "/taste?start=1"));
   const note = "é".repeat(1000);
   const post = root + "/tastings";
   const full = {
@@ -125,9 +127,9 @@ void test("two lines share answers and keep their keg context, reminder and priv
     return { tap, fill };
   });
   const post = root + "/tastings";
-  const f = fields(await admin.get(root + "/taste?tap=1&hide=1"));
+  const f = fields(await admin.get(root + "/taste?tap=1&start=1"));
   assert.equal(f.fill, lines[0]!.fill.id);
-  assert.equal(fields(await admin.get(root + "/taste")).fill, "");
+  assert.equal(fields(await admin.get(root + "/taste?start=1")).fill, "");
   const saved = await admin.post(post, {
     ...f,
     green: "1",
@@ -199,9 +201,9 @@ void test("disabled Tap context preserves its Filled Keg and notices use enabled
     return { tap, fill };
   });
   const root = "/admin/beverages/" + beverage.id;
-  const opening = fields(await admin.get(root + "/taste?tap=2"));
+  const opening = fields(await admin.get(root + "/taste?tap=2&start=1&recipe=1"));
   assert.equal(opening.fill, lines[0]!.fill.id);
-  assert.equal(fields(await admin.get(root + "/taste?tap=4")).fill, "");
+  assert.equal(fields(await admin.get(root + "/taste?tap=4&start=1&recipe=1")).fill, "");
   const saved = await admin.post(root + "/tastings", opening);
   assert.equal(new TastingRepository(db).latest(beverage.id)?.fillId, lines[0]!.fill.id);
   assert.match(await admin.get(saved), /Guests see it on the Story now/u);
@@ -250,4 +252,127 @@ void test("empty cider flavor hides the Story section and shows the Admin empty 
   assert.match(html, /Tasting saved\./u);
   assert.match(html, /Nothing to show yet\./u);
   assert.doesNotMatch(html, /Guests (see|will see|can't see) it/u);
+});
+
+void test("tasting switches apply independently and only a submitted answer changes Calibration", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const repo = new TastingRepository(db);
+  const beverages = createBeverageService(db);
+  const details = { style: "American Porter", ibu: 27, fg: 1.014, abv: 5, srm: 45 };
+  const { beverage } = beverages.createCustomBeverage({ ...details, name: "Engine example" });
+  const root = "/admin/beverages/" + beverage.id;
+  const report = "/admin/beverages/calibration";
+  for (const showRecipe of [false, true]) {
+    for (const showStyle of [false, true]) {
+      await admin.post("/admin/system/tasting", {
+        ...(showRecipe ? { recipe: "1" } : {}),
+        ...(showStyle ? { style: "1" } : {}),
+      });
+      assert.deepEqual(repo.guidanceDefaults(), { showRecipe, showStyle });
+      const setup = await admin.get(root + "/taste");
+      assert.equal(/name="recipe" value="1"\s+checked/u.test(setup), showRecipe);
+      assert.equal(/name="style" value="1"\s+checked/u.test(setup), showStyle);
+      assert.doesNotMatch(setup, /class="taste-axis"|Darker than usual/u);
+    }
+  }
+  const engine = await admin.get(root + "/taste?start=1&recipe=1");
+  assert.match(engine, /Why the recipe/u);
+  assert.doesNotMatch(engine, /Darker than usual|BJCP 20A|usual for the style/u);
+  assert.match(await admin.get(report), /No calibration answers yet/u);
+  await admin.post(root + "/tastings", fields(engine));
+  assert.equal(repo.latest(beverage.id)?.axes.bitterness?.answer, "left");
+  const submitted = await admin.get(report);
+  assert.match(submitted, /All tasting modes[\s\S]*1 beer<\/strong>[\s\S]*1 exact/u);
+
+  const { beverage: other } = beverages.createCustomBeverage({ ...details, name: "Style example" });
+  const otherRoot = "/admin/beverages/" + other.id;
+  const styleOnly = await admin.get(otherRoot + "/taste?start=1&style=1");
+  assert.match(styleOnly, /Darker than usual for the style \(22–40 SRM\)/u);
+  assert.match(styleOnly, /American Porter \(BJCP 20A\)/u);
+  assert.doesNotMatch(styleOnly, /Why the recipe|taste-chip__style|27 IBU/u);
+  const both = await admin.get(otherRoot + "/taste?start=1&style=1&recipe=1");
+  assert.match(both, /Why the recipe/u);
+  assert.match(both, /taste-chip__style/u);
+  assert.match(both, /27 IBU/u);
+  const neither = await admin.get(otherRoot + "/taste?start=1");
+  assert.doesNotMatch(neither, /Darker than usual|BJCP 20A|Why the recipe|27 IBU/u);
+  const saved = await admin.post(otherRoot + "/tastings", {
+    ...fields(styleOnly),
+    bitterness: "4",
+  });
+  assert.equal(repo.latest(other.id)?.axes.bitterness?.styleGuided, true);
+  const compared = await admin.get(report);
+  assert.match(compared, /All tasting modes[\s\S]*2 beers<\/strong>[\s\S]*1 exact/u);
+  assert.match(compared, /1 with style guidance only/u);
+  assert.doesNotMatch(
+    compared.split('id="calibration-blind"')[1]!.split('id="calibration-visible"')[0]!,
+    /1 beer<\/strong>/u,
+  );
+  await admin.post(saved, {
+    ...fields(await admin.get(otherRoot + "/taste?tasting=" + repo.latest(other.id)!.id)),
+    bitterness: "4",
+    note: "Added later",
+  });
+  assert.equal(repo.latest(other.id)?.axes.bitterness?.styleGuided, true);
+  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: true, showStyle: true });
+});
+
+void test("a private BJCP choice survives opening from either page and reaches guests only as a picked word", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const beverages = createBeverageService(db);
+  const { beverage } = beverages.createCustomBeverage({
+    name: "Test beer",
+    style: "House ale",
+    ibu: 45,
+  });
+  const root = "/admin/beverages/" + beverage.id;
+  assert.match(await admin.get(root), /Set BJCP tasting style/u);
+  assert.match(await admin.get(root + "/taste"), /Set BJCP tasting style/u);
+  const selected = await admin.post(root + "/tasting-style", {
+    style: "21C",
+    returnTo: "taste",
+    tap: "1",
+  });
+  assert.match(selected, /\/taste\?tap=1/u);
+  assert.equal(beverages.getBeverage(beverage.id).effectivePresentation.style, "House ale");
+  const taps = createTapService(db, { extensionPort: new DetectorService(db) });
+  const keg = createKegService(db).createKeg({
+    kegNumber: 1,
+    capacityMl: 19000,
+    currentTareG: 4100,
+  });
+  const fills = createFillService(db, {
+    beverageService: beverages,
+    assignmentPort: taps.asFillAssignmentPort(),
+  });
+  const fill = fills.createFill({ beverageId: beverage.id, kegId: keg.id });
+  const tap = taps.createTap({ tapNumber: 1 });
+  taps.assignFill(tap.id, { fillId: fill.id });
+  const publicPages = ["/taps/" + tap.id + "/story", "/api/public/taps/" + tap.id + "/story"];
+  const privateText =
+    /\b21C\b|Darker than usual|BJCP 2021|styleGuided|style_code|Ripe fruit from the hops/u;
+  for (const path of publicPages) {
+    const { body } = await admin.request("GET", path);
+    assert.doesNotMatch(body, privateText);
+    assert.doesNotMatch(body, /tropical fruit/iu);
+  }
+  const guided = await admin.get(root + "/taste?tap=1&start=1&recipe=1&style=1");
+  assert.match(guided, /Hazy IPA \(BJCP 21C\)/u);
+  assert.match(guided, /name="word_tropical fruit"/u);
+  await admin.post(root + "/tastings", { ...fields(guided), "word_tropical fruit": "1" });
+  for (const path of publicPages) {
+    const { body } = await admin.request("GET", path);
+    assert.doesNotMatch(body, privateText);
+    assert.match(body, /tropical fruit/iu);
+  }
+  taps.setFillMystery(fill.id, { mystery: true });
+  for (const path of publicPages) {
+    const { body } = await admin.request("GET", path);
+    assert.doesNotMatch(body, privateText);
+    assert.doesNotMatch(body, /tropical fruit/iu);
+  }
+  await admin.post(root + "/tasting-style", { style: "", returnTo: "info" });
+  assert.match(await admin.get(root + "/taste"), /Set BJCP tasting style/u);
 });

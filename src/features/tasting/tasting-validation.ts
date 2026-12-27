@@ -31,6 +31,8 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     invalid();
   if (f.hidden !== "1" && f.hidden !== "0") invalid();
   const hidden = f.hidden === "1";
+  const styleCode = f.style || null;
+  if (styleCode && (!beer || !/^[1-9][0-9]?[A-Z]$/.test(styleCode))) invalid();
   const more = list(f.more, ["hopAroma", "roast", "tartness"]) as TastingAxis[];
   const top = list(f.top, vocabulary);
   const selectedWords =
@@ -47,6 +49,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     "fill",
     "revision",
     "hidden",
+    "style",
     "more",
     "top",
     "initial",
@@ -113,7 +116,16 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     stillGreen,
     none,
     error,
-    opening: { shown, selected, hidden, more, top, selectedWords },
+    styleCode,
+    opening: {
+      shown,
+      selected,
+      hidden,
+      more,
+      top,
+      selectedWords,
+      ...(hidden && styleCode ? { styleGuided: true as const } : {}),
+    },
     choices: { stops, words: words.length || none ? words : null },
   };
 }
