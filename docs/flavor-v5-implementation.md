@@ -14,14 +14,14 @@ The swipe deck, its server-built cards, fingerprints, re-taste prompts and gener
 2. **Look at the design before any UI work** (section 2).
 3. Find the next open row below, and check merged PRs to confirm it.
 
-| PR  | Deliverable                                                                                  | State         |
-| --- | -------------------------------------------------------------------------------------------- | ------------- |
-| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307) |
-| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308) |
-| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | Merged (#309) |
-| 4   | Calibration report                                                                           | Merged (#310) |
-| 5   | Style notes, tasting guidance defaults and calibration across all modes                      | Merged (#311) |
-| 6   | Six-bar beer form and v5 review fixes                                                        | In review     |
+| PR  | Deliverable                                                                                  | State            |
+| --- | -------------------------------------------------------------------------------------------- | ---------------- |
+| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)    |
+| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308)    |
+| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | Merged (#309)    |
+| 4   | Calibration report                                                                           | Merged (#310)    |
+| 5   | Style notes, tasting guidance defaults and calibration across all modes                      | Merged (#311)    |
+| 6   | Six-bar beer form and v5 review fixes                                                        | In review (#312) |
 
 Flavor v5 is complete once PR 6 merges.
 
