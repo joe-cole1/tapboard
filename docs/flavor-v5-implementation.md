@@ -1,8 +1,10 @@
 # Tapboard flavor v5 and guided tasting
 
-This is the approved implementation guide, revision 3. It describes the **target**; [Flavor model](flavor-model.md) describes today's code. Where the code and this guide disagree about what exists today, trust the code.
+This is the approved implementation guide, revision 4. It describes the **target**; [Flavor model](flavor-model.md) describes today's code. Where the code and this guide disagree about what exists today, trust the code.
 
-Revision 3 replaces revision 2. The swipe deck, its server-built cards, fingerprints, re-taste prompts and generated BJCP dataset are gone. Do not bring them back from git history.
+Revision 4 keeps revision 3's design and answers an outside review. For PR 2 it changes only section 4: the Body row, the bitterness fallback, two fields on the words and the reason sentences. For PR 3 it changes how answers are worked out and stored, and adds "None of these" and "More bars".
+
+The swipe deck, its server-built cards, fingerprints, re-taste prompts and generated BJCP dataset of revision 2 are gone. Do not bring them back from git history.
 
 ## 1. Start here
 
@@ -28,9 +30,10 @@ Update this table in each PR.
 
 - Guests see one result per property. Before the first tasting, one line says it is estimated from the recipe. After it, nothing says where a value came from or whether it differs from the recipe.
 - A value is a **point**, not an amount: each bar highlights exactly one of five bricks, in Admin and for guests. Bars never fill up to the value.
-- **What you see is what gets saved.** An untouched bar means "I agree with the recipe".
+- **What you see is what gets saved.** An untouched bar means "I agree with the recipe". That holds even when nothing was touched: saving straight away agrees with every bar, and the saved page shows the result.
+- "None of these" says that none of the flavor words fit. "More bars" lets someone rate a bar that the recipe left out.
 - The recipe's pick and its reason are always available on the form.
-- A switch hides the recipe until each bar is answered. With it on, an untouched bar is **skipped**, because nobody can agree with something they haven't seen.
+- A switch hides the recipe until each bar is answered. With it on, an untouched bar is **skipped**, because nobody can agree with something they haven't seen. Turning it on starts the form empty, also when tasting again.
 - Anyone in Admin can taste. Tastings don't record who.
 - The latest tasting is what guests see. Every tasting is kept with its date, for the later work in section 10.
 - The style never changes what guests see. It only helps the person tasting.
@@ -48,7 +51,7 @@ Update this table in each PR.
 | [`3-tasting-again.png`](design/tasting-form/3-tasting-again.png) | Tasting again: last answers filled in, reasons folded   |
 | [`4-saved.png`](design/tasting-form/4-saved.png)                 | After saving, with what guests see                      |
 | [`5-dark.png`](design/tasting-form/5-dark.png)                   | Part-way, in Admin's dark colors                        |
-| [`6-computer.png`](design/tasting-form/6-computer.png)           | Part-way, on a computer                                 |
+| [`6-computer.png`](design/tasting-form/6-computer.png)           | Part-way, on a computer, with "More bars" open          |
 | [`7-recipe-hidden.png`](design/tasting-form/7-recipe-hidden.png) | "Hide the recipe until I answer", with one bar answered |
 
 The comment at the top of `index.html` lists the addresses of its other states, such as `?start=again&reasons=folded` and `?beer=Porter`. It loads the app's own stylesheets from `public/css/`.
@@ -59,7 +62,7 @@ How to use it:
 - **This guide wins on behavior and numbers.** The beers in the design are made up. Every sentence and value on a real page comes from the engine.
 - **Don't copy its code.** The reference uses inline styles, which the app's Content-Security-Policy blocks, and a small client-side renderer. Build the form in Eta with classes in `public/css/`, using tokens and existing components (`page-header`, `form`, `switch`, `button`, `disclosure`, `notice`, `card`, `tag-actions`). The new parts are the step bar and the word chip. One stylesheet block draws the step bar for both the form and the Story.
 - On the Story, the bars use the current display theme's tokens. `4-saved.png` shows them in Admin's colors.
-- If something must differ from the design, or needs a screen it doesn't show, ask the operator. Sections 5 and 6 list what it leaves out.
+- If something must differ from the design, or needs a screen it doesn't show, ask the operator. Sections 5 and 6 list what it leaves out, such as changing a saved tasting.
 
 ## 3. Scale and vocabulary
 
@@ -81,7 +84,8 @@ Malt and alcohol warmth are no longer rated. ABV stays on the Story as a number.
 - **Beer:** Bitterness, Body and Finish always. Hop aroma unless the recipe puts it at None or Subtle. Roast unless the recipe puts it at None. Tartness when the recipe contains a recognized souring culture or a finished-beer acid, or when there is no recipe.
 - **Anything else:** Body, Finish and Tartness, without recipe estimates.
 - A bar with a saved or typed value always appears on the form.
-- Guests see only bars that have a value, and not Hop aroma, Roast or Tartness at None.
+- For beer, the form offers the bars left out above in a closed fold, **More bars**. While the recipe is hidden it shows all six instead (section 5).
+- Guests see the bars above that have a value, plus any other bar with a saved or typed value, but never Hop aroma, Roast or Tartness at None.
 
 "Unless" matters: a beer without a recipe can't rule anything out, so it gets every bar. On the 107-recipe corpus, 58 beers get three bars, 48 get four and one gets five.
 
@@ -103,8 +107,14 @@ interface RecipeFlavor {
   readonly modelVersion: "recipe-flavor-5";
   readonly catalogVersion: string;
   readonly axes: Readonly<Record<TastingAxis, RecipeEstimate>>;
-  /** Strongest first. */
-  readonly words: readonly { readonly word: string; readonly ingredients: readonly string[] }[];
+  /** Strongest first. `role` is the strongest contributor's; only the old public JSON needs it. */
+  readonly words: readonly {
+    readonly word: string;
+    readonly role: BrewingIngredientRole;
+    readonly ingredients: readonly string[];
+  }[];
+  /** From ingredients whose dose is unknown and not already in `words`. For the form only. */
+  readonly unknownDoseWords: readonly string[];
   readonly souring: boolean;
 }
 ```
@@ -118,7 +128,7 @@ Each stop starts at the listed boundary. Compare unrounded values with a 1e-9 to
 | Axis       | Compared value                                                                  | Stops 1, 2, 3, 4 start at |
 | ---------- | ------------------------------------------------------------------------------- | ------------------------- |
 | Bitterness | The mean of two positions, below                                                | 1, 2, 3, 4                |
-| Body       | v4 body value (FG curve, or attenuation without an FG, plus the adjunct bonus)  | 1.0, 1.6, 2.3, 3.3        |
+| Body       | v4 body value, below                                                            | 1.0, 1.6, 2.3, 3.3        |
 | Finish     | v4 sweetness value (FG curve or attenuation, less 0.08 × the v4 IBU base)       | 0.3, 1.0, 1.9, 2.8        |
 | Hop aroma  | Weighted hop dose E in g/L: Σ(grams × stage weight) ÷ liters, before saturation | 0.25, 1.5, 4, 12          |
 | Roast      | Weighted roasted grain: 100 × Σ(fraction × class weight), before the v4 curve   | 0.5, 2, 5, 10             |
@@ -129,7 +139,9 @@ Each stop starts at the listed boundary. Compare unrounded values with a 1e-9 to
 1. GU = 1000 × (OG − 1). With GU ≥ 10, BU:GU = IBU ÷ GU.
 2. ADF = (OG − FG) ÷ (OG − 1). With 0 ≤ ADF ≤ 1.5, balance = BU:GU × (1 + ADF − 0.7655), the [relative bitterness ratio](https://docs.brewfather.app/recipes/designer/relative-bitterness-ratio). Without a usable ADF, balance = BU:GU.
 3. Turn IBU into a position with boundaries 10, 20, 40, 65, and balance into one with 0.25, 0.45, 0.70, 1.00. A position is the stop plus how far the value is toward the next boundary. The first stop starts at 0. Above the last boundary, use the width of the stop before it and stop at 4.99.
-4. The estimate is the mean of the two positions, rounded down. Without a usable OG, use the IBU position alone. Without an IBU, the stop is null.
+4. The estimate is the mean of the two positions, rounded down after adding the 1e-9 tolerance. Without a usable balance (no OG, or GU below 10), use the IBU position alone. Without an IBU, the stop is null.
+
+**Body** is v4's whole formula, unchanged: the FG curve (or the attenuation curve without an FG), plus 0.08 for each point of ABV above 3% up to 0.6, plus the adjunct bonus × (1 − curve value ÷ 5). A missing ABV adds nothing. Keep the ABV part: without it, 36 of the 107 corpus beers land on another stop.
 
 **Lactose** keeps its v4 floor: it can raise Finish, but never sets it alone. **Hop aroma** is null when a dose, stage or the batch volume is unusable, or for unsupported concentrates. **Roast** is null when the grain bill is incomplete. Domain limits stay as in v4: OG above 1 to 1.200, FG 0.980–1.060, IBU 0–200, liters above 0 to 10,000. An operator's gravity, IBU or ABV override still wins, including a cleared one.
 
@@ -144,7 +156,9 @@ Reference results for tests:
 | 50 IBU, OG 1.065, FG 1.012                           | Balance 0.8076, positions 3.400 and 3.359, **High** |
 | B026, imperial stout, 65 IBU                         | **High**                                            |
 | R042, saison, 25.2 IBU, OG 1.033                     | **Moderate**                                        |
-| FG 1.014 with 15% oats                               | Body 2.4, **Medium-full**                           |
+| FG 1.014, 5% ABV, 15% oats                           | Body 2.4, **Medium-full**                           |
+| FG 1.014, no ABV, 15% oats                           | Body 2.24, **Medium**                               |
+| 30 IBU, OG 1.005                                     | IBU position alone, 2.5, **Moderate**               |
 | FG 1.014 with 48 IBU                                 | Finish 1.471, **Balanced**                          |
 | 6 oz of dry hops and 2 oz in the whirlpool, 5 US gal | E 10.8, **Pronounced**                              |
 | 6% chocolate malt and 3% black malt                  | Weighted 7.8%, **Strong**                           |
@@ -153,7 +167,7 @@ Corpus counts for stops 0 to 4, from a prototype of these rules: Bitterness 4, 2
 
 ### Words
 
-Use the v4 word salience and floor, but rank all words together: no limit per ingredient role. The first **three** are the recipe's words for guests. The form tints up to **five**. An ingredient with an unknown dose adds no ranked word, but the form offers its words untinted after the others.
+Use the v4 word salience and floor, but rank all words together: no limit per ingredient role. The first **three** are the recipe's words for guests. The form tints up to **five**. An ingredient with an unknown dose adds no ranked word. Its words go in `unknownDoseWords`: the form offers them untinted after the others, and guests never see them unless someone picks one.
 
 Words come only from ingredient makers' text or from an ingredient that names its flavor. A style word never becomes a recipe word.
 
@@ -161,16 +175,22 @@ Words come only from ingredient makers' text or from an ingredient that names it
 
 Every estimate explains itself in one short sentence that uses only what the calculation used. Write them in a presenter beside `src/features/web/admin/flavor-notes.ts`, with the operator's units. Say "stopped at" for a measured FG and "should stop at" for a target or estimate.
 
-| Axis       | Sentence                                                                                                                                                                                                            |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bitterness | "Moderate: 48 IBU is middling for a beer this strong (1.088)." The balance stop picks "not much", "middling" or "a lot". Say "this light" below 1.045. Without an OG: "Moderate: 48 IBU. The strength isn't known." |
-| Body       | "Medium-full: it stopped at 1.014, and oats are 15% of the grain." Name the largest body grain from 5% up; otherwise stop after the gravity                                                                         |
-| Finish     | "Balanced: 1.014 leaves a little sweetness, and the hops offset it." Mention hops only if they moved the stop or took off 0.2 or more, and lactose only if it raised the value                                      |
-| Hop aroma  | "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz at flameout." The two largest contributions                                                                                                                        |
-| Roast      | "Strong: 6% chocolate malt and 3% black malt."                                                                                                                                                                      |
-| Tartness   | "Soured with [ingredient]. The recipe can't say how tart it is."                                                                                                                                                    |
-| Words      | "Citra gives citrus and tropical fruit." One sentence per ingredient, up to three                                                                                                                                   |
-| No value   | "The recipe can't say:" and what is missing, such as "no final gravity"                                                                                                                                             |
+| Axis                       | Sentence                                                                                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitterness                 | "Moderate: 48 IBU is middling for a beer this strong (1.088)." See the two choices below. Without a usable balance: "Moderate: 48 IBU. The strength isn't known." At 0 IBU: "Very low: 0 IBU." |
+| Body                       | "Medium-full: it stopped at 1.014, oats are 15% of the grain, and 9.7% alcohol adds a little." Name the largest body grain from 5% up, and the alcohol only if it moved the stop               |
+| Finish                     | "Balanced: 1.014 leaves a little sweetness, and the hops offset it." Mention hops only if they moved the stop or took off 0.2 or more, and lactose only if it raised the value                 |
+| Body, Finish without an FG | "Dry: 82% attenuation. The final gravity isn't known." Add the same endings as above                                                                                                           |
+| Hop aroma                  | "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz in the whirlpool." The two largest contributions. At None: "None: the hops boiled too long to leave much aroma.", or "None: no hops."         |
+| Roast                      | "Strong: 6% chocolate malt and 3% black malt." At None: "None: no roasted malt.", or "None: only 0.3% roasted malt."                                                                           |
+| Tartness                   | "Soured with [ingredient]. The recipe can't say how tart it is." Otherwise: "The recipe can't say how tart it is."                                                                             |
+| Words                      | "Citra gives citrus and tropical fruit." One sentence per ingredient, up to three                                                                                                              |
+| No value                   | "The recipe can't say:" and what is missing, such as "no final gravity"                                                                                                                        |
+
+Bitterness makes two choices:
+
+- **How much**, from the balance stop: 0 or 1 "not much", 2 "middling", 3 or 4 "a lot".
+- **For what beer**, from the OG: below 1.045 "for a beer this light (1.038)", 1.045 to 1.064 "for a 1.052 beer", from 1.065 "for a beer this strong (1.088)".
 
 ## 5. PR 3: tastings
 
@@ -182,12 +202,15 @@ A tasting belongs to a **beverage**, so it covers every Tap and later Keg of tha
 
 Each saved bar records its stop, what the recipe said at that moment, and how the answer came about:
 
-| `answer` | Meaning                                               |
-| -------- | ----------------------------------------------------- |
-| `tapped` | The person chose a brick, even if it was the recipe's |
-| `left`   | Untouched with the recipe showing: agreement          |
-| `kept`   | The same value as in the last tasting                 |
-| no row   | Skipped: nothing was shown and nothing was chosen     |
+| `answer` | Meaning                                                                   |
+| -------- | ------------------------------------------------------------------------- |
+| `blind`  | The person chose a brick while the recipe was hidden                      |
+| `tapped` | The person chose a brick with the recipe showing, even if it was the same |
+| `left`   | Untouched with the recipe showing: agreement                              |
+| `kept`   | Already selected when the form opened, and not changed                    |
+| no row   | Skipped: the person didn't answer it                                      |
+
+Each bar carries its own `blind`, rather than the tasting carrying one flag. So a bar changed later, with the recipe in view, can't pass as a blind answer.
 
 Never show guests these differences. They exist because an untouched form would otherwise make the engine look right every time.
 
@@ -201,14 +224,12 @@ CREATE TABLE beverage_tastings (
   beverage_id TEXT NOT NULL REFERENCES beverages(id) ON DELETE CASCADE,
   fill_id TEXT REFERENCES fills(id) ON DELETE SET NULL,
   tasted_at TEXT NOT NULL,
-  recipe_hidden INTEGER NOT NULL CHECK (recipe_hidden IN (0, 1)),
   still_green INTEGER NOT NULL CHECK (still_green IN (0, 1)),
   note TEXT CHECK (note IS NULL OR length(CAST(note AS BLOB)) BETWEEN 1 AND 2000),
-  words_answer TEXT CHECK (words_answer IN ('tapped', 'left', 'kept')),
-  model_version TEXT NOT NULL CHECK (length(CAST(model_version AS BLOB)) BETWEEN 1 AND 64),
+  words_answer TEXT CHECK (words_answer IN ('blind', 'tapped', 'left', 'kept')),
   updated_at TEXT NOT NULL
 );
-CREATE INDEX idx_beverage_tastings_latest ON beverage_tastings (beverage_id, tasted_at DESC, id);
+CREATE INDEX idx_beverage_tastings_latest ON beverage_tastings (beverage_id, tasted_at);
 CREATE INDEX idx_beverage_tastings_fill ON beverage_tastings (fill_id);
 
 CREATE TABLE beverage_tasting_axes (
@@ -216,7 +237,7 @@ CREATE TABLE beverage_tasting_axes (
   axis TEXT NOT NULL
     CHECK (axis IN ('bitterness', 'body', 'finish', 'hopAroma', 'roast', 'tartness')),
   stop INTEGER NOT NULL CHECK (stop BETWEEN 0 AND 4),
-  answer TEXT NOT NULL CHECK (answer IN ('tapped', 'left', 'kept')),
+  answer TEXT NOT NULL CHECK (answer IN ('blind', 'tapped', 'left', 'kept')),
   recipe_stop INTEGER CHECK (recipe_stop IS NULL OR recipe_stop BETWEEN 0 AND 4),
   PRIMARY KEY (tasting_id, axis),
   CHECK (answer <> 'left' OR (recipe_stop IS NOT NULL AND stop = recipe_stop))
@@ -231,63 +252,104 @@ CREATE TABLE beverage_tasting_words (
 );
 ```
 
-`words_answer` is null when the words were skipped.
+`words_answer` is null when the words were skipped. "None of these" is an answer with no word rows.
 
-**Typed values from today's Sensory tab.** Don't convert or backfill them. `beverage_sensory_overrides` becomes read-only. Until a beverage's first tasting, its typed values still win over the recipe, at `round(value × 4 ÷ 10)`: hops become Hop aroma and sweetness becomes Finish. Typed malt and alcohol are no longer shown. The first tasting replaces all of them. The eight number fields leave the Add beverage form, the Sensory tab and the Admin JSON input.
+"Latest" is `ORDER BY tasted_at DESC, rowid DESC`, and "earliest" is the reverse. IDs are random, so they can't break a tie.
+
+**Typed values from today's Sensory tab.** Don't convert or backfill them. `beverage_sensory_overrides` becomes read-only. Until a beverage's first tasting, its typed values, which are 0 to 10, still win over the recipe, at `round(value × 4 ÷ 10)`: hops become Hop aroma and sweetness becomes Finish. Typed malt and alcohol are no longer shown. The first tasting replaces all of them, and its form opens with them selected (below). The eight number fields leave the Add beverage form, the Sensory tab and the Admin JSON input.
 
 ### The form
 
-| Method and route                                       | Does                                                                                              |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| GET `/admin/beverages/:id/taste`                       | The form. `?tap=2` gives the breadcrumb and Back link; `?tasting=<id>` changes the latest tasting |
-| POST `/admin/beverages/:id/tastings`                   | Saves a new tasting, then redirects to its saved page                                             |
-| GET `/admin/beverages/:id/tastings/:tastingId`         | The saved page: what guests see                                                                   |
-| POST `/admin/beverages/:id/tastings/:tastingId`        | Changes that tasting in place and keeps its date                                                  |
-| POST `/admin/beverages/:id/tastings/:tastingId/delete` | Deletes it                                                                                        |
+| Method and route                                       | Does                                                                                                                        |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| GET `/admin/beverages/:id/taste`                       | The form. `?tap=2` names the Tap it was opened from; `?hide=1` hides the recipe; `?tasting=<id>` changes the latest tasting |
+| POST `/admin/beverages/:id/tastings`                   | Saves a new tasting, then redirects to its saved page                                                                       |
+| GET `/admin/beverages/:id/tastings/:tastingId`         | The saved page: what guests see                                                                                             |
+| POST `/admin/beverages/:id/tastings/:tastingId`        | Changes that tasting in place and keeps its date                                                                            |
+| POST `/admin/beverages/:id/tastings/:tastingId/delete` | Deletes it                                                                                                                  |
 
 Use the existing Admin helpers for sign-in, CSRF, limits, notices and errors. There is no JSON API: nothing needs one.
 
-**Working out the answers.** Each bar is a radio group. When the recipe has a value, the bar also posts the recipe stop **that was shown**. The server decides, for each bar:
+**What is selected when the form opens**
 
-1. A brick was posted: `kept` if this is a repeat tasting and it equals the last answer, otherwise `tapped`.
-2. No brick was posted, the recipe was not hidden and a shown stop was posted: `left`, saved at the shown stop.
+| Form                          | Selected                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------ |
+| First tasting                 | Nothing, except bars with a typed value, which start on that value                         |
+| Tasting again                 | Every bar and word of the latest tasting, whatever its `answer` was. Bars it skipped: none |
+| Recipe hidden, first or again | Nothing                                                                                    |
+| Changing a saved tasting      | See "Changing a saved tasting"                                                             |
+
+"Still tastes green" and the note start empty in every new tasting.
+
+**Working out the answers.** Each bar is a radio group. When the recipe has a value, the bar also posts the recipe stop **that was shown**. The form posts whether the recipe was hidden, and which bars were in More bars. For a new tasting the server decides, for each bar:
+
+1. A brick was posted: `blind` if the recipe was hidden, `kept` if that brick was selected when the form opened, otherwise `tapped`.
+2. No brick was posted, a shown stop was posted, the recipe was not hidden and the bar was not in More bars: `left`, saved at the shown stop.
 3. Otherwise the bar is skipped.
 
-Save the stop that was shown even if a recipe sync has changed the estimate since. The person agreed with what they saw. So a sync never rejects a save.
+Whatever the answer, `recipe_stop` is the posted shown stop, or null if the recipe had none.
 
-**First and repeat tastings.** On the first tasting nothing is preselected. On a repeat the last answers, or typed values, are selected. Clear takes the selection off and returns to the recipe's value. "Change this tasting" on the saved page edits the same tasting; it isn't a new one. Only the latest tasting can be changed.
+Save the stop that was shown even if a recipe sync has changed the estimate since. The person agreed with what they saw. So a sync never rejects a save. Words work the same way: the form also posts the recipe's top three as they were shown.
 
-**Flavor words** are checkboxes, three at most, numbered as they are tapped. Picking none saves the recipe's top three as `left`, or skips the words if the recipe was hidden or has none. Order: the recipe's words, then the style's, then the unknown-dose ones. "More words" opens the full list of catalog words (135 today), alphabetical, with a filter box when JavaScript is on. Only catalog words can be saved.
+**Clear** takes the selection off and returns to the recipe's value.
 
-**"Hide the recipe until I answer"** is off each time the form opens. It hides the recipe's brick, dot, value, reason and word tints, for each bar until that bar is answered, and sorts the words by name. Use `:has()` in CSS for the hiding, so it works without JavaScript. Saving with nothing answered shows the error in the design.
+**Nothing answered** means no bar and no `words_answer` to save. With the recipe showing, an untouched form agrees with it, so this happens with the recipe hidden or missing. A note or "still green" alone doesn't count. Show the error in the design and keep what was typed.
+
+**Changing a saved tasting.** "Change this tasting" on the saved page edits the same tasting; it isn't a new one. Its date and keg stay. The form opens with the recipe showing, without the hide switch, and says "Only what you change is updated." Then, for each bar:
+
+- Saved as `blind`, `tapped` or `kept`: its brick is selected. Saved as `left`: untouched, or selected if today's recipe says something else, so that the form still shows what was saved.
+- Not changed: its row stays exactly as it was, `answer` and `recipe_stop` included. A skipped bar stays skipped; show it as "Not answered" beside the recipe's value.
+- Another brick chosen: `tapped`, with the shown stop.
+- Cleared: `left` at the shown stop, or no row if the recipe has no value.
+
+Words follow the same four rules as one set. Only the latest tasting can be changed. If a newer one was saved meanwhile, change nothing and say so.
+
+**Which keg.** With `?tap=`, the tasting belongs to the keg on that Tap, if it holds this beverage. Without it, or if it doesn't, use the keg that is on a Tap with this beverage when there is exactly one, otherwise none. The form posts that Filled Keg, so a swap before saving doesn't change it.
+
+**More bars** is a closed fold below the bars, for the beer bars that section 3 leaves out while the recipe is showing. It says "The recipe doesn't suggest these. Tap one if you taste it." Its bars look and work like the others, but an untouched one is skipped. Leave the fold out when there is nothing to put in it. A bar saved this way is an ordinary bar from then on.
+
+**Flavor words** are checkboxes, three at most, numbered as they are tapped. Order: the recipe's words, then the style's, then the unknown-dose ones; a different list while the recipe is hidden (below). "More words" opens the full list of catalog words (135 today), alphabetical, with a filter box when JavaScript is on. Only catalog words can be saved. Work out the set as one answer:
+
+1. Words posted: `blind`, `kept` (the same words in the same order as when the form opened) or `tapped`, as for a bar.
+2. **"None of these"** posted, the last chip before "More words": the same three answers, with no word rows. Picking it clears the words, and picking a word clears it. Without JavaScript, both together is an error that keeps every answer.
+3. Nothing posted: `left` with the shown top three, or skipped if the recipe was hidden or has no words.
+
+Checkboxes post in page order, so a hidden field holds the order. It starts with the order already saved, and JavaScript updates it. Words it doesn't name come after, in page order.
+
+**"Hide the recipe until I answer"** is off each time the form opens. It is the existing `switch` component as a submit button that loads the form again by GET, with or without `hide=1`. So the server draws an empty form, and it works without JavaScript. Switching starts the answers again, so the switch comes before the first bar. With `hide=1`:
+
+- CSS `:has()` hides each bar's recipe brick, dot, value and reason until that bar is answered, and the words' reasons until a word or "None of these" is picked. Hide them from screen readers too, with `display: none`.
+- A beer gets **all six bars**, and no More bars fold. Leaving some out would say what the recipe thinks.
+- The words are a **fixed list of about 20 common ones**, the same for every beer, in alphabetical order, then "None of these" and "More words". The recipe's own words would give it away in any order. Tint nothing, even after a pick. Use the list in the reference (`COMMON`), keep it beside the axis registry, and test that every word is in the catalog.
 
 **Reasons** are open on a computer. On a phone they are open for the first three tastings ever saved, then folded behind "Why the recipe says moderate". Render them open and let JavaScript fold them.
 
-**"Still tastes green, or burns the throat"** appears when the recipe puts Hop aroma at Pronounced or more. Like the note, it is never shown to guests.
+**"Still tastes green, or burns the throat"** appears when the recipe puts Hop aroma at Pronounced or more, and for every beer while the recipe is hidden. Like the note, it is never shown to guests.
 
-**Without JavaScript** the form must still save. Clear is hidden, words are ranked in the order listed, and choosing more than three gives an error that keeps every answer.
+**Without JavaScript** the form must still save. "More bars" and "More words" are `<details>` that look like the buttons in the design. Clear is hidden, newly picked words rank in the order listed, and choosing more than three gives an error that keeps every answer.
 
 **Double taps.** The form carries the new tasting's ID, made when the page is drawn. Posting an ID that already exists for that beverage leads to its saved page and changes nothing.
 
-**Accessibility.** Each bar is a `fieldset` with a legend and native radios, so arrow keys work. Every brick is at least 44 px high to tap and names its stop to screen readers. Color is never the only signal: the recipe has a dot, the choice has its name beside the title. Focus is visible, and nothing scrolls sideways at 320 px.
+**Accessibility.** Each bar is a `fieldset` with a legend and native radios, so arrow keys work. Every brick is at least 44 px high to tap and names its stop to screen readers, and the recipe's brick adds "(recipe)". Color is never the only signal: the recipe has a dot, the choice has its name beside the title. Focus is visible, and nothing scrolls sideways at 320 px.
 
 ### Where it is offered
 
-- **Phone tag page (`/t/:number`).** "Taste this beer", with "Not tasted yet", is the first action while the keg on that Tap has no tasting, unless something is due: an unfinished scale check, line cleaning, or a keg at 10% or less. Then it comes last. Once tasted, it moves to the small buttons as "Taste it again". Say "Taste this" for drinks that aren't beer. Keep the page's other labels.
+- **Phone tag page (`/t/:number`).** "Taste this beer", with "Not tasted yet", is the first action while the keg on that Tap has not been tasted, unless something is due: an unfinished scale check, line cleaning, or a keg at 10% or less. Then it comes last. Once tasted, it moves to the small buttons as "Taste it again". Say "Taste this" for drinks that aren't beer. Keep the page's other labels.
+- **"Has been tasted"** means that a tasting names that Filled Keg, or that a tasting of the beverage without a keg was saved after this one went on the Tap.
 - **The Beverage page.** The Sensory tab becomes **Flavor**, at `/flavor`. It shows the current values, "Taste this beer", past tastings with their dates and kegs, and the existing "Why these estimates?" section. Each past tasting can be deleted, and the latest can be changed.
 - **The Tap's page** links to the form.
-- **The Taps list** shows the muted words "Not tasted yet" once a keg has been on for seven days without a tasting. If an earlier keg was tasted, say "Last tasted on an earlier keg". This is worked out when the page is drawn: no table, no job, no notification, and nothing under "Needs attention".
+- **The Taps list** shows the muted words "Not tasted yet" once a keg has been on for seven days without a tasting. If the beverage has any other tasting, say "Last tasted on an earlier keg". This is worked out when the page is drawn: no table, no job, no notification, and nothing under "Needs attention".
 
 The saved page says "Guests see it on the Story now." only when that is true. If the beer isn't on tap: "Guests will see it once this is on tap." If a Mystery Tap hides the flavor: "Guests can't see this while it's a mystery." The profile is still shown there to Admin.
 
 ### What guests see
 
-For each bar: the latest tasting's value, else the typed value before any tasting, else the recipe's estimate. A bar that was skipped keeps the recipe's estimate. Words follow the same order as one set.
+For each bar: the latest tasting's value, else the typed value before any tasting, else the recipe's estimate. A bar that was skipped keeps the recipe's estimate. Words follow the same order as one set. "None of these" is a value: guests then see no words, not the recipe's.
 
 - Before any tasting, if a recipe estimate is shown, one line reads "Estimated from the recipe." After a tasting, no line, label or tooltip mentions the recipe, the date or a difference.
-- The radar chart, the old number bars, "Expected character" and "How this is estimated" go. The generated summary sentence stays where it is today, only when there is no description, rewritten for these labels and without alcohol warmth. Recorded process tags stay.
+- The radar chart, the old number bars, "Expected character" and "How this is estimated" go. The generated summary sentence stays where it is today, only when there is no description, without alcohol warmth: "Citrus and pine character with a medium-full body, moderate bitterness and a dry finish." It uses the words, Body, Bitterness, Tartness above None, and Finish, from the values guests see, in lower case. Leave out what has no value, and leave out the sentence when it would hold neither a word nor two bars. Recorded process tags stay.
 - Dashboard cards don't change.
-- Mystery's flavor setting hides the whole profile, in HTML, JSON and accessible text, before the response is built. Process tags also need the recipe or description to be revealed, as today.
+- Mystery's flavor setting hides the whole profile and the summary sentence, in HTML, JSON and accessible text, before the response is built. Process tags also need the recipe or description to be revealed, as today: otherwise `processTags` is empty in both `flavorProfile` and `flavor`.
 - After a save, change or delete commits, send the existing live update for every Tap pouring that beverage. It carries IDs only.
 
 **Public JSON** is an external contract, so add to it and keep the old shape:
@@ -306,11 +368,16 @@ interface PublicFlavorProfile {
 }
 ```
 
-Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fill them from the same profile: a value is stop × 1.25, with hops from Hop aroma and sweetness from Finish. Malt and alcohol become unavailable, which clients already handle. `source` is `manual` for every value once a beer is tasted, so the JSON doesn't reveal which bars were skipped.
+Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fill them from the same values:
+
+- A value is stop × 1.25, with hops from Hop aroma and sweetness from Finish. Use every known value, also for a bar that guests don't see: None is 0. Only a bar without a value is unavailable. Malt and alcohol become unavailable, which clients already handle.
+- `descriptors` are the words. Before a tasting, each has its recipe `role`. After one, every word has `miscs`, because a picked word has no ingredient.
+- `incomplete` is true only before a tasting, when one of the beer's bars has no estimate.
+- `source` is `manual` for every value once a beer is tasted, so the JSON doesn't reveal which bars were skipped.
 
 ### The rest of the PR
 
-- **Simulation:** taste some sample beers and leave some untasted, give one two tastings, and replace the cider's typed values with a tasting. Keep one beer with typed values only.
+- **Simulation:** taste some sample beers and leave some untasted, give one two tastings, and replace the cider's typed values with a tasting. Include one bar from More bars and one "None of these". Keep one beer with typed values only.
 - **Activity:** entries for a saved, changed and deleted tasting. Never include the note.
 - **Deleting:** count tastings in a beverage's deletion impact. The setting that deletes a beverage with its last Filled Keg removes its tastings too, so its help text must say so.
 - **Docs:** README, architecture, operations, development and flavor-model.
@@ -320,11 +387,13 @@ Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fil
 
 One Admin page, linked from the Beverages list, that answers: how close are the recipe estimates to what we taste? **The design doesn't include it.** Build it from existing table and card components, and show the operator a screenshot before asking for review.
 
-- Compare each stored answer with **today's engine** on that beverage's current recipe, not with the stored `recipe_stop`. Then an engine change shows its effect on every past tasting at once. Show the stored comparison beside it, as "when tasted".
-- One beverage counts once per bar: its earliest tasting with a `tapped` or `left` answer for that bar. Ignore `kept` answers, tastings marked still green, and beverages without an estimate for that bar.
-- Keep three groups apart: **recipe hidden** (the fairest test), **recipe showing, brick tapped**, and **left as is**. Never add "left as is" to an accuracy figure.
+- **Only `blind` answers give an accuracy figure.** Compare them with **today's engine** on that beverage's current recipe, so an engine change shows its effect on every past tasting at once. Show the stored `recipe_stop` comparison beside it, as "when tasted". Mark a beer whose recipe has changed since the tasting.
+- **With the recipe showing, give counts, never a percentage.** People tap mostly when they disagree, so the tapped answers alone would make a good engine look bad, and the untouched ones would make a bad engine look good. Per bar: left as is, tapped the same, tapped higher, tapped lower. Count these against the stored `recipe_stop` only: agreeing with last year's estimate says nothing about today's.
+- **Tapped bars from More bars are counted apart**, as "the recipe missed it", because people tap them only when the recipe is wrong. They are the `tapped` answers whose stored `recipe_stop` would have left the bar out. A `blind` answer on such a bar counts like any other, because the hidden form always shows it.
+- One beverage counts once per bar. Leave out tastings marked still green, then take the earliest `blind`, `tapped` or `left` answer. If there is none, but a later `kept` answer repeats one from a green tasting, count that one as the answer it repeats. Never count a `kept` answer that repeats a typed value.
+- Leave out beverages without an estimate for that bar.
 - Cover Bitterness, Body, Finish, Hop aroma and Roast. For each: the same, one step off, two or more off, and whether the engine guesses too low or too high.
-- Below ten counted beers for a bar, show counts only, and say how many more are needed.
+- Below ten counted `blind` beers for a bar, show counts only, and say how many more blind tastings are needed.
 - Nothing adjusts the engine automatically. The simulation workspace keeps its own database, so it never mixes with real tastings.
 
 ## 7. PR 5: style notes
@@ -346,7 +415,7 @@ Start with what the corpus contains: 1D American Wheat Beer, 2A International Pa
 - Style words are offered and underlined. They reach guests only if someone picks them.
 - One plain line when ABV, IBU or color is outside the range, at the precision shown: "Stronger than usual for the style (6–9%)." When all are inside, say so. Nothing is flagged, counted or dismissed.
 
-Without a match, leave all of this out, including its legend entry. The style is public knowledge, so it stays visible while the recipe is hidden, but hide the beer's own IBU and the out-of-style line about it.
+Without a match, leave all of this out, including its legend entry. The style is public knowledge, so it stays visible while the recipe is hidden, but hide the beer's own IBU and the out-of-style line about it. The hidden page leaves out both, rather than hiding them with CSS.
 
 ## 8. Checks
 
@@ -355,6 +424,9 @@ Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 5. PR 3 ch
 **PR 2**
 
 - The reference results above, and each boundary just below, at and just above.
+- A value a hair below a boundary, within the tolerance, on the Bitterness mean too. OG 1.005 uses the IBU alone. Body with and without an ABV.
+- An ingredient with an unknown dose is in `unknownDoseWords` and not in `words`.
+- Each reason sentence, including None, no FG, and the three strengths of beer.
 - The same output for any style, and for one hop addition split into two.
 - Missing OG, FG, IBU, volume and grain give null, never 0. A real 0 IBU gives Very low.
 - `node scripts/report-flavor-corpus.ts <file outside the checkout>`: report the counts and every change in words.
@@ -363,14 +435,20 @@ Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 5. PR 3 ch
 **PR 3**
 
 - A fresh database and an upgraded version 1 database, with typed values including 0, several Filled Kegs of one beer, a detached recipe and the simulation workspace. Backup and restore still work.
-- Every row of the answer rules: tapped on the recipe's brick, left alone, kept, cleared, skipped, hidden and untouched, and no recipe.
+- Every row of the answer rules: tapped on the recipe's brick, left alone, kept, cleared, skipped, blind, hidden and untouched, in More bars and untouched, and no recipe. Then the same for tasting again, for typed values, and for tasting again with the recipe hidden.
+- Changing a saved tasting: only the note, one bar, a cleared bar, a skipped bar and the words. Unchanged rows, the date and the keg stay the same, also after a sync changed the recipe. An older tasting is refused.
+- Words: tapped order, an unchanged order without JavaScript, "None of these" alone and with a word, and guests seeing no words after it.
+- A note or "still green" alone, with the recipe hidden, is refused and keeps what was typed.
+- The keg: from its Tap, from the Beverage page, with the beer on two Taps, and with it on none. Both Taps update live.
+- Two tastings in the same millisecond have one clear order. Drinks that aren't beer get their three bars and "Taste this".
 - A sync between opening and saving saves what was shown. A double post makes one tasting. A bad stop, an unknown word, a fourth word, or a Filled Keg of another beverage is rejected.
 - Deleting the latest tasting brings back the one before, then typed values, then the recipe.
 - Guests: the estimate line before tasting and nothing after. Every Mystery combination in HTML, JSON and accessible text. The note, "still green", answers and dates never leave Admin.
-- The old `sensory` and `flavor` JSON keep their shape.
+- The old `sensory` and `flavor` JSON keep their shape: None is 0, no value is unavailable, and a picked word has a role.
+- With `hide=1` and JavaScript off, two different beers get the same bars and the same words, and nothing visible or read aloud gives the recipe away before an answer.
 - Browser: exactly one brick on for each bar, keyboard only, JavaScript off, 320 px to desktop, light and dark, and every display theme on the Story.
 
-**PR 4:** each exclusion and group, the ten-beer limit, and a changed engine changing the result for an old tasting.
+**PR 4:** each exclusion and group, a green tasting followed by a kept answer, no percentage for tapped or untouched answers, the ten-beer limit, and a changed engine changing the result for an old blind tasting but not for one that was left as is.
 
 **PR 5:** every alias, no partial matches, old tags, no match, and proof that style data never reaches a public response.
 

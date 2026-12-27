@@ -8,6 +8,7 @@
     index.html?start=answered               part-way through
     index.html?start=again&reasons=folded   tasting again, on a phone
     index.html?start=saved                  after saving
+    &bars=open                              with More bars open
     &beer=Porter                            a beer with roast instead of hop aroma
     &theme=dark                             Admin in dark
 
@@ -61,8 +62,8 @@
   </head>
   <body>
     <div id="app"></div>
-    <template id="form">
-      <div class="admin-shell admin-shell--js">
+    <template id="form"
+      ><div class="admin-shell admin-shell--js">
         <header class="admin-header">
           <button class="button button--icon" type="button" aria-label="Admin menu">
             <svg class="admin-menu-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -174,8 +175,10 @@
           <sc-if value="{{ onForm }}" hint-placeholder-val="{{ true }}">
             <header class="page-header" style="margin-bottom: var(--space-4)">
               <h1>Taste {{ beer.name }}</h1>
-              <p>{{ beer.facts }} · <a href="#top" style="white-space: nowrap">Change style</a></p>
-              <p class="muted">{{ beer.outside }}</p>
+              <p>{{ facts }} · <a href="#top" style="white-space: nowrap">Change style</a></p>
+              <sc-if value="{{ outside }}" hint-placeholder-val="{{ true }}"
+                ><p class="muted">{{ outside }}</p></sc-if
+              >
               <sc-if value="{{ again }}" hint-placeholder-val="{{ false }}"
                 ><p class="muted">
                   Last tasted 3 weeks ago. Saving replaces what guests see.
@@ -245,137 +248,131 @@
                 "
               >
                 <p style="margin: 0" aria-live="polite">{{ rule }}</p>
-                <label class="switch" style="min-height: 2.75rem"
-                  ><input
-                    class="switch__control"
-                    type="checkbox"
-                    role="switch"
-                    checked="{{ hide }}"
-                    onChange="{{ toggleHide }}"
-                  />Hide the recipe until I answer</label
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  aria-checked="{{ hidden }}"
+                  onClick="{{ toggleHide }}"
+                  style="min-height: 2.75rem"
                 >
+                  <span class="switch__control" aria-hidden="true"></span>Hide the recipe until I
+                  answer
+                </button>
               </div>
-              <sc-for list="{{ axes }}" as="axis" hint-placeholder-count="4">
-                <fieldset
-                  class="fieldset"
-                  style="
-                    gap: 0;
-                    padding-bottom: var(--space-4);
-                    border-bottom: 1px solid var(--border);
-                  "
-                >
-                  <legend class="sr-only">{{ axis.label }}</legend>
-                  <div
+              <sc-for list="{{ groups }}" as="group" hint-placeholder-count="1">
+                <sc-if value="{{ group.fold }}" hint-placeholder-val="{{ false }}">
+                  <div style="display: grid; gap: var(--space-2); justify-items: start">
+                    <button
+                      class="button button--small"
+                      type="button"
+                      onClick="{{ toggleBars }}"
+                      aria-expanded="{{ bars }}"
+                      style="min-height: 2.75rem"
+                    >
+                      {{ barsLabel }}
+                    </button>
+                    <sc-if value="{{ bars }}" hint-placeholder-val="{{ false }}"
+                      ><p class="muted" style="margin: 0">
+                        The recipe doesn’t suggest these. Tap one if you taste it.
+                      </p></sc-if
+                    >
+                  </div>
+                </sc-if>
+                <sc-for list="{{ group.axes }}" as="axis" hint-placeholder-count="4">
+                  <fieldset
+                    class="fieldset"
                     style="
-                      display: flex;
-                      align-items: center;
-                      gap: var(--space-3);
-                      min-height: 2.75rem;
+                      gap: 0;
+                      padding-bottom: var(--space-4);
+                      border-bottom: 1px solid var(--border);
                     "
                   >
-                    <strong aria-hidden="true" style="flex: 1; font-size: var(--text-title)"
-                      >{{ axis.label }}</strong
-                    >
-                    <sc-if value="{{ axis.answered }}" hint-placeholder-val="{{ false }}"
-                      ><strong aria-live="polite">{{ axis.value }}</strong
-                      ><button
-                        class="button button--small"
-                        type="button"
-                        onClick="{{ axis.clear }}"
-                        aria-label="{{ axis.clearLabel }}"
-                      >
-                        Clear
-                      </button></sc-if
-                    >
-                    <sc-if value="{{ axis.open }}" hint-placeholder-val="{{ true }}"
-                      ><span class="muted">{{ axis.openValue }}</span></sc-if
-                    >
-                  </div>
-                  <div style="display: flex; gap: 3px">
-                    <sc-for list="{{ axis.options }}" as="option" hint-placeholder-count="5">
-                      <label
-                        class="fill-glass-picker__option"
-                        title="{{ option.label }}"
-                        style="
-                          flex: 1;
-                          display: flex;
-                          flex-direction: column;
-                          justify-content: center;
-                          gap: 5px;
-                          min-height: 2.75rem;
-                          padding: 0;
-                          border: 0;
-                          background: transparent;
-                          position: relative;
-                        "
-                      >
-                        <input
-                          class="sr-only"
-                          type="radio"
-                          name="{{ axis.key }}"
-                          checked="{{ option.on }}"
-                          onChange="{{ option.pick }}"
-                        />
-                        <span class="sr-only">{{ option.label }}</span>
-                        <span
-                          aria-hidden="true"
-                          style="display: grid; place-items: center; width: 100%; height: 1.25rem; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 0.2rem; background: {{ option.fill }}"
-                          ><span
-                            style="width: 0.5rem; height: 0.5rem; border-radius: var(--radius-pill); background: {{ option.dot }}"
-                          ></span
-                        ></span>
-                        <span
-                          aria-hidden="true"
-                          style="width: {{ option.lineWidth }}; height: 3px; background: {{ option.line }}"
-                        ></span>
-                      </label>
-                    </sc-for>
-                  </div>
-                  <div
-                    class="muted"
-                    aria-hidden="true"
-                    style="
-                      display: flex;
-                      justify-content: space-between;
-                      font-size: var(--text-small);
-                    "
-                  >
-                    <span>{{ axis.low }}</span><span>{{ axis.high }}</span>
-                  </div>
-                  <sc-if value="{{ whyShown }}" hint-placeholder-val="{{ true }}"
-                    ><dl
+                    <legend class="sr-only">{{ axis.label }}</legend>
+                    <div
                       style="
-                        display: grid;
-                        grid-template-columns: 3.5rem minmax(0, 1fr);
-                        gap: var(--space-1-5) var(--space-2);
-                        margin: var(--space-3) 0 0;
-                        font-size: var(--text-compact);
-                        line-height: 1.4;
+                        display: flex;
+                        align-items: center;
+                        gap: var(--space-3);
+                        min-height: 2.75rem;
                       "
                     >
-                      <dt class="muted">Recipe</dt>
-                      <dd style="margin: 0">{{ axis.recipeWhy }}</dd>
-                      <dt class="muted">Style</dt>
-                      <dd style="margin: 0">{{ axis.styleWhy }}</dd>
-                    </dl></sc-if
-                  >
-                  <sc-if value="{{ whyFolded }}" hint-placeholder-val="{{ false }}"
-                    ><details class="disclosure" style="margin-block: var(--space-1) 0">
-                      <summary
-                        style="
-                          min-height: 2.75rem;
-                          box-sizing: border-box;
-                          padding-block: var(--space-2-5);
-                        "
+                      <strong aria-hidden="true" style="flex: 1; font-size: var(--text-title)"
+                        >{{ axis.label }}</strong
                       >
-                        {{ axis.whyTitle }}
-                      </summary>
-                      <dl
+                      <sc-if value="{{ axis.answered }}" hint-placeholder-val="{{ false }}"
+                        ><strong aria-live="polite">{{ axis.value }}</strong
+                        ><button
+                          class="button button--small"
+                          type="button"
+                          onClick="{{ axis.clear }}"
+                          aria-label="{{ axis.clearLabel }}"
+                        >
+                          Clear
+                        </button></sc-if
+                      >
+                      <sc-if value="{{ axis.open }}" hint-placeholder-val="{{ true }}"
+                        ><span class="muted">{{ axis.openValue }}</span></sc-if
+                      >
+                    </div>
+                    <div style="display: flex; gap: 3px">
+                      <sc-for list="{{ axis.options }}" as="option" hint-placeholder-count="5">
+                        <label
+                          class="fill-glass-picker__option"
+                          title="{{ option.label }}"
+                          style="
+                            flex: 1;
+                            display: flex;
+                            flex-direction: column;
+                            justify-content: center;
+                            gap: 5px;
+                            min-height: 2.75rem;
+                            padding: 0;
+                            border: 0;
+                            background: transparent;
+                            position: relative;
+                          "
+                        >
+                          <input
+                            class="sr-only"
+                            type="radio"
+                            name="{{ axis.key }}"
+                            checked="{{ option.on }}"
+                            onChange="{{ option.pick }}"
+                          />
+                          <span class="sr-only">{{ option.spoken }}</span>
+                          <span
+                            aria-hidden="true"
+                            style="display: grid; place-items: center; width: 100%; height: 1.25rem; box-sizing: border-box; border: 1px solid var(--muted); border-radius: 0.2rem; background: {{ option.fill }}"
+                            ><span
+                              style="width: 0.5rem; height: 0.5rem; border-radius: var(--radius-pill); background: {{ option.dot }}"
+                            ></span
+                          ></span>
+                          <span
+                            aria-hidden="true"
+                            style="width: {{ option.lineWidth }}; height: 3px; background: {{ option.line }}"
+                          ></span>
+                        </label>
+                      </sc-for>
+                    </div>
+                    <div
+                      class="muted"
+                      aria-hidden="true"
+                      style="
+                        display: flex;
+                        justify-content: space-between;
+                        font-size: var(--text-small);
+                      "
+                    >
+                      <span>{{ axis.low }}</span><span>{{ axis.high }}</span>
+                    </div>
+                    <sc-if value="{{ whyShown }}" hint-placeholder-val="{{ true }}"
+                      ><dl
                         style="
                           display: grid;
                           grid-template-columns: 3.5rem minmax(0, 1fr);
                           gap: var(--space-1-5) var(--space-2);
-                          margin: 0;
+                          margin: var(--space-3) 0 0;
                           font-size: var(--text-compact);
                           line-height: 1.4;
                         "
@@ -384,10 +381,38 @@
                         <dd style="margin: 0">{{ axis.recipeWhy }}</dd>
                         <dt class="muted">Style</dt>
                         <dd style="margin: 0">{{ axis.styleWhy }}</dd>
-                      </dl>
-                    </details></sc-if
-                  >
-                </fieldset>
+                      </dl></sc-if
+                    >
+                    <sc-if value="{{ whyFolded }}" hint-placeholder-val="{{ false }}"
+                      ><details class="disclosure" style="margin-block: var(--space-1) 0">
+                        <summary
+                          style="
+                            min-height: 2.75rem;
+                            box-sizing: border-box;
+                            padding-block: var(--space-2-5);
+                          "
+                        >
+                          {{ axis.whyTitle }}
+                        </summary>
+                        <dl
+                          style="
+                            display: grid;
+                            grid-template-columns: 3.5rem minmax(0, 1fr);
+                            gap: var(--space-1-5) var(--space-2);
+                            margin: 0;
+                            font-size: var(--text-compact);
+                            line-height: 1.4;
+                          "
+                        >
+                          <dt class="muted">Recipe</dt>
+                          <dd style="margin: 0">{{ axis.recipeWhy }}</dd>
+                          <dt class="muted">Style</dt>
+                          <dd style="margin: 0">{{ axis.styleWhy }}</dd>
+                        </dl>
+                      </details></sc-if
+                    >
+                  </fieldset>
+                </sc-for>
               </sc-for>
 
               <fieldset
@@ -453,7 +478,7 @@
               <fieldset class="fieldset">
                 <legend style="margin-bottom: 0; font-size: var(--text-title)">Just for you</legend>
                 <p class="muted">Guests never see this part.</p>
-                <sc-if value="{{ beer.hoppy }}" hint-placeholder-val="{{ true }}">
+                <sc-if value="{{ green }}" hint-placeholder-val="{{ true }}">
                   <label class="choice"
                     ><input
                       type="checkbox"
@@ -496,11 +521,13 @@
                 <h3 style="margin: 0 0 var(--space-1); font-size: var(--text-title)">
                   Flavor profile
                 </h3>
-                <ul class="flavor-notes" style="margin-block: var(--space-3) 0">
-                  <sc-for list="{{ chosenWords }}" as="chosen" hint-placeholder-count="3"
-                    ><li>{{ chosen.label }}</li></sc-for
-                  >
-                </ul>
+                <sc-if value="{{ hasWords }}" hint-placeholder-val="{{ true }}"
+                  ><ul class="flavor-notes" style="margin-block: var(--space-3) 0">
+                    <sc-for list="{{ chosenWords }}" as="chosen" hint-placeholder-count="3"
+                      ><li>{{ chosen.label }}</li></sc-for
+                    >
+                  </ul></sc-if
+                >
                 <dl style="display: grid; gap: var(--space-3); margin: var(--space-4) 0 0">
                   <sc-for list="{{ results }}" as="row" hint-placeholder-count="4">
                     <div style="display: grid; gap: var(--space-1-5)">
@@ -567,8 +594,10 @@
         finish: ["Finish", ["Bone dry", "Dry", "Balanced", "Off-dry", "Sweet"]],
         hop: ["Hop aroma", ["None", "Subtle", "Moderate", "Pronounced", "Saturated"]],
         roast: ["Roast", ["None", "Hint", "Moderate", "Strong", "Intense"]],
+        tart: ["Tartness", ["None", "Crisp", "Moderate", "Tart", "Puckering"]],
       };
-      // Each axis: the recipe's stop, why, the style's first and last stop, what the style says.
+      // Each axis: the recipe's stop (null: it can't say), why, the style's first and last stop, what the
+      // style says. `extra` holds the bars that the recipe leaves out.
       const BEERS = {
         "Hazy IPA": {
           name: "Sample Hazy IPA",
@@ -585,7 +614,7 @@
             ],
             body: [
               3,
-              "Medium-full: it stopped at 1.014, and oats are 15% of the grain.",
+              "Medium-full: it stopped at 1.014, oats are 15% of the grain, and 9.7% alcohol adds a little.",
               2,
               3,
               "Medium to medium-full. Smooth, never thick.",
@@ -599,11 +628,15 @@
             ],
             hop: [
               3,
-              "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz at flameout.",
+              "Pronounced: 6 oz of dry hops in 5 gal, and 2 oz in the whirlpool.",
               3,
               4,
               "Pronounced to saturated, and fruity.",
             ],
+          },
+          extra: {
+            roast: [0, "None: no roasted malt.", 0, 0, "None."],
+            tart: [null, "The recipe can’t say how tart it is.", 0, 0, "None."],
           },
           fromRecipe: ["Citrus", "Tropical fruit", "Peach", "Passion fruit", "Stone fruit"],
           fromStyle: ["Citrus", "Tropical fruit", "Stone fruit", "Bready"],
@@ -621,21 +654,21 @@
           axes: {
             bitterness: [
               2,
-              "Moderate: 36 IBU against a 1.060 beer.",
+              "Moderate: 36 IBU is middling for a 1.060 beer.",
               2,
               3,
               "Moderate to high, 25–50 IBU. Dark malt can sharpen it.",
             ],
             body: [
-              2,
-              "Medium: it stopped at 1.015, with nothing added for body.",
+              3,
+              "Medium-full: it stopped at 1.015, and 5.9% alcohol adds a little.",
               2,
               3,
               "Medium to medium-full.",
             ],
             finish: [
               2,
-              "Balanced: 1.015 leaves a little sweetness, and dark malt offsets it.",
+              "Balanced: 1.015 leaves a little sweetness, and the hops offset it.",
               1,
               3,
               "Dry to off-dry. A wide style.",
@@ -648,12 +681,16 @@
               "Moderate to strong, never harsh.",
             ],
           },
+          extra: {
+            hop: [1, "Subtle: 1 oz with 10 minutes left in 5 gal.", 0, 2, "None to moderate."],
+            tart: [null, "The recipe can’t say how tart it is.", 0, 0, "None."],
+          },
           fromRecipe: ["Coffee", "Chocolate", "Roast", "Toffee"],
           fromStyle: ["Coffee", "Chocolate", "Toffee", "Caramel", "Earthy"],
           wordsRecipe:
             "Chocolate malt gives chocolate and coffee. Black malt gives roast. Crystal malt gives toffee.",
           wordsStyle: "Chocolate and light coffee, sometimes caramel or toffee, with earthy hops.",
-          answers: { bitterness: 2, body: 3, finish: 1 },
+          answers: { bitterness: 2, body: 2, finish: 1 },
           picked: ["Coffee", "Chocolate", "Nutty"],
         },
       };
@@ -673,6 +710,30 @@
         "Pineapple",
         "Spicy",
         "Vanilla",
+      ];
+      // Offered while the recipe is hidden: the same words for every beer, so they give nothing away.
+      const COMMON = [
+        "Banana",
+        "Berry",
+        "Biscuit",
+        "Bready",
+        "Caramel",
+        "Chocolate",
+        "Citrus",
+        "Clove",
+        "Coffee",
+        "Dark fruit",
+        "Earthy",
+        "Floral",
+        "Grassy",
+        "Herbal",
+        "Honey",
+        "Pine",
+        "Roast",
+        "Spicy",
+        "Stone fruit",
+        "Toasty",
+        "Tropical fruit",
       ];
       const YOU = "var(--accent-strong)";
       const RECIPE = "color-mix(in srgb, var(--accent-strong) 38%, var(--surface))";
@@ -694,9 +755,12 @@
                 }
               : {},
             picked: full ? [...beer.picked] : [],
+            none: false,
+            bars: props.bars === "open",
             more: false,
             empty: false,
           };
+          this.first = { answers: this.state.answers, picked: this.state.picked };
         }
         go(screen) {
           return (event) => {
@@ -707,25 +771,39 @@
         }
         renderVals() {
           const beer = BEERS[this.props.beer ?? "Hazy IPA"];
-          const { screen, answers, picked, more, empty, hide } = this.state;
+          const { screen, answers, picked, none, bars, more, empty, hide } = this.state;
           const again = (this.props.start ?? "blank") === "again";
           const set = (key, value) =>
             this.setState((s) => ({ answers: { ...s.answers, [key]: value }, empty: false }));
-          const keys = Object.keys(beer.axes);
-          const suggested = [...new Set([...beer.fromRecipe, ...beer.fromStyle])];
-          if (hide) suggested.sort();
+          const all = { ...beer.axes, ...beer.extra };
+          const keys = Object.keys(AXES).filter((k) => hide || beer.axes[k]);
+          const extraKeys = Object.keys(AXES).filter((k) => !keys.includes(k) && beer.extra[k]);
+          const chosen = picked.length > 0 || none;
+          const suggested = hide ? COMMON : [...new Set([...beer.fromRecipe, ...beer.fromStyle])];
           const top = beer.fromRecipe.slice(0, 3);
           const extra = more
             ? MORE.filter((w) => !suggested.includes(w))
             : picked.filter((w) => !suggested.includes(w));
-          const tasted = keys.filter((k) => answers[k] !== undefined).length;
+          const tasted = Object.keys(all).filter((k) => answers[k] !== undefined).length;
           return {
             beer,
             more,
             empty,
-            hide,
             again,
-            toggleHide: () => this.setState({ hide: !hide, empty: false }),
+            bars,
+            hidden: String(hide),
+            green: hide || beer.hoppy,
+            facts: hide ? beer.facts.replace(/ · \d+ IBU/, "") : beer.facts,
+            outside: hide && beer.outside.includes("bitterness") ? "" : beer.outside,
+            toggleHide: () =>
+              this.setState({
+                hide: !hide,
+                empty: false,
+                none: false,
+                ...(hide ? this.first : { answers: {}, picked: [] }),
+              }),
+            toggleBars: () => this.setState({ bars: !bars }),
+            barsLabel: bars ? "Fewer bars" : "More bars",
             rule: hide
               ? "Anything you don’t answer is skipped."
               : again
@@ -733,8 +811,7 @@
                 : "What you see is what gets saved. Leave a bar alone if you agree with the recipe.",
             whyShown: (this.props.reasons ?? "shown") === "shown",
             whyFolded: this.props.reasons === "folded",
-            wordsRecipe:
-              hide && picked.length === 0 ? "Shown once you pick a word." : beer.wordsRecipe,
+            wordsRecipe: hide && !chosen ? "Shown once you pick a word." : beer.wordsRecipe,
             onTap: screen === "tap",
             onForm: screen === "form",
             onSaved: screen === "saved",
@@ -742,103 +819,129 @@
             goBack: this.go("tap"),
             goTap: this.go("tap"),
             goForm: this.go("form"),
-            axes: keys.map((key) => {
-              const [label, labels] = AXES[key];
-              const [recipe, recipeWhy, from, to, styleWhy] = beer.axes[key];
-              const own = answers[key];
-              const secret = hide && own === undefined;
-              return {
-                key,
-                label,
-                styleWhy,
-                recipeWhy: secret ? "Shown once you answer." : recipeWhy,
-                whyTitle: secret
-                  ? "About this style"
-                  : "Why the recipe says " + labels[recipe].toLowerCase(),
-                openValue: secret ? "Not answered" : labels[recipe] + " (recipe)",
-                low: labels[0],
-                high: labels[4],
-                clearLabel: "Clear " + label.toLowerCase(),
-                clear: () => set(key, undefined),
-                answered: own !== undefined,
-                open: own === undefined,
-                value: labels[own ?? recipe],
-                options: labels.map((text, i) => ({
-                  label: text,
-                  on: own === i,
-                  pick: () => set(key, i),
-                  fill: i === own ? YOU : i === recipe && !secret ? RECIPE : "var(--surface)",
-                  dot:
-                    i === recipe && !secret
-                      ? i === own
-                        ? "var(--surface)"
-                        : "var(--text)"
-                      : "transparent",
-                  line: i >= from && i <= to ? "var(--muted)" : "transparent",
-                  lineWidth: i === to ? "100%" : "calc(100% + 3px)",
-                })),
-              };
-            }),
-            wordHelp:
-              picked.length === 3
+            groups: [
+              { fold: false, axes: keys },
+              { fold: extraKeys.length > 0, axes: bars ? extraKeys : [] },
+            ].map((group) => ({
+              fold: group.fold,
+              axes: group.axes.map((key) => {
+                const [label, labels] = AXES[key];
+                const [recipe, recipeWhy, from, to, styleWhy] = all[key];
+                const own = answers[key];
+                const secret = hide && own === undefined;
+                return {
+                  key,
+                  label,
+                  styleWhy,
+                  recipeWhy: secret ? "Shown once you answer." : recipeWhy,
+                  whyTitle: secret
+                    ? "About this style"
+                    : recipe === null
+                      ? "Why the recipe can’t say"
+                      : "Why the recipe says " + labels[recipe].toLowerCase(),
+                  openValue:
+                    secret || recipe === null ? "Not answered" : labels[recipe] + " (recipe)",
+                  low: labels[0],
+                  high: labels[4],
+                  clearLabel: "Clear " + label.toLowerCase(),
+                  clear: () => set(key, undefined),
+                  answered: own !== undefined,
+                  open: own === undefined,
+                  value: labels[own ?? recipe],
+                  options: labels.map((text, i) => ({
+                    label: text,
+                    spoken: text + (i === recipe && !secret ? " (recipe)" : ""),
+                    on: own === i,
+                    pick: () => set(key, i),
+                    fill: i === own ? YOU : i === recipe && !secret ? RECIPE : "var(--surface)",
+                    dot:
+                      i === recipe && !secret
+                        ? i === own
+                          ? "var(--surface)"
+                          : "var(--text)"
+                        : "transparent",
+                    line: i >= from && i <= to ? "var(--muted)" : "transparent",
+                    lineWidth: i === to ? "100%" : "calc(100% + 3px)",
+                  })),
+                };
+              }),
+            })),
+            wordHelp: none
+              ? "Guests won’t see any words."
+              : picked.length === 3
                 ? "That’s three. Tap one again to remove it."
                 : picked.length > 0 || hide
                   ? "Pick up to three, strongest first."
-                  : "Pick up to three, strongest first. Pick none to keep the recipe’s: " +
+                  : "Pick up to three, strongest first. Leave them alone to keep the recipe’s: " +
                     top.join(", ").toLowerCase() +
                     ".",
-            words: [...suggested, ...extra].map((label) => {
-              const at = picked.indexOf(label);
-              const off = at < 0 && picked.length === 3;
-              return {
-                label,
-                on: at >= 0,
-                rank: at + 1,
-                off,
-                fill:
-                  at >= 0
-                    ? "var(--accent)"
-                    : beer.fromRecipe.includes(label) && !(hide && picked.length === 0)
-                      ? "color-mix(in srgb, var(--accent-strong) 18%, var(--surface))"
-                      : "var(--surface)",
-                ink: at >= 0 ? "var(--on-accent)" : "var(--text)",
-                line: beer.fromStyle.includes(label) ? "currentColor" : "transparent",
-                toggle: () =>
-                  this.setState((s) => ({
-                    empty: false,
-                    picked: s.picked.includes(label)
-                      ? s.picked.filter((w) => w !== label)
-                      : [...s.picked, label].slice(0, 3),
-                  })),
-              };
-            }),
+            words: [
+              ...[...suggested, ...extra].map((label) => {
+                const at = picked.indexOf(label);
+                const off = at < 0 && picked.length === 3;
+                return {
+                  label,
+                  on: at >= 0,
+                  rank: at + 1,
+                  off,
+                  fill:
+                    at >= 0
+                      ? "var(--accent)"
+                      : beer.fromRecipe.includes(label) && !hide
+                        ? "color-mix(in srgb, var(--accent-strong) 18%, var(--surface))"
+                        : "var(--surface)",
+                  ink: at >= 0 ? "var(--on-accent)" : "var(--text)",
+                  line: beer.fromStyle.includes(label) ? "currentColor" : "transparent",
+                  toggle: () =>
+                    this.setState((s) => ({
+                      empty: false,
+                      none: false,
+                      picked: s.picked.includes(label)
+                        ? s.picked.filter((w) => w !== label)
+                        : [...s.picked, label].slice(0, 3),
+                    })),
+                };
+              }),
+              {
+                label: "None of these",
+                on: none,
+                rank: "✓",
+                off: false,
+                line: "transparent",
+                fill: none ? "var(--accent)" : "var(--surface)",
+                ink: none ? "var(--on-accent)" : "var(--text)",
+                toggle: () => this.setState({ empty: false, none: !none, picked: [] }),
+              },
+            ],
             moreLabel: more ? "Fewer words" : "More words",
             toggleMore: () => this.setState({ more: !more }),
             save: (event) => {
               event.preventDefault();
-              if (hide && tasted === 0 && picked.length === 0) {
+              if (hide && tasted === 0 && !chosen) {
                 this.setState({ empty: true });
                 return;
               }
               this.go("saved")();
             },
-            chosenWords: (picked.length > 0 ? picked : top).map((label) => ({ label })),
-            results: keys.map((key) => {
-              const [label, labels] = AXES[key];
-              const own = answers[key];
-              const at = own ?? beer.axes[key][0];
-              return {
-                label,
-                value: labels[at],
-                low: labels[0],
-                high: labels[4],
-                steps: labels.map((_, i) => ({ fill: i === at ? YOU : "var(--surface)" })),
-              };
-            }),
+            hasWords: !none,
+            chosenWords: (none ? [] : picked.length > 0 ? picked : top).map((label) => ({ label })),
+            results: Object.keys(AXES)
+              .filter((k) => beer.axes[k] || answers[k] > 0)
+              .map((key) => {
+                const [label, labels] = AXES[key];
+                const own = answers[key];
+                const at = own ?? all[key][0];
+                return {
+                  label,
+                  value: labels[at],
+                  low: labels[0],
+                  high: labels[4],
+                  steps: labels.map((_, i) => ({ fill: i === at ? YOU : "var(--surface)" })),
+                };
+              }),
           };
         }
       }
-
       const query = Object.fromEntries(new URLSearchParams(location.search));
       if (query.theme === "dark") document.documentElement.dataset.theme = "admin_dark";
       const app = document.getElementById("app");
