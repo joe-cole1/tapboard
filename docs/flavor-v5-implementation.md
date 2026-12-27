@@ -56,7 +56,7 @@ Update this table in each PR.
 | [`6-computer.png`](design/tasting-form/6-computer.png)           | Part-way on a computer                                |
 | [`7-recipe-hidden.png`](design/tasting-form/7-recipe-hidden.png) | A historical hidden-prediction state                  |
 
-`6-computer.png`, `7-recipe-hidden.png` and the working form in `index.html` predate the tasting setup screen and the six-bar form.
+`2-first-tasting.png`, `3-tasting-again.png`, `5-dark.png`, `6-computer.png`, `7-recipe-hidden.png` and the working form in `index.html` predate the tasting setup screen and the six-bar form. Don't rebuild the **Hide the recipe until I answer** switch or the **More bars** fold that they show.
 
 The comment at the top of `index.html` lists the addresses of its other states, such as `?start=again&reasons=folded` and `?beer=Porter`. It loads the app's own stylesheets from `public/css/`.
 
