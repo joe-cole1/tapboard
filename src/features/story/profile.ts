@@ -1,112 +1,109 @@
+import type { BrewingInputs } from "../beverages/brewing-types.ts";
+import type { BeverageSensoryOverrides } from "../beverages/types.ts";
+import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
+import type { Answers } from "../tasting/types.ts";
+import { axes, otherAxes, typedStops, legacyKey, suggested } from "../tasting/answers.ts";
 import {
-  brewingInputsWithoutRecipe,
-  normalizeCustomBrewingInputs,
-} from "../beverages/brewing-inputs.ts";
-import type {
-  SensoryAxis,
-  SensoryPredictionMap,
-  SensoryProfile,
-  SensoryProfileInput,
-  PublicFlavorGuidance,
-  FlavorCalculation,
-} from "./types.ts";
-import { resolveFlavorProfile as calculate, sensoryBand, styleBaseline } from "./flavor/engine.ts";
-import { finite } from "./flavor/math.ts";
-export { sensoryBand } from "./flavor/engine.ts";
-export function canonicalSensoryToPublic(value: number): number | null {
-  return finite(value) && value >= 0 && value <= 10 ? value / 2 : null;
+  TASTING_AXES,
+  type RecipeFlavor,
+  type Stop,
+  type TastingAxis,
+} from "./flavor/recipe-flavor.ts";
+import type { SensoryProfile, PublicFlavorGuidance } from "./types.ts";
+
+export interface PublicFlavorProfile {
+  estimated: boolean;
+  axes: { key: TastingAxis; label: string; stop: Stop; value: string }[];
+  words: string[];
+  processTags: string[];
 }
-function inputFor(input: SensoryProfileInput | null | undefined): SensoryProfileInput {
-  if (!input) return {};
-  if (input.brewingInputs) return input;
-  const brewingInputs =
-    input.recipe &&
-    typeof input.recipe === "object" &&
-    Object.hasOwn(input.recipe, "ingredients") &&
-    Array.isArray((input.recipe as Record<string, unknown>)["ingredients"])
-      ? normalizeCustomBrewingInputs(input.recipe, input)
-      : brewingInputsWithoutRecipe(input);
-  return { ...input, brewingInputs };
-}
-export function resolveFlavorProfile(
-  input: SensoryProfileInput | null | undefined,
-): FlavorCalculation {
-  return calculate(inputFor(input));
-}
-export function resolveSensoryProfile(
-  input: SensoryProfileInput | null | undefined,
-): SensoryProfile {
-  return resolveFlavorProfile(input).profile;
-}
-export function publicFlavorGuidance(
-  calculation: FlavorCalculation,
-  includeProcessTags = false,
-): PublicFlavorGuidance {
-  return {
-    descriptors: calculation.descriptors.map(({ label, role }) => ({ label, role })),
-    processTags: includeProcessTags ? calculation.processTags : [],
-    summary: flavorSummary(calculation),
-    modelVersion: calculation.modelVersion,
-    catalogVersion: calculation.catalogVersion,
-    incomplete: Object.values(calculation.axes).some(
-      (axis) => axis.value === null || axis.support !== "supported",
-    ),
-  };
-}
-function listed(items: readonly string[]): string {
-  return items.length < 2
-    ? (items[0] ?? "")
-    : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-const FINISH: Readonly<Record<string, string>> = {
-  "Very dry expected finish": "a very dry finish",
-  "Dry expected finish": "a dry finish",
-  Low: "a lightly sweet finish",
-  Moderate: "a moderately sweet finish",
-  High: "a sweet finish",
-  "Very high": "a very sweet finish",
+const processLabels = {
+  bourbon_barrel_recorded: "Bourbon barrel-aged",
+  oak_barrel_recorded: "Oak barrel-aged",
+  oak_contact_recorded: "Oak contact recorded",
+  spirit_addition_recorded: "Spirit addition recorded",
+  vanilla_addition_recorded: "Vanilla addition recorded",
 };
-/** One sentence from the effective axes and top descriptors, worded like the bar bands. It names
- * no style, ABV or IBU, so the sensory reveal alone governs it under Mystery. */
-export function flavorSummary(calculation: FlavorCalculation): string | null {
-  const value = (axis: SensoryAxis) => calculation.profile[axis].value;
-  const band = (axis: SensoryAxis) => sensoryBand(axis, value(axis)).toLowerCase();
-  const body = value("body"),
-    bitterness = value("bitterness"),
-    tartness = value("tartness"),
-    sweetness = value("sweetness");
-  const clauses = [
-    body === null ? null : `a ${body === 0 ? "very light" : band("body")} body`,
-    bitterness === null
-      ? null
-      : bitterness === 0
-        ? "no expected bitterness"
-        : `${band("bitterness")} bitterness`,
-    tartness !== null && tartness >= 1 ? `${band("tartness")} tartness` : null,
-    sweetness === null ? null : FINISH[sensoryBand("sweetness", sweetness)]!,
-  ].filter((clause): clause is string => clause !== null);
-  const character = calculation.descriptors.slice(0, 3).map(({ label }) => label);
-  const lead = character.length
-    ? `${listed(character)} character${clauses.length ? ` with ${listed(clauses)}` : ""}.`
+const list = new Intl.ListFormat("en-GB");
+function summary(p: PublicFlavorProfile) {
+  const clauses: string[] = [];
+  for (const key of ["body", "bitterness", "tartness", "finish"]) {
+    const axis = p.axes.find((a) => a.key === key);
+    if (!axis) continue;
+    const label = axis.value.toLowerCase();
+    const article =
+      key === "finish" || key === "body" ? (/^[aeiou]/.test(label) ? "an " : "a ") : "";
+    clauses.push(article + label + " " + key);
+  }
+  const line = p.words.length
+    ? list.format(p.words) + " character" + (clauses.length ? " with " + list.format(clauses) : "")
     : clauses.length >= 2
-      ? `${listed(clauses)}.`
-      : null;
-  if (lead === null) return null;
-  const alcohol = value("alcohol");
-  const warmth = alcohol !== null && alcohol >= 2.5 ? " Noticeable alcohol warmth." : "";
-  return `${lead[0]!.toUpperCase()}${lead.slice(1)}${warmth}`;
+      ? list.format(clauses)
+      : "";
+  return line ? line[0]!.toUpperCase() + line.slice(1) + "." : null;
 }
-export function styleBaselineFor(style: unknown, _strength?: unknown): SensoryPredictionMap {
-  return styleBaseline(style);
+export function effective(
+  r: RecipeFlavor,
+  input: BrewingInputs,
+  typed?: BeverageSensoryOverrides,
+  tasting?: Answers,
+) {
+  const beer = input.beverageType.toLowerCase() === "beer";
+  const legacy = typedStops(typed);
+  const known = tasting
+    ? Object.fromEntries(Object.entries(tasting.axes).map(([k, v]) => [k, v.stop]))
+    : legacy;
+  const words = tasting?.wordsAnswer ? tasting.words : r.words.slice(0, 3).map((w) => w.word);
+  const processTags = [...new Set(input.processFacts.map((f) => processLabels[f.kind]))];
+  const profile: PublicFlavorProfile = {
+    axes: [],
+    words,
+    processTags,
+    estimated: !tasting && words.length > 0,
+  };
+  let incomplete = false;
+  const sensory = Object.fromEntries(
+    BEVERAGE_SENSORY_AXES.map((key) => [
+      key,
+      {
+        value: null,
+        source: "unavailable",
+        confidence: null,
+        support: "unavailable",
+        band: "Unknown",
+        evidence: "No usable input",
+      },
+    ]),
+  ) as Record<string, SensoryProfile["body"]>;
+  for (const key of axes) {
+    const main = beer ? suggested(key, r, input.format === "none") : otherAxes.includes(key);
+    const estimate = r.axes[key].stop;
+    if (beer && !tasting && main && estimate === null) incomplete = true;
+    const stop = known[key] ?? estimate;
+    if (stop == null) continue;
+    const manual = !!tasting || known[key] !== undefined;
+    const { label, stops } = TASTING_AXES[key];
+    const value = stops[stop];
+    sensory[legacyKey(key)] = {
+      value: stop * 1.25,
+      source: manual ? "manual" : "recipe_prediction",
+      confidence: null,
+      support: "supported",
+      band: value,
+      evidence: manual ? "Manual value" : "Estimated from recipe and batch data",
+    };
+    if (!main && known[key] === undefined) continue;
+    if (stop === 0 && ["hopAroma", "roast", "tartness"].includes(key)) continue;
+    profile.axes.push({ key, label, stop, value });
+    if (!manual) profile.estimated = true;
+  }
+  const flavor: PublicFlavorGuidance = {
+    descriptors: words.map((label, i) => ({ label, role: tasting ? "miscs" : r.words[i]!.role })),
+    processTags,
+    summary: summary(profile),
+    modelVersion: r.modelVersion,
+    catalogVersion: r.catalogVersion,
+    incomplete,
+  };
+  return { flavorProfile: profile, flavor, sensory: sensory as SensoryProfile };
 }
-export function deriveAttenuation(ogOrInput: unknown, finalGravity?: unknown): number | null {
-  const object =
-    typeof ogOrInput === "object" && ogOrInput !== null
-      ? (ogOrInput as Record<string, unknown>)
-      : null;
-  const og = object?.["og"] ?? ogOrInput,
-    fg = object?.["fg"] ?? finalGravity;
-  return finite(og) && og > 1 && finite(fg) ? (100 * (og - fg)) / (og - 1) : null;
-}
-export const resolveSensoryAxis = (input: SensoryProfileInput, axisKey: SensoryAxis) =>
-  resolveSensoryProfile(input)[axisKey];

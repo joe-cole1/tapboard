@@ -1,3 +1,7 @@
+import { TastingRepository } from "../tasting/repository.ts";
+import { recipeFlavor } from "../story/flavor/recipe-flavor.ts";
+import { readBrewingInputs } from "../beverages/brewing-inputs.ts";
+import { upsertSensoryOverrides } from "../beverages/repository.ts";
 import { randomUUID } from "node:crypto";
 
 import { ApplicationError } from "../../shared/errors.ts";
@@ -409,7 +413,7 @@ export function seedSimulation(
       },
       actor,
     );
-    // A cider with its own recipe and tasting overrides, for the Beverage page's tabs. Somebody
+    // A cider with its own recipe and a tasting, for the Beverage page's tabs. Somebody
     // filled in an IBU, which guests don't see for a cider.
     const cider = beverageService.createCustomBeverage(
       {
@@ -431,7 +435,6 @@ export function seedSimulation(
           ],
           steps: [{ name: "Ferment", temperatureC: 16, timeMinutes: 20_160 }],
         },
-        sensoryOverrides: { sweetness: 3, tartness: 6, body: 2 },
       },
       actor,
     );
@@ -466,6 +469,53 @@ export function seedSimulation(
         },
         actor,
       );
+      // Seed history inside the workspace transaction, without publishing live changes.
+      const beverageId = filled.beverage.id;
+      const tastings = new TastingRepository(database);
+      if (number === CIDER_TAP) {
+        const at = now().toISOString();
+        tastings.write({
+          id: randomUUID(),
+          beverageId,
+          fillId: fill.id,
+          tastedAt: at,
+          updatedAt: at,
+          stillGreen: false,
+          note: null,
+          wordsAnswer: "tapped",
+          words: ["apple", "cinnamon"],
+          axes: {
+            body: { answer: "tapped", stop: 1, recipeStop: null },
+            finish: { answer: "tapped", stop: 1, recipeStop: null },
+            tartness: { answer: "tapped", stop: 2, recipeStop: null },
+          },
+        });
+      } else if (number === 2 || number === 3) {
+        const r = recipeFlavor(readBrewingInputs(JSON.parse(beer.snapshotJson))!);
+        for (const days of number === 2 ? [8, 2] : [4]) {
+          const at = new Date(now().getTime() - days * DAY_MS).toISOString();
+          tastings.write({
+            id: randomUUID(),
+            beverageId,
+            fillId: fill.id,
+            tastedAt: at,
+            updatedAt: at,
+            stillGreen: false,
+            note: null,
+            wordsAnswer: "tapped",
+            words: number === 2 ? [] : ["chocolate", "coffee"],
+            axes: {
+              body: { answer: "tapped", stop: days === 8 ? 1 : 2, recipeStop: r.axes.body.stop },
+              ...(number === 2
+                ? { tartness: { answer: "tapped", stop: 1, recipeStop: null } }
+                : {}),
+            },
+          });
+        }
+      } else if (number === 5) {
+        // Represent a pre-v2 beverage. No Admin mutation writes legacy values.
+        upsertSensoryOverrides(database, beverageId, { body: 9, tartness: 0 }, now().toISOString());
+      }
       const remainingMl = keg.capacityMl * FRACTIONS[index]!;
       setFillVolume(database, fill.id, remainingMl);
       if (index >= 5) {

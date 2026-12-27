@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { adjunctDose, resolveFeatures } from "../src/features/story/flavor/features.ts";
-import { resolveFlavorProfile, publicFlavorGuidance } from "../src/features/story/profile.ts";
+import { resolveFlavorProfile, publicFlavorGuidance } from "./fixtures/flavor/v4-profile.ts";
 import { evaluateFixture } from "./fixtures/flavor/corpus.ts";
 
 type Row = Record<string, unknown>;

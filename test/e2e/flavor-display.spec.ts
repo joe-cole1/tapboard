@@ -23,13 +23,13 @@ test("flavor guidance renders one chosen point per visible bar", async ({ page }
     await page.setViewportSize({ width, height: 900 });
     await page.goto(story);
     await expect(page.getByRole("heading", { name: "Flavor profile", exact: true })).toBeVisible();
-    const rows=page.locator(".flavor-result")
-    expect(await rows.count()).toBeGreaterThan(0)
-    for(const row of await rows.all()){
-      await expect(row.locator(".taste-brick")).toHaveCount(5)
-      await expect(row.locator(".taste-brick--chosen")).toHaveCount(1)
+    const rows = page.locator(".flavor-result");
+    expect(await rows.count()).toBeGreaterThan(0);
+    for (const row of await rows.all()) {
+      await expect(row.locator(".taste-brick")).toHaveCount(5);
+      await expect(row.locator(".taste-brick--chosen")).toHaveCount(1);
     }
-    await noOverflow(page)
+    await noOverflow(page);
   }
   // The brewer's description wins on the page; the generated sentence stays in the JSON.
   const json = (await (await page.request.get(`/api/public${story}`)).json()) as {
@@ -151,14 +151,16 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin\/overview$/u);
   await page.goto(`/admin/beverages/${manifest.taps[0]!.beverageId}/flavor`);
-  await expect(page.getByRole("heading",{name:"What the estimate uses"})).toBeVisible()
-  await page.getByRole("link",{name:"Taste this beer"}).click()
-  await page.locator('input[name=body][value="4"]').check()
-  await page.getByRole("button",{name:"Save tasting"}).click()
-  await expect(page.getByText("What guests see")).toBeVisible()
-  const after=await (await page.request.get(`/api/public/taps/${manifest.taps[0]!.tapId}/story`)).json()
-  expect(after.sensory.body.value).toBe(5)
-  expect(after.sensory.malt.value).toBeNull()
+  await expect(page.getByRole("heading", { name: "What the estimate uses" })).toBeVisible();
+  await page.getByRole("link", { name: "Taste this beer" }).click();
+  await page.locator('input[name=body][value="4"]').check();
+  await page.getByRole("button", { name: "Save tasting" }).click();
+  await expect(page.getByText("What guests see")).toBeVisible();
+  const after = (await (
+    await page.request.get(`/api/public/taps/${manifest.taps[0]!.tapId}/story`)
+  ).json()) as { sensory: Record<"body" | "malt", { value: number | null }> };
+  expect(after.sensory.body.value).toBe(5);
+  expect(after.sensory.malt.value).toBeNull();
   const noJsContext = await browser.newContext({
     javaScriptEnabled: false,
     viewport: { width: 390, height: 900 },

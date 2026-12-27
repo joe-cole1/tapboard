@@ -11,7 +11,7 @@ import {
   canonicalSensoryToPublic,
   publicFlavorGuidance,
   resolveSensoryAxis,
-} from "../src/features/story/profile.ts";
+} from "./fixtures/flavor/v4-profile.ts";
 import { interpolateCurve } from "../src/features/story/flavor/math.ts";
 const unavailable: BrewingScalar = {
   value: null,

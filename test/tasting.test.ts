@@ -164,7 +164,7 @@ void test("idempotency, stale edits, deleted fill, private activity and transact
   assert.equal(service.count(), 1);
 });
 
-import { effective } from "../src/features/story/effective.ts";
+import { effective } from "../src/features/story/profile.ts";
 import { recipeFlavor } from "../src/features/story/flavor/recipe-flavor.ts";
 import { brewingInputsWithoutRecipe } from "../src/features/beverages/brewing-inputs.ts";
 void test("one projection keeps skipped estimates, reviewed-empty and suppressed None distinct", () => {

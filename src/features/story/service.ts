@@ -27,7 +27,7 @@ import type {
 import type { DetectorService } from "../telemetry/detector-service.ts";
 import { showsNumber } from "./drink-numbers.ts";
 import { MAX_SOURCE_JSON_BYTES, projectCustomRecipe, projectSourceRecipe } from "./recipe.ts";
-import { effective } from "./effective.ts";
+import { effective } from "./profile.ts";
 import { recipeFlavor } from "./flavor/recipe-flavor.ts";
 import { resolveFeatures } from "./flavor/features.ts";
 import type { Answers } from "../tasting/types.ts";

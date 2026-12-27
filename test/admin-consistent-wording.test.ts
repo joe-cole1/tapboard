@@ -65,7 +65,7 @@ void test("stored beverage types read as words in selects and text", async (cont
   const admin = await adminApp(context, database);
   const html = await admin.get("/admin/beverages/new");
   assert.match(html, /<option value="kombucha">Kombucha<\/option>/u);
-  assert.doesNotMatch(html,/name="alcohol"|Alcohol warmth/u);
+  assert.doesNotMatch(html, /name="alcohol"|Alcohol warmth/u);
 });
 
 void test("a filter form offers Clear only while filtered and marks the current choice", () => {

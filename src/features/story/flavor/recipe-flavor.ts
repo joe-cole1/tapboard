@@ -238,7 +238,7 @@ export function recipeFlavor(inputs: RecipeInputs): RecipeFlavor {
         ? { kind: "attenuation", percent: m.validAttenuation }
         : null;
   const sour = beer ? souringIngredient(features, inputs.ingredients) : undefined;
-  const { ranked, unknownDoseWords, diagnostics } = rankedDescriptors(inputs, features, "catalog");
+  const { ranked, unknownDoseWords, diagnostics } = rankedDescriptors(inputs, features);
   const words = ranked.map(({ label, role, ingredients }) => ({ word: label, role, ingredients }));
   for (const { word } of words) unknownDoseWords.delete(word);
   return {

@@ -270,7 +270,12 @@ function outboundSentence({ action, facts }: Entry): string | null {
 function recordSentence(entry: Entry, unitSystem: string): string | null {
   const { facts } = entry;
   switch (entry.entityType) {
-    case "tasting": return "Tasting "+(entry.action==="deletion"?"deleted":facts.change==="saved"?"saved":"changed")+(facts.beverageName?" for "+facts.beverageName:"");
+    case "tasting":
+      return (
+        "Tasting " +
+        (entry.action === "deletion" ? "deleted" : facts.change === "saved" ? "saved" : "changed") +
+        (facts.beverageName ? " for " + facts.beverageName : "")
+      );
     case "tap":
       return tapSentence(entry);
     case "fill":

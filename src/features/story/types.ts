@@ -314,7 +314,7 @@ export interface PublicStoryView {
   readonly vessel: PublicStoryVesselView;
   readonly currentFill: PublicStoryCurrentFillView;
   readonly sensory: SensoryProfile | null;
-  readonly flavorProfile?: import("./effective.ts").PublicFlavorProfile | null;
+  readonly flavorProfile?: import("./profile.ts").PublicFlavorProfile | null;
   readonly flavor?: PublicFlavorGuidance | null;
   readonly recipes: PublicStoryRecipesView | null;
   readonly history: readonly PublicStoryHistoryItem[] | null;
@@ -326,7 +326,7 @@ export interface PublicStoryView {
  * source JSON.
  */
 export interface PublicBeverageGuidance {
-  readonly flavorProfile?: import("./effective.ts").PublicFlavorProfile;
+  readonly flavorProfile?: import("./profile.ts").PublicFlavorProfile;
   readonly flavor?: PublicFlavorGuidance;
   readonly sensory: SensoryProfile;
   readonly customRecipe: PublicRecipeProjection | null;

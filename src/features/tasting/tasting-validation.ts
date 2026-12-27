@@ -74,7 +74,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     if (
       more.includes(a) &&
       a !== "tartness" &&
-      (shown[a] === undefined || shown[a]! > (a === "roast" ? 0 : 1))
+      (shown[a] === undefined || shown[a] > (a === "roast" ? 0 : 1))
     )
       invalid();
   }

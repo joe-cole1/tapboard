@@ -42,6 +42,7 @@ export async function adminApp(
   context: TestContext,
   database: DatabaseConnection,
   options: {
+    readonly existingLogin?: { session: string; csrfToken: string };
     readonly secretKey?: string;
     readonly fetchJson?: FetchJson;
     readonly mqttListenMs?: number;
@@ -49,8 +50,8 @@ export async function adminApp(
   } = {},
 ) {
   const auth = createAuthService(database, { canonicalOrigin: ORIGIN });
-  await auth.setPin("1234");
-  const login = await auth.authenticate("1234");
+  if (!options.existingLogin) await auth.setPin("1234");
+  const login = options.existingLogin ?? (await auth.authenticate("1234"));
   assert.ok(login.session);
   assert.ok(login.csrfToken);
   let router: Pick<Router, "handle"> | undefined;
@@ -104,6 +105,10 @@ export async function adminApp(
     return response;
   }
   return {
+    async stopForRestart() {
+      await application.stop();
+      return { session: login.session!, csrfToken: login.csrfToken! };
+    },
     /** Any request as a device sends it, without the Admin session. */
     async request(
       method: string,

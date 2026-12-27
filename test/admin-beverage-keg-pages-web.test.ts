@@ -93,7 +93,7 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
   back(await admin.post(`${base}/update`, { description: "Hazy." }), "/presentation");
   back(await admin.post(`${base}/update`, { srm: "exact", srmExact: "7.5" }), "/presentation");
   back(await admin.post(`${base}/update`, { displayColor: "" }), "/presentation");
-  assert.match(await admin.get(base+"/flavor"),/Taste this/u);
+  assert.match(await admin.get(base + "/flavor"), /Taste this/u);
   back(await admin.post(`${base}/recipe`, { recipeJson: "" }), "/recipe");
   back(await admin.post(`${base}/create-fill`, { kegId: "" }), "/usage");
   // A refused deletion stays on Delete; a deletion goes back to the list.

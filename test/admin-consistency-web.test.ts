@@ -504,9 +504,9 @@ void test("Flavor selects legacy values on the five-stop scale without changing 
   const beverages = createBeverageService(database);
   const id = room.porter.beverage.id;
   beverages.updateSensoryOverrides(id, { bitterness: 7.3 });
-  const html=await room.admin.get(`/admin/beverages/${id}/taste`);
-  assert.match(html,/name="bitterness" value="3" checked/u);
-  assert.equal(beverages.getBeverage(id).sensoryOverrides?.bitterness,7.3);
+  const html = await room.admin.get(`/admin/beverages/${id}/taste`);
+  assert.match(html, /name="bitterness" value="3" checked/u);
+  assert.equal(beverages.getBeverage(id).sensoryOverrides?.bitterness, 7.3);
 });
 
 void test("the help beside a setting says what the setting really does", async (context) => {

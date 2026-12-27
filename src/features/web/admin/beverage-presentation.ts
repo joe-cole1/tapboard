@@ -51,7 +51,6 @@ export const BEVERAGE_TYPE_OPTIONS: readonly {
   readonly label: string;
 }[] = BEVERAGE_TYPES.map((value) => ({ value, label: BEVERAGE_TYPE_LABELS[value] }));
 
-
 export function safeSensoryOverride(value: unknown): number | null {
   return typeof value === "number" &&
     Number.isFinite(value) &&
@@ -82,7 +81,6 @@ export function recipeFromForm(
   }
   return parsed;
 }
-
 
 export function vesselFromForm(
   value: string | undefined,

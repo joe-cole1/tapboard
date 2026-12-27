@@ -30,7 +30,9 @@ import { estimateWords } from "../src/features/forecasting/forecast.ts";
 import { createForecastService } from "../src/features/forecasting/service.ts";
 import { RatingsService } from "../src/features/ratings/service.ts";
 import { HISTORY_BEERS } from "../src/features/simulation/history-beers.ts";
-import { resolveFlavorProfile } from "../src/features/story/profile.ts";
+import { recipeFlavor } from "../src/features/story/flavor/recipe-flavor.ts";
+import { effective } from "../src/features/story/profile.ts";
+import { TastingRepository } from "../src/features/tasting/repository.ts";
 import { VESSEL_IDS } from "../src/features/story/vessels.ts";
 import { createTapService, tapDeletionConfirmationLabel } from "../src/features/taps/service.ts";
 import { PollingService } from "../src/features/signals/polling.ts";
@@ -1156,17 +1158,24 @@ void test("history snapshots retain selected batch values and real brewing/barre
       assert.equal(detail.recipeSnapshot!.sourceBatchId, beer.caseId);
       assert.equal(detail.recipeSnapshot!.state, "detached");
       assert.equal(detail.customRecipe, undefined);
-      assert.equal(detail.sensoryOverrides, undefined);
+      if (beer.caseId === "B026") assert.equal(detail.sensoryOverrides?.tartness, 0);
+      else assert.equal(detail.sensoryOverrides, undefined);
+      const repo = new TastingRepository(h.database);
+      if (beer.caseId === "B058") {
+        assert.equal(repo.history(detail.beverage.id).length, 2);
+        assert.deepEqual(repo.latest(detail.beverage.id)?.words, []);
+      }
+
       const snapshot = readBrewingInputs(JSON.parse(detail.recipeSnapshot!.recipeJson));
       assert.ok(snapshot);
       assert.equal(snapshot.format, "brewfather-export-v3");
       assert.ok(snapshot.ingredients.fermentables.items.length > 0);
-      const flavor = resolveFlavorProfile({ brewingInputs: snapshot });
-      assert.ok(flavor.axes.bitterness.value !== null);
-      assert.ok(flavor.axes.body.value !== null);
+      const flavor = recipeFlavor(snapshot);
+      assert.ok(flavor.axes.bitterness.stop !== null);
+      assert.ok(flavor.axes.body.stop !== null);
       if (beer.caseId === "B026") {
         assert.ok(snapshot.processFacts.length > 0);
-        assert.ok(flavor.processTags.includes("Bourbon barrel-aged"));
+        assert.ok(effective(flavor, snapshot).flavor.processTags.includes("Bourbon barrel-aged"));
       }
     }
     assert.equal(h.telemetryService.listSources().length, 9);

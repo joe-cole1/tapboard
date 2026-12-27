@@ -10,7 +10,7 @@ import {
   readBrewingInputs,
   brewingInputsWithoutRecipe,
 } from "../src/features/beverages/brewing-inputs.ts";
-import { resolveFlavorProfile } from "../src/features/story/profile.ts";
+import { resolveFlavorProfile } from "./fixtures/flavor/v4-profile.ts";
 import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
 import { normalizeBrewfatherBrewingInputs } from "../src/features/beverages/brewfather/brewing.ts";
 import { extractProcessFacts } from "../src/features/beverages/brewfather/process.ts";

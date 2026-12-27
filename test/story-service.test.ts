@@ -17,7 +17,7 @@ import { batchFixture } from "./fixtures/flavor/corpus.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { displayThemeColors } from "../src/features/display/palette.ts";
 import { storyLabels } from "../src/features/web/public-routes.ts";
-import {TASTING_AXES} from "../src/features/story/flavor/recipe-flavor.ts";
+import { TASTING_AXES } from "../src/features/story/flavor/recipe-flavor.ts";
 import type { PublicStoryView } from "../src/features/story/types.ts";
 import { temperature, volume } from "../src/features/web/admin/presentation.ts";
 import { recipeAmount, recipeMass, recipeNumber } from "../src/features/web/recipe-presentation.ts";
@@ -1141,7 +1141,7 @@ void test("flavor summary follows the sensory reveal and renders only without a 
       tapId: TAP_ID,
       isAdmin: false,
       ratingButtons: [],
-      registry:TASTING_AXES,
+      registry: TASTING_AXES,
       temperature,
       volume,
       recipeAmount,
