@@ -177,12 +177,12 @@ function assertDefaultSettings(database: DatabaseExecutor): void {
   ]);
 }
 
-void test("a new database is version 1 and holds the whole schema", (context) => {
+void test("a new database is version 2 and holds the whole schema", (context) => {
   const path = makeDatabasePath(context);
   const database = openDatabase(path);
 
   try {
-    assert.equal(database.pragma<number>("user_version", { simple: true }), 1);
+    assert.equal(database.pragma<number>("user_version", { simple: true }), 2);
     assert.deepEqual(
       database
         .prepare<[], SchemaObjectRow>(
@@ -196,6 +196,8 @@ void test("a new database is version 1 and holds the whole schema", (context) =>
         { type: "index", name: "idx_activity_log_occurred_at" },
         { type: "index", name: "idx_beverage_source_recipe_snapshots_beverage" },
         { type: "index", name: "idx_beverage_source_recipe_snapshots_linked" },
+        { type: "index", name: "idx_beverage_tastings_fill" },
+        { type: "index", name: "idx_beverage_tastings_latest" },
         { type: "index", name: "idx_brewfather_candidate_cache_account_status" },
         { type: "index", name: "idx_connection_log_recent" },
         { type: "index", name: "idx_custom_recipe_ingredients_recipe" },
@@ -264,6 +266,9 @@ void test("a new database is version 1 and holds the whole schema", (context) =>
         { type: "table", name: "beverage_sensory_overrides" },
         { type: "table", name: "beverage_settings" },
         { type: "table", name: "beverage_source_recipe_snapshots" },
+        { type: "table", name: "beverage_tasting_axes" },
+        { type: "table", name: "beverage_tasting_words" },
+        { type: "table", name: "beverage_tastings" },
         { type: "table", name: "beverages" },
         { type: "table", name: "bottom_line_settings" },
         { type: "table", name: "brewfather_accounts" },
@@ -402,7 +407,10 @@ void test("a new database is version 1 and holds the whole schema", (context) =>
       .all();
     assert.deepEqual(
       ledger.map(({ version, name }) => ({ version, name })),
-      [{ version: 1, name: "starting-schema" }],
+      [
+        { version: 1, name: "starting-schema" },
+        { version: 2, name: "beverage-tastings" },
+      ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
   } finally {
@@ -426,7 +434,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      200,
+      205,
     );
     assert.equal(
       database
@@ -930,13 +938,13 @@ void test("a database that isn't exactly the schema is refused, and its file isn
   }
 });
 
-void test("the next migration upgrades a version 1 database and keeps its rows, or changes nothing", (context) => {
+void test("the next migration upgrades a version 2 database and keeps its rows, or changes nothing", (context) => {
   const path = makeDatabasePath(context);
   const original = openDatabase(path);
   seedFill(original);
   original.close();
   const next: MigrationDefinition = {
-    version: 2,
+    version: 3,
     name: "cellar",
     apply(database) {
       database.execute(`
@@ -976,7 +984,7 @@ void test("the next migration upgrades a version 1 database and keeps its rows, 
   for (const start of ["upgrade", "restart"]) {
     const database = openDatabase(path, { migrations });
     try {
-      assert.equal(database.pragma<number>("user_version", { simple: true }), 2, start);
+      assert.equal(database.pragma<number>("user_version", { simple: true }), 3, start);
       assert.deepEqual(database.prepare("SELECT id, keg_number, cellar FROM kegs").all(), [
         { id: ids.keg, keg_number: 1, cellar: null },
       ]);
@@ -988,7 +996,7 @@ void test("the next migration upgrades a version 1 database and keeps its rows, 
       database.close();
     }
   }
-  // An application that only knows version 1 refuses it.
+  // An application that only knows version 2 refuses it.
   assert.throws(() => openDatabase(path), /schema version is not supported by this application/);
 });
 
@@ -2493,4 +2501,29 @@ void test("new manual axes reject malformed values, preserve zero and clear one 
   } finally {
     db.close();
   }
+});
+
+void test("migration 2 preserves version 1 fills and typed zero, without backfill", (context) => {
+  const path = makeDatabasePath(context);
+  const migrations = MIGRATIONS.slice(0, 1);
+  const original = openDatabase(path, { migrations });
+  seedFill(original);
+  original
+    .prepare(
+      "INSERT INTO beverage_sensory_overrides(beverage_id, bitterness,updated_at) VALUES (?,0,?)",
+    )
+    .run(ids.beverage, timestamp);
+  original.close();
+  const db = openDatabase(path);
+  try {
+    assert.deepEqual(db.prepare("SELECT bitterness FROM beverage_sensory_overrides").all(), [
+      { bitterness: 0 },
+    ]);
+    assert.deepEqual(db.prepare("SELECT id FROM beverage_tastings").all(), []);
+    assert.deepEqual(db.pragma("foreign_key_check"), []);
+    assert.equal(db.pragma("integrity_check", { simple: true }), "ok");
+  } finally {
+    db.close();
+  }
+  assert.throws(() => openDatabase(path, { migrations }), /schema version is not supported/);
 });

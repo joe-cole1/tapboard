@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2197,6 +2197,46 @@ export const MIGRATIONS: readonly MigrationDefinition[] = [
     name: "starting-schema",
     apply(database): undefined {
       database.execute(STARTING_SCHEMA_SQL);
+      return undefined;
+    },
+  },
+  {
+    version: 2,
+    name: "beverage-tastings",
+    apply(database): undefined {
+      database.execute(`
+CREATE TABLE beverage_tastings (
+  id TEXT PRIMARY KEY CHECK (length(CAST(id AS BLOB)) = 36),
+  beverage_id TEXT NOT NULL REFERENCES beverages(id) ON DELETE CASCADE,
+  fill_id TEXT REFERENCES fills(id) ON DELETE SET NULL,
+  tasted_at TEXT NOT NULL,
+  still_green INTEGER NOT NULL CHECK (still_green IN (0, 1)),
+  note TEXT CHECK (note IS NULL OR length(CAST(note AS BLOB)) BETWEEN 1 AND 2000),
+  words_answer TEXT CHECK (words_answer IN ('blind', 'tapped', 'left', 'kept')),
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_beverage_tastings_latest ON beverage_tastings (beverage_id, tasted_at);
+CREATE INDEX idx_beverage_tastings_fill ON beverage_tastings (fill_id);
+
+CREATE TABLE beverage_tasting_axes (
+  tasting_id TEXT NOT NULL REFERENCES beverage_tastings(id) ON DELETE CASCADE,
+  axis TEXT NOT NULL
+    CHECK (axis IN ('bitterness', 'body', 'finish', 'hopAroma', 'roast', 'tartness')),
+  stop INTEGER NOT NULL CHECK (stop BETWEEN 0 AND 4),
+  answer TEXT NOT NULL CHECK (answer IN ('blind', 'tapped', 'left', 'kept')),
+  recipe_stop INTEGER CHECK (recipe_stop IS NULL OR recipe_stop BETWEEN 0 AND 4),
+  PRIMARY KEY (tasting_id, axis),
+  CHECK (answer <> 'left' OR (recipe_stop IS NOT NULL AND stop = recipe_stop))
+);
+
+CREATE TABLE beverage_tasting_words (
+  tasting_id TEXT NOT NULL REFERENCES beverage_tastings(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
+  word TEXT NOT NULL CHECK (length(CAST(word AS BLOB)) BETWEEN 1 AND 64),
+  PRIMARY KEY (tasting_id, position),
+  UNIQUE (tasting_id, word)
+);
+`);
       return undefined;
     },
   },
