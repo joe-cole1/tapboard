@@ -1,0 +1,121 @@
+import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
+import { ApplicationError } from "../../shared/errors.ts";
+import { requireUuid } from "../../shared/validation.ts";
+import { appendActivity } from "../activity/index.ts";
+import { decide } from "./answers.ts";
+import { TastingRepository } from "./repository.ts";
+import { parseForm, revision, type Form } from "./tasting-validation.ts";
+import type { Tasting } from "./types.ts";
+
+function conflict(message: string): never {
+  throw new ApplicationError({
+    category: "conflict",
+    code: "tasting.conflict",
+    clientMessage: message,
+  });
+}
+export class TastingService {
+  readonly #db: DatabaseExecutor;
+  readonly #publish: (beverageId: string) => void;
+  readonly #clock: () => Date;
+  readonly #repo: TastingRepository;
+  constructor(
+    db: DatabaseExecutor,
+    publish: (beverageId: string) => void,
+    clock = () => new Date(),
+  ) {
+    this.#db = db;
+    this.#repo = new TastingRepository(db);
+    this.#publish = publish;
+    this.#clock = clock;
+  }
+  latest(id: string) {
+    return this.#repo.latest(id);
+  }
+  history(id: string) {
+    return this.#repo.history(id);
+  }
+  status(a: { beverageId: string; fillId: string; assignedAt: string }) {
+    return this.#repo.status(a);
+  }
+  count() {
+    return this.#repo.count();
+  }
+  #requireBeverage(id: string) {
+    if (!this.#repo.exists(id))
+      throw new ApplicationError({
+        category: "not_found",
+        code: "beverage.not_found",
+        clientMessage: "Beverage was not found.",
+      });
+  }
+  #record(t: Tasting, operation: "saved" | "changed" | "deleted") {
+    appendActivity(this.#db, {
+      category: "domain",
+      action: operation === "deleted" ? "deletion" : "entity_changed",
+      actorType: "admin",
+      entityType: "tasting",
+      entityId: t.id,
+      details: { operation, beverage_id: t.beverageId },
+    });
+  }
+  save(beverageId: string, form: Form, beer: boolean, editId?: string) {
+    const p = parseForm(form, beer, editId);
+    const result = this.#db.withTransaction(() => {
+      this.#requireBeverage(beverageId);
+      const prior = this.#repo.get(p.id);
+      if (prior && prior.beverageId !== beverageId)
+        conflict("This tasting belongs to another beverage.");
+      if (!editId && prior) return { id: p.id, changed: false, error: null };
+      if (
+        editId &&
+        (!prior || prior.updatedAt !== p.revision || this.latest(beverageId)?.id !== p.id)
+      )
+        conflict("This tasting has changed or is no longer the latest. Reload Flavor.");
+      const owner = p.fillId ? this.#repo.owner(p.fillId) : undefined;
+      if (owner && owner !== beverageId) conflict("This Filled Keg belongs to another beverage.");
+      if (prior && prior.fillId !== (owner ? p.fillId : null))
+        conflict("The Filled Keg has changed.");
+      const answers = decide(p.opening, p.choices, prior);
+      const error =
+        p.error ??
+        (!Object.keys(answers.axes).length && !answers.wordsAnswer
+          ? "Nothing to save yet. Answer at least one, or show the recipe again."
+          : null);
+      if (error) return { id: p.id, changed: false, error };
+      const now = this.#clock();
+      const tasting: Tasting = {
+        ...answers,
+        id: p.id,
+        beverageId,
+        fillId: owner ? p.fillId : null,
+        tastedAt: prior?.tastedAt ?? now.toISOString(),
+        updatedAt: new Date(
+          Math.max(now.getTime(), prior ? Date.parse(prior.updatedAt) + 1 : 0),
+        ).toISOString(),
+        note: p.note,
+        stillGreen: p.stillGreen,
+      };
+      this.#repo.write(tasting, prior);
+      this.#record(tasting, prior ? "changed" : "saved");
+      return { id: p.id, changed: true, error: null };
+    });
+    if (result.changed) this.#publish(beverageId);
+    return result;
+  }
+  delete(beverageId: string, id: string, updatedAt: string | undefined) {
+    requireUuid(id, "id");
+    const removed = this.#db.withTransaction(() => {
+      this.#requireBeverage(beverageId);
+      const t = this.#repo.get(id);
+      if (!t) return false;
+      if (t.beverageId !== beverageId || t.updatedAt !== revision(updatedAt))
+        conflict("This tasting has changed. Reload Flavor.");
+      this.#repo.remove(id);
+      this.#record(t, "deleted");
+      return true;
+    });
+    if (removed) this.#publish(beverageId);
+    return removed;
+  }
+}

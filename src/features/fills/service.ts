@@ -1,3 +1,4 @@
+import { tastingCount } from "../tasting/repository.ts";
 import { randomUUID } from "node:crypto";
 import {
   assertSynchronousCompletion,
@@ -855,6 +856,8 @@ export class FillService {
     const ratings = countRatingsByFillId(this.#database, fillId);
     if (ratings > 0) impacts.push({ code: "fill_ratings", count: ratings });
     if (beverageAutoDeleted) {
+      const tastings = tastingCount(this.#database, fill.beverageId);
+      if (tastings) impacts.push({ code: "beverage_tastings", count: tastings });
       impacts.push({ code: "beverages", count: 1 });
     }
 

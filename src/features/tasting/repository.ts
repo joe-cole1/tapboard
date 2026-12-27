@@ -116,3 +116,11 @@ export class TastingRepository {
     }
   }
 }
+
+export function tastingCount(db: DatabaseExecutor, id: string) {
+  return db
+    .prepare<[string], { n: number }>(
+      "SELECT count(*) AS n FROM beverage_tastings WHERE beverage_id=?",
+    )
+    .get(id)!.n;
+}

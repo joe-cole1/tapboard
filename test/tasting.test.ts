@@ -127,3 +127,39 @@ void test("bounded plain opening fields and complete vocabulary", () => {
   assert.equal(parsed.choices.words?.length, 148);
   assert.equal(parsed.error, "Choose three at most.");
 });
+
+import { TastingService } from "../src/features/tasting/service.ts";
+void test("idempotency, stale edits, deleted fill, private activity and transactional rollback", (ctx) => {
+  const { db, beverageId, fillId } = fixture();
+  ctx.after(() => db.close());
+  const events: string[] = [];
+  const service = new TastingService(
+    db,
+    (id) => events.push(id),
+    () => new Date(at),
+  );
+  const post = { ...form, fill: fillId, note: "secret note" };
+  service.save(beverageId, post, true);
+  service.save(beverageId, post, true);
+  assert.deepEqual(events, [beverageId]);
+  const edit = { ...post, revision: at, note: "changed", body: "2" };
+  service.save(beverageId, edit, true, post.id);
+  assert.equal(service.latest(beverageId)?.axes.body?.answer, "tapped");
+  assert.throws(() => service.save(beverageId, edit, true, post.id), /no longer/);
+  db.prepare("DELETE FROM fills WHERE id=?").run(fillId);
+  const next = { ...post, id: randomUUID() };
+  service.save(beverageId, next, true);
+  assert.equal(service.latest(beverageId)?.fillId, null);
+  assert.equal(service.delete(beverageId, next.id, at), true);
+  assert.equal(service.delete(beverageId, next.id, at), false);
+  assert.equal(events.length, 4);
+  assert.ok(
+    !JSON.stringify(db.prepare("SELECT * FROM activity_log").all()).includes("secret note"),
+  );
+  db.execute(
+    "CREATE TRIGGER fail BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT,'injected'); END",
+  );
+  assert.throws(() => service.save(beverageId, next, true), /injected/);
+  assert.equal(events.length, 4);
+  assert.equal(service.count(), 1);
+});
