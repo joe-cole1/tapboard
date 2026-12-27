@@ -1,3 +1,4 @@
+import { TastingService } from "./features/tasting/service.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -1107,7 +1108,9 @@ class FoundationApplication implements Application {
             liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
         },
       });
+      const tastingService = new TastingService(this.#database, publishFillUpdatesForBeverage);
       const storyService = createPublicStoryService({
+        latestTasting: (id) => tastingService.latest(id),
         tapService,
         beverageService,
         fillService,
@@ -1252,6 +1255,7 @@ class FoundationApplication implements Application {
       });
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
+        tastingService,
         router,
         renderer: this.#renderer,
         logger: this.#logger,

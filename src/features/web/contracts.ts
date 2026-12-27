@@ -33,6 +33,7 @@ import type { OutboundService } from "../outbound/service.ts";
 import type { SystemService } from "../system/index.ts";
 
 export interface WebRouteDependencies {
+  readonly tastingService: import("../tasting/service.ts").TastingService;
   readonly logger?: Logger;
   readonly router: Router;
   readonly renderer: Renderer;
@@ -150,6 +151,7 @@ export type RegisterEquipmentPagesDependencies = Pick<
 >;
 export type RegisterBeveragePagesDependencies = Pick<
   WebRouteDependencies,
+  | "tastingService"
   | "authService"
   | "beverageService"
   | "brewingService"
@@ -182,6 +184,7 @@ export type RegisterKegRoomPagesDependencies = Pick<
 >;
 export type RegisterTapPagesDependencies = Pick<
   WebRouteDependencies,
+  | "tastingService"
   | "authService"
   | "canonicalOrigin"
   | "dashboardService"
@@ -212,6 +215,7 @@ export type RegisterScalePagesDependencies = Pick<
 >;
 export type RegisterTagPagesDependencies = Pick<
   WebRouteDependencies,
+  | "tastingService"
   | "authService"
   | "canonicalOrigin"
   | "database"

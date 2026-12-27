@@ -163,3 +163,32 @@ void test("idempotency, stale edits, deleted fill, private activity and transact
   assert.equal(events.length, 4);
   assert.equal(service.count(), 1);
 });
+
+import { effective } from "../src/features/story/effective.ts";
+import { recipeFlavor } from "../src/features/story/flavor/recipe-flavor.ts";
+import { brewingInputsWithoutRecipe } from "../src/features/beverages/brewing-inputs.ts";
+void test("one projection keeps skipped estimates, reviewed-empty and suppressed None distinct", () => {
+  const input = brewingInputsWithoutRecipe({ beverageType: "beer", ibu: 22, fg: 1.014 });
+  const recipe = {
+    ...recipeFlavor(input),
+    words: [{ word: "pine", role: "hops" as const, ingredients: ["Simcoe"] }],
+  };
+  const first = effective(recipe, input);
+  assert.equal(first.flavorProfile.estimated, true);
+  assert.equal(first.flavor.descriptors[0]?.role, "hops");
+  const saved = effective(recipe, input, undefined, {
+    axes: { roast: { answer: "blind", stop: 0, recipeStop: null } },
+    words: [],
+    wordsAnswer: "blind",
+  });
+  assert.equal(saved.sensory.roast.value, 0);
+  assert.equal(saved.sensory.malt.source, "unavailable");
+  assert.equal(saved.sensory.body.source, "manual");
+  assert.equal(saved.sensory.body.value, first.sensory.body.value);
+  assert.equal(
+    saved.flavorProfile.axes.some((a) => a.key === "roast"),
+    false,
+  );
+  assert.deepEqual(saved.flavor.descriptors, []);
+  assert.equal(saved.flavorProfile.estimated, false);
+});

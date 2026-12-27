@@ -1090,7 +1090,9 @@ void test("explicit scalar overrides including null replace source inputs indepe
   assert.equal(cleared.flavorDetails?.scalars.fg?.value, null);
   assert.equal(cleared.flavorDetails?.scalars.fg?.provenance, "operator_override");
   assert.equal(cleared.flavorDetails?.scalars.apparentAttenuation?.value, null);
-  assert.equal(cleared.flavorDetails?.axes.sweetness.support, "limited");
+  const reason = cleared.flavorDetails?.recipe.axes.finish.reason;
+  assert.ok(reason?.kind === "finish" && reason.basis.kind === "attenuation");
+  assert.equal(cleared.flavorDetails?.recipe.axes.finish.stop, 0);
   assert.equal(
     cleared.flavorDetails?.scalars.abv?.value,
     changed.flavorDetails?.scalars.abv?.value,
