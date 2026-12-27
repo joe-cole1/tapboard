@@ -17,6 +17,13 @@ export interface PublicFlavorProfile {
   words: string[];
   processTags: string[];
 }
+export function hasFlavorProfileContent(profile: PublicFlavorProfile | null | undefined): boolean {
+  return (
+    !!profile &&
+    (profile.axes.length > 0 || profile.words.length > 0 || profile.processTags.length > 0)
+  );
+}
+
 const processLabels = {
   bourbon_barrel_recorded: "Bourbon barrel-aged",
   oak_barrel_recorded: "Oak barrel-aged",

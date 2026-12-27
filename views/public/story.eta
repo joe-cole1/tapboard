@@ -32,7 +32,7 @@
         <% if (presentation.description) { %><p><%= presentation.description %></p><% } %>
       </div>
     </section>
-    <% if(story.flavorProfile){ %><section aria-labelledby="story-sensory"><%~ include("/partials/flavor-profile",{profile:story.flavorProfile,registry:it.registry,summary:presentation.description?null:story.flavor?.summary}) %></section><% } %>
+    <% if(it.showFlavorProfile){ %><section aria-labelledby="story-sensory"><%~ include("/partials/flavor-profile",{profile:story.flavorProfile,registry:it.registry,summary:presentation.description?null:story.flavor?.summary}) %></section><% } %>
     <section aria-labelledby="story-recipes">
       <h2 id="story-recipes">Recipe</h2>
       <% if (!story.recipes) { %><p>Recipe unavailable.</p><% } else if (!story.recipes.custom && story.recipes.sources.length === 0) { %><p>No recipe details are available.</p><% } else { %>

@@ -58,6 +58,7 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["GET", "/admin/integrations/telemetry-sources/:id"],
   ["GET", "/admin/integrations/outbound/:id"],
   ["GET", "/admin/beverages"],
+  ["GET", "/admin/beverages/calibration"],
   ["GET", "/admin/beverages/from-file"],
   ["GET", "/admin/beverages/new"],
   ["GET", "/admin/beverages/:id"],

@@ -68,6 +68,10 @@ The parser reads at most 30 authorized notes plus batch notes, with 4,000 charac
 
 The latest tasting applies across Filled Kegs. A skipped bar falls back to the current recipe. Before any tasting, a legacy typed value wins over the recipe, including zero. A reviewed empty word list suppresses recipe words. The Story shows a single brick per visible value. The summary uses the visible words and Body, Bitterness, positive Tartness and Finish when no description is present. Mystery can suppress the entire profile. Process tags additionally require recipe or description disclosure.
 
+## Calibration
+
+Admin Calibration counts one eligible answer per beer and bar across Filled Kegs. Blind answers are compared separately with the current estimate and the estimate stored for that answer. Each comparison has its own denominator and shows an exact-agreement percentage from ten beers. Recipe-showing answers contribute counts against the stored estimate. A later kept answer can corroborate an earlier green tasting when the surviving history supports that connection. More bars misses use the stored display threshold and require an unequal stop. Recipe-save dates and stop differences are evidence about recorded inputs and results. Neither establishes what a taster saw or why an estimate moved.
+
 ## Persistence, refresh, and verification
 
 Migration 2 leaves typed data intact. Tastings sort by time and then insertion sequence. Only the latest can be edited. An edit retains the date, keg and unchanged answer evidence. Deleting a tasting restores the preceding projection. Recipe sync changes fallback values without rewriting history.

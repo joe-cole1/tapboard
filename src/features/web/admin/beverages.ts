@@ -134,6 +134,19 @@ export function registerBeveragePages(dependencies: RegisterBeveragePagesDepende
     );
   });
 
+  registerAdminGet(dependencies, "/admin/beverages/calibration", (request, response, context) => {
+    renderAdmin(
+      dependencies,
+      response,
+      request,
+      context,
+      "/admin/calibration",
+      "Calibration",
+      "/admin/beverages",
+      { report: dependencies.readCalibration() },
+    );
+  });
+
   // Like "new", ahead of /:id.
   registerAdminGet(dependencies, "/admin/beverages/from-file", (request, response, context) => {
     const id = requestUrl(request).searchParams.get("file");

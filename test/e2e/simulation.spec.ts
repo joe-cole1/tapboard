@@ -184,6 +184,7 @@ async function simulationEnabled(page: Page): Promise<boolean> {
 async function withNoJavaScriptSimulation(
   browser: Browser,
   body: (page: Page) => Promise<void>,
+  beforeEntering?: (page: Page) => Promise<void>,
 ): Promise<void> {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
@@ -195,9 +196,14 @@ async function withNoJavaScriptSimulation(
     const toggle = page.getByRole("switch", { name: "Enable simulation" });
     if ((await toggle.getAttribute("aria-checked")) === "true") {
       await toggle.click();
-      await page.getByRole("switch", { name: "Enable simulation" }).click();
-    } else await toggle.click();
-    await expect(page.getByRole("heading", { name: "Simulation", exact: true })).toBeVisible();
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+    }
+    if (beforeEntering) {
+      await beforeEntering(page);
+      await page.goto("/admin/simulator");
+    }
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
     await body(page);
   } finally {
     try {
@@ -324,3 +330,37 @@ for (const javaScriptEnabled of [true, false]) {
     }
   });
 }
+
+test("Calibration has its own Simulation results and works on a phone without JavaScript", async ({
+  browser,
+}) => {
+  let normalReport: string;
+  await withNoJavaScriptSimulation(
+    browser,
+    async (page) => {
+      await page.setViewportSize({ width: 320, height: 844 });
+      await page.goto("/admin/beverages");
+      await page.getByRole("link", { name: "Calibration", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Calibration", exact: true })).toBeVisible();
+      const blind = page.getByRole("table", {
+        name: "Blind answers compared with current and stored estimates",
+      });
+      await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("1 beer");
+      await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("9 more needed");
+      await expect(
+        page.getByRole("table", { name: "Counts for answers given with the recipe showing" }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await page.goto("/admin/simulator");
+      await page.getByRole("switch", { name: "Enable simulation" }).click();
+      await page.goto("/admin/beverages/calibration");
+      await expect(page.getByRole("main")).toHaveText(normalReport);
+    },
+    async (page) => {
+      await page.goto("/admin/beverages/calibration");
+      normalReport = (await page.getByRole("main").textContent())!;
+    },
+  );
+});

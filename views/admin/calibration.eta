@@ -1,0 +1,90 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", { title: "Calibration", intro: "One answer per beer and bar. Percentages start at 10 blind beers per comparison." }) %>
+  <% if (!it.report.hasEligibleAnswers) { %>
+    <section class="card" aria-labelledby="calibration-empty">
+      <h2 id="calibration-empty">No calibration answers yet</h2>
+      <% if (it.report.hasTastings) { %><p>There are tastings, but none has an eligible beer answer for these bars.</p><% } %>
+      <p>On a beer’s tasting form, use <strong>Hide the recipe until I answer</strong> to add a blind answer.</p>
+      <a href="/admin/beverages">Back to Beverages</a>
+    </section>
+  <% } else { %>
+    <section aria-labelledby="calibration-blind">
+      <h2 id="calibration-blind">Blind answers</h2>
+      <table class="table table--wide">
+        <caption class="sr-only">Blind answers compared with current and stored estimates</caption>
+        <thead><tr><th scope="col">Bar</th><th scope="col">Today</th><th scope="col">When tasted</th></tr></thead>
+        <tbody>
+          <% for (const bar of it.report.bars) { %>
+            <tr>
+              <th scope="row"><%= bar.label %></th>
+              <% for (const [label, counts] of [["Today", bar.today], ["When tasted", bar.whenTasted]]) { %>
+                <td data-label="<%= label %>">
+                  <strong><%= counts.n %> <%= counts.n === 1 ? "beer" : "beers" %></strong>
+                  <% if (counts.n < 10) { %> · <%= 10 - counts.n %> more needed<% } %>
+                  <% if (counts.n > 0) { %>
+                    <br><%= counts.exact %> exact<% if (counts.n >= 10) { %> (<%= Math.round(100 * counts.exact / counts.n) %>%)<% } %>
+                    · <%= counts.oneOff %> one off · <%= counts.twoPlus %> two or more off
+                    <br><%= counts.tooLow %> too low · <%= counts.tooHigh %> too high
+                  <% } %>
+                  <% if (counts.missingEstimate) { %>
+                    <br><%= counts.missingEstimate %> <%= counts.missingEstimate === 1 ? "beer" : "beers" %> without <%= label === "Today" ? "a current estimate" : "a stored estimate" %>
+                  <% } %>
+                </td>
+              <% } %>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </section>
+    <section aria-labelledby="calibration-visible">
+      <h2 id="calibration-visible">With the recipe showing</h2>
+      <table class="table table--wide">
+        <caption class="sr-only">Counts for answers given with the recipe showing</caption>
+        <thead><tr><th scope="col">Bar</th><th scope="col">Left as is</th><th scope="col">Tapped same</th><th scope="col">Higher</th><th scope="col">Lower</th><th scope="col">More bars misses</th><th scope="col">No stored estimate</th></tr></thead>
+        <tbody>
+          <% for (const { label, visible } of it.report.bars) { %>
+            <tr>
+              <th scope="row"><%= label %></th>
+              <td data-label="Left as is"><%= visible.left %></td>
+              <td data-label="Tapped same"><%= visible.tappedSame %></td>
+              <td data-label="Higher"><%= visible.tappedHigher %></td>
+              <td data-label="Lower"><%= visible.tappedLower %></td>
+              <td data-label="More bars misses"><%= visible.moreBarsMisses %></td>
+              <td data-label="No stored estimate"><%= visible.missingStored %></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </section>
+    <% if (it.report.evidence.length) { %>
+      <details class="disclosure card">
+        <summary>Recipe evidence</summary>
+        <ul>
+          <% for (const beer of it.report.evidence) { %>
+            <li>
+              <a href="/admin/beverages/<%= beer.id %>/flavor"><%= beer.name %></a>
+              <ul>
+                <% for (const bar of beer.bars) { %>
+                  <li><strong><%= bar.axis %></strong>
+                    <% if (bar.estimateDiffers) { %> · Current estimate differs from stored estimate<% } %>
+                    <% if (bar.recipeSavedSinceTasting) { %> · Recipe saved since tasting<% } %>
+                  </li>
+                <% } %>
+              </ul>
+            </li>
+          <% } %>
+        </ul>
+        <p>These labels cannot identify which recipe the taster saw. A source snapshot can change because of batch facts or metadata. A stop can change because of the recipe, its numbers, the catalog, or the engine.</p>
+      </details>
+    <% } %>
+  <% } %>
+  <details class="disclosure">
+    <summary>How these counts work</summary>
+    <p>Each bar uses the earliest eligible answer for each beer. Green tastings are excluded. A later kept answer may confirm a green tasting if the surviving history connects them without a gap.</p>
+    <p>Today uses the current recipe and engine. When tasted uses the estimate saved with the answer. Each comparison counts the beers for which its estimate is available. Too low and too high describe the direction of the recipe estimate.</p>
+    <p>More bars misses. The recipe left this bar out, and your answer differed from its estimate. This uses the default display threshold. A previously selected bar can still appear on the form.</p>
+    <p>These results describe the beers tasted here. People choose which beers and bars to taste, and are more likely to tap when they disagree with a visible estimate. Flavor can change with age and between Filled Kegs.</p>
+  </details>
+</main>

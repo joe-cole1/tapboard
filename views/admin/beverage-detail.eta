@@ -359,7 +359,7 @@
 
 <% } else if (it.tab === "flavor") { %>
 <section class="taste-sheet">
-<%~ include("/partials/flavor-profile",it) %>
+<% if (it.showFlavorProfile) { %><%~ include("/partials/flavor-profile",it) %><% } else { %><p class="muted">Nothing to show yet.</p><% } %>
 <a class="button button--primary" href="<%= it.base %>/taste"><%= it.history.length?"Taste it again":it.beer?"Taste this beer":"Taste this" %></a>
 </section>
 <section><h2>Past tastings</h2>

@@ -4,9 +4,9 @@ import { BREWFATHER_COLOUR_SERIES, INGREDIENT_CLASSES, INGREDIENT_FACTS } from "
 
 export const CATALOG_VERSION = "tapboard-flavor-catalog-5";
 
-/** Bounded exact identity normalization, never substring matching. Accents fold away so
+/** Bounded exact identity normalization. Accents fold away so
  * "Mittelfruh" and "Mittelfrüh" are one name. */
-export function identity(value: string | null): string {
+function normalizeIdentity(value: string | null): string {
   return (value ?? "")
     .slice(0, 240)
     .replace(/[®™℠]/g, "")
@@ -17,6 +17,21 @@ export function identity(value: string | null): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+const catalogIdentities: ReadonlyMap<string, string> = new Map(
+  INGREDIENT_FACTS.flatMap(({ manufacturer, manufacturerAliases, aliases, codes }) =>
+    [
+      ...(manufacturer === null ? [] : [manufacturer]),
+      ...manufacturerAliases,
+      ...aliases,
+      ...codes,
+    ].map((name) => [name, normalizeIdentity(name)] as const),
+  ),
+);
+
+export function identity(value: string | null): string {
+  return (value === null ? undefined : catalogIdentities.get(value)) ?? normalizeIdentity(value);
+}
+
 function manufacturerMatches(fact: IngredientFact, manufacturer: string): boolean {
   return (
     fact.manufacturer === null ||

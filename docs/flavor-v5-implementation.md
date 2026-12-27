@@ -16,8 +16,8 @@ The swipe deck, its server-built cards, fingerprints, re-taste prompts and gener
 | --- | -------------------------------------------------------------------------------------------- | --------------- |
 | 1   | Evidence integrity in the v4 engine                                                          | Merged (#307)   |
 | 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308)   |
-| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | In review       |
-| 4   | Calibration report                                                                           | After 3         |
+| 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | Merged (#309)   |
+| 4   | Calibration report                                                                           | Implemented     |
 | 5   | Style notes: the Style lines, the "usual for the style" range and the out-of-style line      | Waiting on BJCP |
 
 PR 3 ships as one piece so that nobody saves a tasting that guests can't see. If it is too large to review, the migration and repository may go first, because nothing reads them yet.
@@ -395,13 +395,13 @@ Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fil
 
 One Admin page, linked from the Beverages list, that answers: how close are the recipe estimates to what we taste? **The design doesn't include it.** Build it from existing table and card components, and show the operator a screenshot before asking for review.
 
-- **Only `blind` answers give an accuracy figure.** Compare them with **today's engine** on that beverage's current recipe, so an engine change shows its effect on every past tasting at once. Show the stored `recipe_stop` comparison beside it, as "when tasted". Mark a beer whose recipe has changed since the tasting.
+- **Only `blind` answers give an accuracy figure.** Compare them with **today's engine** on that beverage's current recipe, so an engine change shows its effect on every past tasting at once. Show the stored `recipe_stop` comparison beside it, as "when tasted". Use an independent denominator for each comparison and show its missing estimates. The evidence list marks an estimate difference and a recipe saved since the tasting date. Neither identifies the recipe shown to the taster.
 - **With the recipe showing, give counts, never a percentage.** People tap mostly when they disagree, so the tapped answers alone would make a good engine look bad, and the untouched ones would make a bad engine look good. Per bar: left as is, tapped the same, tapped higher, tapped lower. Count these against the stored `recipe_stop` only: agreeing with last year's estimate says nothing about today's.
-- **Tapped bars from More bars are counted apart**, as "the recipe missed it", because people tap them only when the recipe is wrong. They are the `tapped` answers whose stored `recipe_stop` would have left the bar out. A `blind` answer on such a bar counts like any other, because the hidden form always shows it.
+- **More bars misses** counts a `tapped` answer that differs in either direction from a stored estimate below the default display threshold (Hop aroma 0 or 1, Roast 0). Equal answers count as tapped the same. Higher and lower count unequal answers at or above the threshold. A previously selected bar can appear outside More bars. A `blind` answer on such a bar counts like any other, because the hidden form always shows it.
 - One beverage counts once per bar. Leave out tastings marked still green, then take the earliest `blind`, `tapped` or `left` answer. If there is none, but a later `kept` answer repeats one from a green tasting, count that one as the answer it repeats. Never count a `kept` answer that repeats a typed value.
-- Leave out beverages without an estimate for that bar.
+- Leave out a beverage from each comparison for which it has no estimate. A stored estimate alone can still support the historical comparison.
 - Cover Bitterness, Body, Finish, Hop aroma and Roast. For each: the same, one step off, two or more off, and whether the engine guesses too low or too high.
-- Below ten counted `blind` beers for a bar, show counts only, and say how many more blind tastings are needed.
+- Below ten counted `blind` beers in a comparison for a bar, show counts only and say how many more blind beers are needed.
 - Nothing adjusts the engine automatically. The simulation workspace keeps its own database, so it never mixes with real tastings.
 
 ## 7. PR 5: style notes

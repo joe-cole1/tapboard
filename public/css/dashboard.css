@@ -1083,6 +1083,9 @@
     .story-page > :not(.story-overview, [aria-labelledby="story-sensory"]) {
       grid-column: 1 / -1;
     }
+    .story-page:not(:has(> [aria-labelledby="story-sensory"])) > .story-overview {
+      grid-column: 1 / -1;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     .liquid,

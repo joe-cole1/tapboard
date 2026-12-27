@@ -179,3 +179,75 @@ void test("a deleted beverage renders the Admin 404, while cider only offers thr
   assert.equal(missing.status, 404);
   assert.match(missing.body, /Page not found/u);
 });
+
+void test("disabled Tap context preserves its Filled Keg and notices use enabled Taps", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const taps = createTapService(db, { extensionPort: new DetectorService(db) });
+  const beverages = createBeverageService(db);
+  const kegs = createKegService(db);
+  const fills = createFillService(db, {
+    beverageService: beverages,
+    assignmentPort: taps.asFillAssignmentPort(),
+  });
+  const { beverage } = beverages.createCustomBeverage({ name: "Two lines", ibu: 40 });
+  const lines = [2, 3].map((n) => {
+    const keg = kegs.createKeg({ kegNumber: n, capacityMl: 19000, currentTareG: 4100 });
+    const fill = fills.createFill({ beverageId: beverage.id, kegId: keg.id });
+    const tap = taps.createTap({ tapNumber: n, enabled: n === 3 });
+    taps.assignFill(tap.id, { fillId: fill.id });
+    return { tap, fill };
+  });
+  const root = "/admin/beverages/" + beverage.id;
+  const opening = fields(await admin.get(root + "/taste?tap=2"));
+  assert.equal(opening.fill, lines[0]!.fill.id);
+  assert.equal(fields(await admin.get(root + "/taste?tap=4")).fill, "");
+  const saved = await admin.post(root + "/tastings", opening);
+  assert.equal(new TastingRepository(db).latest(beverage.id)?.fillId, lines[0]!.fill.id);
+  assert.match(await admin.get(saved), /Guests see it on the Story now/u);
+  taps.updateTap(lines[1]!.tap.id, { enabled: false });
+  assert.match(await admin.get(saved), /Guests will see it once this is on tap/u);
+});
+
+void test("empty cider flavor hides the Story section and shows the Admin empty state", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const taps = createTapService(db, { extensionPort: new DetectorService(db) });
+  const beverages = createBeverageService(db);
+  const { beverage } = beverages.createCustomBeverage({
+    name: "Plain cider",
+    beverageType: "cider",
+  });
+  const keg = createKegService(db).createKeg({
+    kegNumber: 4,
+    capacityMl: 19000,
+    currentTareG: 4100,
+  });
+  const fills = createFillService(db, {
+    beverageService: beverages,
+    assignmentPort: taps.asFillAssignmentPort(),
+  });
+  const fill = fills.createFill({ beverageId: beverage.id, kegId: keg.id });
+  const tap = taps.createTap({ tapNumber: 4 });
+  taps.assignFill(tap.id, { fillId: fill.id });
+  const storyPath = "/taps/" + tap.id + "/story";
+  const flavor = "/admin/beverages/" + beverage.id + "/flavor";
+  assert.doesNotMatch(
+    (await admin.request("GET", storyPath)).body,
+    /aria-labelledby="story-sensory"/u,
+  );
+  const json = JSON.parse((await admin.request("GET", "/api/public" + storyPath)).body) as {
+    flavorProfile: unknown;
+  };
+  assert.deepEqual(json.flavorProfile, { estimated: false, axes: [], words: [], processTags: [] });
+  assert.match(await admin.get(flavor), /Nothing to show yet\./u);
+  const base = "/admin/beverages/" + beverage.id;
+  const saved = await admin.post(base + "/tastings", {
+    ...fields(await admin.get(base + "/taste")),
+    none: "1",
+  });
+  const html = await admin.get(saved);
+  assert.match(html, /Tasting saved\./u);
+  assert.match(html, /Nothing to show yet\./u);
+  assert.doesNotMatch(html, /Guests (see|will see|can't see) it/u);
+});

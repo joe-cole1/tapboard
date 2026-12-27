@@ -58,6 +58,7 @@
     title: "All beverages",
     intro: `${it.pagination.total} beverage${it.pagination.total === 1 ? "" : "s"}`,
     actions: [
+      { label: "Calibration", href: "/admin/beverages/calibration" },
       { label: "Add from a file", href: "/admin/beverages/from-file" },
       { label: "Add beverage", href: "/admin/beverages/new", primary: true },
     ],
