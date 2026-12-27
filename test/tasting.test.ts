@@ -65,3 +65,65 @@ void test("tasting order survives snapshot, fill deletion preserves answers and 
   assert.equal(repo.count(), 0);
   assert.deepEqual(db.pragma("foreign_key_check"), []);
 });
+
+import { common, decide, vocabulary } from "../src/features/tasting/answers.ts";
+import { parseForm } from "../src/features/tasting/tasting-validation.ts";
+const form = {
+  id: randomUUID(),
+  fill: "",
+  hidden: "0",
+  more: "roast",
+  shown_roast: "0",
+  shown_body: "2",
+  initial: "",
+  order: "",
+  top: "pine,citrus",
+};
+void test("visible agreement, typed zero, explicit pick, More, blind, reviewed empty and edit", () => {
+  function answers(overrides: Record<string, string>) {
+    const p = parseForm({ ...form, ...overrides }, true);
+    return decide(p.opening, p.choices);
+  }
+  const left = answers({});
+  assert.equal(left.axes.body?.answer, "left");
+  assert.equal(left.axes.roast, undefined);
+  assert.equal(answers({ body: "2" }).axes.body?.answer, "tapped");
+  assert.equal(answers({ body: "0", initial_body: "0" }).axes.body?.answer, "kept");
+  assert.equal(answers({ initial_body: "0" }).axes.body?.answer, "left");
+  assert.equal(answers({ roast: "0" }).axes.roast?.answer, "tapped");
+  assert.equal(answers({ hidden: "1", more: "" }).wordsAnswer, null);
+  assert.equal(answers({ hidden: "1", more: "", body: "2" }).axes.body?.answer, "blind");
+  assert.equal(answers({ none: "1" }).wordsAnswer, "tapped");
+  assert.deepEqual(answers({ order: "pine", word_citrus: "1", word_pine: "1" }).words, [
+    "pine",
+    "citrus",
+  ]);
+  const { opening, choices } = parseForm(form, true);
+  assert.deepEqual(decide(opening, choices, left), left);
+  assert.equal(
+    decide(opening, { ...choices, stops: { body: 2 } }, left).axes.body?.answer,
+    "tapped",
+  );
+});
+void test("bounded plain opening fields and complete vocabulary", () => {
+  assert.equal(vocabulary.length, 148);
+  assert.ok(common.every((w) => vocabulary.includes(w)));
+  for (const bad of [
+    { body: "1.5" },
+    { shown_body: "5" },
+    { hidden: "true" },
+    { word_fake: "1" },
+    { top: "pine,pine" },
+    { more: "finish" },
+    { fill: "bad" },
+  ])
+    assert.throws(() => parseForm({ ...form, ...bad }, true));
+  const post = {
+    ...form,
+    note: "a".repeat(2000),
+    ...Object.fromEntries(vocabulary.map((w) => ["word_" + w, "1"])),
+  };
+  const parsed = parseForm(post, true);
+  assert.equal(parsed.choices.words?.length, 148);
+  assert.equal(parsed.error, "Choose three at most.");
+});
