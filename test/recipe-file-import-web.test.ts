@@ -125,6 +125,8 @@ function postImport(
     redirect: "manual",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
+      // Encoding the next multi-megabyte payload can outlast the idle socket.
+      connection: "close",
       cookie: browser.cookie,
       origin: options.origin ?? ORIGIN,
     },

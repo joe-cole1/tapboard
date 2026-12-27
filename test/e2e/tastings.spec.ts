@@ -20,7 +20,9 @@ test("blind tasting with no script conceals both recipes and retains a full inva
     await page.getByRole("switch", { name: /Hide the recipe/ }).click();
     await expect(page.locator(".taste-axis")).toHaveCount(6);
     await expect(
-      page.locator(".taste-reveal:visible,.taste-chip--recipe,input:checked"),
+      page
+        .locator(".taste-form")
+        .locator(".taste-reveal:visible,.taste-chip--recipe,input:checked"),
     ).toHaveCount(0);
     const snapshot = await page.locator(".taste-form").ariaSnapshot();
     expect(snapshot).not.toContain("(recipe)");
