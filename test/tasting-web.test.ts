@@ -339,7 +339,7 @@ void test("the six visible beer bars record low predictions and tally taps in Ca
   for (const query of ["", "&recipe=1", "&style=1", "&recipe=1&style=1"]) {
     const html = await admin.get(root + "/taste?start=1" + query);
     assert.deepEqual(
-      [...html.matchAll(/<legend[^>]*>([^<]+)<\/legend>/gu)].map((m) => m[1]),
+      [...html.matchAll(/class="taste-axis">\s*<legend[^>]*>([^<]+)<\/legend>/gu)].map((m) => m[1]),
       ["Bitterness", "Body", "Finish", "Hop aroma", "Roast", "Tartness"],
     );
     assert.doesNotMatch(html, /More bars|name="more"/u);
