@@ -1,39 +1,57 @@
 <% layout("/layouts/admin", { page: it.page }) %>
 <%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
 <main id="main-content" class="admin-page">
-  <%~ include("/partials/page-header", { title: "Calibration", intro: "One answer per beer and bar, across all tasting modes. Percentages start at 10 beers per comparison." }) %>
+  <%~ include("/partials/page-header", {
+    title: "Calibration",
+    intro: "One answer per beer and bar, across all tasting modes. Percentages start at 10 beers per comparison.",
+  }) %>
   <% if (!it.report.hasEligibleAnswers) { %>
-    <section class="card" aria-labelledby="calibration-empty">
-      <h2 id="calibration-empty">No calibration answers yet</h2>
-      <% if (it.report.hasTastings) { %><p>There are tastings, but none has an eligible beer answer for these bars.</p><% } %>
+    <section class="card stack" aria-labelledby="calibration-empty">
+      <%~ include("/partials/section-heading", { id: "calibration-empty", title: "No calibration answers yet" }) %>
+      <% if (it.report.hasTastings) { %>
+        <p class="muted">There are tastings, but none has an eligible beer answer for these bars.</p>
+      <% } %>
       <p>Save a tasting for a beer to compare it with the recipe estimates.</p>
-      <a href="/admin/beverages">Back to Beverages</a>
+      <div class="cluster">
+        <a class="button button--secondary button--small" href="/admin/beverages">Back to Beverages</a>
+      </div>
     </section>
   <% } else { %>
-    <% for (const group of [{key: "all", label: "All tasting modes"}, {key: "blind", label: "Blind answers"}]) { %>
+    <% for (const group of [
+      { key: "all", label: "All tasting modes", intro: "Includes answers given with guidance and recipe predictions left as is." },
+      { key: "blind", label: "Blind answers", intro: "Answers given with both engine predictions and BJCP style guidance off." },
+    ]) { %>
     <section aria-labelledby="calibration-<%= group.key %>">
-      <h2 id="calibration-<%= group.key %>"><%= group.label %></h2>
-      <% if(group.key === "all"){ %><p>Includes answers given with guidance and recipe predictions left as is.</p><% } %>
-      <table class="table table--wide">
+      <%~ include("/partials/section-heading", {
+        id: "calibration-" + group.key,
+        title: group.label,
+        intro: group.intro,
+      }) %>
+      <table class="table calibration-table">
         <caption class="sr-only"><%= group.label %> compared with current and stored estimates</caption>
         <thead><tr><th scope="col">Bar</th><th scope="col">Today</th><th scope="col">When tasted</th></tr></thead>
         <tbody>
           <% for (const bar of it.report.bars) { %>
             <tr>
-              <th scope="row"><%= bar.label %>
-                <% if(group.key === "all" && bar.styleOnly){ %><br><small><%= bar.styleOnly %> with style guidance only</small><% } %>
-              </th>
-              <% for (const [label, counts] of group.key === "all" ? [["Today",bar.allToday],["When tasted",bar.allWhenTasted]] : [["Today",bar.today],["When tasted",bar.whenTasted]]) { %>
+              <th scope="row"><%= bar.label %><% if (group.key === "all" && bar.styleOnly) { %><br><small><%=
+                bar.styleOnly %> with style guidance only</small><% } %></th>
+              <% for (const [label, counts] of group.key === "all"
+                ? [["Today", bar.allToday], ["When tasted", bar.allWhenTasted]]
+                : [["Today", bar.today], ["When tasted", bar.whenTasted]]) { %>
                 <td data-label="<%= label %>">
-                  <strong><%= counts.n %> <%= counts.n === 1 ? "beer" : "beers" %></strong>
-                  <% if (counts.n < 10) { %> · <%= 10 - counts.n %> more needed<% } %>
+                  <strong><%= counts.n %> <%= counts.n === 1 ? "beer" : "beers" %></strong><% if (counts.n < 10) { %> · <%=
+                    10 - counts.n %> more needed<% } %>
                   <% if (counts.n > 0) { %>
-                    <br><%= counts.exact %> exact<% if (counts.n >= 10) { %> (<%= Math.round(100 * counts.exact / counts.n) %>%)<% } %>
-                    · <%= counts.oneOff %> one off · <%= counts.twoPlus %> two or more off
-                    <br><%= counts.tooLow %> too low · <%= counts.tooHigh %> too high
+                    <span class="calibration-line"><%= counts.exact %> exact<% if (counts.n >= 10) { %> (<%=
+                      Math.round(100 * counts.exact / counts.n) %>%)<% } %> · <%= counts.oneOff %> one off · <%=
+                      counts.twoPlus %> two or more off</span>
+                    <span class="calibration-line calibration-line--meta"><%= counts.tooLow %> too low · <%=
+                      counts.tooHigh %> too high</span>
                   <% } %>
                   <% if (counts.missingEstimate) { %>
-                    <br><%= counts.missingEstimate %> <%= counts.missingEstimate === 1 ? "beer" : "beers" %> without <%= label === "Today" ? "a current estimate" : "a stored estimate" %>
+                    <span class="calibration-line calibration-line--meta"><%= counts.missingEstimate %> <%=
+                      counts.missingEstimate === 1 ? "beer" : "beers" %> without <%=
+                      label === "Today" ? "a current estimate" : "a stored estimate" %></span>
                   <% } %>
                 </td>
               <% } %>
@@ -44,8 +62,12 @@
     </section>
     <% } %>
     <section aria-labelledby="calibration-visible">
-      <h2 id="calibration-visible">With the recipe showing</h2>
-      <table class="table table--wide">
+      <%~ include("/partials/section-heading", {
+        id: "calibration-visible",
+        title: "With the recipe showing",
+        intro: "How tastings with predictions on responded to the stored estimate.",
+      }) %>
+      <table class="table table--wide calibration-table">
         <caption class="sr-only">Counts for answers given with the recipe showing</caption>
         <thead><tr><th scope="col">Bar</th><th scope="col">Left as is</th><th scope="col">Tapped same</th>
           <th scope="col">Tapped higher</th><th scope="col">Tapped lower</th><th scope="col">No stored estimate</th></tr></thead>
@@ -64,36 +86,43 @@
       </table>
     </section>
     <% if (it.report.evidence.length) { %>
-      <details class="disclosure card">
-        <summary>Recipe evidence</summary>
-        <ul>
-          <% for (const beer of it.report.evidence) { %>
-            <li>
-              <a href="/admin/beverages/<%= beer.id %>/flavor"><%= beer.name %></a>
-              <ul>
-                <% for (const bar of beer.bars) { %>
-                  <li><strong><%= bar.axis %></strong>
-                    <% if (bar.estimateDiffers) { %> · Current estimate differs from stored estimate<% } %>
-                    <% if (bar.recipeSavedSinceTasting) { %> · Recipe saved since tasting<% } %>
-                  </li>
-                <% } %>
-              </ul>
-            </li>
-          <% } %>
-        </ul>
-        <p>A source snapshot can change because of batch facts or metadata.
-          A stop can change because of the recipe, its numbers, the catalog, or the engine.</p>
-      </details>
+      <section aria-labelledby="calibration-evidence-heading">
+        <%~ include("/partials/section-heading", { id: "calibration-evidence-heading", title: "Details" }) %>
+        <details class="disclosure">
+          <summary>Recipe evidence</summary>
+          <ul class="compact-list">
+            <% for (const beer of it.report.evidence) { %>
+              <li>
+                <a href="/admin/beverages/<%= beer.id %>/flavor"><%= beer.name %></a>
+                <ul class="compact-list">
+                  <% for (const bar of beer.bars) { %>
+                    <li><strong><%= bar.axis %></strong>
+                      <% if (bar.estimateDiffers) { %> · Current estimate differs from stored estimate<% } %>
+                      <% if (bar.recipeSavedSinceTasting) { %> · Recipe saved since tasting<% } %>
+                    </li>
+                  <% } %>
+                </ul>
+              </li>
+            <% } %>
+          </ul>
+          <p class="muted">A source snapshot can change because of batch facts or details.
+            A stop can change because of the recipe, its numbers, the catalog, or the engine.</p>
+        </details>
+      </section>
     <% } %>
   <% } %>
   <details class="disclosure">
     <summary>How these counts work</summary>
-    <p>Each bar uses the earliest eligible answer for each beer. Green tastings are excluded. A later kept answer may confirm a green tasting if the surviving history connects them without a gap.</p>
+    <p>Each bar uses the earliest eligible answer for each beer. Green tastings are excluded.
+      A later kept answer may confirm a green tasting if the surviving history connects them without a gap.</p>
     <p>Today uses the current recipe and engine. When tasted uses the estimate saved with the answer.
-      Each comparison counts the beers for which its estimate is available. Too low and too high describe the direction of the recipe estimate.</p>
-    <p>With predictions on, leaving an estimated bar as is counts as agreement, including None and Subtle. A tapped answer counts as the same, higher or lower than the stored estimate.</p>
+      Each comparison counts the beers for which its estimate is available.
+      Too low and too high describe the direction of the recipe estimate.</p>
+    <p>With predictions on, leaving an estimated bar as is counts as agreement, including None and Subtle.
+      A tapped answer counts as the same, higher or lower than the stored estimate.</p>
     <p>When predictions are off, the server stores the recipe estimate at save time for each answered bar.</p>
-    <p>Agreement across all modes includes accepted recipe predictions. The blind breakdown counts answers given with both kinds of guidance off.
+    <p>Agreement across all modes includes accepted recipe predictions.
+      The blind breakdown counts answers given with both kinds of guidance off.
       Flavor can change with age and between Filled Kegs.</p>
   </details>
 </main>

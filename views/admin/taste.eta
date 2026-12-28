@@ -13,29 +13,35 @@
 </label>
 <label class="switch switch--touch">
 <input class="switch__control" type="checkbox" role="switch" name="style" value="1"
-  <% if(!it.matched){ %>disabled<% }else if(it.style){ %>checked<% } %> />Show BJCP style
+  <% if(!it.matched){ %>disabled<% }else if(it.style){ %>checked<% } %> />
+<span>Show BJCP style<% if(it.matched){ %><small><%= it.matched.name %> (BJCP <%= it.matched.code %>)</small>
+<% }else{ %><small>Set a BJCP style below to use style guidance.</small><% } %></span>
 </label>
-<% if(!it.matched){ %><p class="muted">Set a BJCP style below to use style guidance.</p><% } %>
 <button type="submit" class="button button--primary button--touch">Start tasting</button>
 </form>
 <%~ include("/partials/tasting-style-picker", { ...it.styleChoice, path:it.path, returnTo:"taste", tap:it.tap, csrf:it.page.csrfToken }) %>
-<p><a class="text-link" href="<%= it.styleHref %>"><%= it.styleName?"Change style":"Set the style" %></a></p>
+<p class="muted">Public style name: <a class="text-link" href="<%= it.styleHref %>"><%= it.styleName?"Edit beverage style":"Set beverage style" %></a></p>
 <% }else{ %>
+<div class="taste-intro">
 <% if(!it.hidden||it.style){ %>
 <% const facts=[it.style?it.style.name+" (BJCP "+it.style.code+")":it.styleName,it.abv!=null?it.abv+"%":null,it.ibu!=null?it.ibu+" IBU":null].filter(Boolean).join(" · "); %>
 <p><% if(facts){ %><%= facts %> · <% } %><a class="text-link" href="<%= it.styleHref %>"><%= it.styleName?"Change style":"Set the style" %></a></p>
 <% } %>
 <% if(it.styleSummary){ %><p class="muted"><%= it.styleSummary %></p><% } %>
 <% if(it.previous&&!it.edit){ %><p class="muted">Last tasted <%= it.previous %>.</p><% } %>
-<p class="cluster"><span class="taste-key taste-brick--chosen" aria-hidden="true"></span> You
-<% if(it.showRecipe){ %><span class="taste-key taste-chip--recipe" aria-hidden="true"><span class="taste-dot"></span></span> Recipe<% } %>
-<% if(it.style){ %><span class="taste-range-key" aria-hidden="true"></span> Usual for the style<% } %></p>
+<% if(it.showRecipe||it.style){ %>
+<ul class="taste-legend" aria-label="What the bars show">
+<li class="taste-legend__item"><span class="taste-key taste-brick--chosen" aria-hidden="true"></span> You</li>
+<% if(it.showRecipe){ %><li class="taste-legend__item"><span class="taste-key taste-chip--recipe" aria-hidden="true"><span class="taste-dot"></span></span> Recipe</li><% } %>
+<% if(it.style){ %><li class="taste-legend__item"><span class="taste-range-key" aria-hidden="true"></span> Usual for the style</li><% } %>
+</ul>
+<% } %>
 <p><%= it.edit?"Only what you change is updated.":it.hidden?"Anything you don’t answer is skipped in your tasting."
   :it.previous?"What you see is what gets saved. Tap only what has changed."
   :it.beer?"What you see is what gets saved. Leave a bar alone if you agree with the recipe.":"Choose the values you taste." %></p>
 <% if(!it.edit){ %><p class="muted">Saving updates the guest Story wherever this drink is on tap and Flavor is visible.<% if(it.beer){ %>
-  Guests can still see recipe estimates for bars you skip.<% } %></p><% } %>
-<% if(!it.edit&&it.beer){ %><p><a class="text-link" href="<%= it.restartHref %>">Start over</a></p><% } %>
+  Guests can still see recipe estimates for bars you skip.<% } %><% if(it.beer){ %> <a class="text-link" href="<%= it.restartHref %>">Start over</a><% } %></p><% } %>
+</div>
 <form class="form taste-form" action="<%= it.action %>" method="post" data-fold="<%= String(it.fold) %>">
 <%~ include("/partials/hidden-fields",{fields:[{name:"_csrf",value:it.page.csrfToken},...it.fields]}) %>
 <% if(it.error?.field==="answers"){ %><p class="error" role="alert" tabindex="-1"><%= it.error.message %></p><% } %>
@@ -76,7 +82,7 @@
 </button>
 <% } %>
 <output class="autosave-status" role="status" data-tasting-status></output>
-<% if(it.style){ %><p class="muted">Style reference <a href="<%= it.style.source %>">BJCP 2021 Beer Style Guidelines</a>.</p><% } %>
+<% if(it.style){ %><p class="muted taste-credit">Style reference <a href="<%= it.style.source %>">BJCP 2021 Beer Style Guidelines</a>.</p><% } %>
 </form>
 <% } %>
 </div>

@@ -58,11 +58,13 @@ if (form) {
     for (const c of chips)
       c.nextElementSibling.textContent = c.checked ? String(picked.indexOf(word(c)) + 1) : "";
     hint.textContent =
-      picked.length >= 3
-        ? "That’s three. Tap one again to remove it."
-        : picked.length || none.checked
-          ? "Pick up to three, strongest first."
-          : initial;
+      picked.length > 3
+        ? `Too many words chosen (${picked.length} of 3). Tap one to remove it.`
+        : picked.length === 3
+          ? "That’s three. Tap one again to remove it."
+          : picked.length || none.checked
+            ? "Pick up to three, strongest first."
+            : initial;
   }
   group.addEventListener("change", (e) => {
     const c = e.target;

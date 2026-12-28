@@ -384,9 +384,6 @@
     gap: var(--space-1-5);
     margin-block: var(--space-3);
   }
-  .muted {
-    color: var(--muted);
-  }
   .empty-state {
     color: var(--muted);
   }
@@ -399,10 +396,31 @@
     width: 100%;
     min-height: 4rem;
     font-size: var(--text-title);
+    text-align: center;
+  }
+  .tag-actions + .cluster {
+    margin-block-start: var(--space-4);
   }
   .tag-actions small {
     display: block;
     font-weight: normal;
+  }
+  .calibration-table :is(th, td) {
+    font-variant-numeric: tabular-nums;
+  }
+  .calibration-table tbody th[scope="row"] small {
+    display: inline-block;
+    margin-top: var(--space-1);
+    color: var(--muted);
+    font-weight: var(--weight-regular);
+  }
+  .calibration-line {
+    display: block;
+    margin-top: var(--space-1);
+  }
+  .calibration-line--meta {
+    color: var(--muted);
+    font-size: var(--text-small);
   }
   .choice {
     display: flex;

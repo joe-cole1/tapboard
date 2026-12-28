@@ -4,21 +4,32 @@
   <div class="taste-sheet">
     <%~ include("/partials/page-header", it.header) %>
     <p class="error" role="alert"><%= it.message %> This draft was not saved.</p>
-    <p>Keep this page open while you reopen Flavor or start a fresh tasting.</p>
-    <% if (it.bars.length) { %>
-      <dl class="key-value-list">
-        <% for (const bar of it.bars) { %><div><dt><%= bar.label %></dt><dd><%= bar.value %></dd></div><% } %>
-      </dl>
-    <% } %>
-    <% if (it.words?.length) { %><p>Flavor words · <%= it.words.join(", ") %></p><% } %>
-    <% if (it.stillGreen) { %><p>Marked as still tasting green.</p><% } %>
-    <% if (it.note) { %>
-      <label class="field">Draft note<textarea readonly rows="5">
+    <p class="muted">Keep this page open while you reopen Flavor or start a fresh tasting.</p>
+    <section class="card stack" aria-labelledby="conflict-draft-heading">
+      <%~ include("/partials/section-heading", { id: "conflict-draft-heading", title: "Unsaved draft" }) %>
+      <% if (it.bars.length || it.words?.length || it.stillGreen) { %>
+        <dl class="key-value-list">
+          <% for (const bar of it.bars) { %><div><dt><%= bar.label %></dt><dd><%= bar.value %></dd></div><% } %>
+          <% if (it.words?.length) { %>
+            <div><dt>Flavor words</dt><dd><%= it.words.map((w) => w[0].toUpperCase() + w.slice(1)).join(", ") %></dd></div>
+          <% } %>
+          <% if (it.stillGreen) { %><div><dt>Condition</dt><dd>Still tastes green</dd></div><% } %>
+        </dl>
+      <% } %>
+      <% if (it.note) { %>
+        <div class="stack" data-copy-group>
+          <label class="field">Draft note<textarea id="conflict-draft-note" readonly rows="5">
 <%= it.note %></textarea></label>
-    <% } %>
+          <div class="cluster">
+            <button class="button button--secondary button--small" type="button" data-copy-target="conflict-draft-note" hidden>Copy note</button>
+            <output class="confirm-prompt__status" data-copy-status aria-live="polite"></output>
+          </div>
+        </div>
+      <% } %>
+    </section>
     <div class="cluster">
+      <a class="button button--primary button--touch" href="<%= it.newHref %>" target="_blank" rel="noopener">Start a tasting (new tab)</a>
       <a class="button button--secondary button--touch" href="<%= it.flavorHref %>" target="_blank" rel="noopener">Open Flavor (new tab)</a>
-      <a class="button button--secondary button--touch" href="<%= it.newHref %>" target="_blank" rel="noopener">Start a tasting (new tab)</a>
     </div>
   </div>
 </main>

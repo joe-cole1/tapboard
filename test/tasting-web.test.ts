@@ -840,3 +840,21 @@ void test("a private BJCP choice survives opening from either page and reaches g
   await admin.post(root + "/tasting-style", { style: "", returnTo: "info" });
   assert.match(await admin.get(root + "/taste"), /Set BJCP tasting style/u);
 });
+
+void test("System tasting defaults save live through autosave and persist across reloads", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const repo = new TastingRepository(db);
+  const saved = await admin.autosave("/admin/system/tasting", {
+    recipe: "false",
+    style: "1",
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: false, showStyle: true });
+  const restored = await admin.autosave("/admin/system/tasting", {
+    recipe: "1",
+    style: "false",
+  });
+  assert.equal(restored.status, 200);
+  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: true, showStyle: false });
+});
