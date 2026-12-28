@@ -272,7 +272,7 @@ Vessels come from a finite 17-ID Fill Glass catalog with static SVG contours, bo
 
 ## Tasting parties
 
-The Beverage’s Flavor tab starts one party per Filled Keg. The party follows that Fill between Taps. Taking it off tap closes voting. A Mystery party must hide the name and details and can show engine predictions or group previews only while Mystery reveals Flavor. Changing Mystery closes voting if the saved choices would disclose anything newly hidden.
+The Beverage’s Flavor tab starts one party per Filled Keg, or one party for the beverage itself when it is off tap. A party tied to a Fill follows it between Taps. Taking that Fill off tap closes voting. A Mystery party must hide the name and details and can show engine predictions or group previews only while Mystery reveals Flavor. Changing Mystery closes voting if the saved choices would disclose anything newly hidden.
 
 Migration 4 adds `tasting_parties` for fixed settings, the Fill, the opening predictions, lifecycle and totals, and `tasting_party_answers` for one editable response per browser digest. The unique open-party index is scoped to the Fill. Reading a party or handling an action applies its deadlines without a new background job. Voting ends 24 hours after start. If 30 days pass after closure without a decision, the next party read or action stores counts and removes the individual rows. Taking a Fill off tap or deleting it preserves the closed party with the Beverage. Deleting the Beverage deletes its party, answers and share link.
 

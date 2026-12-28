@@ -81,6 +81,23 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
     const timeZone = d.displayService.getSettings().timeZone;
     const list = id ? partyService.list(id) : [];
     const servings = id ? partyService.servings(id) : [];
+    const offTapParty = id && !servings.length ? partyService.openOffTapParty(id) : undefined;
+    const options = servings.length
+      ? servings.map((serving) => ({
+          ...serving,
+          key: String(serving.tapNumber),
+          label: "Tap " + serving.tapNumber,
+        }))
+      : [
+          {
+            fillId: "",
+            key: "off-tap",
+            label: "Off tap",
+            openPartyId: offTapParty,
+            mystery: 0,
+            revealSensory: null,
+          },
+        ];
     renderAdmin(
       d,
       response,
@@ -98,7 +115,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
         id,
         root,
         hasOrigin: !!parseCanonicalOrigin(d.canonicalOrigin),
-        servings: servings.map((serving) => ({
+        servings: options.map((serving) => ({
           ...serving,
           intent: randomUUID(),
           openHref: serving.openPartyId ? detailPath(serving.openPartyId) : null,
@@ -135,7 +152,9 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
         };
       });
     const latest =
-      party.endedAt && !party.decision ? d.tastingService.latest(party.beverageId) : undefined;
+      party.endedAt && !party.decision
+        ? d.tastingService.latestPublic(party.beverageId)
+        : undefined;
     const wordResult = totals && resultWords(totals);
     renderAdmin(d, response, request, context, "/admin/tasting-party", "Tasting party", navPath, {
       breadcrumbParents: [
@@ -171,9 +190,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
   registerAdminGet(d, root + "/:partyId/presentation", (request, response, _context, params) => {
     const view = partyService.presentation(requireUuid(params.partyId, "party"));
     const { theme, accent, font } = d.displayService.getSettings();
-    const identity =
-      view.identity &&
-      d.storyService.getPartyDrink(view.identity.tapId, view.identity.assignmentId);
+    const identity = view.identity && d.storyService.getPartyDrink(view.identity);
     const style = view.group
       ? partyStyle(d.storyService, view.identity, view.styleCode)
       : undefined;
@@ -245,7 +262,7 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
       const id = partyService.start({
         id: requireUuid(form.id, "party"),
         beverageId: requireUuid(form.beverage, "beverage"),
-        fillId: requireUuid(form.fill, "keg"),
+        fillId: form.fill === "" ? null : requireUuid(form.fill, "keg"),
         showPredictions: flag(form.predictions ?? "0", "engine predictions"),
         showBeer: flag(form.identity, "beer details"),
         showGroupImmediately: flag(form.group ?? "0", "group results"),

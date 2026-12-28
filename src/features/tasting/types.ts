@@ -23,6 +23,7 @@ export interface Tasting extends Answers {
   updatedAt: string;
   note: string | null;
   stillGreen: boolean;
+  isPublic: boolean;
 }
 export interface Opening {
   hidden: boolean;

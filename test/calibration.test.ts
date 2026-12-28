@@ -29,6 +29,7 @@ function taste(
   { green = false, id = randomUUID(), date = tastedAt } = {},
 ) {
   new TastingRepository(database).write({
+    isPublic: true,
     id,
     beverageId,
     axes,

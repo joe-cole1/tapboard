@@ -83,6 +83,7 @@ const NOTHING_ON_TAP = "Nothing on this Tap";
 
 export interface PublicStoryServiceDependencies {
   readonly latestTasting?: (id: string) => Answers | undefined;
+  readonly latestAdminTasting?: (id: string) => Answers | undefined;
   readonly tapService: TapService;
   readonly beverageService: BeverageService;
   readonly fillService: FillService;
@@ -631,20 +632,24 @@ export class PublicStoryService {
   }
 
   /** The current assignment can move to another Tap while the drink remains the same. */
-  getPartyDrink(tapId: string, assignmentId: string) {
+  getPartyDrink(identity: { tapId: string; assignmentId: string } | { beverageId: string }) {
     return orMissing(() => {
-      const tap = this.#dependencies.tapService.getTap(tapId);
-      if (tap.isRetired || tap.activeAssignment?.id !== assignmentId) return undefined;
-      const policy = mysteryVisibilityPolicy(
-        this.#dependencies.tapService.getAssignmentMystery(tap.id),
-      );
-      if (policy.enabled) return undefined;
-      const detail = this.#dependencies.beverageService.getBeverage(
-        tap.activeAssignment.beverageId,
-      );
+      let beverageId: string;
+      if ("beverageId" in identity) beverageId = identity.beverageId;
+      else {
+        const tap = this.#dependencies.tapService.getTap(identity.tapId);
+        if (tap.isRetired || tap.activeAssignment?.id !== identity.assignmentId) return undefined;
+        if (
+          mysteryVisibilityPolicy(this.#dependencies.tapService.getAssignmentMystery(tap.id))
+            .enabled
+        )
+          return undefined;
+        beverageId = tap.activeAssignment.beverageId;
+      }
+      const detail = this.#dependencies.beverageService.getBeverage(beverageId);
       const { beverageName, style, abv, ibu } = this.#presentation(
         detail.effectivePresentation,
-        policy,
+        mysteryVisibilityPolicy(DEFAULT_MYSTERY),
       );
       return { beverageName, style, abv, ibu };
     });
@@ -661,8 +666,10 @@ export class PublicStoryService {
 
   /** Authenticated callers receive bounded input provenance and model diagnostics. */
   getAdminBeverageGuidance(beverageId: string): AdminBeverageGuidance {
-    const { publicGuidance, calculation, inputs, manualOverrides, detail } =
-      this.#beverageGuidance(beverageId);
+    const { publicGuidance, calculation, inputs, manualOverrides, detail } = this.#beverageGuidance(
+      beverageId,
+      this.#dependencies.latestAdminTasting ?? this.#dependencies.latestTasting,
+    );
     return {
       ...publicGuidance,
       flavorDetails: {
@@ -681,7 +688,7 @@ export class PublicStoryService {
     };
   }
 
-  #beverageGuidance(beverageId: string) {
+  #beverageGuidance(beverageId: string, latestTasting = this.#dependencies.latestTasting) {
     const detail = this.#dependencies.beverageService.getBeverage(beverageId);
     const snapshots = [...this.#recipeSnapshots(detail, beverageId)].sort(
       (left, right) => right.version - left.version,
@@ -710,12 +717,7 @@ export class PublicStoryService {
         ) as SensoryPredictionMap)
       : {};
     const publicGuidance: PublicBeverageGuidance = {
-      ...effective(
-        calculation,
-        inputs,
-        detail.sensoryOverrides,
-        this.#dependencies.latestTasting?.(beverageId),
-      ),
+      ...effective(calculation, inputs, detail.sensoryOverrides, latestTasting?.(beverageId)),
       customRecipe,
       sourceRecipes,
       activeSourceLabel:

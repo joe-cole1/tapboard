@@ -6,6 +6,7 @@
     <% if(it.tap){ %><input type="hidden" name="tap" value="<%= it.tap %>" /><% } %>
     <% if(it.guidance){ %>
       <input type="hidden" name="showRecipe" value="<%= it.guidance.showRecipe?"1":"0" %>" />
+      <input type="hidden" name="public" value="<%= it.guidance.isPublic?"1":"0" %>" />
       <% if(it.guidance.showStyle!==undefined){ %><input type="hidden" name="showStyle" value="<%= it.guidance.showStyle?"1":"0" %>" /><% } %>
     <% } %>
     <label class="field">BJCP style

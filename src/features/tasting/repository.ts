@@ -2,12 +2,13 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import type { TastingAxis } from "../story/flavor/recipe-flavor.ts";
 import type { Tasting, AxisAnswer, TastingGuidance } from "./types.ts";
 
-type Parent = Omit<Tasting, "words" | "axes" | "stillGreen"> & {
+type Parent = Omit<Tasting, "words" | "axes" | "stillGreen" | "isPublic"> & {
   green: number;
+  isPublic: number;
   kegNumber: number | null;
 };
 const columns = `SELECT t.id,t.beverage_id AS beverageId,t.fill_id AS fillId,t.tasted_at AS tastedAt,t.updated_at AS updatedAt,
-t.still_green AS green,t.note,t.words_answer AS wordsAnswer,k.keg_number AS kegNumber
+t.still_green AS green,t.is_public AS isPublic,t.note,t.words_answer AS wordsAnswer,k.keg_number AS kegNumber
 FROM beverage_tastings t LEFT JOIN fills f ON f.id=t.fill_id LEFT JOIN kegs k ON k.id=f.keg_id`;
 const latest = " ORDER BY t.tasted_at DESC,t.rowid DESC";
 
@@ -27,7 +28,7 @@ export class TastingRepository {
     this.#db = db;
   }
   #load(row: Parent) {
-    const { green, ...parent } = row;
+    const { green, isPublic, ...parent } = row;
     const axes: Tasting["axes"] = {};
     for (const { axis, styleGuided, ...answer } of this.#db
       .prepare<
@@ -45,22 +46,28 @@ export class TastingRepository {
       )
       .all(row.id)
       .map((x) => x.word);
-    return { ...parent, stillGreen: green === 1, axes, words };
+    return { ...parent, stillGreen: green === 1, isPublic: isPublic === 1, axes, words };
   }
   get(id: string) {
     const row = this.#db.prepare<[string], Parent>(columns + " WHERE t.id=?").get(id);
     return row && this.#load(row);
   }
-  latest(beverageId: string) {
+  latest(beverageId: string, publicOnly = false) {
     const row = this.#db
-      .prepare<[string], Parent>(columns + " WHERE t.beverage_id=?" + latest + " LIMIT 1")
+      .prepare<[string], Parent>(
+        columns +
+          " WHERE t.beverage_id=?" +
+          (publicOnly ? " AND t.is_public=1" : "") +
+          latest +
+          " LIMIT 1",
+      )
       .get(beverageId);
     return row && this.#load(row);
   }
   history(beverageId: string) {
     return this.#db
-      .prepare<[string], Pick<Parent, "id" | "updatedAt" | "tastedAt" | "kegNumber">>(
-        "SELECT t.id,t.updated_at AS updatedAt,t.tasted_at AS tastedAt,k.keg_number AS kegNumber FROM beverage_tastings t LEFT JOIN fills f ON f.id=t.fill_id LEFT JOIN kegs k ON k.id=f.keg_id WHERE t.beverage_id=?" +
+      .prepare<[string], Pick<Parent, "id" | "updatedAt" | "tastedAt" | "kegNumber" | "isPublic">>(
+        "SELECT t.id,t.updated_at AS updatedAt,t.tasted_at AS tastedAt,k.keg_number AS kegNumber,t.is_public AS isPublic FROM beverage_tastings t LEFT JOIN fills f ON f.id=t.fill_id LEFT JOIN kegs k ON k.id=f.keg_id WHERE t.beverage_id=?" +
           latest,
       )
       .all(beverageId);
@@ -167,7 +174,7 @@ export class TastingRepository {
       ).run(t.updatedAt, t.note, Number(t.stillGreen), t.wordsAnswer, t.id);
     else
       db.prepare(
-        "INSERT INTO beverage_tastings(id,beverage_id,fill_id,tasted_at,updated_at,still_green,note,words_answer) VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO beverage_tastings(id,beverage_id,fill_id,tasted_at,updated_at,still_green,note,words_answer,is_public) VALUES(?,?,?,?,?,?,?,?,?)",
       ).run(
         t.id,
         t.beverageId,
@@ -177,6 +184,7 @@ export class TastingRepository {
         Number(t.stillGreen),
         t.note,
         t.wordsAnswer,
+        Number(t.isPublic),
       );
     for (const axis of Object.keys(previous?.axes ?? {}) as TastingAxis[]) {
       if (!t.axes[axis])

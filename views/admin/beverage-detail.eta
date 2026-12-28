@@ -397,7 +397,7 @@
       <% for (const [i, t] of it.history.entries()) { %>
         <article class="card">
           <div class="header-row">
-            <h3><%= t.date %> · <%= t.kegNumber == null ? "No keg" : "Keg " + t.kegNumber %></h3>
+            <h3><%= t.date %> · <%= t.kegNumber == null ? "No keg" : "Keg " + t.kegNumber %><% if (!t.isPublic) { %> · Private<% } %></h3>
             <% if (i === 0) { %>
               <a class="button button--secondary button--small" href="<%= it.base %>/taste?tasting=<%= t.id %>">Change this tasting</a>
             <% } %>
