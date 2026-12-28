@@ -981,6 +981,28 @@
     min-height: 3rem;
     padding-inline: var(--space-5);
   }
+  @media (max-width: 40rem) {
+    .story-rating .cluster {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr 1fr;
+      gap: var(--space-1);
+    }
+    .story-rating .button {
+      width: 100%;
+      gap: var(--space-1);
+      padding: var(--space-1);
+      font-size: var(--text-small);
+    }
+    .story-rating__likes,
+    .story-rating__answer {
+      grid-column: 1 / -1;
+    }
+  }
+  @media (max-width: 26rem) {
+    .story-rating .button {
+      flex-direction: column;
+    }
+  }
   .story-rating__answer {
     color: var(--muted);
     font-weight: var(--weight-strong);
