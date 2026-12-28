@@ -72,11 +72,12 @@ void test("both-off raw tasting HTML is identical for beers with different recip
   assert.doesNotMatch(forms[0]!, /name="shown_/u);
 });
 
-void test("style-only raw tasting HTML excludes shown fields and any comparison with the beer's IBU", async (ctx) => {
+void test("style-only raw tasting HTML excludes shown fields and any comparison with the beer's IBU, also after an error", async (ctx) => {
   const db = openDatabase(":memory:");
   const admin = await adminApp(ctx, db);
   const beverages = createBeverageService(db);
   const forms = [];
+  const redrawn = [];
   for (const ibu of [27, 70]) {
     const { beverage } = beverages.createCustomBeverage({
       name: "Style fixture",
@@ -88,6 +89,13 @@ void test("style-only raw tasting HTML excludes shown fields and any comparison 
     const root = "/admin/beverages/" + beverage.id;
     const html = await admin.get(root + "/taste?start=1&style=1");
     forms.push(normalizedTastingHtml(html, "Style fixture"));
+    const refused = await admin.submit(root + "/tastings", {
+      ...fields(html),
+      none: "1",
+      word_pine: "1",
+    });
+    assert.match(refused.body, /not both/u);
+    redrawn.push(normalizedTastingHtml(refused.body, "Style fixture"));
     const both = await admin.get(root + "/taste?start=1&style=1&recipe=1");
     assert.match(
       both,
@@ -97,8 +105,11 @@ void test("style-only raw tasting HTML excludes shown fields and any comparison 
     );
   }
   assert.equal(forms[0], forms[1]);
-  assert.doesNotMatch(forms[0]!, /name="shown_/u);
-  assert.match(forms[0]!, /Strength and color are usual for the style\./u);
+  assert.equal(redrawn[0], redrawn[1]);
+  for (const html of [forms[0]!, redrawn[0]!]) {
+    assert.doesNotMatch(html, /name="shown_/u);
+    assert.match(html, /Strength and color are usual for the style\./u);
+  }
 });
 
 void test("blind and style-only saves use current estimates and ignore posted stops, including on error", async (ctx) => {
@@ -337,11 +348,35 @@ void test("editing only a previous tasting's note preserves its skipped bars", a
   assert.deepEqual(latest?.axes, axes);
 });
 
-void test("guests never see Subtle hop aroma on Story while legacy JSON retains the stop", async (ctx) => {
+void test("None and Subtle predictions save as shown when the recipe changes under an open form", async (ctx) => {
   const db = openDatabase(":memory:");
   const admin = await adminApp(ctx, db);
   const beverages = createBeverageService(db);
-  const beer = offlineBeer(beverages, 6, "Guest fixture");
+  const repo = new TastingRepository(db);
+  for (const [axis, stop, newRecipe] of [
+    ["roast", 0, 2],
+    ["hopAroma", 1, 3],
+  ] as const) {
+    const beer = offlineBeer(beverages, 6, "Changed " + axis);
+    const root = "/admin/beverages/" + beer.id;
+    const open = fields(await admin.get(root + "/taste?start=1&recipe=1"));
+    assert.equal(open["shown_" + axis], String(stop));
+    db.prepare(
+      "UPDATE beverage_source_recipe_snapshots SET recipe_json = ? WHERE beverage_id = ?",
+    ).run(HISTORY_BEERS[newRecipe].snapshotJson, beer.id);
+    const reopened = fields(await admin.get(root + "/taste?start=1&recipe=1"));
+    assert.notEqual(reopened["shown_" + axis], String(stop));
+    await admin.post(root + "/tastings", open);
+    assert.deepEqual(repo.latest(beer.id)?.axes[axis], { answer: "left", stop, recipeStop: stop });
+  }
+});
+
+/** Puts the beverage on Tap 1 and returns the path of its Story. */
+function storyOnTap(
+  db: ReturnType<typeof openDatabase>,
+  beverages: ReturnType<typeof createBeverageService>,
+  beverageId: string,
+) {
   const taps = createTapService(db, { extensionPort: new DetectorService(db) });
   const keg = createKegService(db).createKeg({
     kegNumber: 1,
@@ -352,10 +387,38 @@ void test("guests never see Subtle hop aroma on Story while legacy JSON retains 
     beverageService: beverages,
     assignmentPort: taps.asFillAssignmentPort(),
   });
-  const fill = fills.createFill({ beverageId: beer.id, kegId: keg.id });
+  const fill = fills.createFill({ beverageId, kegId: keg.id });
   const tap = taps.createTap({ tapNumber: 1 });
   taps.assignFill(tap.id, { fillId: fill.id });
-  const story = "/taps/" + tap.id + "/story";
+  return "/taps/" + tap.id + "/story";
+}
+
+void test("guests see Hop aroma from Moderate up, estimated or tasted", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const beverages = createBeverageService(db);
+  const beer = offlineBeer(beverages, 3, "Hoppy fixture");
+  const story = storyOnTap(db, beverages, beer.id);
+  const root = "/admin/beverages/" + beer.id;
+  const form = fields(await admin.get(root + "/taste?start=1&recipe=1"));
+  const estimate = Number(form.shown_hopAroma);
+  assert.ok(estimate >= 2);
+  for (const stop of [estimate, 2]) {
+    const html = await admin.request("GET", story);
+    assert.match(html.body, /Hop aroma/u);
+    const response = await admin.request("GET", "/api/public" + story);
+    const { flavorProfile } = JSON.parse(response.body) as PublicStoryView;
+    assert.equal(flavorProfile?.axes.find(({ key }) => key === "hopAroma")?.stop, stop);
+    if (stop === estimate) await admin.post(root + "/tastings", { ...form, hopAroma: "2" });
+  }
+});
+
+void test("guests never see Subtle hop aroma on Story while legacy JSON retains the stop", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const beverages = createBeverageService(db);
+  const beer = offlineBeer(beverages, 6, "Guest fixture");
+  const story = storyOnTap(db, beverages, beer.id);
   const root = "/admin/beverages/" + beer.id;
   const repo = new TastingRepository(db);
   for (const tasted of [false, true]) {
