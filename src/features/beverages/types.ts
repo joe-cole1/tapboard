@@ -334,6 +334,7 @@ export interface BeverageDensityExtensionPort {
 }
 
 export interface BeverageDeletionImpact {
+  readonly tastingPartyCount?: number;
   readonly beverageId: string;
   readonly name: string;
   readonly ownershipType: BeverageOwnershipType;

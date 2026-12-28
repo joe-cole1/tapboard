@@ -124,12 +124,15 @@ Tapboard's routes fall into two groups:
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `/admin` and `/admin/*`: Admin pages and login | `/` and `/taps/*`: dashboard and Brew Story pages                                                                         |
 | `/api/admin/*`: Admin JSON and Admin events    | `/api/public/*`: dashboard data, Story JSON, live events, Tap Wars and its vote form, the rating form; and `/api/on-deck` |
+|                                                | `/party` and `/party/*`: tasting-party guest pages and answer forms                                                       |
 |                                                | `/assets/*`: stylesheets, scripts, fonts, and images                                                                      |
 |                                                | `/healthz`: readiness                                                                                                     |
 |                                                | `/api/v1/telemetry/*`: device telemetry, authenticated by each source's Bearer key                                        |
 |                                                | `/api/v1/webhooks/*`: devices' own JSON, authenticated by each JSON webhook's key                                         |
 
 A JSON webhook set up with its key **in the address** puts that key in every request line, and most proxies log those. Tapboard itself logs no addresses. Prefer the key in a header; otherwise turn off access logging for `/api/v1/webhooks/`, for example with `access_log off;` in an nginx `location`, or replace the key if a log was shared.
+
+Tasting-party links carry an unguessable code in the URL. Keep `/party/*` public and disable access logging for that path, for example with `access_log off;` inside the nginx `location /party/` block. The party page uses the same-origin referrer policy. Also suppress or redact same-origin referrer fields containing `/party/` in access logs for assets or other public routes. Keep the configured external origin and the public asset routes reachable for guests using the link or QR code.
 
 Admin already requires the PIN, a session, CSRF, and the exact origin, but the four-digit PIN is a small secret. To protect it further, limit `/admin*` and `/api/admin*` at the proxy, for example to LAN or VPN client addresses or behind proxy authentication. Do not move Admin to another host name: Admin works only from `TAPBOARD_EXTERNAL_ORIGIN`. The dashboard's Settings link points at `/admin`, so visitors outside the allowed range see the proxy's refusal. Every other path returns 404.
 
@@ -414,10 +417,22 @@ docker compose logs -f --tail=200 tapboard
 
 ## Tasting history and upgrades
 
-Run `operator:backup` before the first start on schema 3. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
+Run `operator:backup` before the first start on schema 4. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
 
-Use **Flavor** to change the latest tasting or permanently delete a tasting. The history belongs to the beverage. Removing a Filled Keg clears its reference. If removal also deletes the beverage, all its tastings go with it. Backups include private notes and should be protected accordingly.
+Use **Flavor** to change the latest tasting or permanently delete a tasting. The history belongs to the beverage. Removing a Filled Keg clears its reference. If removal also deletes the beverage, all its tastings go with it. Backups include private notes and any individual party responses present when the backup was created. Protect them accordingly.
 
 Use **Admin → System → Tasting defaults** to choose whether new tastings start with engine predictions or BJCP style guidance enabled. You can change either for the next tasting on its setup screen. Tapboard matches the beverage's saved style name automatically. To choose a private reference style, use the tasting setup, **Info** for a custom beverage, or **Presentation** for a linked Brewfather batch.
 
 Open **Beverages → Calibration** to compare submitted answers from all tasting modes with today's recipe estimate and the estimate stored at tasting. Submitting a displayed prediction unchanged counts as an exact match against that stored value. Calibration shows a blind breakdown and recipe-showing response counts. Each comparison shows a percentage from ten beers per bar. The report and defaults follow the active workspace.
+
+## Tasting parties
+
+In Admin, open the drink’s **Flavor** tab and select **Start tasting party**. Choose the Filled Keg and what guests can see. A beer party can show predictions and show the public style, ABV and IBU beside the name. With predictions hidden, the name is the only detail shown. Other drinks use three bars without predictions. A Mystery party must hide the name and details and can show predictions only when Mystery reveals Flavor. For a regular Fill, hiding the name on the party page leaves it visible on the display and Story.
+
+Share the link or QR code and track the response count in Admin. Guests can change an answer in the same browser while voting is open. Tapboard stores no guest IP addresses. The party cookie discourages repeat answers but cannot fully prevent them.
+
+One party can be open per Filled Keg. Moving the Fill to another Tap keeps voting open. Taking it off tap, enabling a conflicting Mystery setting, or reaching 24 hours closes voting. Review the spread and pick one of the two middle values wherever a qualifying bar is tied. Approval records one tasting at the closing time. **Still tastes green** excludes it from Calibration. Rejecting requires confirmation. Both decisions remove individual answers and retain totals. When 30 days pass after voting ends without a decision, the next party read or action removes the individual answers and retains the totals.
+
+Deleting a Filled Keg leaves its closed party and retained answers with the Beverage. Deleting the Beverage, including automatic deletion with its last Fill, deletes its parties and answers. Their links stop working. Admin includes affected party counts in both deletion warnings.
+
+A new or reset Simulation workspace starts with a party for the beer on Tap 1 and four sample answers, including a split on Finish.

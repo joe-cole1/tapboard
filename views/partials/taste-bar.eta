@@ -18,11 +18,13 @@
 </label>
 <% } %>
 </div>
-<noscript>
+<% if(b.guest){ %>
+  <label class="choice taste-skip"><input type="radio" name="<%= b.key %>" value="clear"<% if(b.selected==null){ %> checked<% } %> /> Leave unanswered</label>
+<% }else{ %><noscript>
   <label class="choice"><input type="radio" name="<%= b.key %>" value="clear"<% if(b.cleared){ %> checked<% } %> />
     <%= b.shown==null?"Leave unanswered":"Use the recipe estimate" %>
   </label>
-</noscript>
+</noscript><% } %>
 <% if(b.style){ %>
 <div class="taste-steps taste-range" aria-hidden="true">
 <% for(let i=0;i<b.stops.length;i++){ %><span<% if(i>=b.style.first&&i<=b.style.last){ %> class="taste-range__segment<%= i<b.style.last?' taste-range__segment--join':'' %>"<% } %>></span><% } %>

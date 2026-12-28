@@ -203,6 +203,10 @@ export class WorkspaceApplication implements Application, SimulationController {
             .split("/")
             .filter(Boolean)
             .join("/");
+        if (path === "/party" || path.startsWith("/party/")) {
+          response.setHeader("x-robots-tag", "noindex, nofollow");
+          response.setHeader("referrer-policy", "same-origin");
+        }
         if (
           path === "/api/public/workspace" ||
           path === "/api/admin/simulation" ||
@@ -431,7 +435,7 @@ export class WorkspaceApplication implements Application, SimulationController {
         onTapChanged: (tapId) => this.#liveState?.tapChanged(tapId),
         onComposed: (services) => {
           this.#simulation = services;
-          seedSimulation(services);
+          seedSimulation(services, undefined, services.tastingPartyService);
           const liveState = new SimulationLiveState(
             services.liveState,
             services.equipmentService.list().map(({ id }) => id),

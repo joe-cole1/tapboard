@@ -10,8 +10,19 @@ export interface TastingError {
 function invalid(): never {
   throw validationError("tasting", "Invalid tasting fields.");
 }
-function stop(v: string): Stop {
+export function tastingStop(v: string): Stop {
   return /^[0-4]$/.test(v) ? (Number(v) as Stop) : invalid();
+}
+export function tastingWord(key: string, value: string): string {
+  const word = key.slice(5);
+  if (!key.startsWith("word_") || value !== "1" || !vocabulary.includes(word)) invalid();
+  return word;
+}
+export function tastingWordError(words: readonly string[], none: boolean): TastingError | null {
+  if (words.length > 3) return { field: "words", message: "Choose three at most." };
+  if (none && words.length)
+    return { field: "words", message: "Choose words or None of these, not both." };
+  return null;
 }
 function list(v: string | undefined, allowed: readonly string[]) {
   if (v === undefined) invalid();
@@ -84,7 +95,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
       const k = prefix + a;
       fields.add(k);
       if (prefix === "" && f[k] === "clear") cleared.push(a);
-      else if (f[k] !== undefined) target[a] = stop(f[k]);
+      else if (f[k] !== undefined) target[a] = tastingStop(f[k]);
     }
     if (
       ((!beer || a === "tartness") && shown[a] !== undefined) ||
@@ -95,8 +106,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
   const checked: string[] = [];
   for (const [key, value] of Object.entries(f)) {
     if (fields.has(key) || (hidden && key.startsWith("shown_"))) continue;
-    if (!key.startsWith("word_") || value !== "1" || !vocabulary.includes(key.slice(5))) invalid();
-    checked.push(key.slice(5));
+    checked.push(tastingWord(key, value));
   }
   const words = [
     ...order.filter((w) => checked.includes(w)),
@@ -112,13 +122,10 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
   if (f.tap && !/^[1-9]\d{0,8}$/.test(f.tap)) invalid();
   const note = f.note?.trim() ? f.note : null;
   const error: TastingError | null =
-    words.length > 3
-      ? { field: "words", message: "Choose three at most." }
-      : none && words.length
-        ? { field: "words", message: "Choose words or None of these, not both." }
-        : note && Buffer.byteLength(note) > 2000
-          ? { field: "note", message: "Keep your note within 2,000 bytes." }
-          : null;
+    tastingWordError(words, none) ??
+    (note && Buffer.byteLength(note) > 2000
+      ? { field: "note", message: "Keep your note within 2,000 bytes." }
+      : null);
   return {
     id,
     fillId,

@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 3;
+export const CURRENT_SCHEMA_VERSION = 4;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2259,6 +2259,49 @@ CREATE TABLE beverage_tasting_styles (
 
 ALTER TABLE beverage_tasting_axes ADD COLUMN style_guided INTEGER NOT NULL DEFAULT 0
   CHECK (style_guided IN (0, 1) AND (style_guided = 0 OR answer = 'tapped'));
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 4,
+    name: "tasting-parties",
+    apply(database): undefined {
+      database.execute(`
+CREATE TABLE tasting_parties (
+  id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36),
+  code TEXT NOT NULL UNIQUE CHECK (length(code) = 43 AND code NOT GLOB '*[^A-Za-z0-9_-]*'),
+  fill_id TEXT REFERENCES fills(id) ON DELETE SET NULL,
+  beverage_id TEXT NOT NULL REFERENCES beverages(id) ON DELETE CASCADE,
+  beer INTEGER NOT NULL CHECK (beer IN (0, 1)),
+  show_predictions INTEGER NOT NULL CHECK (show_predictions IN (0, 1) AND (beer = 1 OR show_predictions = 0)),
+  show_beer INTEGER NOT NULL CHECK (show_beer IN (0, 1)),
+  predictions TEXT NOT NULL CHECK (json_valid(predictions) AND json_type(predictions) = 'object'),
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  end_reason TEXT CHECK (end_reason IN ('host', 'unavailable', 'mystery', 'timeout')),
+  decided_at TEXT,
+  decision TEXT CHECK (decision IN ('approved', 'rejected', 'expired')),
+  totals TEXT CHECK (json_valid(totals) AND json_type(totals) = 'object'),
+  tasting_id TEXT UNIQUE REFERENCES beverage_tastings(id) ON DELETE SET NULL,
+  CHECK ((ended_at IS NULL) = (end_reason IS NULL)),
+  CHECK ((decided_at IS NULL) = (decision IS NULL) AND (decision IS NULL) = (totals IS NULL)),
+  CHECK (decision IS NULL OR ended_at IS NOT NULL),
+  CHECK (tasting_id IS NULL OR (decision IS NOT NULL AND decision = 'approved'))
+);
+CREATE INDEX idx_tasting_parties_beverage ON tasting_parties (beverage_id, started_at);
+CREATE INDEX idx_tasting_parties_fill ON tasting_parties (fill_id);
+CREATE UNIQUE INDEX idx_tasting_parties_one_open ON tasting_parties (fill_id) WHERE ended_at IS NULL;
+CREATE INDEX idx_tasting_parties_pending_review ON tasting_parties (ended_at) WHERE decision IS NULL AND ended_at IS NOT NULL;
+
+CREATE TABLE tasting_party_answers (
+  party_id TEXT NOT NULL REFERENCES tasting_parties(id) ON DELETE CASCADE,
+  answer_id TEXT NOT NULL CHECK (length(answer_id) = 36),
+  browser_digest TEXT NOT NULL CHECK (length(browser_digest) = 64 AND browser_digest NOT GLOB '*[^0-9a-f]*'),
+  choices TEXT NOT NULL CHECK (json_valid(choices) AND json_type(choices) = 'object'),
+  PRIMARY KEY (party_id, browser_digest),
+  UNIQUE (party_id, answer_id)
+) WITHOUT ROWID;
 `);
       return undefined;
     },

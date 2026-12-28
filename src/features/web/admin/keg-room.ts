@@ -1017,10 +1017,21 @@ function fillDeletionImpact(
   try {
     const impact = dependencies.fillService.getDeletionImpact(fillId);
     const sentence = deletionImpactSentence(impact.impacts, "fills");
-    return impact.beverageAutoDeleted
-      ? [sentence, "Deleting the last Filled Keg also deletes its beverage and all its tastings."]
-          .filter(Boolean)
-          .join(" ")
+    const partyCount = impact.tastingPartyCount ?? 0;
+    const parties = partyCount
+      ? `${partyCount} tasting ${partyCount === 1 ? "party" : "parties"}`
+      : null;
+    if (impact.beverageAutoDeleted) {
+      return [
+        sentence,
+        "Deleting the last Filled Keg also deletes its beverage and all its tastings.",
+        parties ? `This also deletes ${parties} and their answers. Their links stop working.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
+    return parties
+      ? `${sentence} Parties for this keg keep their closed links and answers with the beverage (${parties}).`
       : sentence;
   } catch (error) {
     reportFailure(error, {

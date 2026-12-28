@@ -93,6 +93,7 @@ export interface KickFillResult {
 }
 
 export interface FillDeletionImpact {
+  readonly tastingPartyCount?: number;
   readonly fillId: string;
   readonly fills: number;
   readonly isLastFillForBeverage: boolean;

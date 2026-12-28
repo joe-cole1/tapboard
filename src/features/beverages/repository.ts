@@ -1,3 +1,4 @@
+import { PartyRepository } from "../tasting-parties/repository.ts";
 import { tastingCount } from "../tasting/repository.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
@@ -2044,7 +2045,9 @@ export function calculateBeverageDeletionImpact(
   if (snapshotCount > 0)
     impacts.push({ code: "beverage_source_recipe_snapshots", count: snapshotCount });
 
+  const tastingPartyCount = new PartyRepository(database).countForBeverage(beverageId);
   return {
+    ...(tastingPartyCount ? { tastingPartyCount } : {}),
     beverageId,
     name,
     ownershipType: beverage.ownershipType,

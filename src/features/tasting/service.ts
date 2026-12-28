@@ -72,6 +72,11 @@ export class TastingService {
       details: { change: operation, beverage_id: t.beverageId },
     });
   }
+  /** Called inside the party decision transaction. Publish only after that transaction commits. */
+  writePartyResult(tasting: Tasting): void {
+    this.#repo.write(tasting);
+    this.#record(tasting, "saved");
+  }
   save(
     beverageId: string,
     form: Form,
