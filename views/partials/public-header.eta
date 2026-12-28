@@ -11,6 +11,6 @@
   <% } %>
   <div class="public-header-actions">
     <span class="offline-status" role="status" data-offline-status></span>
-    <a class="button button--secondary" href="/admin/system">Settings</a>
+    <a class="button button--secondary button--small" href="/admin/system">Settings</a>
   </div>
 </header>
