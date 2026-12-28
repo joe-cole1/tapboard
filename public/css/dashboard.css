@@ -984,23 +984,19 @@
   @media (max-width: 40rem) {
     .story-rating .cluster {
       display: grid;
-      grid-template-columns: 1.35fr 1fr 1fr;
+      grid-template-columns: auto auto auto;
       gap: var(--space-1);
     }
     .story-rating .button {
       width: 100%;
       gap: var(--space-1);
       padding: var(--space-1);
-      font-size: var(--text-small);
+      font-size: min(3.6vw, 1rem);
+      white-space: nowrap;
     }
     .story-rating__likes,
     .story-rating__answer {
       grid-column: 1 / -1;
-    }
-  }
-  @media (max-width: 26rem) {
-    .story-rating .button {
-      flex-direction: column;
     }
   }
   .story-rating__answer {
