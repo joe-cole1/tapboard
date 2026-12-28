@@ -14,6 +14,7 @@ export interface Party {
   showBeer: boolean;
   showGroupImmediately: boolean;
   styleCode: string | null;
+  hideGroupAfterFillDeletion: boolean;
   predictions: PartyPredictions;
   startedAt: string;
   endedAt: string | null;
@@ -38,12 +39,19 @@ export type Serving = {
 
 type Row = Omit<
   Party,
-  "beer" | "showPredictions" | "showBeer" | "showGroupImmediately" | "predictions" | "totals"
+  | "beer"
+  | "showPredictions"
+  | "showBeer"
+  | "showGroupImmediately"
+  | "hideGroupAfterFillDeletion"
+  | "predictions"
+  | "totals"
 > & {
   beer: number;
   showPredictions: number;
   showBeer: number;
   showGroupImmediately: number;
+  hideGroupAfterFillDeletion: number;
   predictions: string;
   totals: string | null;
 };
@@ -51,6 +59,7 @@ type Row = Omit<
 const columns = `SELECT id, code, fill_id AS fillId, beverage_id AS beverageId, beer,
   show_predictions AS showPredictions, show_beer AS showBeer, predictions,
   show_group_immediately AS showGroupImmediately, bjcp_style_code AS styleCode,
+  hide_group_after_fill_deletion AS hideGroupAfterFillDeletion,
   started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason,
   decided_at AS decidedAt, decision, totals, tasting_id AS tastingId FROM tasting_parties`;
 
@@ -69,6 +78,7 @@ function decode(row: Row): Party {
     showPredictions: row.showPredictions === 1,
     showBeer: row.showBeer === 1,
     showGroupImmediately: row.showGroupImmediately === 1,
+    hideGroupAfterFillDeletion: row.hideGroupAfterFillDeletion === 1,
     predictions: JSON.parse(row.predictions) as PartyPredictions,
     totals: row.totals === null ? null : (JSON.parse(row.totals) as PartyTotals),
   };
@@ -93,15 +103,30 @@ export class PartyRepository {
       .all(beverageId);
   }
 
-  allowsFlavor(fillId: string | null) {
+  allowsFlavor({
+    fillId,
+    hideGroupAfterFillDeletion,
+  }: Pick<Party, "fillId" | "hideGroupAfterFillDeletion">) {
+    if (fillId === null) return !hideGroupAfterFillDeletion;
     return (
       this.#db
-        .prepare<[string | null], { allowed: number }>(
+        .prepare<[string], { allowed: number }>(
           `SELECT m.fill_id IS NULL OR m.reveal_sensory = 1 AS allowed
          FROM fills f LEFT JOIN fill_mystery m ON m.fill_id = f.id WHERE f.id = ?`,
         )
         .get(fillId)?.allowed === 1
     );
+  }
+
+  preserveMysteryOnFillDeletion(fillId: string) {
+    this.#db
+      .prepare<[string]>(
+        `UPDATE tasting_parties SET hide_group_after_fill_deletion = 1
+       WHERE fill_id = ? AND EXISTS (
+         SELECT 1 FROM fill_mystery WHERE fill_id = tasting_parties.fill_id AND reveal_sensory = 0
+       )`,
+      )
+      .run(fillId);
   }
 
   byCode(code: string) {
@@ -126,7 +151,7 @@ export class PartyRepository {
       .all(beverageId);
   }
 
-  insert(party: Party) {
+  insert(party: Omit<Party, "hideGroupAfterFillDeletion">) {
     this.#db
       .prepare(
         `INSERT INTO tasting_parties

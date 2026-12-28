@@ -2623,10 +2623,19 @@ void test("migration 5 preserves schema 4 parties and answers with the new optio
     assert.deepEqual(
       upgraded
         .prepare(
-          "SELECT id, show_group_immediately, bjcp_style_code, receipt_signing_key FROM tasting_parties",
+          `SELECT id, show_group_immediately, bjcp_style_code, receipt_signing_key,
+           hide_group_after_fill_deletion FROM tasting_parties`,
         )
         .all(),
-      [{ id: party, show_group_immediately: 0, bjcp_style_code: null, receipt_signing_key: null }],
+      [
+        {
+          id: party,
+          show_group_immediately: 0,
+          bjcp_style_code: null,
+          receipt_signing_key: null,
+          hide_group_after_fill_deletion: 0,
+        },
+      ],
     );
     assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_party_answers").all(), answers);
     assert.deepEqual(upgraded.pragma("foreign_key_check"), []);

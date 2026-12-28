@@ -2322,6 +2322,8 @@ ALTER TABLE tasting_parties ADD COLUMN receipt_signing_key TEXT
   CHECK (receipt_signing_key IS NULL OR (
     length(receipt_signing_key) = 43 AND receipt_signing_key NOT GLOB '*[^A-Za-z0-9_-]*'
   ));
+ALTER TABLE tasting_parties ADD COLUMN hide_group_after_fill_deletion INTEGER NOT NULL DEFAULT 0
+  CHECK (hide_group_after_fill_deletion IN (0, 1));
 `);
       return undefined;
     },

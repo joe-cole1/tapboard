@@ -698,6 +698,53 @@ void test("Mystery can close a live comparison and keeps both guest and presenta
   assert.doesNotMatch(approved, /Fixture Oktoberfest/u);
 });
 
+void test("deleting a Fill preserves approved comparisons and the Fill’s Mystery restriction", async (context) => {
+  for (const hideFlavor of [false, true]) {
+    await context.test(
+      hideFlavor ? "Mystery hides Flavor at deletion" : "ordinary Fill deletion",
+      async (caseContext) => {
+        const { admin, tap, fill, fills, repository, start, guestPost } =
+          await fixture(caseContext);
+        const party = await start();
+        const presentation = party.path + "/presentation";
+        const token = randomPartyToken();
+        const first = await guestPost(party.guest, { body: "1" }, token);
+        const headers = withReceipt(token, first);
+        for (let index = 0; index < 2; index++)
+          await guestPost(party.guest, { body: "1" }, randomPartyToken());
+        await admin.post(party.path + "/end", {});
+        assert.match(await admin.post(party.path + "/approve", {}), /Tasting%20approved/u);
+
+        const group = /Party result<\/strong> · Light/u;
+        assert.match((await admin.request("GET", party.guest, { headers })).body, group);
+        assert.match(await admin.get(presentation), group);
+        if (hideFlavor) {
+          await admin.post("/admin/taps/" + tap.id + "/mystery", { enabled: "true" });
+          assert.doesNotMatch((await admin.request("GET", party.guest, { headers })).body, group);
+        }
+        await admin.post("/admin/fills/" + fill.id + "/kick", { confirmKick: "true" });
+        fills.deleteFill(fill.id, {
+          confirmation: fillDeletionConfirmationLabel(fills.getFill(fill.id)),
+        });
+        assert.equal(repository.get(party.id)?.fillId, null);
+        const saved = (await admin.request("GET", party.guest, { headers })).body;
+        const room = await admin.get(presentation);
+        if (hideFlavor) {
+          assert.doesNotMatch(saved, group);
+          assert.doesNotMatch(room, group);
+        } else {
+          assert.match(saved, group);
+          assert.match(saved, /Your choice<\/strong> · Light/u);
+          assert.match(room, group);
+        }
+        assert.doesNotMatch(saved, /Fixture Oktoberfest|Private-test Märzen/u);
+        assert.doesNotMatch(room, /Fixture Oktoberfest|Private-test Märzen/u);
+        assert.doesNotMatch((await admin.request("GET", party.guest)).body, group);
+      },
+    );
+  }
+});
+
 void test("BJCP bands use only a matching public style and need explicit opt-in", async (context) => {
   const { admin, start, startFields, guestPost } = await fixture(context, "beer", "Märzen");
   for (const [predictions, identity] of [

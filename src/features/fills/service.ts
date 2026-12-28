@@ -956,6 +956,8 @@ export class FillService {
         deletedAt: nowIso,
       });
 
+      if (!impact.beverageAutoDeleted)
+        new PartyRepository(this.#database).preserveMysteryOnFillDeletion(fillId);
       deleteFillById(this.#database, fillId);
 
       appendActivity(this.#database, {

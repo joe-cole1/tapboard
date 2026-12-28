@@ -252,7 +252,7 @@ export class TastingPartyService {
       party.decision !== "approved" ||
       !party.tastingId ||
       !party.totals ||
-      !this.#repo.allowsFlavor(party.fillId)
+      !this.#repo.allowsFlavor(party)
     )
       return null;
     return groupComparison(party.totals, party.beer ? axes : otherAxes, true);
@@ -301,7 +301,7 @@ export class TastingPartyService {
       const saved = this.#repo.answer(party.id, digest);
       if (!saved) return undefined;
       const group =
-        party.showGroupImmediately && this.#repo.allowsFlavor(party.fillId)
+        party.showGroupImmediately && this.#repo.allowsFlavor(party)
           ? groupComparison(tally(this.#repo.answers(party.id)), shownAxes, false)
           : null;
       return {
