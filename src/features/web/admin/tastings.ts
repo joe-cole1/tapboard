@@ -240,11 +240,11 @@ export function registerTastings(d: WebRouteDependencies) {
     };
     if (edit) fields.revision = parsed?.revision ?? previous!.updatedAt;
     else if (!o.hidden && (!parsed || parsed.prefill !== undefined)) {
-      const prefill = parsed ? parsed.prefill : prefillTasting;
+      const prefill = parsed
+        ? parsed.prefill
+        : prefillTasting && { id: prefillTasting.id, revision: prefillTasting.updatedAt };
       fields.prefillId = prefill?.id ?? "";
-      fields.prefillRevision = parsed
-        ? (parsed.prefill?.revision ?? "")
-        : (previous?.updatedAt ?? "");
+      fields.prefillRevision = prefill?.revision ?? "";
     }
     if (o.folded?.length) fields.more = o.folded.join(",");
     for (const row of rows) {

@@ -489,6 +489,30 @@ void test("an off-tap public tasting appears once tapped and private tastings st
   assert.equal(nextPublic.prefillId, form.id);
   assert.equal(nextPublic.initial_body, "1");
   assert.equal(nextPublic.initial, "pine");
+  const posted = await admin.submit(post, { ...nextPublic, body: "1", word_pine: "1" });
+  assert.equal(posted.status, 303);
+  assert.equal(new TastingRepository(db).latest(beverage.id)?.axes.body?.answer, "kept");
+});
+
+void test("a cider with only a private tasting can start and save its first public tasting", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const { beverage } = createBeverageService(db).createCustomBeverage({
+    name: "Private cider",
+    beverageType: "cider",
+  });
+  const root = "/admin/beverages/" + beverage.id;
+  const post = root + "/tastings";
+  const privateForm = fields(await admin.get(root + "/taste?start=1&public=0"));
+  await admin.post(post, { ...privateForm, body: "4" });
+
+  const publicForm = fields(await admin.get(root + "/taste?start=1&public=1"));
+  assert.equal(publicForm.prefillId, "");
+  assert.equal(publicForm.prefillRevision, "");
+  assert.equal(publicForm.initial_body, undefined);
+  const saved = await admin.post(post, { ...publicForm, body: "2" });
+  assert.match(await admin.get(saved), /Guests will see it once this is on tap/u);
+  assert.equal(new TastingRepository(db).latest(beverage.id, true)?.axes.body?.stop, 2);
 });
 
 void test("the saved preview follows the selected Tap’s public flavor projection", async (ctx) => {
