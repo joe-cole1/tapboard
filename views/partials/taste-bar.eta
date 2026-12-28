@@ -5,7 +5,9 @@
 <strong aria-hidden="true"><%= b.label %></strong>
 <span class="taste-default muted"><% if(b.skipped||b.shown==null){ %>Not answered<% } %><% if(b.shown!=null){ %><%= b.skipped?" · ":"" %><%= b.stops[b.shown] %> (recipe)<% } %></span>
 <% for(const label of b.stops){ %><b class="taste-value"><%= label %></b><% } %>
-<button type="button" class="button button--secondary button--small" data-clear hidden>Clear<span class="sr-only"> <%= b.label %></span></button>
+<button type="button" class="button button--secondary button--small button--touch" data-clear hidden>
+  Clear<span class="sr-only"> <%= b.label %></span>
+</button>
 </div>
 <div class="taste-steps">
 <% for(const [i,label] of b.stops.entries()){ %>
@@ -16,6 +18,11 @@
 </label>
 <% } %>
 </div>
+<noscript>
+  <label class="choice"><input type="radio" name="<%= b.key %>" value="clear"<% if(b.cleared){ %> checked<% } %> />
+    <%= b.shown==null?"Leave unanswered":"Use the recipe estimate" %>
+  </label>
+</noscript>
 <% if(b.style){ %>
 <div class="taste-steps taste-range" aria-hidden="true">
 <% for(let i=0;i<b.stops.length;i++){ %><span<% if(i>=b.style.first&&i<=b.style.last){ %> class="taste-range__segment<%= i<b.style.last?' taste-range__segment--join':'' %>"<% } %>></span><% } %>
@@ -24,7 +31,7 @@
 <div class="taste-line muted"><small><%= b.stops[0] %></small><small><%= b.stops[4] %></small></div>
 <% if(b.style){ %><p class="muted"><small>Usual for the style: <%= b.style.label %></small></p><% } %>
 <% if(b.reason){ %>
-<details class="taste-why" open>
+<details class="disclosure taste-why" open>
 <summary>Why the recipe <%= b.shown==null?"can’t say":"says "+b.stops[b.shown].toLowerCase() %></summary>
 <div class="taste-reason"><span class="muted">Recipe</span><span><%= b.reason %></span></div>
 <% if(b.style){ %><div class="taste-reason"><span class="muted">Style</span><span><%= b.style.sentence %></span></div><% } %>

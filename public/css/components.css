@@ -97,6 +97,9 @@
     padding: var(--space-1-5) var(--space-2-5);
     font-size: var(--text-compact);
   }
+  .button--touch {
+    min-block-size: 2.75rem;
+  }
   /* A square icon button: an inline SVG plus an accessible name on the button. */
   .button--icon {
     inline-size: 2.5rem;
@@ -489,6 +492,9 @@
   .switch:is(:disabled, :has(:disabled)) {
     cursor: not-allowed;
   }
+  .switch--touch {
+    min-block-size: 2.75rem;
+  }
   .switch small {
     display: block;
     color: var(--muted);
@@ -869,7 +875,7 @@
     place-items: center;
     block-size: 1.25rem;
     border: 1px solid var(--muted);
-    border-radius: 0.2rem;
+    border-radius: var(--space-1);
     background: var(--surface);
   }
   .taste-brick--chosen,
@@ -885,16 +891,20 @@
   .flavor-result .taste-steps {
     margin-block: var(--space-1);
   }
-  .flavor-notes {
+  .flavor-notes,
+  .flavor-process-tags {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
     list-style: none;
     padding: 0;
+    margin: var(--space-2) 0 var(--space-4);
   }
-  .flavor-notes li {
+  .flavor-notes li,
+  .flavor-process-tags li {
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     padding: var(--space-1) var(--space-3);
+    overflow-wrap: anywhere;
   }
 }

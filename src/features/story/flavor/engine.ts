@@ -140,7 +140,7 @@ export function recipeMetrics(inputs: RecipeInputs, features: ReturnType<typeof 
       : total;
   }, 0);
   const unsupportedExtract = extractShare > 0.05 + 1e-12;
-  const hopRows = features.rows.hops;
+  const hopRows = features.rows.hops.filter((row) => row.ingredient.amount !== 0);
   const hopsComplete =
     features.coverage.hops.complete &&
     hopRows.every(
@@ -331,6 +331,7 @@ export function rankedDescriptors(
   // Co-pitching multiple packages of one strain does not multiply its character.
   const expressive = features.rows.yeasts.filter(
     (row) =>
+      row.ingredient.amount !== 0 &&
       row.ingredient.type?.trim().toLowerCase() !== "lager" &&
       row.resolution.descriptors.length > 0,
   );

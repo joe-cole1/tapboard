@@ -5,7 +5,7 @@ import { appendActivity } from "../activity/index.ts";
 import type { RecipeFlavor } from "../story/flavor/recipe-flavor.ts";
 import { decide, matchesEdit } from "./answers.ts";
 import { TastingRepository } from "./repository.ts";
-import { parseForm, revision, type Form } from "./tasting-validation.ts";
+import { parseForm, revision, type Form, type TastingError } from "./tasting-validation.ts";
 import type { Tasting, TastingGuidance } from "./types.ts";
 
 function conflict(message: string): never {
@@ -100,11 +100,24 @@ export class TastingService {
       if (p.error) return { id: p.id, changed: false, error: p.error };
       const currentEstimates = beer && p.opening.hidden ? readCurrentEstimates?.() : undefined;
       const answers = decide(p.opening, p.choices, prior, currentEstimates);
+      const kept =
+        answers.wordsAnswer === "kept" ||
+        Object.values(answers.axes).some((row) => row.answer === "kept");
+      if (!editId && kept) {
+        const latest = this.latest(beverageId);
+        if (
+          p.prefill === undefined ||
+          p.prefill?.id !== latest?.id ||
+          p.prefill?.revision !== latest?.updatedAt
+        )
+          conflict("The previous tasting has changed. Open a new tasting to reload the choices.");
+      }
       if (!Object.keys(answers.axes).length && !answers.wordsAnswer) {
-        const error =
+        const message =
           beer && p.opening.hidden
             ? "Nothing to save yet. Answer at least one, or start over with engine predictions on."
             : "Nothing to save yet. Answer at least one.";
+        const error: TastingError = { field: "answers", message };
         return { id: p.id, changed: false, error };
       }
       const now = this.#clock();

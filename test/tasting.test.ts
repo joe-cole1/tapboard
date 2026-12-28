@@ -72,7 +72,6 @@ const form = {
   id: randomUUID(),
   fill: "",
   hidden: "0",
-  more: "roast",
   shown_roast: "0",
   shown_body: "2",
   initial: "",
@@ -91,8 +90,12 @@ void test("visible agreement including None, typed zero, explicit pick, blind, r
   assert.equal(answers({ body: "0", initial_body: "0" }).axes.body?.answer, "kept");
   assert.equal(answers({ initial_body: "0" }).axes.body?.answer, "left");
   assert.equal(answers({ roast: "0" }).axes.roast?.answer, "tapped");
-  assert.equal(answers({ hidden: "1", more: "" }).wordsAnswer, null);
-  assert.equal(answers({ hidden: "1", more: "", body: "2" }).axes.body?.answer, "blind");
+  assert.equal(answers({ hidden: "1" }).wordsAnswer, null);
+  assert.equal(answers({ hidden: "1", body: "2" }).axes.body?.answer, "blind");
+  assert.equal(answers({ more: "roast" }).axes.roast, undefined);
+  assert.equal(answers({ more: "roast", roast: "2" }).axes.roast?.answer, "tapped");
+  assert.equal(answers({ initial_body: "0", body: "clear" }).axes.body?.answer, "left");
+  assert.equal(answers({ hidden: "1", body: "clear" }).axes.body, undefined);
   assert.equal(answers({ none: "1" }).wordsAnswer, "tapped");
   assert.deepEqual(answers({ order: "pine", word_citrus: "1", word_pine: "1" }).words, [
     "pine",
@@ -117,7 +120,7 @@ void test("bounded plain opening fields and complete vocabulary", () => {
     { fill: "bad" },
   ])
     assert.throws(() => parseForm({ ...form, ...bad }, true));
-  assert.doesNotThrow(() => parseForm({ ...form, more: "finish" }, true));
+  assert.throws(() => parseForm({ ...form, more: "finish" }, true));
   const post = {
     ...form,
     note: "a".repeat(2000),
@@ -125,7 +128,7 @@ void test("bounded plain opening fields and complete vocabulary", () => {
   };
   const parsed = parseForm(post, true);
   assert.equal(parsed.choices.words?.length, 148);
-  assert.equal(parsed.error, "Choose three at most.");
+  assert.deepEqual(parsed.error, { field: "words", message: "Choose three at most." });
 });
 
 import { TastingService } from "../src/features/tasting/service.ts";
@@ -210,4 +213,18 @@ void test("one projection keeps skipped estimates, reviewed-empty and suppressed
   );
   assert.deepEqual(saved.flavor.descriptors, []);
   assert.equal(saved.flavorProfile.estimated, false);
+});
+
+void test("public completeness is independent of private souring evidence", () => {
+  const input = brewingInputsWithoutRecipe({ beverageType: "beer", ibu: 22, fg: 1.014 });
+  const recipe = recipeFlavor(input);
+  const axes = {
+    ...recipe.axes,
+    hopAroma: { ...recipe.axes.hopAroma, stop: 0 as const },
+    roast: { ...recipe.axes.roast, stop: 0 as const },
+  };
+  for (const souring of [false, true]) {
+    assert.equal(effective({ ...recipe, axes, souring }, input).flavor.incomplete, false);
+  }
+  assert.equal(effective(recipe, input).flavor.incomplete, true);
 });

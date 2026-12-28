@@ -1,6 +1,5 @@
 import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
 import type {
-  BrewingInputs,
   BrewingScalarKey,
   BrewingScalar,
   BrewingIngredientRole,
@@ -34,52 +33,6 @@ export type SensoryProfile = Readonly<Record<SensoryAxis, SensoryAxisResult>>;
 
 /** A loose public recipe prediction map. Values are still validated at runtime. */
 export type SensoryPredictionMap = Partial<Record<SensoryAxis, number | null>>;
-
-/**
- * Inputs accepted by the pure profile resolver. The index signature lets a
- * caller pass a provider-independent DTO while runtime code remains strictly
- * defensive about every value it consumes.
- */
-export interface SensoryProfileInput {
-  readonly brewingInputs?: BrewingInputs | null;
-  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
-  readonly manual?: SensoryPredictionMap | null;
-  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
-  readonly manualOverrides?: SensoryPredictionMap | null;
-  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
-  readonly sensoryOverrides?: SensoryPredictionMap | null;
-  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
-  readonly overrides?: SensoryPredictionMap | null;
-  readonly recipePrediction?: SensoryPredictionMap | null;
-  readonly predictions?: SensoryPredictionMap | null;
-  readonly recipe?: unknown;
-  readonly recipeData?: unknown;
-  readonly ingredients?: readonly unknown[] | null;
-  readonly grist?: readonly unknown[] | null;
-  readonly style?: unknown;
-  readonly beverageStyle?: unknown;
-  readonly styleName?: unknown;
-  readonly strength?: unknown;
-  readonly perceived_strength?: unknown;
-  readonly perceivedStrength?: unknown;
-  readonly beverageType?: unknown;
-  readonly ibu?: unknown;
-  readonly og?: unknown;
-  readonly fg?: unknown;
-  readonly abv?: unknown;
-  readonly srm?: unknown;
-  readonly attenuation?: unknown;
-  readonly finalPh?: unknown;
-  readonly finalPH?: unknown;
-  readonly measuredFinalPh?: unknown;
-  readonly ph?: unknown;
-  readonly pH?: unknown;
-  readonly lactoseGPerL?: unknown;
-  readonly lactose_g_per_l?: unknown;
-  readonly batchVolumeL?: unknown;
-  readonly batchVolumeLiters?: unknown;
-  readonly [key: string]: unknown;
-}
 
 export interface PublicRecipeIngredient {
   readonly name: string;
@@ -335,26 +288,6 @@ export interface PublicBeverageGuidance {
 }
 
 export type FlavorSupport = "supported" | "limited" | "unavailable";
-export interface FlavorAxisResult {
-  /** Admin evidence only. A minimum alone cannot set a public point or finish band. */
-  readonly bound?: {
-    readonly kind: "lower_bound";
-    readonly minimum: number;
-    readonly unit: "proxy_0_5";
-  };
-  readonly value: number | null;
-  readonly source: SensorySource;
-  readonly support: FlavorSupport;
-  readonly reasons: readonly string[];
-  readonly evidenceReferences: readonly string[];
-  readonly limitations: readonly string[];
-  readonly modelVersion: string;
-}
-export interface FlavorDescriptor {
-  readonly label: string;
-  readonly role: BrewingIngredientRole;
-  readonly evidenceReferences: readonly string[];
-}
 export interface FlavorCoverage {
   readonly present: boolean;
   readonly complete: boolean;
@@ -363,21 +296,6 @@ export interface FlavorCoverage {
   readonly eligibleMassG: number;
   readonly resolvedMassG: number;
   readonly classifiedFraction: number | null;
-}
-export interface FlavorCalculation {
-  readonly profile: SensoryProfile;
-  readonly processFacts: BrewingInputs["processFacts"];
-  readonly axes: Readonly<Record<SensoryAxis, FlavorAxisResult>>;
-  readonly descriptors: readonly FlavorDescriptor[];
-  readonly processTags: readonly string[];
-  readonly coverage: Readonly<Record<BrewingIngredientRole, FlavorCoverage>>;
-  readonly scalars: BrewingInputs["scalars"] | null;
-  readonly diagnostics: readonly string[];
-  /** Admin only: named ingredients without a reviewed catalog entry, and how each was treated. */
-  readonly catalogGaps: readonly string[];
-  readonly modelVersion: string;
-  readonly catalogVersion: string;
-  readonly fingerprint: string;
 }
 export interface PublicFlavorGuidance {
   readonly descriptors: readonly { readonly label: string; readonly role: BrewingIngredientRole }[];
@@ -389,7 +307,7 @@ export interface PublicFlavorGuidance {
 }
 export interface AdminFlavorGuidance {
   readonly scalars: Partial<Readonly<Record<BrewingScalarKey, BrewingScalar>>>;
-  readonly coverage: FlavorCalculation["coverage"];
+  readonly coverage: Readonly<Record<BrewingIngredientRole, FlavorCoverage>>;
   readonly recipe: import("./flavor/recipe-flavor.ts").RecipeFlavor;
   readonly noRecipe: boolean;
   readonly diagnostics: readonly string[];

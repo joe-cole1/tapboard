@@ -130,7 +130,7 @@ Each stop starts at the listed boundary. Compare unrounded values with a 1e-9 to
 | Finish     | v4 sweetness value (FG curve or attenuation, less 0.08 × the v4 IBU base)       | 0.3, 1.0, 1.9, 2.8        |
 | Hop aroma  | Weighted hop dose E in g/L: Σ(grams × stage weight) ÷ liters, before saturation | 0.25, 1.5, 4, 12          |
 | Roast      | Weighted roasted grain: 100 × Σ(fraction × class weight), before the v4 curve   | 0.5, 2, 5, 10             |
-| Tartness   | Never estimated. `souring` only decides whether the bar appears                 | —                         |
+| Tartness   | Never estimated. `souring` informs the private explanation                      | —                         |
 
 **Bitterness** combines how much bitterness there is with how much the beer balances. IBU alone calls a 65 IBU imperial stout Assertive. Balance alone calls a 25 IBU saison High.
 
@@ -293,7 +293,7 @@ Use the existing Admin helpers for sign-in, CSRF, limits, notices and errors. Th
 2. With predictions on, an untouched bar with a shown estimate is `left` at the shown stop, including None and Subtle.
 3. An untouched bar with no shown estimate is skipped.
 
-With predictions on, `recipe_stop` is the stop shown when the form opened, or null if the recipe had no estimate. A recipe sync between opening and saving does not replace the shown stop. The form also posts the recipe's top three words as shown.
+With predictions on, `recipe_stop` is the stop shown when the form opened, or null if the recipe had no estimate. A recipe sync between opening and saving does not replace the shown stop. If validation brings the form back, it says when a change makes the current explanation inapplicable. The form also posts the recipe's top three words as shown.
 
 With predictions off, the form contains no `shown_*` fields, including after a validation error. At save time the server fills `recipe_stop` for each answered bar from the current recipe estimate, or null if none is available. It ignores any posted `shown_*` values.
 
@@ -308,7 +308,7 @@ With predictions off, the form contains no `shown_*` fields, including after a v
 - Another brick chosen: `tapped`, with the shown stop.
 - Cleared: `left` at the shown stop, or no row if the recipe has no value.
 
-Words follow the same four rules as one set. Only the latest tasting can be changed. If a newer one was saved meanwhile, change nothing and say so.
+Words follow the same four rules as one set. Only the latest tasting can be changed. If another save makes an edit stale, show the submitted draft for reference and leave history intact. Toggling style guidance while editing keeps the draft. A new tasting can keep a prefilled answer only while the tasting it came from is still current and unchanged, or while the beverage still has no tasting if the form used legacy values.
 
 **Which keg.** With `?tap=`, the tasting belongs to the keg on that Tap, if it holds this beverage. Without it, or if it doesn't, use the keg that is on a Tap with this beverage when there is exactly one, otherwise none. The form posts that Filled Keg, so a swap before saving doesn't change it.
 
@@ -328,7 +328,7 @@ With predictions off, the server omits recipe estimates, reasons and word cues. 
 
 **"Still tastes green, or burns the throat"** appears when the recipe puts Hop aroma at Pronounced or more, and for every beer while the recipe is hidden. Like the note, it is never shown to guests.
 
-**Without JavaScript** the form must still save. "More words" uses native `<details>`. Clear is hidden, newly picked words rank in the order listed, and choosing more than three gives an error that keeps every answer.
+**Without JavaScript** the form must still save. "More words" uses native `<details>`. A radio below each bar can clear the choice. Newly picked words rank in the order listed, and choosing more than three gives an error that keeps every answer.
 
 **Double taps.** The form carries the new tasting's ID, made when the page is drawn. Posting an ID that already exists for that beverage leads to its saved page and changes nothing.
 
@@ -342,7 +342,7 @@ With predictions off, the server omits recipe estimates, reasons and word cues. 
 - **The Tap's page** links to the form.
 - **The Taps list** shows the muted words "Not tasted yet" once a keg has been on for seven days without a tasting. If the beverage has any other tasting, say "Last tasted on an earlier keg". This is worked out when the page is drawn: no table, no job, no notification, and nothing under "Needs attention".
 
-The saved page says "Guests see it on the Story now." only when that is true. If the beer isn't on tap: "Guests will see it once this is on tap." If a Mystery Tap hides the flavor: "Guests can't see this while it's a mystery." The profile is still shown there to Admin.
+The saved page previews the selected Tap's public profile, including its Mystery settings. If there is no single Tap to preview or the public profile is hidden or empty, the page labels the full profile for Admin and explains what guests can see.
 
 ### What guests see
 
@@ -374,7 +374,7 @@ Add it as `flavorProfile`, null when hidden. Keep `sensory` and `flavor` and fil
 
 - A value is stop × 1.25, with hops from Hop aroma and sweetness from Finish. Use every known value, also for a bar that guests don't see: None is 0. Only a bar without a value is unavailable. Malt and alcohol become unavailable, which clients already handle.
 - `descriptors` are the words. Before a tasting, each has its recipe `role`. After one, every word has `miscs`, because a picked word has no ingredient.
-- `incomplete` is true only before a tasting, when one of the beer's bars has no estimate.
+- `incomplete` is true only before a tasting, when one of the five estimable beer bars has no estimate. The engine never estimates Tartness.
 - `source` is `manual` for every value once a beer is tasted, so the JSON doesn't reveal which bars were skipped.
 
 ### The rest of the PR

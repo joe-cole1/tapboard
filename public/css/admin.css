@@ -1563,6 +1563,7 @@
   .tasting-style-picker,
   .tasting-style-picker > form,
   .taste-more > .cluster,
+  .taste-sheet > .cluster,
   .taste-private > label {
     margin-block-start: var(--space-4);
   }
@@ -1573,12 +1574,7 @@
   .taste-setup > button {
     justify-self: start;
   }
-  .taste-link {
-    display: inline-flex;
-    align-items: center;
-    min-block-size: 24px;
-  }
-  .taste-form > button {
+  .taste-form > .button--primary {
     inline-size: 100%;
     max-inline-size: 28rem;
     min-block-size: 3.25rem;
@@ -1592,7 +1588,7 @@
     border-block-start: 1px solid var(--border);
   }
   .taste-axis strong {
-    font-size: 1.25rem;
+    font-size: var(--text-title);
     margin-inline-end: auto;
   }
   .taste-key {
@@ -1600,7 +1596,7 @@
     place-items: center;
     inline-size: 2rem;
     block-size: 0.75rem;
-    border-radius: 0.2rem;
+    border-radius: var(--space-1);
   }
   .taste-range-key {
     inline-size: 2rem;
@@ -1660,17 +1656,14 @@
     display: grid;
     grid-template-columns: 3.5rem 1fr;
     gap: var(--space-2);
-    font-size: 0.9375rem;
+    font-size: var(--text-compact);
     margin-block-start: var(--space-3);
   }
   .taste-why:not(.taste-why--fold) > summary {
     display: none;
   }
   .taste-why--fold > summary {
-    font-weight: 700;
-  }
-  .taste-more > summary {
-    display: inline-flex;
+    min-block-size: 2.75rem;
   }
   .taste-chip {
     position: relative;
@@ -1689,11 +1682,21 @@
   .taste-chip b:not(:empty) {
     margin-inline-end: var(--space-2);
   }
-  .taste-words > .cluster,
-  .taste-words > details {
-    margin-block: var(--space-3);
+  .taste-chip .taste-dot {
+    margin-inline-start: var(--space-2);
+    background: currentColor;
   }
-  .taste-axis:has(:checked) .taste-default,
+  .taste-chip__check {
+    display: none;
+    margin-inline-end: var(--space-2);
+  }
+  .taste-chip:has(:checked) .taste-chip__check {
+    display: inline;
+  }
+  .taste-words > legend {
+    font-size: var(--text-title);
+  }
+  .taste-axis:has(.taste-choice :checked) .taste-default,
   .taste-value,
   .taste-form [hidden] {
     display: none;

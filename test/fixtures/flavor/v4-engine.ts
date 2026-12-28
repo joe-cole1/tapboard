@@ -15,10 +15,11 @@ import type {
 import { BEVERAGE_SENSORY_AXES } from "../../../src/features/beverages/types.ts";
 import type {
   SensoryAxis,
-  SensoryProfileInput,
-  FlavorAxisResult,
-  FlavorCalculation,
-  FlavorDescriptor,
+  FlavorCoverage,
+  FlavorSupport,
+  SensoryPredictionMap,
+  SensoryProfile,
+  SensorySource,
   SensoryAxisResult,
 } from "../../../src/features/story/types.ts";
 import {
@@ -39,6 +40,90 @@ import {
   interpolateCurve,
   stableSerialize,
 } from "../../../src/features/story/flavor/math.ts";
+
+/**
+ * Inputs accepted by the pure profile resolver. The index signature lets a
+ * caller pass a provider-independent DTO while runtime code remains strictly
+ * defensive about every value it consumes.
+ */
+export interface SensoryProfileInput {
+  readonly brewingInputs?: BrewingInputs | null;
+  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
+  readonly manual?: SensoryPredictionMap | null;
+  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
+  readonly manualOverrides?: SensoryPredictionMap | null;
+  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
+  readonly sensoryOverrides?: SensoryPredictionMap | null;
+  /** Canonical persisted/manual overrides use 0..10; resolver maps them to public 0..5. */
+  readonly overrides?: SensoryPredictionMap | null;
+  readonly recipePrediction?: SensoryPredictionMap | null;
+  readonly predictions?: SensoryPredictionMap | null;
+  readonly recipe?: unknown;
+  readonly recipeData?: unknown;
+  readonly ingredients?: readonly unknown[] | null;
+  readonly grist?: readonly unknown[] | null;
+  readonly style?: unknown;
+  readonly beverageStyle?: unknown;
+  readonly styleName?: unknown;
+  readonly strength?: unknown;
+  readonly perceived_strength?: unknown;
+  readonly perceivedStrength?: unknown;
+  readonly beverageType?: unknown;
+  readonly ibu?: unknown;
+  readonly og?: unknown;
+  readonly fg?: unknown;
+  readonly abv?: unknown;
+  readonly srm?: unknown;
+  readonly attenuation?: unknown;
+  readonly finalPh?: unknown;
+  readonly finalPH?: unknown;
+  readonly measuredFinalPh?: unknown;
+  readonly ph?: unknown;
+  readonly pH?: unknown;
+  readonly lactoseGPerL?: unknown;
+  readonly lactose_g_per_l?: unknown;
+  readonly batchVolumeL?: unknown;
+  readonly batchVolumeLiters?: unknown;
+  readonly [key: string]: unknown;
+}
+
+export interface FlavorAxisResult {
+  /** Admin evidence only. A minimum alone cannot set a public point or finish band. */
+  readonly bound?: {
+    readonly kind: "lower_bound";
+    readonly minimum: number;
+    readonly unit: "proxy_0_5";
+  };
+  readonly value: number | null;
+  readonly source: SensorySource;
+  readonly support: FlavorSupport;
+  readonly reasons: readonly string[];
+  readonly evidenceReferences: readonly string[];
+  readonly limitations: readonly string[];
+  readonly modelVersion: string;
+}
+export interface FlavorDescriptor {
+  readonly label: string;
+  readonly role: BrewingIngredientRole;
+  readonly evidenceReferences: readonly string[];
+}
+
+export interface FlavorCalculation {
+  readonly profile: SensoryProfile;
+  readonly processFacts: BrewingInputs["processFacts"];
+  readonly axes: Readonly<Record<SensoryAxis, FlavorAxisResult>>;
+  readonly descriptors: readonly FlavorDescriptor[];
+  readonly processTags: readonly string[];
+  readonly coverage: Readonly<Record<BrewingIngredientRole, FlavorCoverage>>;
+  readonly scalars: BrewingInputs["scalars"] | null;
+  readonly diagnostics: readonly string[];
+  /** Admin only: named ingredients without a reviewed catalog entry, and how each was treated. */
+  readonly catalogGaps: readonly string[];
+  readonly modelVersion: string;
+  readonly catalogVersion: string;
+  readonly fingerprint: string;
+}
+
 const FIXED_CURVE_1 = defineCurve([
   [1.01, 0],
   [1.02, 0.25],

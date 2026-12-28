@@ -2,7 +2,7 @@ import { hasFlavorProfileContent } from "../../story/profile.ts";
 import { randomUUID } from "node:crypto";
 import { renderAdminNotFound } from "./not-found.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
-import { ApplicationError } from "../../../shared/errors.ts";
+import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import { requireUuid, validationError } from "../../../shared/validation.ts";
 import { axes, common, opening, otherAxes, vocabulary } from "../../tasting/answers.ts";
 import {
@@ -13,7 +13,7 @@ import {
   styleNumber,
   styleRangeLine,
 } from "../../tasting/styles.ts";
-import { parseForm, type Form } from "../../tasting/tasting-validation.ts";
+import { parseForm, type Form, type TastingError } from "../../tasting/tasting-validation.ts";
 import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import {
@@ -56,11 +56,50 @@ export function registerTastings(d: WebRouteDependencies) {
       .listTaps()
       .filter((t) => !t.isRetired && t.activeAssignment?.beverageId === id);
   }
-  function draw(
+  function showConflict(
     { request, response, context, params }: AdminPageRequest,
-    form?: Form,
-    error?: string,
+    form: Form,
+    message: string,
   ) {
+    const id = params.id!;
+    const path = base(id);
+    const beverage = d.beverageService.getBeverage(id).effectivePresentation;
+    const beer = beverage.beverageType === "beer";
+    const draft = parseForm(form, beer, params.tastingId);
+    const bars = (beer ? axes : otherAxes).flatMap<{ label: string; value: string }>((axis) => {
+      const { label, stops } = TASTING_AXES[axis];
+      const stop = draft.choices.stops[axis];
+      if (stop !== undefined) return [{ label, value: stops[stop] }];
+      return draft.choices.cleared?.includes(axis) ? [{ label, value: "Cleared" }] : [];
+    });
+    renderAdmin(
+      d,
+      response,
+      request,
+      context,
+      "/admin/tasting-conflict",
+      "Tasting",
+      "/admin/beverages",
+      {
+        httpStatus: 409,
+        header: { title: "Tasting draft for " + beverage.name },
+        message,
+        bars,
+        words: draft.none ? [...(draft.choices.words ?? []), "None of these"] : draft.choices.words,
+        stillGreen: draft.stillGreen,
+        note: draft.note,
+        flavorHref: path + "/flavor",
+        newHref: path + "/taste" + tapSuffix(tapNumber(form.tap ?? "")),
+      },
+    );
+  }
+  function draw(
+    pageRequest: AdminPageRequest,
+    form?: Form,
+    error?: TastingError,
+    editStyle?: boolean,
+  ) {
+    const { request, response, context, params } = pageRequest;
     const id = params.id!,
       path = base(id);
     const query = requestUrl(request).searchParams;
@@ -70,14 +109,21 @@ export function registerTastings(d: WebRouteDependencies) {
     const presentation = detail.effectivePresentation;
     const beer = presentation.beverageType === "beer";
     const previous = service.latest(id);
-    if (edit !== undefined && previous?.id !== edit) {
+    const parsed = form ? parseForm(form, beer, edit) : null;
+    if (
+      edit !== undefined &&
+      (previous?.id !== edit || (parsed && parsed.revision !== previous.updatedAt))
+    ) {
+      if (form) {
+        showConflict(pageRequest, form, "This tasting has changed or is no longer the latest.");
+        return;
+      }
       redirect(
         response,
         messageLocation(path + "/flavor", "error", "Only the latest tasting can be changed."),
       );
       return;
     }
-    const parsed = form ? parseForm(form, beer, edit) : null;
     const defaults = service.guidanceDefaults();
     const start = switchValue(query, "start") === true;
     const setup = beer && !edit && !parsed && !start;
@@ -87,7 +133,9 @@ export function registerTastings(d: WebRouteDependencies) {
     const styleOverride = beer ? service.styleOverride(id) : null;
     const autoStyle = beer ? matchStyle(presentation.style) : undefined;
     const matched = styleByCode(styleOverride) ?? autoStyle;
-    const style = parsed ? styleByCode(parsed.styleCode) : styleSwitch ? matched : undefined;
+    let style = styleSwitch ? matched : undefined;
+    if (parsed) style = styleByCode(parsed.styleCode);
+    if (editStyle !== undefined) style = editStyle ? matched : undefined;
     const parent = tap
       ? { label: "Tap " + tap, href: "/t/" + tap }
       : { label: presentation.name, href: path + "/flavor" };
@@ -120,16 +168,7 @@ export function registerTastings(d: WebRouteDependencies) {
           recipe: showRecipe ? "1" : "0",
           style: style ? "1" : "0",
         }).toString(),
-      editStyleHref:
-        edit && matched
-          ? path +
-            "/taste?" +
-            new URLSearchParams({
-              ...(tap ? { tap: String(tap) } : {}),
-              tasting: edit,
-              style: style ? "0" : "1",
-            }).toString()
-          : null,
+      editStyleToggle: !!edit && !!matched,
     };
     const activePath = tap ? "/admin/taps" : "/admin/beverages";
     if (setup) {
@@ -155,13 +194,19 @@ export function registerTastings(d: WebRouteDependencies) {
     const rows = (beer ? axes : otherAxes).map((key) => {
       const axis = TASTING_AXES[key];
       const range = style && styleBar(style, key);
+      const recipeChanged = !!parsed && (o.shown[key] ?? null) !== r.axes[key].stop;
       return {
         ...axis,
         key,
         shown: showRecipe ? o.shown[key] : undefined,
         selected: (parsed?.choices.stops ?? o.selected)[key],
-        skipped: edit && !previous?.axes[key],
-        reason: showRecipe ? flavorReason(key, r.axes[key], unitSystemOf(display)) : null,
+        skipped: (edit && !previous?.axes[key]) || o.folded?.includes(key),
+        cleared: parsed?.choices.cleared?.includes(key),
+        reason: showRecipe
+          ? recipeChanged
+            ? "The recipe changed. This form keeps the original estimate."
+            : flavorReason(key, r.axes[key], unitSystemOf(display))
+          : null,
         style: range && {
           first: range[0],
           last: range[1],
@@ -183,7 +228,15 @@ export function registerTastings(d: WebRouteDependencies) {
       order: picks.slice(0, 3).join(","),
       top: o.top.join(","),
     };
-    if (edit) fields.revision = previous!.updatedAt;
+    if (edit) fields.revision = parsed?.revision ?? previous!.updatedAt;
+    else if (!o.hidden && (!parsed || parsed.prefill !== undefined)) {
+      const prefill = parsed ? parsed.prefill : previous;
+      fields.prefillId = prefill?.id ?? "";
+      fields.prefillRevision = parsed
+        ? (parsed.prefill?.revision ?? "")
+        : (previous?.updatedAt ?? "");
+    }
+    if (o.folded?.length) fields.more = o.folded.join(",");
     for (const row of rows) {
       const shown = o.shown[row.key];
       if (showRecipe && shown !== undefined) fields["shown_" + row.key] = String(shown);
@@ -212,7 +265,11 @@ export function registerTastings(d: WebRouteDependencies) {
       tinted: showRecipe ? ranked.slice(0, 5) : [],
       styleWords,
       top: o.top,
-      reasons: showRecipe ? wordReasons(r.words) : [],
+      reasons: showRecipe
+        ? o.top.join(",") === ranked.slice(0, 3).join(",")
+          ? wordReasons(r.words)
+          : ["The recipe changed. This form keeps the original suggested words."]
+        : [],
       showGreen:
         beer && (o.hidden || (o.shown.hopAroma ?? 0) >= 3 || (edit && previous?.stillGreen)),
       green: parsed ? parsed.stillGreen : edit && previous?.stillGreen,
@@ -265,21 +322,32 @@ export function registerTastings(d: WebRouteDependencies) {
       );
       return;
     }
-    const profile = d.storyService.getBeverageGuidance(id).flavorProfile;
-    const showFlavorProfile = hasFlavorProfileContent(profile);
     const taps = assignedTaps(id).filter((t) => t.enabled);
-    const visible = taps.filter((t) =>
-      hasFlavorProfileContent(d.storyService.getStory(t.id)?.flavorProfile),
-    );
-    const notice = !showFlavorProfile
-      ? null
-      : !taps.length
-        ? "Guests will see it once this is on tap."
-        : !visible.length
-          ? "Guests can't see this while it's a mystery."
-          : visible.length === taps.length
-            ? "Guests see it on the Story now."
-            : "Guests see it on revealed Taps. It stays hidden on Mystery Taps.";
+    const previewTap =
+      taps.find((t) => t.tapNumber === tap) ?? (taps.length === 1 ? taps[0] : undefined);
+    const story = previewTap && d.storyService.getStory(previewTap.id);
+    const publicProfile = story?.flavorProfile;
+    const publicPreview = hasFlavorProfileContent(publicProfile);
+    const profile = publicPreview
+      ? publicProfile
+      : d.storyService.getBeverageGuidance(id).flavorProfile;
+    const showFlavorProfile = hasFlavorProfileContent(profile);
+    const visible = previewTap
+      ? Number(publicPreview)
+      : taps.filter((t) => hasFlavorProfileContent(d.storyService.getStory(t.id)?.flavorProfile))
+          .length;
+    let notice: string | null = null;
+    if (showFlavorProfile) {
+      if (!taps.length) notice = "Guests will see it once this is on tap.";
+      else if (story && publicProfile === null)
+        notice = "Guests can't see this while it's a mystery.";
+      else if (previewTap && !publicPreview)
+        notice = "Guests see no flavor profile on this Tap’s Story.";
+      else if (!visible) notice = "Guests see no flavor profile on the current Stories.";
+      else if (previewTap || visible === taps.length) notice = "Guests see it on the Story now.";
+      else
+        notice = "Guests see it on some Taps. Visibility depends on each Tap’s Mystery settings.";
+    }
     const parent = tap
       ? { label: "Tap " + tap, href: "/t/" + tap }
       : { label: "Flavor", href: path + "/flavor" };
@@ -298,6 +366,10 @@ export function registerTastings(d: WebRouteDependencies) {
         notice,
         parent,
         profile,
+        previewTitle: publicPreview
+          ? "What guests see on Tap " + previewTap!.tapNumber
+          : "Full flavor profile",
+        summary: publicPreview && !story?.presentation.description ? story?.flavor?.summary : null,
         showFlavorProfile,
         editHref: path + "/taste?tasting=" + latest.id + (tap ? "&tap=" + tap : ""),
       },
@@ -307,7 +379,7 @@ export function registerTastings(d: WebRouteDependencies) {
     registerAdminFormPage(d, root + "/tastings" + suffix, {
       notFound: ({ request, response, context }) =>
         renderAdminNotFound(d, response, request, context, requestUrl(request).pathname),
-      readFormOptions: { maxFields: 256, maxBytes: 16384 },
+      readFormOptions: { maxFields: 256, maxBytes: 24576 },
       returnPath: (p) => base(p.id!) + "/flavor",
       failure: "The tasting could not be saved.",
       act(form, _ctx, p) {
@@ -329,19 +401,32 @@ export function registerTastings(d: WebRouteDependencies) {
             "style",
             "That BJCP style is unavailable. Start the tasting again.",
           );
-        const result = service.save(
-          id,
-          form,
-          detail.effectivePresentation.beverageType === "beer",
-          p.tastingId,
-          () => d.storyService.getRecipeFlavor(detail).flavor.axes,
-        );
-        if (result.error) return { error: result.error, form };
-        return { url: path + "/tastings/" + result.id + tapSuffix(tapNumber(form.tap ?? "")) };
+        const { editStyle, ...draft } = form;
+        if (editStyle !== undefined) {
+          if (!p.tastingId || (editStyle !== "0" && editStyle !== "1"))
+            throw validationError("style", "Invalid tasting mode.");
+          return { form: draft, editStyle: editStyle === "1" };
+        }
+        try {
+          const result = service.save(
+            id,
+            draft,
+            detail.effectivePresentation.beverageType === "beer",
+            p.tastingId,
+            () => d.storyService.getRecipeFlavor(detail).flavor.axes,
+          );
+          if (result.error) return { error: result.error, form: draft };
+          return { url: path + "/tastings/" + result.id + tapSuffix(tapNumber(form.tap ?? "")) };
+        } catch (error) {
+          if (isApplicationError(error) && error.code === "tasting.conflict")
+            return { conflict: error.clientMessage, form: draft };
+          throw error;
+        }
       },
       page(result, page) {
         if (result.url) redirect(page.response, result.url);
-        else draw(page, result.form, result.error);
+        else if (result.conflict) showConflict(page, result.form, result.conflict);
+        else draw(page, result.form, result.error, result.editStyle);
       },
     });
   }

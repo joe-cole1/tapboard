@@ -3,7 +3,10 @@
 <main id="main-content" class="admin-page">
 <%~ include("/partials/page-header",it.header) %>
 <p class="notice" role="status">Tasting saved.<% if (it.notice) { %> <%= it.notice %><% } %></p>
-<section class="taste-sheet"><h2>What guests see</h2>
+<section class="taste-sheet"><h2><%= it.previewTitle %></h2>
 <div class="card"><% if (it.showFlavorProfile) { %><%~ include("/partials/flavor-profile",it) %><% } else { %><p class="muted">Nothing to show yet.</p><% } %></div></section>
-<div class="cluster"><a class="button button--secondary" href="<%= it.editHref %>">Change this tasting</a><a class="button button--secondary" href="<%= it.parent.href %>">Back to <%= it.parent.label %></a></div>
+<div class="cluster">
+  <a class="button button--secondary button--touch" href="<%= it.editHref %>">Change this tasting</a>
+  <a class="button button--secondary button--touch" href="<%= it.parent.href %>">Back to <%= it.parent.label %></a>
+</div>
 </main>
