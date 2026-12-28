@@ -585,3 +585,93 @@ test("a Story in the background stays, and coming back to it is touching it", as
   await page.clock.runFor(15_000);
   await expect(page).toHaveURL(server.url);
 });
+
+test("the public header stays on one compact row on phones, online, offline, and with a long name", async ({
+  context,
+  page,
+}) => {
+  const measureHeader = () =>
+    page.evaluate(() => {
+      const header = document.querySelector<HTMLElement>(".public-header")!;
+      const brand = document.querySelector<HTMLElement>(".public-brand")!;
+      const settings = header.querySelector<HTMLElement>('a[href="/admin/system"]')!;
+      const status = header.querySelector<HTMLElement>("[data-offline-status]")!;
+      const rect = (element: HTMLElement) => {
+        const box = element.getBoundingClientRect();
+        return {
+          top: box.top,
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
+          width: box.width,
+          height: box.height,
+          centerY: box.top + box.height / 2,
+        };
+      };
+      return {
+        header: rect(header),
+        brand: rect(brand),
+        settings: rect(settings),
+        status: rect(status),
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+
+  for (const viewport of [
+    { width: 375, height: 812 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const url of [server.url, server.storyUrl]) {
+      await openLive(page, url);
+      const online = await measureHeader();
+      expect(online.header.height).toBeLessThanOrEqual(60);
+      expect(Math.abs(online.brand.centerY - online.settings.centerY)).toBeLessThanOrEqual(4);
+      expect(online.brand.right).toBeLessThanOrEqual(online.settings.left);
+      expect(online.settings.right).toBeLessThanOrEqual(online.innerWidth + 1);
+      expect(online.scrollWidth).toBeLessThanOrEqual(online.innerWidth);
+    }
+  }
+
+  // Offline on a phone shows only the colored dot so the header stays one row.
+  await page.setViewportSize({ width: 375, height: 812 });
+  await openLive(page, server.url);
+  await context.setOffline(true);
+  await expect(offline(page)).toBeVisible();
+  const phoneOffline = await measureHeader();
+  expect(phoneOffline.header.height).toBeLessThanOrEqual(60);
+  expect(Math.abs(phoneOffline.brand.centerY - phoneOffline.settings.centerY)).toBeLessThanOrEqual(
+    4,
+  );
+  expect(Math.abs(phoneOffline.status.centerY - phoneOffline.settings.centerY)).toBeLessThanOrEqual(
+    4,
+  );
+  expect(phoneOffline.brand.right).toBeLessThanOrEqual(phoneOffline.status.left);
+  expect(phoneOffline.status.right).toBeLessThanOrEqual(phoneOffline.settings.left);
+  expect(phoneOffline.status.width).toBeGreaterThanOrEqual(10);
+  expect(phoneOffline.status.width).toBeLessThanOrEqual(20);
+  expect(phoneOffline.scrollWidth).toBeLessThanOrEqual(phoneOffline.innerWidth);
+
+  // Even an 80-character Tapboard name truncates in place instead of wrapping the header.
+  await page.locator(".public-brand").evaluate((node) => {
+    node.textContent = "A".repeat(80);
+  });
+  const longNameOffline = await measureHeader();
+  expect(longNameOffline.header.height).toBeLessThanOrEqual(60);
+  expect(
+    Math.abs(longNameOffline.brand.centerY - longNameOffline.settings.centerY),
+  ).toBeLessThanOrEqual(4);
+  expect(longNameOffline.settings.right).toBeLessThanOrEqual(longNameOffline.innerWidth + 1);
+  expect(longNameOffline.scrollWidth).toBeLessThanOrEqual(longNameOffline.innerWidth);
+
+  // Wider screens show the "Offline" label beside the dot.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const desktopOffline = await measureHeader();
+  expect(desktopOffline.header.height).toBeLessThanOrEqual(64);
+  expect(desktopOffline.status.width).toBeGreaterThan(36);
+  expect(desktopOffline.scrollWidth).toBeLessThanOrEqual(desktopOffline.innerWidth);
+
+  await context.setOffline(false);
+  await expect(offline(page)).toHaveCount(0);
+});

@@ -322,6 +322,39 @@ for (const javaScriptEnabled of [true, false]) {
           });
         }
       }
+      await display.setViewportSize({ width: 390, height: 844 });
+      await display.goto("/");
+      await expect(display.locator(".workspace-banner")).toContainText("Simulation");
+      const mobile = await display.evaluate(() => {
+        const measure = (selector: string) => {
+          const box = document.querySelector<HTMLElement>(selector)!.getBoundingClientRect();
+          return {
+            height: box.height,
+            left: box.left,
+            right: box.right,
+            centerY: box.top + box.height / 2,
+          };
+        };
+        return {
+          banner: measure(".workspace-banner"),
+          bannerLabel: measure(".workspace-banner strong"),
+          bannerLink: measure(".workspace-banner a"),
+          header: measure(".public-header"),
+          brand: measure(".public-brand"),
+          settings: measure('.public-header a[href="/admin/system"]'),
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        };
+      });
+      expect(mobile.banner.height).toBeLessThanOrEqual(44);
+      expect(Math.abs(mobile.bannerLabel.centerY - mobile.bannerLink.centerY)).toBeLessThanOrEqual(
+        4,
+      );
+      expect(mobile.bannerLabel.right).toBeLessThanOrEqual(mobile.bannerLink.left);
+      expect(mobile.header.height).toBeLessThanOrEqual(60);
+      expect(Math.abs(mobile.brand.centerY - mobile.settings.centerY)).toBeLessThanOrEqual(4);
+      expect(mobile.brand.right).toBeLessThanOrEqual(mobile.settings.left);
+      expect(mobile.scrollWidth).toBeLessThanOrEqual(mobile.innerWidth);
     } finally {
       await displayContext.close();
       await page.goto("/admin/simulator");

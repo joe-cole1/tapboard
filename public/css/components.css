@@ -178,20 +178,33 @@
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
+  .public-header {
+    flex-wrap: nowrap;
+    gap: var(--space-2-5);
+    padding: var(--space-2) clamp(0.75rem, 3vw, 3rem);
+  }
   .public-header h1,
   .public-header p {
     margin: 0;
   }
   /* An <h1> on the dashboard and a <p> on Story, where the beverage title is the <h1>. */
   .public-header__brand {
+    flex: 1 1 auto;
     min-width: 0;
     color: var(--accent-readable);
     font-family: var(--font-heading);
-    font-size: 2em;
-    font-weight: 700;
-    overflow-wrap: anywhere;
+    font-size: clamp(1.15rem, 1.8vw, 1.5rem);
+    font-weight: var(--weight-bold);
+    line-height: 1.35;
   }
   .public-brand {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    min-block-size: 1.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: inherit;
     text-decoration: none;
   }
@@ -203,10 +216,12 @@
   .public-header-actions {
     display: flex;
     flex: 0 0 auto;
-    max-width: 100%;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: var(--space-3) var(--space-5);
+    gap: var(--space-2-5);
+  }
+  .public-header-actions:has(> .offline-status:empty) {
+    gap: 0;
   }
   .eyebrow,
   .meta {
@@ -215,10 +230,16 @@
   /* Empty, and so invisible, while the live connection is up. */
   .offline-status {
     display: inline-flex;
+    flex: 0 0 auto;
     align-items: center;
     min-block-size: 1.5rem;
     gap: var(--space-2);
+    font-size: var(--text-small);
     font-weight: var(--weight-bold);
+    white-space: nowrap;
+  }
+  .offline-status:empty {
+    min-block-size: 0;
   }
   .offline-status:not(:empty)::before {
     width: 0.75rem;
@@ -803,32 +824,60 @@
   }
   .workspace-banner {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: center;
     gap: var(--space-1-5) var(--space-4);
-    padding: var(--space-2) var(--space-4);
+    padding: var(--space-1) clamp(0.75rem, 3vw, 3rem);
     border-bottom: 1px solid var(--workspace-banner-background);
     background: var(--workspace-banner-background);
     color: var(--workspace-banner-text);
     font:
-      var(--weight-medium) 0.85rem/1.4 system-ui,
+      var(--weight-medium) 0.85rem/1.3 system-ui,
       -apple-system,
       "Segoe UI",
       sans-serif;
   }
   .workspace-banner strong {
+    flex: 0 0 auto;
     font-size: var(--text-caption);
     font-weight: var(--weight-black);
   }
+  .workspace-banner span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .workspace-banner a {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    min-block-size: 1.5rem;
     color: inherit;
     font-weight: var(--weight-strong);
     text-underline-offset: 0.2em;
+    white-space: nowrap;
   }
   .workspace-banner a:focus-visible {
     outline: 2px solid currentColor;
     outline-offset: 3px;
+  }
+  @media (max-width: 40rem) {
+    .public-header {
+      padding-block: var(--space-1-5);
+    }
+    .offline-status:not(:empty) {
+      font-size: 0;
+      gap: 0;
+    }
+    .workspace-banner {
+      justify-content: space-between;
+      gap: var(--space-2);
+    }
+    .workspace-banner span {
+      display: none;
+    }
   }
   @media (max-width: 30rem) {
     .key-value-list {
