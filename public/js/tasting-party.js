@@ -102,3 +102,79 @@ if (partyPage instanceof HTMLElement && partyForm instanceof HTMLFormElement) {
   const alert = partyForm.querySelector('[role="alert"]');
   if (alert instanceof HTMLElement) alert.focus();
 }
+
+const livePage = document.querySelector("[data-party-refresh]");
+if (livePage instanceof HTMLElement) {
+  const refreshHref = livePage.dataset.partyRefresh;
+  let pending = false;
+
+  function updateFullscreenButton(root) {
+    const button = root.querySelector("[data-party-fullscreen]");
+    if (button instanceof HTMLElement && document.fullscreenEnabled) {
+      button.hidden = false;
+      button.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+    }
+  }
+
+  async function refreshComparison() {
+    if (!refreshHref || !livePage.hasAttribute("data-party-refresh") || document.hidden || pending)
+      return;
+    pending = true;
+    try {
+      const response = await fetch(refreshHref, { cache: "no-store", redirect: "manual" });
+      if (response.type === "opaqueredirect") {
+        window.location.reload();
+        return;
+      }
+      if (!response.ok && response.status !== 404) return;
+      const next = new DOMParser()
+        .parseFromString(await response.text(), "text/html")
+        .getElementById(livePage.id);
+      if (!next) return;
+      if (!next.hasAttribute("data-party-refresh")) livePage.removeAttribute("data-party-refresh");
+      updateFullscreenButton(next);
+
+      const opened = new Set(
+        [...livePage.querySelectorAll("details[open] > summary")].map(
+          (summary) => summary.textContent,
+        ),
+      );
+      for (const detail of next.querySelectorAll("details"))
+        detail.open = opened.has(detail.querySelector("summary")?.textContent);
+
+      if (next.innerHTML !== livePage.innerHTML) {
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && livePage.contains(focused)) {
+          const replacement = [...next.querySelectorAll("a, button, summary")].find(
+            (element) =>
+              element.tagName === focused.tagName && element.textContent === focused.textContent,
+          );
+          livePage.replaceChildren(...next.childNodes);
+          if (replacement instanceof HTMLElement) replacement.focus({ preventScroll: true });
+        } else {
+          livePage.replaceChildren(...next.childNodes);
+        }
+      }
+    } catch {
+      // Keep the manual refresh link available if a request fails.
+    } finally {
+      pending = false;
+    }
+  }
+
+  updateFullscreenButton(livePage);
+  document.addEventListener("fullscreenchange", () => updateFullscreenButton(livePage));
+  livePage.addEventListener("click", async (event) => {
+    if (!(event.target instanceof HTMLElement) || !event.target.closest("[data-party-fullscreen]"))
+      return;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      // The presentation is also usable in the browser window.
+    }
+  });
+
+  window.setInterval(() => void refreshComparison(), 5000);
+  document.addEventListener("visibilitychange", () => void refreshComparison());
+}

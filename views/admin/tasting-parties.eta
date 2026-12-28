@@ -43,6 +43,20 @@
                 <p class="muted field__help" id="party-identity-<%= serving.tapNumber %>">Hiding the name here leaves it visible on the tap display and Story.<% if(it.beer){ %>
                   When predictions are hidden, guests see only the beer name if shown.<% } %></p>
               <% } %>
+              <% if(!serving.mystery || serving.revealSensory){ %>
+                <label class="choice">
+                  <input type="checkbox" name="group" value="1" /> Show group results immediately
+                </label>
+                <p class="muted field__help">Guests who have answered can compare with the group before voting closes. Otherwise they see the group result after approval.</p>
+              <% }else{ %>
+                <p class="muted">Mystery hides the flavor profile, so guests can’t see live group results.</p>
+              <% } %>
+              <% if(it.styleAvailable && !serving.mystery){ %>
+                <label class="choice">
+                  <input type="checkbox" name="bjcp" value="1" /> Show BJCP style bands
+                </label>
+                <p class="muted field__help">Requires engine predictions and the beer’s name and details to be shown.</p>
+              <% } %>
               <p class="muted field__help">These choices are fixed once the party starts.</p>
               <button type="submit" class="button button--primary button--touch">Start party</button>
             </form>

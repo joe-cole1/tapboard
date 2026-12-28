@@ -1138,7 +1138,11 @@ class FoundationApplication implements Application {
         readDrink: (id) => {
           const detail = beverageService.getBeverage(id);
           const beer = detail.effectivePresentation.beverageType === "beer";
-          return { beer, flavor: beer ? storyService.getRecipeFlavor(detail).flavor : null };
+          return {
+            beer,
+            flavor: beer ? storyService.getRecipeFlavor(detail).flavor : null,
+            style: detail.effectivePresentation.style,
+          };
         },
         writeTasting: (tasting) => tastingService.writePartyResult(tasting),
         publishTasting: publishFillUpdatesForBeverage,

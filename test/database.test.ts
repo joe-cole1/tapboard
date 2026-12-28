@@ -420,6 +420,7 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 2, name: "beverage-tastings" },
         { version: 3, name: "tasting-guidance" },
         { version: 4, name: "tasting-parties" },
+        { version: 5, name: "tasting-party-comparisons" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -2588,10 +2589,55 @@ void test("migration 4 opens a version 3 database without changing existing tast
   previous.close();
   const upgraded = openDatabase(path);
   try {
-    assert.equal(upgraded.pragma("user_version", { simple: true }), 4);
+    assert.equal(upgraded.pragma("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
     assert.deepEqual(upgraded.prepare("SELECT * FROM beverage_tastings").all(), before);
     assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_parties").all(), []);
     assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_party_answers").all(), []);
+    assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
+  } finally {
+    upgraded.close();
+  }
+});
+
+void test("migration 5 preserves schema 4 parties and answers with the new options off", (context) => {
+  const path = makeDatabasePath(context);
+  const old = openDatabase(path, { migrations: MIGRATIONS.slice(0, 4) });
+  seedFill(old);
+  const party = "e0000000-0000-4000-8000-000000000000";
+  const answer = "e0000000-0000-4000-8000-000000000001";
+  old
+    .prepare(
+      `INSERT INTO tasting_parties (id, code, fill_id, beverage_id, beer, show_predictions,
+      show_beer, predictions, started_at) VALUES (?, ?, ?, ?, 1, 1, 1, '{}', ?)`,
+    )
+    .run(party, "A".repeat(43), ids.fill, ids.beverage, timestamp);
+  old
+    .prepare("INSERT INTO tasting_party_answers VALUES (?, ?, ?, ?)")
+    .run(party, answer, "a".repeat(64), '{"stops":{"body":2},"words":null}');
+  const answers = old.prepare("SELECT * FROM tasting_party_answers").all();
+  old.close();
+
+  const upgraded = openDatabase(path);
+  try {
+    assert.equal(upgraded.pragma("user_version", { simple: true }), 5);
+    assert.deepEqual(
+      upgraded
+        .prepare(
+          `SELECT id, show_group_immediately, bjcp_style_code, receipt_signing_key,
+           hide_group_after_fill_deletion FROM tasting_parties`,
+        )
+        .all(),
+      [
+        {
+          id: party,
+          show_group_immediately: 0,
+          bjcp_style_code: null,
+          receipt_signing_key: null,
+          hide_group_after_fill_deletion: 0,
+        },
+      ],
+    );
+    assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_party_answers").all(), answers);
     assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
   } finally {
     upgraded.close();

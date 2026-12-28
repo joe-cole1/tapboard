@@ -6,8 +6,10 @@
     <%~ include("/partials/admin-messages",{page:it.page}) %>
     <div class="taste-intro">
       <p><a class="text-link" href="<%= it.listHref %>">Back to tasting parties</a></p>
+      <p><a class="button button--secondary button--touch" href="<%= it.presentationHref %>">Open presentation</a></p>
       <p class="muted"><% if(it.beer){ %>Engine predictions <%= it.showPredictions ? "shown" : "hidden" %> · <% } %><%=
         it.showBeer ? (it.showPredictions ? "Name and details shown" : "Name shown") : "Name and details hidden" %></p>
+      <p class="muted"><%= it.showGroupImmediately ? "Group comparison shown after submission" : "Group comparison shown after approval" %><% if(it.showStyle){ %> · BJCP bands shown<% } %></p>
       <p class="muted">Parties close after 24 hours. Individual answers expire 30 days after voting ends
         if no decision has been made.</p>
     </div>

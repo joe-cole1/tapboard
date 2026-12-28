@@ -18,11 +18,7 @@
 </label>
 <% } %>
 </div>
-<% if(b.style){ %>
-<div class="taste-steps taste-range" aria-hidden="true">
-<% for(let i=0;i<b.stops.length;i++){ %><span<% if(i>=b.style.first&&i<=b.style.last){ %> class="taste-range__segment<%= i<b.style.last?' taste-range__segment--join':'' %>"<% } %>></span><% } %>
-</div>
-<% } %>
+<% if(b.style){ %><%~ include("/partials/taste-range",{stops:b.stops,range:b.style}) %><% } %>
 <div class="taste-line muted"><small><%= b.stops[0] %></small><small><%= b.stops[4] %></small></div>
 <% if(b.style){ %><p class="muted taste-range__text">Usual for the style: <%= b.style.label %></p><% } %>
 <% if(b.guest){ %>
@@ -36,9 +32,9 @@
 <details class="disclosure taste-why" open>
 <summary>Why the recipe <%= b.shown==null?"can’t say":"says "+b.stops[b.shown].toLowerCase() %></summary>
 <div class="taste-reason"><span class="muted">Recipe</span><span><%= b.reason %></span></div>
-<% if(b.style){ %><div class="taste-reason"><span class="muted">Style</span><span><%= b.style.sentence %></span></div><% } %>
+<% if(b.style?.sentence){ %><div class="taste-reason"><span class="muted">Style</span><span><%= b.style.sentence %></span></div><% } %>
 </details>
-<% }else if(b.style){ %>
+<% }else if(b.style?.sentence){ %>
 <div class="taste-reason"><span class="muted">Style</span><span><%= b.style.sentence %></span></div>
 <% } %>
 </fieldset>

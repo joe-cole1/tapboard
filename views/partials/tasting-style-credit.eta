@@ -1,0 +1,4 @@
+<p class="muted taste-credit">Style reference <a href="<%= it.source ?? 'https://www.bjcp.org/bjcp-style-guidelines/' %>">BJCP 2021 Beer Style Guidelines</a>.</p>
+<% if(it.permission){ %>
+  <p class="muted taste-credit">Used with permission. Copyright 2021, Beer Judge Certification Program, Inc. Current guidelines are available at <a href="https://www.bjcp.org/bjcp-style-guidelines/">bjcp.org</a>.</p>
+<% } %>

@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2302,6 +2302,28 @@ CREATE TABLE tasting_party_answers (
   PRIMARY KEY (party_id, browser_digest),
   UNIQUE (party_id, answer_id)
 ) WITHOUT ROWID;
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 5,
+    name: "tasting-party-comparisons",
+    apply(database): undefined {
+      database.execute(`
+ALTER TABLE tasting_parties ADD COLUMN show_group_immediately INTEGER NOT NULL DEFAULT 0
+  CHECK (show_group_immediately IN (0, 1));
+ALTER TABLE tasting_parties ADD COLUMN bjcp_style_code TEXT
+  CHECK (bjcp_style_code IS NULL OR (
+    beer = 1 AND show_beer = 1 AND show_predictions = 1
+    AND (bjcp_style_code GLOB '[1-9][A-Z]' OR bjcp_style_code GLOB '[1-9][0-9][A-Z]')
+  ));
+ALTER TABLE tasting_parties ADD COLUMN receipt_signing_key TEXT
+  CHECK (receipt_signing_key IS NULL OR (
+    length(receipt_signing_key) = 43 AND receipt_signing_key NOT GLOB '*[^A-Za-z0-9_-]*'
+  ));
+ALTER TABLE tasting_parties ADD COLUMN hide_group_after_fill_deletion INTEGER NOT NULL DEFAULT 0
+  CHECK (hide_group_after_fill_deletion IN (0, 1));
 `);
       return undefined;
     },

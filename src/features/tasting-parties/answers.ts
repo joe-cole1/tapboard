@@ -16,6 +16,7 @@ export type PartyTotals = {
   bars: Record<TastingAxis, number[]>;
   words: { word: string; count: number }[];
   none: number;
+  approvedStops?: PartyAnswer["stops"];
 };
 
 export const ANSWER_LIMIT = 100;
@@ -66,7 +67,7 @@ export function tally(answers: readonly PartyAnswer[]): PartyTotals {
 }
 
 export function medianChoices(counts: readonly number[]): Stop[] {
-  const n = counts.reduce((total, count) => total + count, 0);
+  const n = barAnswerCount(counts);
   if (n === 0) return [];
   const low = Math.floor((n - 1) / 2);
   const high = Math.floor(n / 2);
@@ -80,6 +81,10 @@ export function medianChoices(counts: readonly number[]): Stop[] {
   return choices;
 }
 
+export function barAnswerCount(counts: readonly number[]) {
+  return counts.reduce((total, count) => total + count, 0);
+}
+
 export function resultWords(totals: PartyTotals) {
   const none = totals.none > (totals.words[0]?.count ?? 0);
   const words = none ? [] : totals.words.filter(({ count }) => count >= 2).slice(0, 3);
@@ -90,9 +95,7 @@ export function hasPartyResult(totals: PartyTotals) {
   const words = resultWords(totals);
   return (
     totals.responses >= 3 &&
-    (Object.values(totals.bars).some(
-      (counts) => counts.reduce((sum, count) => sum + count, 0) >= 3,
-    ) ||
+    (Object.values(totals.bars).some((counts) => barAnswerCount(counts) >= 3) ||
       words.words.length > 0 ||
       words.none)
   );

@@ -11,12 +11,14 @@ import { TASTING_AXES } from "../story/flavor/recipe-flavor.ts";
 import { readAnswer, type PartyAnswer } from "../tasting-parties/answers.ts";
 import {
   randomPartyToken,
+  RECEIPT_MAX_AGE_SECONDS,
   validPartyToken,
   type TastingPartyService,
 } from "../tasting-parties/service.ts";
 import { common, vocabulary } from "../tasting/answers.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
 import { requestUrl } from "./admin/context.ts";
+import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
 
 type Dependencies = Pick<
   WebRouteDependencies,
@@ -29,6 +31,7 @@ type Dependencies = Pick<
 >;
 type OpenView = Extract<ReturnType<TastingPartyService["guest"]>, { state: "open" }>;
 const cookieName = "tapboard_party";
+const receiptCookieName = "tapboard_party_receipt";
 const feedback = {
   invalid: "Check your answers and try again.",
   words: "Choose up to three flavor words or choose None of these.",
@@ -39,12 +42,16 @@ const feedback = {
   answer_id: "Open the party link again to start an answer in this browser.",
 };
 
-function browserToken(request: IncomingMessage) {
+function partyCookies(request: IncomingMessage) {
   try {
-    const token = parseCookieHeader(request.headers.cookie).get(cookieName);
-    return validPartyToken(token) ? token : undefined;
+    const cookies = parseCookieHeader(request.headers.cookie);
+    const token = cookies.get(cookieName);
+    return {
+      token: validPartyToken(token) ? token : undefined,
+      receipt: cookies.get(receiptCookieName),
+    };
   } catch {
-    return undefined;
+    return { token: undefined, receipt: undefined };
   }
 }
 
@@ -74,12 +81,23 @@ export function showPartyPage(
 }
 
 export function registerPartyRoutes(d: Dependencies) {
-  function offerCookie(response: ServerResponse, path: string) {
-    const secure = d.canonicalOrigin?.startsWith("https://") ? "; Secure" : "";
+  const secure = d.canonicalOrigin?.startsWith("https://") ? "; Secure" : "";
+
+  function setCookie(
+    response: ServerResponse,
+    path: string,
+    name: string,
+    value: string,
+    maxAge: number,
+  ) {
     response.setHeader(
       "set-cookie",
-      `${cookieName}=${randomPartyToken()}; Path=${path}; HttpOnly; SameSite=Lax${secure}; Max-Age=34560000`,
+      `${name}=${value}; Path=${path}; HttpOnly; SameSite=Lax${secure}; Max-Age=${maxAge}`,
     );
+  }
+
+  function offerCookie(response: ServerResponse, path: string) {
+    setCookie(response, path, cookieName, randomPartyToken(), 34560000);
   }
 
   function showForm(
@@ -103,6 +121,7 @@ export function registerPartyRoutes(d: Dependencies) {
             identity.ibu === null ? null : `${identity.ibu} IBU`,
           ].filter(Boolean)
         : [];
+    const style = partyStyle(d.storyService, view.identity, view.styleCode);
     const tinted = view.predictions?.words ?? [];
     const suggestions = [...new Set([...tinted, ...common])];
     const shown = draft ?? view.answer;
@@ -118,11 +137,13 @@ export function registerPartyRoutes(d: Dependencies) {
         answered: !!view.answer,
         answerId: shown?.id ?? randomUUID(),
         predictions: view.predictions !== null,
+        style,
         bars: view.axes.map((key) => ({
           key,
           ...TASTING_AXES[key],
           selected: shown?.choices.stops[key],
           shown: view.predictions?.stops[key],
+          style: partyStyleRange(style, key),
         })),
         suggestions,
         picks: shown?.choices.words ?? [],
@@ -143,11 +164,9 @@ export function registerPartyRoutes(d: Dependencies) {
   d.router.get("/party/:code", (request, response, { code }) => {
     setPartyHeaders(response);
     try {
-      const token = browserToken(request);
+      const { token, receipt } = partyCookies(request);
       const view = d.tastingPartyService.guest(code!, token);
       if (view.state === "unknown") return showPartyPage(d, response, 404, "Party link not found");
-      if (view.state !== "open")
-        return showPartyPage(d, response, 200, "This tasting party has ended");
       const path = "/party/" + code;
       const query = requestUrl(request).searchParams;
       const notice = query.get("feedback") ?? "";
@@ -155,9 +174,30 @@ export function registerPartyRoutes(d: Dependencies) {
         ? feedback[notice as keyof typeof feedback]
         : null;
       const editing = query.get("edit") === "1" || error !== null;
+      if (view.state !== "open" || (view.answer && !editing)) {
+        const result = d.tastingPartyService.comparison(code!, token, receipt);
+        if (!result) {
+          return showPartyPage(d, response, 200, "This tasting party has ended");
+        }
+        if (result.receipt !== receipt)
+          setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
+        const style = partyStyle(d.storyService, result.identity, result.styleCode);
+        return showPartyPage(d, response, 200, "Answer saved", {
+          editHref: result.phase === "voting" ? path + "?edit=1" : null,
+          refreshHref: path,
+          phase: result.phase,
+          immediate: result.immediate,
+          style,
+          comparison: {
+            bars: comparisonBars(result.axes, result.answer, result.group, style),
+            words: result.answer.words,
+            group: result.group,
+            approved: result.phase === "approved",
+            personal: true,
+          },
+        });
+      }
       if (!token) offerCookie(response, path);
-      if (view.answer && !editing)
-        return showPartyPage(d, response, 200, "Answer saved", { editHref: path + "?edit=1" });
       showForm(response, path, view, error);
     } catch {
       if (response.headersSent) response.destroy();
@@ -172,7 +212,7 @@ export function registerPartyRoutes(d: Dependencies) {
       return redirect(response, path + "?feedback=origin");
     try {
       const form = await readFormBody(request, { maxBytes: 2048, maxFields: 20 });
-      const token = browserToken(request);
+      const { token } = partyCookies(request);
       const view = d.tastingPartyService.guest(code, token);
       if (view.state !== "open") return redirect(response, path);
       const { id: postedId, ...choices } = form;
@@ -217,9 +257,13 @@ export function registerPartyRoutes(d: Dependencies) {
         throw validationError;
       }
       const result = d.tastingPartyService.submit(code, token, id, answer);
+      if (result.state === "saved")
+        setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
       redirect(
         response,
-        result === "saved" || result === "unavailable" ? path : path + "?feedback=" + result,
+        result.state === "saved" || result.state === "unavailable"
+          ? path
+          : path + "?feedback=" + result.state,
       );
     } catch (error) {
       if (response.headersSent) {

@@ -399,7 +399,7 @@ One Admin page, linked from the Beverages list, that answers: how close are the 
 
 ## 7. PR 5: style notes
 
-**BJCP permission is unconfirmed.** Obtain permission and confirm the requested in-app credit before releasing the style guidance. See the [BJCP reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/).
+Tapboard uses the BJCP 2021 Beer Style Guidelines with permission. Guest party pages include the style reference, copyright credit and link to the current guidelines. See the [BJCP reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/).
 
 The current beer edition is [2021](https://www.bjcp.org/bjcp-style-guidelines/). Many recipes carry 2015 tags because Brewfather writes them.
 
@@ -459,7 +459,7 @@ Combining or averaging tastings, naming tasters, guests' own flavor votes, autom
 
 ## 10. Tasting parties
 
-Start a party for one Filled Keg from the Beverage’s **Flavor** tab. The host sees a link, QR code and response count. Beer defaults to hidden engine predictions and a visible name. With predictions shown, guests may also see public style, ABV and IBU. The host can hide the name and details entirely. Mystery requires that choice and allows predictions only when Flavor is revealed. The choices are fixed at start. Other drinks have three bars and no predictions setting. Guest pages have no BJCP guidance.
+Start a party for one Filled Keg from the Beverage’s **Flavor** tab. The host sees a link, QR code and response count. Beer defaults to hidden engine predictions and a visible name. With predictions shown, guests may also see public style, ABV and IBU. The host can hide the name and details entirely. Mystery requires that choice and allows predictions only when Flavor is revealed. The choices are fixed at start. Other drinks have three bars and no predictions setting. For beer with predictions and a matching public style, the host can enable BJCP reference bands on the form and comparison.
 
 Guests use the same tasting bars and vocabulary as Admin, in one phone-first form that works without JavaScript. An untouched bar is skipped, even with predictions shown. Each browser can edit its answer while voting is open. The random party cookie discourages repeat answers but cannot fully prevent them. Tapboard stores no guest IP addresses. If cookies are blocked, the page keeps the guest’s choices and asks them to allow cookies.
 
@@ -467,4 +467,6 @@ A party follows its Filled Keg between Taps. Taking the Fill off tap, changing w
 
 Approval saves one tasting at the time voting ended. An existing newer tasting stays current in Story. A party result is blind for Calibration only when predictions were hidden, and **Still tastes green** excludes it. Approval and confirmed rejection keep totals and delete individual answers. After 30 days without a decision, accessing parties removes the expired individual answers and retains the totals. Deleting a Fill preserves its closed party with the Beverage. Deleting the Beverage removes its parties and their answers.
 
-Migration 4 adds the party and answer tables. See [architecture](architecture.md#tasting-parties) for the privacy and transaction boundaries.
+The saved-answer screen shows the guest’s choices. If the host enables immediate group results, it also shows qualifying medians after submission. This preview freezes while the host reviews the result. Once the host approves, submitted browsers can view the final comparison and spread for 30 days. A scoped browser receipt preserves the guest’s own choices while Tapboard deletes individual answers from its database. The host presentation shows the QR and response count during voting and the aggregate after approval. Both screens refresh automatically and offer a manual refresh link.
+
+Migration 4 adds the party and answer tables. Migration 5 adds comparison and style settings plus the receipt signing key. See [architecture](architecture.md#tasting-parties) for the privacy and transaction boundaries.

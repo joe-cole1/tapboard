@@ -270,7 +270,9 @@ function seedTastingParty(
     beverageId: assignment.beverageId,
     fillId: assignment.fillId,
     showBeer: true,
-    showPredictions: false,
+    showPredictions: true,
+    showStyle: true,
+    showGroupImmediately: true,
   });
   const { code } = parties.admin(id).party;
   for (const [finish, body, word] of [
@@ -283,7 +285,7 @@ function seedTastingParty(
       parties.submit(code, randomPartyToken(), randomUUID(), {
         stops: { finish, body, bitterness: 1 },
         words: [word],
-      }) !== "saved"
+      }).state !== "saved"
     )
       throw new Error("The sample tasting party could not save its sample answers.");
   }
