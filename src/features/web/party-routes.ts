@@ -108,9 +108,7 @@ export function registerPartyRoutes(d: Dependencies) {
     draft?: { id: string; choices: PartyAnswer; none: boolean },
     draftStatus = 409,
   ) {
-    const identity =
-      view.identity &&
-      d.storyService.getPartyDrink(view.identity.tapId, view.identity.assignmentId);
+    const identity = view.identity && d.storyService.getPartyDrink(view.identity);
     if (view.identity && !identity)
       return showPartyPage(d, response, 200, "This tasting party has ended");
     const facts =

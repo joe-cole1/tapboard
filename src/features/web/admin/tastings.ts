@@ -66,6 +66,8 @@ export function registerTastings(d: WebRouteDependencies) {
     const beverage = d.beverageService.getBeverage(id).effectivePresentation;
     const beer = beverage.beverageType === "beer";
     const draft = parseForm(form, beer, params.tastingId);
+    const restart = new URLSearchParams(tapSuffix(tapNumber(form.tap ?? "")));
+    if (draft.isPublic !== undefined) restart.set("public", draft.isPublic ? "1" : "0");
     const bars = (beer ? axes : otherAxes).flatMap<{ label: string; value: string }>((axis) => {
       const { label, stops } = TASTING_AXES[axis];
       const stop = draft.choices.stops[axis];
@@ -89,7 +91,7 @@ export function registerTastings(d: WebRouteDependencies) {
         stillGreen: draft.stillGreen,
         note: draft.note,
         flavorHref: path + "/flavor",
-        newHref: path + "/taste" + tapSuffix(tapNumber(form.tap ?? "")),
+        newHref: path + "/taste" + (restart.size ? "?" + restart.toString() : ""),
       },
     );
   }
@@ -126,7 +128,10 @@ export function registerTastings(d: WebRouteDependencies) {
     }
     const defaults = service.guidanceDefaults();
     const start = switchValue(query, "start") === true;
-    const setup = beer && !edit && !parsed && !start;
+    const setup = !edit && !parsed && !start;
+    const isPublic = edit
+      ? previous!.isPublic
+      : (parsed?.isPublic ?? switchValue(query, "public") ?? true);
     const recipeSwitch = switchValue(query, "recipe") ?? (start ? false : defaults.showRecipe);
     const styleSwitch = switchValue(query, "style") ?? (start ? false : defaults.showStyle);
     const showRecipe = beer && (parsed ? !parsed.opening.hidden : !!edit || recipeSwitch);
@@ -144,6 +149,7 @@ export function registerTastings(d: WebRouteDependencies) {
       header: { title: "Taste " + presentation.name },
       setup,
       beer,
+      isPublic,
       showRecipe,
       styleHref: path + (detail.beverage.ownershipType === "custom" ? "" : "/presentation"),
       styleName: presentation.style,
@@ -152,14 +158,15 @@ export function registerTastings(d: WebRouteDependencies) {
       style,
       matched,
       edit,
-      styleChoice: setup
-        ? {
-            selected: styleOverride,
-            automatic: autoStyle,
-            options: BEER_STYLES,
-            guidance: { showRecipe, showStyle: matched ? styleSwitch : undefined },
-          }
-        : null,
+      styleChoice:
+        setup && beer
+          ? {
+              selected: styleOverride,
+              automatic: autoStyle,
+              options: BEER_STYLES,
+              guidance: { showRecipe, showStyle: matched ? styleSwitch : undefined, isPublic },
+            }
+          : null,
       restartHref:
         path +
         "/taste?" +
@@ -167,6 +174,7 @@ export function registerTastings(d: WebRouteDependencies) {
           ...(tap ? { tap: String(tap) } : {}),
           recipe: showRecipe ? "1" : "0",
           style: style ? "1" : "0",
+          public: isPublic ? "1" : "0",
         }).toString(),
       editStyleToggle: !!edit && !!matched,
     };
@@ -176,9 +184,10 @@ export function registerTastings(d: WebRouteDependencies) {
       return;
     }
     const { flavor: r } = d.storyService.getRecipeFlavor(detail);
+    const prefillTasting = !edit && isPublic ? service.latestPublic(id) : previous;
     const o =
       parsed?.opening ??
-      opening(r, beer, beer && !showRecipe, !!edit, previous, detail.sensoryOverrides);
+      opening(r, beer, beer && !showRecipe, !!edit, prefillTasting, detail.sensoryOverrides);
     const taps = assignedTaps(id);
     const fill = (
       taps.find((t) => t.tapNumber === tap) ?? (taps.length === 1 ? taps[0] : undefined)
@@ -223,6 +232,7 @@ export function registerTastings(d: WebRouteDependencies) {
       fill: parsed ? (parsed.fillId ?? "") : edit ? (previous?.fillId ?? "") : (fill ?? ""),
       tap: tap ? String(tap) : "",
       hidden: o.hidden ? "1" : "0",
+      public: isPublic ? "1" : "0",
       style: style?.code ?? "",
       initial: o.selectedWords === null ? "" : o.selectedWords.join(",") || "none",
       order: picks.slice(0, 3).join(","),
@@ -230,11 +240,11 @@ export function registerTastings(d: WebRouteDependencies) {
     };
     if (edit) fields.revision = parsed?.revision ?? previous!.updatedAt;
     else if (!o.hidden && (!parsed || parsed.prefill !== undefined)) {
-      const prefill = parsed ? parsed.prefill : previous;
+      const prefill = parsed
+        ? parsed.prefill
+        : prefillTasting && { id: prefillTasting.id, revision: prefillTasting.updatedAt };
       fields.prefillId = prefill?.id ?? "";
-      fields.prefillRevision = parsed
-        ? (parsed.prefill?.revision ?? "")
-        : (previous?.updatedAt ?? "");
+      fields.prefillRevision = prefill?.revision ?? "";
     }
     if (o.folded?.length) fields.more = o.folded.join(",");
     for (const row of rows) {
@@ -253,7 +263,7 @@ export function registerTastings(d: WebRouteDependencies) {
           : null,
       ibu: showRecipe && presentation.ibu !== null ? styleNumber(presentation.ibu) : null,
       styleSummary: style && styleRangeLine(style, presentation, showRecipe),
-      previous: previous ? timestampLabel(previous.tastedAt, display.timeZone) : null,
+      previous: prefillTasting ? timestampLabel(prefillTasting.tastedAt, display.timeZone) : null,
       action: path + "/tastings" + (edit ? "/" + edit : ""),
       fields: Object.entries(fields).map(([name, value]) => ({ name, value })),
       bars: rows,
@@ -293,6 +303,7 @@ export function registerTastings(d: WebRouteDependencies) {
         if (form.showRecipe === "0" || form.showRecipe === "1")
           query.set("recipe", form.showRecipe);
         if (form.showStyle === "0" || form.showStyle === "1") query.set("style", form.showStyle);
+        if (form.public === "0" || form.public === "1") query.set("public", form.public);
         return path + "/taste" + (query.size ? "?" + query.toString() : "");
       }
       return path + (form.returnTo === "presentation" ? "/presentation" : "");
@@ -325,19 +336,24 @@ export function registerTastings(d: WebRouteDependencies) {
     const taps = assignedTaps(id).filter((t) => t.enabled);
     const previewTap =
       taps.find((t) => t.tapNumber === tap) ?? (taps.length === 1 ? taps[0] : undefined);
-    const story = previewTap && d.storyService.getStory(previewTap.id);
+    const story =
+      latest.isPublic && previewTap ? d.storyService.getStory(previewTap.id) : undefined;
     const publicProfile = story?.flavorProfile;
     const publicPreview = hasFlavorProfileContent(publicProfile);
     const profile = publicPreview
       ? publicProfile
-      : d.storyService.getBeverageGuidance(id).flavorProfile;
+      : (latest.isPublic
+          ? d.storyService.getBeverageGuidance(id)
+          : d.storyService.getAdminBeverageGuidance(id)
+        ).flavorProfile;
     const showFlavorProfile = hasFlavorProfileContent(profile);
     const visible = previewTap
       ? Number(publicPreview)
       : taps.filter((t) => hasFlavorProfileContent(d.storyService.getStory(t.id)?.flavorProfile))
           .length;
     let notice: string | null = null;
-    if (showFlavorProfile) {
+    if (!latest.isPublic) notice = "Saved to Admin as a private tasting.";
+    else if (showFlavorProfile) {
       if (!taps.length) notice = "Guests will see it once this is on tap.";
       else if (story && publicProfile === null)
         notice = "Guests can't see this while it's a mystery.";

@@ -24,6 +24,7 @@ function fixture(path = ":memory:") {
     "INSERT INTO fills(id,beverage_id,keg_id,fill_date,created_at,updated_at) VALUES(?,?,?,'2026-01-01',?,?)",
   ).run(fillId, beverageId, keg, at, at);
   const t: Tasting = {
+    isPublic: true,
     id: randomUUID(),
     beverageId,
     fillId,

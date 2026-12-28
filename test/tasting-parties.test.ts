@@ -299,6 +299,35 @@ void test("duplicate browser submissions edit one response; closure holds the me
   assert.equal(after.flavorProfile?.axes.find(({ key }) => key === "finish")?.stop, 3);
 });
 
+void test("an off-tap party accepts votes and saves its approved tasting to the beverage", async (context) => {
+  const { admin, beverage, fill, tap, repository, tastingRepo, startFields, guestPost } =
+    await fixture(context);
+  await admin.post("/admin/taps/" + tap.id + "/unassign", {});
+  const setup = await admin.get(host + "?beverage=" + beverage.id);
+  assert.match(setup, /Off tap/u);
+  const form = { ...startFields(), fill: "" };
+  const path = host + "/" + form.id;
+  assert.match(await admin.post(host, form), /notice=Tasting%20party%20started/u);
+  assert.match(await admin.post(host, { ...form, id: randomUUID() }), /error=/u);
+  const party = repository.get(form.id)!;
+  const guest = "/party/" + party.code;
+  assert.match((await admin.request("GET", guest)).body, /Fixture Oktoberfest/u);
+  for (let votes = 0; votes < 3; votes += 1) {
+    await guestPost(guest, { body: "3" }, randomPartyToken());
+  }
+  assert.equal(repository.count(form.id), 3);
+  await admin.post(path + "/end", {});
+  await admin.post(path + "/approve", {});
+  const tasting = tastingRepo.latest(beverage.id, true)!;
+  assert.equal(tasting.fillId, null);
+  assert.equal(tasting.axes.body?.stop, 3);
+
+  await admin.post("/admin/taps/" + tap.id + "/assign", { fillId: fill.id });
+  const view = await admin.request("GET", "/api/public/taps/" + tap.id + "/story");
+  const { flavorProfile } = JSON.parse(view.body) as PublicStoryView;
+  assert.equal(flavorProfile?.axes.find(({ key }) => key === "body")?.stop, 3);
+});
+
 void test("Mystery allows only settings that respect its reveal rules, including when Mystery changes during voting", async (context) => {
   const { admin, beverage, tap, repository, tastingRepo, start, startFields, guestPost } =
     await fixture(context);
@@ -502,6 +531,7 @@ void test("approval uses the end time, warns about newer tastings, skips sparse 
   const newerId = randomUUID();
   db.prepare("UPDATE tasting_parties SET ended_at = ? WHERE id = ?").run(endedAt, party.id);
   tastingRepo.write({
+    isPublic: true,
     id: newerId,
     beverageId: beverage.id,
     fillId: fill.id,

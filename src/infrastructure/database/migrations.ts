@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 5;
+export const CURRENT_SCHEMA_VERSION = 6;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2324,6 +2324,21 @@ ALTER TABLE tasting_parties ADD COLUMN receipt_signing_key TEXT
   ));
 ALTER TABLE tasting_parties ADD COLUMN hide_group_after_fill_deletion INTEGER NOT NULL DEFAULT 0
   CHECK (hide_group_after_fill_deletion IN (0, 1));
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 6,
+    name: "tasting-visibility-and-off-tap-parties",
+    apply(database): undefined {
+      database.execute(`
+ALTER TABLE beverage_tastings ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1
+  CHECK (is_public IN (0, 1));
+ALTER TABLE tasting_parties ADD COLUMN started_off_tap INTEGER NOT NULL DEFAULT 0
+  CHECK (started_off_tap IN (0, 1) AND (started_off_tap = 0 OR fill_id IS NULL));
+CREATE UNIQUE INDEX idx_tasting_parties_one_open_off_tap ON tasting_parties (beverage_id)
+  WHERE started_off_tap = 1 AND ended_at IS NULL;
 `);
       return undefined;
     },

@@ -9,10 +9,9 @@
       <p class="muted">Voting closes after 24 hours. If you haven’t decided within 30 days of closure,
         Tapboard removes individual answers and keeps the totals.</p>
       <% if(!it.hasOrigin){ %><p class="warning">Configure Tapboard’s external origin before starting a party.</p><% } %>
-      <% if(!it.servings.length){ %><p class="muted">Put a keg of this drink on an enabled tap to start a party.</p><% } %>
       <% for(const serving of it.servings){ %>
-        <section class="party-section" aria-labelledby="party-tap-<%= serving.tapNumber %>">
-          <%~ include("/partials/section-heading", { id: "party-tap-" + serving.tapNumber, title: "Tap " + serving.tapNumber }) %>
+        <section class="party-section" aria-labelledby="party-serving-<%= serving.key %>">
+          <%~ include("/partials/section-heading", { id: "party-serving-" + serving.key, title: serving.label }) %>
           <% if(serving.openHref){ %>
             <p><a class="button button--secondary button--touch" href="<%= serving.openHref %>">Open current party</a></p>
           <% }else if(it.hasOrigin){ %>
@@ -35,13 +34,12 @@
                 <p class="muted">Mystery hides the drink’s name and details.</p>
               <% }else{ %>
                 <label class="field">Name and details
-                  <select name="identity" aria-describedby="party-identity-<%= serving.tapNumber %>">
+                  <select name="identity"<% if(serving.fillId || it.beer){ %> aria-describedby="party-identity-<%= serving.key %>"<% } %>>
                     <option value="1">Shown</option>
                     <option value="0">Hidden</option>
                   </select>
                 </label>
-                <p class="muted field__help" id="party-identity-<%= serving.tapNumber %>">Hiding the name here leaves it visible on the tap display and Story.<% if(it.beer){ %>
-                  When predictions are hidden, guests see only the beer name if shown.<% } %></p>
+                <% if(serving.fillId || it.beer){ %><p class="muted field__help" id="party-identity-<%= serving.key %>"><% if(serving.fillId){ %>Hiding the name here leaves it visible on the tap display and Story. <% } %><% if(it.beer){ %>When predictions are hidden, guests see only the beer name if shown.<% } %></p><% } %>
               <% } %>
               <% if(!serving.mystery || serving.revealSensory){ %>
                 <label class="choice">

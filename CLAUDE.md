@@ -66,6 +66,11 @@ requirements.
   about to write, or act on remotely, is still current.
 - Migrations: version 1 is the whole starting schema. Append a new version in `migrations.ts`;
   never edit, reorder, or squash shipped migrations, version 1 included.
+- When appending a migration, search for the old schema version in readiness checks, diagnostics,
+  fixtures, and docs. Update the independent expectation in
+  `test/fixtures/production-container-smoke.mjs` and run `bash scripts/check-production-container.sh`
+  before shipping when Docker is available. Use `CURRENT_SCHEMA_VERSION` for application tests that
+  check the current schema.
 - Never send a stored credential to a host other than the one it was entered for.
 - Public pages and JSON show only what their public projection selects: never secrets, raw
   provider payloads, Admin-only fields, or Mystery-hidden fields.
@@ -100,6 +105,9 @@ requirements.
 - Never delete, skip, or weaken a test to make a change pass. Change a test only when behavior
   intentionally changes, and say so in the PR.
 - Every bug fix gets a regression test that fails without the fix.
+- When a form carries a record ID and revision, derive both from the same record. Submit the
+  rendered form in a regression test with a newer record excluded by the selection filter, and
+  cover the case where that filter leaves no eligible record.
 
 ## Documentation
 

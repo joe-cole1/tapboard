@@ -33,6 +33,9 @@ export class TastingService {
   latest(id: string) {
     return this.#repo.latest(id);
   }
+  latestPublic(id: string) {
+    return this.#repo.latest(id, true);
+  }
   history(id: string) {
     return this.#repo.history(id);
   }
@@ -90,7 +93,7 @@ export class TastingService {
       const prior = this.#repo.get(p.id);
       if (prior && prior.beverageId !== beverageId)
         conflict("This tasting belongs to another beverage.");
-      if (!editId && prior) return { id: p.id, changed: false, error: null };
+      if (!editId && prior) return { id: p.id, publish: false, error: null };
       if (
         editId &&
         (!prior || prior.updatedAt !== p.revision || this.latest(beverageId)?.id !== p.id)
@@ -102,14 +105,15 @@ export class TastingService {
       if (owner && owner !== beverageId) conflict("This Filled Keg belongs to another beverage.");
       if (prior && prior.fillId !== (owner ? p.fillId : null))
         conflict("The Filled Keg has changed.");
-      if (p.error) return { id: p.id, changed: false, error: p.error };
+      if (p.error) return { id: p.id, publish: false, error: p.error };
+      const isPublic = prior?.isPublic ?? p.isPublic ?? true;
       const currentEstimates = beer && p.opening.hidden ? readCurrentEstimates?.() : undefined;
       const answers = decide(p.opening, p.choices, prior, currentEstimates);
       const kept =
         answers.wordsAnswer === "kept" ||
         Object.values(answers.axes).some((row) => row.answer === "kept");
       if (!editId && kept) {
-        const latest = this.latest(beverageId);
+        const latest = this.#repo.latest(beverageId, isPublic);
         if (
           p.prefill === undefined ||
           p.prefill?.id !== latest?.id ||
@@ -123,7 +127,7 @@ export class TastingService {
             ? "Nothing to save yet. Answer at least one, or start over with engine predictions on."
             : "Nothing to save yet. Answer at least one.";
         const error: TastingError = { field: "answers", message };
-        return { id: p.id, changed: false, error };
+        return { id: p.id, publish: false, error };
       }
       const now = this.#clock();
       const tasting: Tasting = {
@@ -137,12 +141,13 @@ export class TastingService {
         ).toISOString(),
         note: p.note,
         stillGreen: p.stillGreen,
+        isPublic,
       };
       this.#repo.write(tasting, prior);
       this.#record(tasting, prior ? "changed" : "saved");
-      return { id: p.id, changed: true, error: null };
+      return { id: p.id, publish: isPublic, error: null };
     });
-    if (result.changed) this.#publish(beverageId);
+    if (result.publish) this.#publish(beverageId);
     return result;
   }
   delete(beverageId: string, id: string, updatedAt: string | undefined) {
@@ -150,14 +155,14 @@ export class TastingService {
     const removed = this.#db.withTransaction(() => {
       this.#requireBeverage(beverageId);
       const t = this.#repo.get(id);
-      if (!t) return false;
+      if (!t) return undefined;
       if (t.beverageId !== beverageId || t.updatedAt !== revision(updatedAt))
         conflict("This tasting has changed. Reload Flavor.");
       this.#repo.remove(id);
       this.#record(t, "deleted");
-      return true;
+      return t;
     });
-    if (removed) this.#publish(beverageId);
-    return removed;
+    if (removed?.isPublic) this.#publish(beverageId);
+    return !!removed;
   }
 }

@@ -172,7 +172,7 @@ void test("an empty save offers engine predictions only for beer with prediction
     const root = "/admin/beverages/" + beverage.id;
     for (const query of beverageType === "beer"
       ? ["?start=1", "?start=1&style=1", "?start=1&recipe=1"]
-      : [""]) {
+      : ["?start=1"]) {
       const f = fields(await admin.get(root + "/taste" + query));
       const response = await admin.submit(root + "/tastings", { ...f, note: "Only a note" });
       const expected =
@@ -384,6 +384,7 @@ void test("editing only a previous tasting's note preserves its skipped bars", a
   const date = "2026-01-01T00:00:00.000Z";
   const axes = { body: { answer: "left", stop: 2, recipeStop: 2 } } as const;
   repo.write({
+    isPublic: true,
     id,
     beverageId: beer.id,
     fillId: null,
@@ -456,6 +457,63 @@ function storyOnTap(
   taps.assignFill(tap.id, { fillId: fill.id });
   return "/taps/" + tap.id + "/story";
 }
+
+void test("an off-tap public tasting appears once tapped and private tastings stay in Admin", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const beverages = createBeverageService(db);
+  const { beverage } = beverages.createCustomBeverage({ name: "Off-tap fixture", ibu: 40 });
+  const root = "/admin/beverages/" + beverage.id;
+  const post = root + "/tastings";
+  assert.match(await admin.get(root + "/flavor"), /Taste this beer/u);
+  const form = fields(await admin.get(root + "/taste?start=1&public=1"));
+  assert.equal(form.fill, "");
+  const saved = await admin.post(post, { ...form, body: "1", word_pine: "1" });
+  assert.match(await admin.get(saved), /Guests will see it once this is on tap/u);
+
+  const story = storyOnTap(db, beverages, beverage.id);
+  const before = await admin.request("GET", "/api/public" + story);
+  const { flavorProfile } = JSON.parse(before.body) as PublicStoryView;
+  assert.deepEqual(flavorProfile?.words, ["pine"]);
+  assert.equal(flavorProfile?.axes.find(({ key }) => key === "body")?.stop, 1);
+
+  const privateForm = fields(await admin.get(root + "/taste?start=1&public=0"));
+  const invalid = await admin.submit(post, { ...privateForm, none: "1", word_coffee: "1" });
+  assert.equal(fields(invalid.body).public, "0");
+  const privateSaved = await admin.post(post, { ...privateForm, body: "4", word_coffee: "1" });
+  assert.match(await admin.get(privateSaved), /Saved to Admin as a private tasting/u);
+  assert.match(await admin.get(root + "/flavor"), /Coffee/u);
+  assert.equal((await admin.request("GET", "/api/public" + story)).body, before.body);
+
+  const nextPublic = fields(await admin.get(root + "/taste?start=1&recipe=1&public=1"));
+  assert.equal(nextPublic.prefillId, form.id);
+  assert.equal(nextPublic.initial_body, "1");
+  assert.equal(nextPublic.initial, "pine");
+  const posted = await admin.submit(post, { ...nextPublic, body: "1", word_pine: "1" });
+  assert.equal(posted.status, 303);
+  assert.equal(new TastingRepository(db).latest(beverage.id)?.axes.body?.answer, "kept");
+});
+
+void test("a cider with only a private tasting can start and save its first public tasting", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const { beverage } = createBeverageService(db).createCustomBeverage({
+    name: "Private cider",
+    beverageType: "cider",
+  });
+  const root = "/admin/beverages/" + beverage.id;
+  const post = root + "/tastings";
+  const privateForm = fields(await admin.get(root + "/taste?start=1&public=0"));
+  await admin.post(post, { ...privateForm, body: "4" });
+
+  const publicForm = fields(await admin.get(root + "/taste?start=1&public=1"));
+  assert.equal(publicForm.prefillId, "");
+  assert.equal(publicForm.prefillRevision, "");
+  assert.equal(publicForm.initial_body, undefined);
+  const saved = await admin.post(post, { ...publicForm, body: "2" });
+  assert.match(await admin.get(saved), /Guests will see it once this is on tap/u);
+  assert.equal(new TastingRepository(db).latest(beverage.id, true)?.axes.body?.stop, 2);
+});
 
 void test("the saved preview follows the selected Tap’s public flavor projection", async (ctx) => {
   const db = openDatabase(":memory:");
@@ -636,7 +694,7 @@ void test("a deleted beverage renders the Admin 404, while cider only offers thr
   });
   const admin = await adminApp(ctx, db);
   const root = "/admin/beverages/" + beverage.id;
-  const html = await admin.get(root + "/taste");
+  const html = await admin.get(root + "/taste?start=1");
   assert.equal((html.match(/class="taste-axis"/gu) ?? []).length, 3);
   const f = fields(html);
   await admin.post(root + "/tastings", { ...f, body: "1" });
@@ -709,7 +767,7 @@ void test("empty cider flavor hides the Story section and shows the Admin empty 
   assert.match(await admin.get(flavor), /Nothing to show yet\./u);
   const base = "/admin/beverages/" + beverage.id;
   const saved = await admin.post(base + "/tastings", {
-    ...fields(await admin.get(base + "/taste")),
+    ...fields(await admin.get(base + "/taste?start=1")),
     none: "1",
   });
   const html = await admin.get(saved);

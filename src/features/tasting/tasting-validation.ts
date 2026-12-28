@@ -45,6 +45,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
   if (editId !== undefined ? editId !== id || f.hidden !== "0" : f.revision !== undefined)
     invalid();
   if (f.hidden !== "1" && f.hidden !== "0") invalid();
+  if (f.public !== undefined && f.public !== "0" && f.public !== "1") invalid();
   const hidden = f.hidden === "1";
   const styleCode = f.style || null;
   if (styleCode && (!beer || !/^[1-9][0-9]?[A-Z]$/.test(styleCode))) invalid();
@@ -74,6 +75,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     "prefillId",
     "prefillRevision",
     "hidden",
+    "public",
     "style",
     // Forms opened before the six-bar layout still post this field.
     "more",
@@ -133,6 +135,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     prefill,
     note,
     stillGreen,
+    isPublic: f.public === undefined ? undefined : f.public === "1",
     none,
     error,
     styleCode,

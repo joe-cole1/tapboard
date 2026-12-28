@@ -8,6 +8,7 @@ export interface Party {
   id: string;
   code: string;
   fillId: string | null;
+  startedOffTap: boolean;
   beverageId: string;
   beer: boolean;
   showPredictions: boolean;
@@ -40,6 +41,7 @@ export type Serving = {
 type Row = Omit<
   Party,
   | "beer"
+  | "startedOffTap"
   | "showPredictions"
   | "showBeer"
   | "showGroupImmediately"
@@ -48,6 +50,7 @@ type Row = Omit<
   | "totals"
 > & {
   beer: number;
+  startedOffTap: number;
   showPredictions: number;
   showBeer: number;
   showGroupImmediately: number;
@@ -56,7 +59,7 @@ type Row = Omit<
   totals: string | null;
 };
 
-const columns = `SELECT id, code, fill_id AS fillId, beverage_id AS beverageId, beer,
+const columns = `SELECT id, code, fill_id AS fillId, started_off_tap AS startedOffTap, beverage_id AS beverageId, beer,
   show_predictions AS showPredictions, show_beer AS showBeer, predictions,
   show_group_immediately AS showGroupImmediately, bjcp_style_code AS styleCode,
   hide_group_after_fill_deletion AS hideGroupAfterFillDeletion,
@@ -75,6 +78,7 @@ function decode(row: Row): Party {
   return {
     ...row,
     beer: row.beer === 1,
+    startedOffTap: row.startedOffTap === 1,
     showPredictions: row.showPredictions === 1,
     showBeer: row.showBeer === 1,
     showGroupImmediately: row.showGroupImmediately === 1,
@@ -101,6 +105,14 @@ export class PartyRepository {
         serving + " AND t.enabled = 1 AND f.beverage_id = ? ORDER BY t.tap_number",
       )
       .all(beverageId);
+  }
+
+  openOffTapParty(beverageId: string) {
+    return this.#db
+      .prepare<[string], { id: string }>(
+        "SELECT id FROM tasting_parties WHERE beverage_id = ? AND started_off_tap = 1 AND ended_at IS NULL",
+      )
+      .get(beverageId)?.id;
   }
 
   allowsFlavor({
@@ -156,8 +168,8 @@ export class PartyRepository {
       .prepare(
         `INSERT INTO tasting_parties
        (id, code, fill_id, beverage_id, beer, show_predictions, show_beer, predictions, started_at,
-        show_group_immediately, bjcp_style_code)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        show_group_immediately, bjcp_style_code, started_off_tap)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         party.id,
@@ -171,6 +183,7 @@ export class PartyRepository {
         party.startedAt,
         Number(party.showGroupImmediately),
         party.styleCode,
+        Number(party.startedOffTap),
       );
   }
 

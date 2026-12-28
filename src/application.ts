@@ -1117,12 +1117,8 @@ class FoundationApplication implements Application {
       });
       const tastingService = new TastingService(this.#database, publishFillUpdatesForBeverage);
       const storyService = createPublicStoryService({
-        latestTasting: (id) => {
-          const latest = tastingService.latest(id);
-          if (!latest) return undefined;
-          const { axes, words, wordsAnswer } = latest;
-          return { axes, words, wordsAnswer };
-        },
+        latestTasting: (id) => tastingService.latestPublic(id),
+        latestAdminTasting: (id) => tastingService.latest(id),
         tapService,
         beverageService,
         fillService,
@@ -1134,7 +1130,7 @@ class FoundationApplication implements Application {
       });
       storyServiceRef.current = storyService;
       const tastingPartyService = new TastingPartyService(this.#database, partyRepository, {
-        latestTasting: (id) => tastingService.latest(id),
+        latestTasting: (id) => tastingService.latestPublic(id),
         readDrink: (id) => {
           const detail = beverageService.getBeverage(id);
           const beer = detail.effectivePresentation.beverageType === "beer";
