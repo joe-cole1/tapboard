@@ -346,10 +346,7 @@ void test("the six visible beer bars record low predictions and tally taps in Ca
   }
   const untouched = fields(await admin.get(root + "/taste?start=1&recipe=1"));
   const post = root + "/tastings";
-  assert.equal(
-    await admin.post(post, { ...untouched, more: "hopAroma,roast,tartness" }),
-    post + "/" + untouched.id,
-  );
+  assert.equal(await admin.post(post, untouched), post + "/" + untouched.id);
   assert.deepEqual(repo.latest(beer.id)?.axes.roast, { answer: "left", stop: 0, recipeStop: 0 });
   assert.deepEqual(repo.latest(beer.id)?.axes.hopAroma, { answer: "left", stop: 1, recipeStop: 1 });
   assert.equal(repo.latest(beer.id)?.axes.tartness, undefined);
