@@ -422,9 +422,6 @@
     color: var(--muted);
     font-size: var(--text-small);
   }
-  .calibration-part {
-    white-space: nowrap;
-  }
   .choice {
     display: flex;
     align-items: center;

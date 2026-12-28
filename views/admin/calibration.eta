@@ -42,16 +42,11 @@
                   <strong><%= counts.n %> <%= counts.n === 1 ? "beer" : "beers" %></strong><% if (counts.n < 10) { %> · <%=
                     10 - counts.n %> more needed<% } %>
                   <% if (counts.n > 0) { %>
-                    <span class="calibration-line">
-                      <span class="calibration-part"><%= counts.exact %> exact<% if (counts.n >= 10) { %> (<%=
-                        Math.round(100 * counts.exact / counts.n) %>%)<% } %></span> ·
-                      <span class="calibration-part"><%= counts.oneOff %> one off</span> ·
-                      <span class="calibration-part"><%= counts.twoPlus %> two or more off</span>
-                    </span>
-                    <span class="calibration-line calibration-line--meta">
-                      <span class="calibration-part"><%= counts.tooLow %> too low</span> ·
-                      <span class="calibration-part"><%= counts.tooHigh %> too high</span>
-                    </span>
+                    <span class="calibration-line"><%= counts.exact %> exact<% if (counts.n >= 10) { %> (<%=
+                      Math.round(100 * counts.exact / counts.n) %>%)<% } %> · <%= counts.oneOff %> one off · <%=
+                      counts.twoPlus %> two or more off</span>
+                    <span class="calibration-line calibration-line--meta"><%= counts.tooLow %> too low · <%=
+                      counts.tooHigh %> too high</span>
                   <% } %>
                   <% if (counts.missingEstimate) { %>
                     <span class="calibration-line calibration-line--meta"><%= counts.missingEstimate %> <%=
