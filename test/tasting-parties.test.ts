@@ -172,7 +172,7 @@ void test("guest HTML independently gates identity and predictions, with no Admi
       const cookie = first.headers["set-cookie"]!;
       assert.ok(cookie.includes("Path=" + party.guest + "; HttpOnly"));
       const token = cookie.split(";")[0]!.split("=")[1]!;
-      const forbidden = /BJCP|Private-test Märzen|Fixture Oktoberfest|8\.7% ABV|83 IBU/u;
+      const forbidden = /Private-test Märzen|Fixture Oktoberfest|8\.7% ABV|83 IBU/u;
       if (identity === "0") assert.doesNotMatch(first.body, forbidden);
       else {
         assert.match(first.body, /Fixture Oktoberfest/u);
@@ -183,7 +183,14 @@ void test("guest HTML independently gates identity and predictions, with no Admi
       const marker = /Marks an engine prediction|\(recipe\)/u;
       if (predictions === "0") assert.doesNotMatch(first.body, marker);
       else assert.match(first.body, marker);
-      assert.doesNotMatch(first.body, /_csrf|taste-range__segment|data-party-status/u);
+      assert.match(
+        first.body,
+        /https:\/\/www\.bjcp\.org\/bjcp-style-guidelines\/">BJCP 2021 Beer Style Guidelines/u,
+      );
+      assert.doesNotMatch(
+        first.body,
+        /_csrf|taste-range__segment|data-party-status|\/style\/2021\//u,
+      );
       assert.ok(!first.body.includes(beverage.id));
       assert.ok(!first.body.includes(tap.id));
       assert.ok(!first.body.includes(token));
