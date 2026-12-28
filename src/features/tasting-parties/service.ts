@@ -3,9 +3,11 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import { ApplicationError } from "../../shared/errors.ts";
 import type { RecipeFlavor, TastingAxis } from "../story/flavor/recipe-flavor.ts";
 import { axes, otherAxes } from "../tasting/answers.ts";
+import { matchStyle } from "../tasting/styles.ts";
 import type { Tasting } from "../tasting/types.ts";
 import {
   ANSWER_LIMIT,
+  barAnswerCount,
   hasPartyResult,
   medianChoices,
   resultWords,
@@ -13,8 +15,13 @@ import {
   type PartyAnswer,
 } from "./answers.ts";
 import { PartyRepository, type Decision, type Party, type Serving } from "./repository.ts";
+import { groupComparison, type PartyGroup } from "./comparison.ts";
+import { signReceipt, verifyReceipt } from "./receipt.ts";
 
 const ANSWER_RETENTION_MS = 30 * 86_400_000;
+
+// Voting can run for one day, followed by up to 30 days for review and 30 days for guests.
+export const RECEIPT_MAX_AGE_SECONDS = 61 * 86_400;
 
 function conflict(message: string): never {
   throw new ApplicationError({
@@ -40,11 +47,32 @@ function browserDigest(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function violatesMystery(serving: Serving, options: Pick<Party, "showBeer" | "showPredictions">) {
+function violatesMystery(
+  serving: Serving,
+  options: Pick<Party, "showBeer" | "showPredictions" | "showGroupImmediately">,
+) {
   return (
     serving.mystery === 1 &&
-    (options.showBeer || (options.showPredictions && serving.revealSensory !== 1))
+    (options.showBeer ||
+      ((options.showPredictions || options.showGroupImmediately) && serving.revealSensory !== 1))
   );
+}
+
+function visibleIdentity(party: Party, serving: Serving | undefined) {
+  return party.showBeer && serving && !serving.mystery
+    ? { tapId: serving.tapId, assignmentId: serving.assignmentId }
+    : null;
+}
+
+export interface GuestComparison {
+  phase: "voting" | "review" | "approved";
+  immediate: boolean;
+  answer: PartyAnswer;
+  group: PartyGroup | null;
+  axes: readonly TastingAxis[];
+  identity: ReturnType<typeof visibleIdentity>;
+  styleCode: string | null;
+  receipt: string;
 }
 
 type GuestView =
@@ -54,11 +82,16 @@ type GuestView =
       identity: { tapId: string; assignmentId: string } | null;
       axes: TastingAxis[];
       predictions: Party["predictions"] | null;
+      styleCode: string | null;
       answer: ReturnType<PartyRepository["answer"]>;
     };
 
 interface Options {
-  readDrink: (beverageId: string) => { beer: boolean; flavor: RecipeFlavor | null };
+  readDrink: (beverageId: string) => {
+    beer: boolean;
+    flavor: RecipeFlavor | null;
+    style?: string | null;
+  };
   latestTasting: (beverageId: string) => Pick<Tasting, "id" | "tastedAt"> | undefined;
   writeTasting: (tasting: Tasting) => void;
   publishTasting: (beverageId: string) => void;
@@ -104,6 +137,8 @@ export class TastingPartyService {
     fillId: string;
     showPredictions: boolean;
     showBeer: boolean;
+    showGroupImmediately?: boolean;
+    showStyle?: boolean;
   }) {
     return this.#db.withTransaction(() => {
       const now = this.#now();
@@ -117,11 +152,22 @@ export class TastingPartyService {
       if (!serving || !serving.enabled || serving.beverageId !== input.beverageId)
         conflict("Choose a keg that is still on tap for this drink.");
       if (serving.openPartyId) conflict("This Filled Keg already has a tasting party open.");
-      if (violatesMystery(serving, input)) {
+      const showGroupImmediately = input.showGroupImmediately ?? false;
+      if (violatesMystery(serving, { ...input, showGroupImmediately })) {
         if (input.showBeer) conflict("Mystery requires hiding the drink’s name and details.");
-        conflict("Mystery must reveal the flavor profile to show engine predictions.");
+        if (input.showPredictions)
+          conflict("Mystery must reveal the flavor profile to show engine predictions.");
+        conflict("Mystery must reveal the flavor profile to show group results immediately.");
       }
-      const { beer, flavor } = this.#options.readDrink(input.beverageId);
+      const { beer, flavor, style } = this.#options.readDrink(input.beverageId);
+      const matchingStyle =
+        input.showStyle && beer && input.showPredictions && input.showBeer
+          ? matchStyle(style ?? null)
+          : undefined;
+      if (input.showStyle && !matchingStyle)
+        conflict(
+          "Showing BJCP bands requires engine predictions and a visible beer with a matching style.",
+        );
       if (!beer && input.showPredictions)
         conflict("Engine predictions are available for beer parties.");
       const stops: PartyAnswer["stops"] = {};
@@ -135,6 +181,8 @@ export class TastingPartyService {
         ...input,
         code: randomPartyToken(),
         beer,
+        showGroupImmediately,
+        styleCode: matchingStyle?.code ?? null,
         predictions: { stops, words: flavor?.words.slice(0, 3).map(({ word }) => word) ?? [] },
         startedAt: now.toISOString(),
         endedAt: null,
@@ -179,11 +227,10 @@ export class TastingPartyService {
       if (!serving) return { state: "ended" } as const;
       return {
         state: "open",
-        identity: party.showBeer
-          ? { tapId: serving.tapId, assignmentId: serving.assignmentId }
-          : null,
+        identity: visibleIdentity(party, serving),
         axes: party.beer ? axes : otherAxes,
         predictions: party.showPredictions ? party.predictions : null,
+        styleCode: party.styleCode,
         answer: validPartyToken(token)
           ? this.#repo.answer(party.id, browserDigest(token))
           : undefined,
@@ -191,21 +238,120 @@ export class TastingPartyService {
     });
   }
 
+  #issueReceipt(id: string, digest: string, answer: PartyAnswer) {
+    let key = this.#repo.receiptKey(id);
+    if (!key) {
+      key = randomPartyToken();
+      this.#repo.setReceiptKey(id, key);
+    }
+    return signReceipt(key, id, digest, answer);
+  }
+
+  #approvedGroup(party: Party) {
+    if (
+      party.decision !== "approved" ||
+      !party.tastingId ||
+      !party.totals ||
+      !this.#repo.allowsFlavor(party.fillId)
+    )
+      return null;
+    return groupComparison(party.totals, party.beer ? axes : otherAxes, true);
+  }
+
+  comparison(
+    code: string,
+    token: string | undefined,
+    receipt: string | undefined,
+  ): GuestComparison | undefined {
+    if (!validPartyToken(code) || !validPartyToken(token)) return undefined;
+    return this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      let party = this.#repo.byCode(code);
+      if (!party || (party.decision && party.decision !== "approved")) return undefined;
+      const digest = browserDigest(token);
+      const open = this.#eligible(party, now);
+      if (!open && !party.endedAt) party = this.#requireParty(party.id);
+      const serving = open ?? this.#repo.serving(party.fillId);
+      const shownAxes = party.beer ? axes : otherAxes;
+      const identity = visibleIdentity(party, serving);
+      if (party.decision === "approved") {
+        if (
+          !receipt ||
+          !party.decidedAt ||
+          now.getTime() >= Date.parse(party.decidedAt) + ANSWER_RETENTION_MS
+        )
+          return undefined;
+        const key = this.#repo.receiptKey(party.id);
+        const answer = key && verifyReceipt(key, party.id, digest, receipt);
+        const group = answer && this.#approvedGroup(party);
+        if (!answer || !group) return undefined;
+        return {
+          phase: "approved",
+          immediate: party.showGroupImmediately,
+          answer,
+          group,
+          axes: shownAxes,
+          identity,
+          styleCode: party.styleCode,
+          receipt,
+        };
+      }
+
+      const saved = this.#repo.answer(party.id, digest);
+      if (!saved) return undefined;
+      const group =
+        party.showGroupImmediately && this.#repo.allowsFlavor(party.fillId)
+          ? groupComparison(tally(this.#repo.answers(party.id)), shownAxes, false)
+          : null;
+      return {
+        phase: open ? "voting" : "review",
+        immediate: party.showGroupImmediately,
+        answer: saved.choices,
+        group,
+        axes: shownAxes,
+        identity,
+        styleCode: party.styleCode,
+        receipt: this.#issueReceipt(party.id, digest, saved.choices),
+      };
+    });
+  }
+
+  presentation(id: string) {
+    return this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      let party = this.#requireParty(id);
+      const open = this.#eligible(party, now);
+      if (!open && !party.endedAt) party = this.#requireParty(id);
+      return {
+        open: !!open,
+        code: open ? party.code : null,
+        identity: visibleIdentity(party, open ?? this.#repo.serving(party.fillId)),
+        styleCode: party.styleCode,
+        axes: party.beer ? axes : otherAxes,
+        count: party.totals?.responses ?? this.#repo.count(party.id),
+        decision: party.decision,
+        group: this.#approvedGroup(party),
+      };
+    });
+  }
+
   submit(code: string, token: string, answerId: string, answer: PartyAnswer) {
-    if (!validPartyToken(code) || !validPartyToken(token)) return "unavailable";
+    if (!validPartyToken(code) || !validPartyToken(token)) return { state: "unavailable" } as const;
     return this.#db.withTransaction(() => {
       const now = this.#now();
       this.#updateDeadlines(now);
       const party = this.#repo.byCode(code);
-      if (!party || !this.#eligible(party, now)) return "unavailable";
+      if (!party || !this.#eligible(party, now)) return { state: "unavailable" } as const;
       const digest = browserDigest(token);
       const prior = this.#repo.answer(party.id, digest);
       if (!prior) {
-        if (this.#repo.hasAnswerId(party.id, answerId)) return "answer_id";
-        if (this.#repo.count(party.id) >= ANSWER_LIMIT) return "full";
+        if (this.#repo.hasAnswerId(party.id, answerId)) return { state: "answer_id" } as const;
+        if (this.#repo.count(party.id) >= ANSWER_LIMIT) return { state: "full" } as const;
       }
       this.#repo.saveAnswer(party.id, prior?.id ?? answerId, digest, answer);
-      return "saved";
+      return { state: "saved", receipt: this.#issueReceipt(party.id, digest, answer) } as const;
     });
   }
 
@@ -270,15 +416,17 @@ export class TastingPartyService {
       const tastingId = randomUUID();
       const answer = party.showPredictions ? "tapped" : "blind";
       const bars: Tasting["axes"] = {};
+      const approvedStops: PartyAnswer["stops"] = {};
       const expectedTies = new Set<TastingAxis>();
       for (const axis of party.beer ? axes : otherAxes) {
         const counts = totals.bars[axis];
-        if (counts.reduce((sum, count) => sum + count, 0) < 3) continue;
+        if (barAnswerCount(counts) < 3) continue;
         const stops = medianChoices(counts);
         const tied = stops.length > 1;
         if (tied) expectedTies.add(axis);
         const stop = tied ? stops.find((candidate) => String(candidate) === ties[axis]) : stops[0];
         if (stop === undefined) conflict("Pick one of the middle values for each tied bar.");
+        approvedStops[axis] = stop;
         bars[axis] = { stop, recipeStop: party.predictions.stops[axis] ?? null, answer };
       }
       if (Object.keys(ties).some((axis) => !expectedTies.has(axis as TastingAxis)))
@@ -296,7 +444,7 @@ export class TastingPartyService {
         words: words.map(({ word }) => word),
         wordsAnswer: words.length || none ? answer : null,
       });
-      this.#repo.decide(id, decision, totals, tastingId, at);
+      this.#repo.decide(id, decision, { ...totals, approvedStops }, tastingId, at);
       return party.beverageId;
     });
     if (published === false)

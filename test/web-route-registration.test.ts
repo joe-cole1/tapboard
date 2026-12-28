@@ -80,6 +80,7 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/admin/beverages/:id/tastings/:tastingId/delete"],
   ["GET", "/admin/tasting-parties"],
   ["GET", "/admin/tasting-parties/:partyId"],
+  ["GET", "/admin/tasting-parties/:partyId/presentation"],
   ["GET", "/api/admin/tasting-parties/:partyId/status"],
   ["GET", "/admin/keg-room"],
   ["GET", "/admin/keg-room/kegs"],

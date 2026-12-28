@@ -90,6 +90,7 @@
     /* Fixed on purpose: the simulation banner looks the same in every theme and in Admin. */
     --workspace-banner-background: #f6bd4b;
     --workspace-banner-text: #132033;
+    --party-group-color: #925d3a;
     /* The Custom accent swatch: a colour wheel, not a palette colour. */
     --accent-swatch-custom: conic-gradient(
       #ef4444,

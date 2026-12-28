@@ -82,7 +82,7 @@
 </button>
 <% } %>
 <output class="autosave-status" role="status" data-tasting-status></output>
-<% if(it.style){ %><p class="muted taste-credit">Style reference <a href="<%= it.style.source %>">BJCP 2021 Beer Style Guidelines</a>.</p><% } %>
+<% if(it.style){ %><%~ include("/partials/tasting-style-credit",{source:it.style.source}) %><% } %>
 </form>
 <% } %>
 </div>

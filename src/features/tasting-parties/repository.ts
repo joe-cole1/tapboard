@@ -12,6 +12,8 @@ export interface Party {
   beer: boolean;
   showPredictions: boolean;
   showBeer: boolean;
+  showGroupImmediately: boolean;
+  styleCode: string | null;
   predictions: PartyPredictions;
   startedAt: string;
   endedAt: string | null;
@@ -34,16 +36,21 @@ export type Serving = {
   openPartyId: string | null;
 };
 
-type Row = Omit<Party, "beer" | "showPredictions" | "showBeer" | "predictions" | "totals"> & {
+type Row = Omit<
+  Party,
+  "beer" | "showPredictions" | "showBeer" | "showGroupImmediately" | "predictions" | "totals"
+> & {
   beer: number;
   showPredictions: number;
   showBeer: number;
+  showGroupImmediately: number;
   predictions: string;
   totals: string | null;
 };
 
 const columns = `SELECT id, code, fill_id AS fillId, beverage_id AS beverageId, beer,
   show_predictions AS showPredictions, show_beer AS showBeer, predictions,
+  show_group_immediately AS showGroupImmediately, bjcp_style_code AS styleCode,
   started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason,
   decided_at AS decidedAt, decision, totals, tasting_id AS tastingId FROM tasting_parties`;
 
@@ -61,6 +68,7 @@ function decode(row: Row): Party {
     beer: row.beer === 1,
     showPredictions: row.showPredictions === 1,
     showBeer: row.showBeer === 1,
+    showGroupImmediately: row.showGroupImmediately === 1,
     predictions: JSON.parse(row.predictions) as PartyPredictions,
     totals: row.totals === null ? null : (JSON.parse(row.totals) as PartyTotals),
   };
@@ -83,6 +91,17 @@ export class PartyRepository {
         serving + " AND t.enabled = 1 AND f.beverage_id = ? ORDER BY t.tap_number",
       )
       .all(beverageId);
+  }
+
+  allowsFlavor(fillId: string | null) {
+    return (
+      this.#db
+        .prepare<[string | null], { allowed: number }>(
+          `SELECT m.fill_id IS NULL OR m.reveal_sensory = 1 AS allowed
+         FROM fills f LEFT JOIN fill_mystery m ON m.fill_id = f.id WHERE f.id = ?`,
+        )
+        .get(fillId)?.allowed === 1
+    );
   }
 
   byCode(code: string) {
@@ -111,8 +130,9 @@ export class PartyRepository {
     this.#db
       .prepare(
         `INSERT INTO tasting_parties
-       (id, code, fill_id, beverage_id, beer, show_predictions, show_beer, predictions, started_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, code, fill_id, beverage_id, beer, show_predictions, show_beer, predictions, started_at,
+        show_group_immediately, bjcp_style_code)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         party.id,
@@ -124,6 +144,8 @@ export class PartyRepository {
         Number(party.showBeer),
         JSON.stringify(party.predictions),
         party.startedAt,
+        Number(party.showGroupImmediately),
+        party.styleCode,
       );
   }
 
@@ -162,7 +184,8 @@ export class PartyRepository {
        WHERE ended_at IS NULL AND EXISTS (
          SELECT 1 FROM tap_assignment_lifecycles a JOIN fill_mystery m ON m.fill_id = a.fill_id
          WHERE a.id = ? AND a.fill_id = tasting_parties.fill_id
-           AND (show_beer = 1 OR (show_predictions = 1 AND m.reveal_sensory = 0))
+           AND (show_beer = 1 OR (m.reveal_sensory = 0
+             AND (show_predictions = 1 OR show_group_immediately = 1)))
        )`,
       )
       .run(at, assignmentId);
@@ -174,6 +197,22 @@ export class PartyRepository {
         "SELECT id FROM tasting_parties WHERE decision IS NULL AND ended_at <= ?",
       )
       .all(endedBy);
+  }
+
+  receiptKey(id: string) {
+    return (
+      this.#db
+        .prepare<[string], { key: string | null }>(
+          "SELECT receipt_signing_key AS key FROM tasting_parties WHERE id = ?",
+        )
+        .get(id)?.key ?? null
+    );
+  }
+
+  setReceiptKey(id: string, key: string) {
+    this.#db
+      .prepare("UPDATE tasting_parties SET receipt_signing_key = ? WHERE id = ?")
+      .run(key, id);
   }
 
   answer(id: string, browserDigest: string) {

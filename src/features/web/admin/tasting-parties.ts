@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import qrcode from "qrcode-generator";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
+import { sendHtml } from "../../../infrastructure/http/html.ts";
 import { parseCanonicalOrigin } from "../../../infrastructure/http/security/origin.ts";
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import { rejectUnknownKeys, requireUuid, validationError } from "../../../shared/validation.ts";
+import { displayStylesheetHref } from "../../display/palette.ts";
 import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
 import { hasPartyResult, medianChoices, resultWords } from "../../tasting-parties/answers.ts";
 import { axes, otherAxes } from "../../tasting/answers.ts";
+import { matchStyle } from "../../tasting/styles.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
+import { comparisonBars, partyStyle } from "../tasting-party-view.ts";
 import { adminContext, requestUrl } from "./context.ts";
 import { registerAdminAction, registerAdminGet } from "./http.ts";
 import { renderAdmin } from "./layout.ts";
@@ -23,6 +27,7 @@ type Dependencies = Pick<
   | "logger"
   | "renderer"
   | "router"
+  | "storyService"
   | "tastingPartyService"
   | "tastingService"
 >;
@@ -32,6 +37,19 @@ const setupPath = (id: string) => root + "?beverage=" + encodeURIComponent(id);
 const detailPath = (id: string) => root + "/" + encodeURIComponent(id);
 const flavorPath = (id: string) => "/admin/beverages/" + encodeURIComponent(id) + "/flavor";
 const navPath = "/admin/beverages";
+
+function guestLink(origin: string | undefined, code: string | null) {
+  const canonical = parseCanonicalOrigin(origin);
+  return canonical && code ? canonical + "/party/" + code : null;
+}
+
+function guestQr(link: string | null) {
+  if (!link) return null;
+  const symbol = qrcode(0, "M");
+  symbol.addData(link);
+  symbol.make();
+  return symbol.createDataURL(5);
+}
 
 function flag(value: string | undefined, key: string) {
   if (value !== "0" && value !== "1") throw validationError(key, "Choose a visibility setting.");
@@ -75,6 +93,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
         ...(beer && id ? { breadcrumbParents: [{ label: beer.name, href: flavorPath(id) }] } : {}),
         title: beer ? "Tasting parties for " + beer.name : "Tasting parties",
         beer: beer?.beverageType === "beer",
+        styleAvailable: beer?.beverageType === "beer" && !!matchStyle(beer.style),
         flavorHref: id ? flavorPath(id) : navPath,
         id,
         root,
@@ -98,15 +117,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
     const { party, count, totals } = partyService.admin(id);
     const path = detailPath(id);
     const drink = d.beverageService.getBeverage(party.beverageId).effectivePresentation.name;
-    const origin = parseCanonicalOrigin(d.canonicalOrigin);
-    const share = !party.endedAt && origin ? origin + "/party/" + party.code : null;
-    let qr = null;
-    if (share) {
-      const symbol = qrcode(0, "M");
-      symbol.addData(share);
-      symbol.make();
-      qr = symbol.createDataURL(5);
-    }
+    const share = guestLink(d.canonicalOrigin, party.endedAt ? null : party.code);
     const bars =
       totals &&
       (party.beer ? axes : otherAxes).map((key) => {
@@ -137,7 +148,8 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
       bars,
       path,
       share,
-      qr,
+      qr: guestQr(share),
+      presentationHref: path + "/presentation",
       closed: !!party.endedAt,
       closedMessage: closedMessage(party.endReason),
       decision: party.decision,
@@ -146,6 +158,8 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
       beer: party.beer,
       showBeer: party.showBeer,
       showPredictions: party.showPredictions,
+      showGroupImmediately: party.showGroupImmediately,
+      showStyle: party.styleCode !== null,
       words: wordResult?.words ?? [],
       none: wordResult?.none ?? false,
       listHref: setupPath(party.beverageId),
@@ -153,6 +167,40 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
         ? "/admin/beverages/" + party.beverageId + "/tastings/" + party.tastingId
         : null,
     });
+  });
+  registerAdminGet(d, root + "/:partyId/presentation", (request, response, _context, params) => {
+    const view = partyService.presentation(requireUuid(params.partyId, "party"));
+    const { theme, accent, font } = d.displayService.getSettings();
+    const identity =
+      view.identity &&
+      d.storyService.getPartyDrink(view.identity.tapId, view.identity.assignmentId);
+    const style = view.group
+      ? partyStyle(d.storyService, view.identity, view.styleCode)
+      : undefined;
+    const share = guestLink(d.canonicalOrigin, view.code);
+    sendHtml(
+      response,
+      200,
+      d.renderer.render("/admin/tasting-party-presentation", {
+        name: identity?.beverageName,
+        stylesheet: displayStylesheetHref(theme, accent, font),
+        refreshHref: requestUrl(request).pathname,
+        open: view.open,
+        count: view.count,
+        done: view.decision !== null,
+        share,
+        qr: guestQr(share),
+        style,
+        comparison: view.group && {
+          bars: comparisonBars(view.axes, null, view.group, style),
+          words: null,
+          group: view.group,
+          approved: true,
+          personal: false,
+        },
+      }),
+      { "x-robots-tag": "noindex, nofollow" },
+    );
   });
   d.router.get("/api/admin/tasting-parties/:partyId/status", (request, response, params) => {
     if (!adminContext(request, d.authService)) {
@@ -178,7 +226,16 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
     root,
     (_params, form) => (form.beverage ? setupPath(form.beverage) : root),
     (form) => {
-      rejectUnknownKeys(form, ["_csrf", "id", "beverage", "fill", "predictions", "identity"]);
+      rejectUnknownKeys(form, [
+        "_csrf",
+        "id",
+        "beverage",
+        "fill",
+        "predictions",
+        "identity",
+        "group",
+        "bjcp",
+      ]);
       if (!parseCanonicalOrigin(d.canonicalOrigin))
         throw new ApplicationError({
           category: "conflict",
@@ -191,11 +248,13 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
         fillId: requireUuid(form.fill, "keg"),
         showPredictions: flag(form.predictions ?? "0", "engine predictions"),
         showBeer: flag(form.identity, "beer details"),
+        showGroupImmediately: flag(form.group ?? "0", "group results"),
+        showStyle: flag(form.bjcp ?? "0", "BJCP bands"),
       });
       return detailPath(id);
     },
     "Tasting party started.",
-    { maxBytes: 2048, maxFields: 6 },
+    { maxBytes: 2048, maxFields: 8 },
   );
 
   registerAdminAction(
