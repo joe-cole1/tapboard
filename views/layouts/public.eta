@@ -6,8 +6,8 @@
     <title><% if (it.recordTitle) { %><%= it.recordTitle %> · <% } %><%= it.header.tapboardName %></title>
     <%~ include("/partials/head-icons", { themeColors: it.themeColors }) %>
     <link rel="stylesheet" href="/assets/css/tokens.css" />
-    <link rel="stylesheet" href="/assets/css/components.css" />
-    <link rel="stylesheet" href="/assets/css/dashboard.css" />
+    <link rel="stylesheet" href="/assets/css/components.css?v=e2281a6451" />
+    <link rel="stylesheet" href="/assets/css/dashboard.css?v=d10ac85441" />
     <link id="display-stylesheet" data-display-stylesheet rel="stylesheet" href="<%= it.displayStylesheetHref %>" />
     <script src="/assets/js/preference-bootstrap.js"></script>
   </head>
