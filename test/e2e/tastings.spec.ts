@@ -92,10 +92,16 @@ for (const javaScriptEnabled of [false, true]) {
         await page.goto(link + "&recipe=0&style=1");
         const recipe = page.getByRole("switch", { name: "Show engine predictions" });
         const style = page.getByRole("switch", { name: "Show BJCP style" });
+        const visibility = page.getByRole("switch", { name: "Public tasting" });
         await expect(recipe).not.toBeChecked();
         await expect(style).toBeChecked();
+        await expect(visibility).toBeChecked();
+        await expect(visibility).toHaveAccessibleDescription(
+          "Updates the guest Story when this drink is on tap.",
+        );
         await recipe.press("Space");
         await style.press("Space");
+        await visibility.press("Space");
         await page.getByText("Change BJCP tasting style", { exact: true }).press("Enter");
         await page.getByRole("button", { name: "Save BJCP style" }).press("Enter");
         await expect(page).toHaveURL(
@@ -104,8 +110,11 @@ for (const javaScriptEnabled of [false, true]) {
         expect(new URL(page.url()).searchParams.has("_csrf")).toBe(false);
         await expect(recipe).toBeChecked({ checked: javaScriptEnabled });
         await expect(style).toBeChecked({ checked: !javaScriptEnabled });
+        await expect(visibility).toBeChecked({ checked: !javaScriptEnabled });
+        await visibility.uncheck();
         await page.getByRole("button", { name: "Start tasting" }).press("Enter");
         expect(new URL(page.url()).searchParams.has("_csrf")).toBe(false);
+        await expect(page.getByText("This tasting is private to Admin.")).toBeVisible();
         await expect(page.getByRole("button", { name: "Save tasting" })).toBeVisible();
       } finally {
         if (!wasEnabled) {

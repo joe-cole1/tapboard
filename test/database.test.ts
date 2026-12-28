@@ -244,6 +244,7 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "index", name: "idx_tasting_parties_beverage" },
         { type: "index", name: "idx_tasting_parties_fill" },
         { type: "index", name: "idx_tasting_parties_one_open" },
+        { type: "index", name: "idx_tasting_parties_one_open_off_tap" },
         { type: "index", name: "idx_tasting_parties_pending_review" },
         { type: "index", name: "idx_telemetry_epoch_samples_epoch_time" },
         { type: "index", name: "idx_telemetry_epochs_assignment_id" },
@@ -421,6 +422,7 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 3, name: "tasting-guidance" },
         { version: 4, name: "tasting-parties" },
         { version: 5, name: "tasting-party-comparisons" },
+        { version: 6, name: "tasting-visibility-and-off-tap-parties" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -445,7 +447,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      213,
+      214,
     );
     assert.equal(
       database
@@ -2590,7 +2592,10 @@ void test("migration 4 opens a version 3 database without changing existing tast
   const upgraded = openDatabase(path);
   try {
     assert.equal(upgraded.pragma("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
-    assert.deepEqual(upgraded.prepare("SELECT * FROM beverage_tastings").all(), before);
+    assert.deepEqual(
+      upgraded.prepare("SELECT * FROM beverage_tastings").all(),
+      before.map((row) => ({ ...(row as object), is_public: 1 })),
+    );
     assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_parties").all(), []);
     assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_party_answers").all(), []);
     assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
@@ -2619,12 +2624,12 @@ void test("migration 5 preserves schema 4 parties and answers with the new optio
 
   const upgraded = openDatabase(path);
   try {
-    assert.equal(upgraded.pragma("user_version", { simple: true }), 5);
+    assert.equal(upgraded.pragma("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
     assert.deepEqual(
       upgraded
         .prepare(
           `SELECT id, show_group_immediately, bjcp_style_code, receipt_signing_key,
-           hide_group_after_fill_deletion FROM tasting_parties`,
+           hide_group_after_fill_deletion, started_off_tap FROM tasting_parties`,
         )
         .all(),
       [
@@ -2634,6 +2639,7 @@ void test("migration 5 preserves schema 4 parties and answers with the new optio
           bjcp_style_code: null,
           receipt_signing_key: null,
           hide_group_after_fill_deletion: 0,
+          started_off_tap: 0,
         },
       ],
     );

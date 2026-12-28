@@ -5,6 +5,7 @@ import {
   openDatabase,
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
+import { CURRENT_SCHEMA_VERSION } from "../src/infrastructure/database/migrations.ts";
 import { createActivityService } from "../src/features/activity/operations.ts";
 import { appendDeletionAudit } from "../src/features/activity/deletion-audit.ts";
 import { createAuthService } from "../src/features/auth/service.ts";
@@ -952,7 +953,7 @@ void test("System diagnostics expose fixed counts, storage metadata and safe out
     const diagnostics = h.system.getDiagnostics();
     assert.equal(diagnostics.counts.activity, 2);
     assert.equal(diagnostics.counts.sessions, 1);
-    assert.equal(diagnostics.storage.schemaVersion, 5);
+    assert.equal(diagnostics.storage.schemaVersion, CURRENT_SCHEMA_VERSION);
     assert.ok(diagnostics.storage.pageSizeBytes > 0);
     assert.deepEqual(diagnostics.retention, {
       running: false,

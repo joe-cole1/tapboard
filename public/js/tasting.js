@@ -1,10 +1,14 @@
 const setup = document.querySelector(".taste-setup");
-if (setup) {
-  const picker = document.querySelector(".tasting-style-picker form");
+const picker = document.querySelector(".tasting-style-picker form");
+if (setup && picker) {
   picker.addEventListener("submit", () => {
     picker.elements.showRecipe.value = setup.elements.recipe.checked ? "1" : "0";
     if (picker.elements.showStyle)
       picker.elements.showStyle.value = setup.elements.style.checked ? "1" : "0";
+    picker.elements.public.value = setup.querySelector('input[type="checkbox"][name="public"]')
+      .checked
+      ? "1"
+      : "0";
   });
 }
 
