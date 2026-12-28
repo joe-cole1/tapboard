@@ -18,20 +18,20 @@
 </label>
 <% } %>
 </div>
-<% if(b.guest){ %>
-  <label class="choice taste-skip"><input type="radio" name="<%= b.key %>" value="clear"<% if(b.selected==null){ %> checked<% } %> /> Leave unanswered</label>
-<% }else{ %><noscript>
-  <label class="choice"><input type="radio" name="<%= b.key %>" value="clear"<% if(b.cleared){ %> checked<% } %> />
-    <%= b.shown==null?"Leave unanswered":"Use the recipe estimate" %>
-  </label>
-</noscript><% } %>
 <% if(b.style){ %>
 <div class="taste-steps taste-range" aria-hidden="true">
 <% for(let i=0;i<b.stops.length;i++){ %><span<% if(i>=b.style.first&&i<=b.style.last){ %> class="taste-range__segment<%= i<b.style.last?' taste-range__segment--join':'' %>"<% } %>></span><% } %>
 </div>
 <% } %>
 <div class="taste-line muted"><small><%= b.stops[0] %></small><small><%= b.stops[4] %></small></div>
-<% if(b.style){ %><p class="muted"><small>Usual for the style: <%= b.style.label %></small></p><% } %>
+<% if(b.style){ %><p class="muted taste-range__text">Usual for the style: <%= b.style.label %></p><% } %>
+<% if(b.guest){ %>
+  <label class="choice taste-skip"><input type="radio" name="<%= b.key %>" value="clear"<% if(b.selected==null){ %> checked<% } %> /> Leave unanswered</label>
+<% }else{ %><noscript>
+  <label class="choice taste-skip"><input type="radio" name="<%= b.key %>" value="clear"<% if(b.cleared){ %> checked<% } %> />
+    <%= b.shown==null?"Leave unanswered":"Use the recipe estimate" %>
+  </label>
+</noscript><% } %>
 <% if(b.reason){ %>
 <details class="disclosure taste-why" open>
 <summary>Why the recipe <%= b.shown==null?"can’t say":"says "+b.stops[b.shown].toLowerCase() %></summary>

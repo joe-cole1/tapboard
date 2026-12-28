@@ -1,5 +1,5 @@
-<% const p=it.profile; if(p){ %>
-<h2 id="story-sensory">Flavor profile</h2>
+<% const p=it.profile; if(p){ const heading=it.headingLevel===3?"h3":"h2"; %>
+<<%= heading %><% if(!it.adminHeading){ %> id="story-sensory"<% } %><% if(it.adminHeading){ %> class="flavor-profile__title"<% } %>>Flavor profile</<%= heading %>>
 <% if(it.summary){ %><p><%= it.summary %></p><% } %>
 <% if(p.estimated){ %><p class="muted">Estimated from the recipe.</p><% } %>
 <% if(p.words.length){ %><ul class="flavor-notes"><% for(const w of p.words){ %><li><%= w[0].toUpperCase()+w.slice(1) %></li><% } %></ul><% } %>

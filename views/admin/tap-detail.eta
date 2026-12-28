@@ -9,11 +9,11 @@
   <% } %>
 
 <% if (it.tab === "card") { %>
-  <% if(it.taste){ %><a class="button button--secondary" href="<%= it.taste.href %>"><%= it.taste.label %></a><% } %>
   <section aria-labelledby="public-preview-heading">
     <%~ include("/partials/section-heading", {
       id: "public-preview-heading",
       title: "Public preview",
+      actions: it.taste ? [{ label: it.taste.label, href: it.taste.href }] : [],
     }) %>
     <div data-tap-preview>
     <% if (it.tap.publicPreview) { %>

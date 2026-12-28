@@ -13,43 +13,60 @@
 <body>
 <main class="party-page taste-sheet" id="main-content">
   <% if(it.path){ %>
-    <% if(it.title !== "Tasting party"){ %><p class="party-kicker muted">Tasting party</p><% } %>
-    <h1><%= it.title %></h1>
-    <% if(it.facts.length){ %><p class="party-facts muted"><%= it.facts.join(" · ") %></p><% } %>
-    <p>Choose the flavors you taste. Unanswered bars are skipped.</p>
-    <% if(it.predictions){ %><p class="taste-line party-key"><span class="taste-dot" aria-hidden="true"></span> Marks an engine prediction</p><% } %>
+    <div class="taste-intro">
+      <% if(it.title !== "Tasting party"){ %><p class="party-kicker muted">Tasting party</p><% } %>
+      <h1><%= it.title %></h1>
+      <% if(it.facts.length){ %><p class="party-facts muted"><%= it.facts.join(" · ") %></p><% } %>
+      <p>Choose the flavors you taste. Unanswered bars are skipped.</p>
+      <% if(it.predictions){ %>
+        <ul class="taste-legend" aria-label="What the bars show">
+          <li class="taste-legend__item"><span class="taste-key taste-brick--chosen" aria-hidden="true"></span> You</li>
+          <li class="taste-legend__item"><span class="taste-key taste-chip--recipe" aria-hidden="true"><span class="taste-dot"></span></span> Marks an engine prediction</li>
+        </ul>
+      <% } %>
+    </div>
     <form action="<%= it.path %>" method="post" class="form taste-form">
       <input type="hidden" name="id" value="<%= it.answerId %>" />
-      <% if(it.error){ %><p class="error" role="alert"><%= it.error %></p><% } %>
+      <% if(it.error){ %><p class="error" role="alert" tabindex="-1"><%= it.error %></p><% } %>
       <% for(const bar of it.bars){ %><%~ include("/partials/taste-bar",{bar:{...bar,guest:true,skipped:bar.selected==null}}) %><% } %>
       <fieldset class="fieldset taste-words" aria-describedby="party-words-hint">
         <legend>Flavor words</legend>
-        <p class="muted" id="party-words-hint">Choose up to three.</p>
+        <p class="muted" id="party-words-hint" aria-live="polite" data-hint>Choose up to three.</p>
         <% const chips = {picks:it.picks,tinted:it.tinted,styleWords:[],unranked:true}; %>
         <div class="cluster">
           <%~ include("/partials/word-chips",{...chips,words:it.suggestions}) %>
           <label class="taste-chip"><input type="checkbox" name="none" value="1"<% if(it.none){ %> checked<% } %> /><span class="taste-chip__check" aria-hidden="true">✓</span>None of these</label>
         </div>
         <details class="taste-more"<% if(it.extra.some(w=>it.picks.includes(w))){ %> open<% } %>>
-          <summary class="button button--secondary button--touch">More words</summary>
+          <summary class="button button--secondary button--small button--touch">More words</summary>
+          <label class="field" data-filter hidden>Filter words<input type="search" /></label>
           <div class="cluster"><%~ include("/partials/word-chips",{...chips,words:it.extra}) %></div>
         </details>
       </fieldset>
       <button class="button button--primary button--touch" type="submit"><%= it.answered ? "Update answer" : "Submit answer" %></button>
     </form>
   <% }else{ %>
+    <p class="party-kicker muted">Tasting party</p>
     <h1><%= it.title %></h1>
     <% if(it.editHref){ %>
-      <p>You can edit your answer on this browser until the host ends the party.</p>
-      <a class="button button--primary button--touch" href="<%= it.editHref %>">Edit my answer</a>
-    <% }else if(it.title === "Party link not found"){ %>
-      <p>Check the link or ask your host for it again.</p>
-    <% }else if(it.title === "This tasting party has ended"){ %>
-      <p>The host has closed voting.</p>
+      <p class="notice" role="status">Your answer is in.</p>
+      <div class="card party-card">
+        <p>You can edit your answer on this browser until the host ends the party.</p>
+        <a class="button button--secondary button--touch" href="<%= it.editHref %>">Edit my answer</a>
+      </div>
     <% }else{ %>
-      <p>Try the link again in a moment.</p>
+      <div class="card party-card">
+        <% if(it.title === "Party link not found"){ %>
+          <p>Check the link or ask your host for it again.</p>
+        <% }else if(it.title === "This tasting party has ended"){ %>
+          <p>The host has closed voting.</p>
+        <% }else{ %>
+          <p>Try the link again in a moment.</p>
+        <% } %>
+      </div>
     <% } %>
   <% } %>
 </main>
+<% if(it.path){ %><script type="module" src="/assets/js/tasting-party.js"></script><% } %>
 </body>
 </html>

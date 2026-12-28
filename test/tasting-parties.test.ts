@@ -527,3 +527,36 @@ void test("reject requires confirmation and deletion warnings count retained or 
   assert.equal(repository.get(party.id), undefined);
   assert.equal((await admin.request("GET", party.guest)).status, 404);
 });
+
+void test("guest validation errors keep posted bar and word choices with the original answer ID", async (context) => {
+  const { admin, start, repository, guestPost } = await fixture(context);
+  const party = await start("0", "1");
+  const token = randomPartyToken();
+  const id = randomUUID();
+  const invalidWords = await guestPost(
+    party.guest,
+    {
+      body: "3",
+      word_bready: "1",
+      word_citrus: "1",
+      word_pine: "1",
+      word_roast: "1",
+    },
+    token,
+    origin,
+    id,
+  );
+  assert.equal(invalidWords.status, 400);
+  assert.match(invalidWords.body, /Choose up to three flavor words/u);
+  assert.ok(invalidWords.body.includes(id));
+  assert.match(invalidWords.body, /name="body" value="3" checked/u);
+  assert.match(invalidWords.body, /name="word_bready" value="1" checked/u);
+  assert.match(invalidWords.body, /name="word_roast" value="1" checked/u);
+  assert.equal(repository.count(party.id), 0);
+
+  const empty = await guestPost(party.guest, {}, token, origin, id);
+  assert.equal(empty.status, 400);
+  assert.match(empty.body, /Answer at least one bar or choose a flavor word\./u);
+  assert.ok(empty.body.includes(id));
+  assert.equal(repository.count(party.id), 0);
+});

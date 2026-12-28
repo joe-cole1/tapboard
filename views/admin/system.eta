@@ -61,8 +61,13 @@
     <p class="muted">Health rules and pour detection are on each Tap's page in <a href="/admin/taps">Taps</a>.</p>
   </section>
   <section aria-labelledby="system-tasting-heading">
-    <%~ include("/partials/section-heading", { id: "system-tasting-heading", title: "Tasting defaults" }) %>
-    <form action="/admin/system/tasting" method="post" class="form">
+    <%~ include("/partials/section-heading", {
+      id: "system-tasting-heading",
+      title: "Tasting defaults",
+      intro: "Starting switch positions when you open the tasting setup screen for a beer.",
+    }) %>
+    <form action="/admin/system/tasting" method="post" class="form" data-autosave="blur"
+      data-autosave-fields="recipe,style">
       <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
       <label class="switch switch--touch">
         <input class="switch__control" type="checkbox" role="switch" name="recipe" value="1"
@@ -72,7 +77,9 @@
         <input class="switch__control" type="checkbox" role="switch" name="style" value="1"
           <% if(it.system.tasting.showStyle){ %>checked<% } %> />Show BJCP style by default
       </label>
-      <button class="button button--secondary button--touch" type="submit">Save tasting defaults</button>
+      <div class="form-actions"><button class="button button--secondary button--touch" type="submit"
+        data-autosave-fallback>Save tasting defaults</button><output class="autosave-status" data-autosave-status
+        aria-live="polite"></output></div>
     </form>
   </section>
   <section aria-labelledby="units-heading">

@@ -46,6 +46,14 @@ function closedMessage(reason: string | null) {
   return "Voting is closed.";
 }
 
+function partyBadge(party: { decision: string | null; endedAt: string | null }) {
+  if (party.decision === "approved") return { label: "Approved", tone: "healthy" as const };
+  if (party.decision === "rejected") return { label: "Rejected", tone: "muted" as const };
+  if (party.decision === "expired") return { label: "Answers expired", tone: "muted" as const };
+  if (party.endedAt) return { label: "Ready to review", tone: "warning" as const };
+  return { label: "Voting open", tone: "active" as const };
+}
+
 export function registerAdminTastingPartyPages(d: Dependencies) {
   const partyService = d.tastingPartyService;
   registerAdminGet(d, root, (request, response, context) => {
@@ -64,6 +72,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
       "Tasting parties",
       navPath,
       {
+        breadcrumbParents: beer && id ? [{ label: beer.name, href: flavorPath(id) }] : undefined,
         title: beer ? "Tasting parties for " + beer.name : "Tasting parties",
         beer: beer?.beverageType === "beer",
         flavorHref: id ? flavorPath(id) : navPath,
@@ -79,6 +88,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
           ...party,
           href: detailPath(party.id),
           date: timestampLabel(party.startedAt, timeZone),
+          badge: partyBadge(party),
         })),
       },
     );
@@ -117,6 +127,11 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
       party.endedAt && !party.decision ? d.tastingService.latest(party.beverageId) : undefined;
     const wordResult = totals && resultWords(totals);
     renderAdmin(d, response, request, context, "/admin/tasting-party", "Tasting party", navPath, {
+      breadcrumbParents: [
+        { label: drink, href: flavorPath(party.beverageId) },
+        { label: "Tasting parties", href: setupPath(party.beverageId) },
+      ],
+      statusBadge: partyBadge(party),
       drink,
       count,
       bars,

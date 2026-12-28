@@ -88,6 +88,7 @@ export function registerPartyRoutes(d: Dependencies) {
     view: OpenView,
     error: string | null,
     draft?: { id: string; choices: PartyAnswer; none: boolean },
+    draftStatus = 409,
   ) {
     const identity =
       view.identity &&
@@ -105,25 +106,31 @@ export function registerPartyRoutes(d: Dependencies) {
     const tinted = view.predictions?.words ?? [];
     const suggestions = [...new Set([...tinted, ...common])];
     const shown = draft ?? view.answer;
-    showPartyPage(d, response, draft ? 409 : 200, identity?.beverageName || "Tasting party", {
-      path,
-      facts,
-      error,
-      answered: !!view.answer,
-      answerId: shown?.id ?? randomUUID(),
-      predictions: view.predictions !== null,
-      bars: view.axes.map((key) => ({
-        key,
-        ...TASTING_AXES[key],
-        selected: shown?.choices.stops[key],
-        shown: view.predictions?.stops[key],
-      })),
-      suggestions,
-      picks: shown?.choices.words ?? [],
-      tinted,
-      extra: vocabulary.filter((word) => !suggestions.includes(word)),
-      none: draft?.none ?? shown?.choices.words?.length === 0,
-    });
+    showPartyPage(
+      d,
+      response,
+      draft ? draftStatus : 200,
+      identity?.beverageName || "Tasting party",
+      {
+        path,
+        facts,
+        error,
+        answered: !!view.answer,
+        answerId: shown?.id ?? randomUUID(),
+        predictions: view.predictions !== null,
+        bars: view.axes.map((key) => ({
+          key,
+          ...TASTING_AXES[key],
+          selected: shown?.choices.stops[key],
+          shown: view.predictions?.stops[key],
+        })),
+        suggestions,
+        picks: shown?.choices.words ?? [],
+        tinted,
+        extra: vocabulary.filter((word) => !suggestions.includes(word)),
+        none: draft?.none ?? shown?.choices.words?.length === 0,
+      },
+    );
   }
 
   d.router.get("/party", (_request, response) =>
@@ -164,18 +171,18 @@ export function registerPartyRoutes(d: Dependencies) {
     if (!validateMutationOrigin(request.headers.origin, d.canonicalOrigin))
       return redirect(response, path + "?feedback=origin");
     try {
-      const form = await readFormBody(request, { maxBytes: 2048, maxFields: 12 });
+      const form = await readFormBody(request, { maxBytes: 2048, maxFields: 20 });
       const token = browserToken(request);
       const view = d.tastingPartyService.guest(code, token);
       if (view.state !== "open") return redirect(response, path);
       const { id: postedId, ...choices } = form;
       const id = requireUuid(postedId, "answer");
+      const draft = {
+        id,
+        choices: readAnswer(choices, view.axes, true),
+        none: choices.none === "1",
+      };
       if (!token) {
-        const draft = {
-          id,
-          choices: readAnswer(choices, view.axes, true),
-          none: choices.none === "1",
-        };
         offerCookie(response, path);
         return showForm(
           response,
@@ -185,7 +192,30 @@ export function registerPartyRoutes(d: Dependencies) {
           draft,
         );
       }
-      const answer = readAnswer(choices, view.axes);
+      let answer: PartyAnswer;
+      try {
+        answer = readAnswer(choices, view.axes);
+      } catch (validationError) {
+        if (
+          isApplicationError(validationError) &&
+          (validationError.details?.field === "words" ||
+            validationError.details?.field === "answers")
+        ) {
+          return showForm(
+            response,
+            path,
+            view,
+            validationError.details.field === "words"
+              ? draft.none && draft.choices.words?.length
+                ? "Choose flavor words or None of these, not both."
+                : feedback.words
+              : feedback.empty,
+            draft,
+            400,
+          );
+        }
+        throw validationError;
+      }
       const result = d.tastingPartyService.submit(code, token, id, answer);
       redirect(
         response,

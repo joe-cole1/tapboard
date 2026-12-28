@@ -2,16 +2,17 @@
 <%~ include("/partials/admin-nav",{page:it.page,nav:it.nav}) %>
 <main id="main-content" class="admin-page">
   <div class="taste-sheet">
-    <header class="page-header"><h1><%= it.title %></h1></header>
+    <%~ include("/partials/page-header", { title: it.title }) %>
     <%~ include("/partials/admin-messages",{page:it.page}) %>
     <p><a class="text-link" href="<%= it.flavorHref %>"><%= it.id ? "Back to Flavor" : "Back to Beverages" %></a></p>
     <% if(it.id){ %>
-      <p>Voting closes after 24 hours. If you haven’t decided within 30 days of closure, Tapboard removes individual answers and keeps the totals.</p>
-      <% if(!it.hasOrigin){ %><p>Configure Tapboard’s external origin before starting a party.</p><% } %>
-      <% if(!it.servings.length){ %><p>Put a keg of this drink on an enabled tap to start a party.</p><% } %>
+      <p class="muted">Voting closes after 24 hours. If you haven’t decided within 30 days of closure,
+        Tapboard removes individual answers and keeps the totals.</p>
+      <% if(!it.hasOrigin){ %><p class="warning">Configure Tapboard’s external origin before starting a party.</p><% } %>
+      <% if(!it.servings.length){ %><p class="muted">Put a keg of this drink on an enabled tap to start a party.</p><% } %>
       <% for(const serving of it.servings){ %>
-        <section class="party-section">
-          <h2>Tap <%= serving.tapNumber %></h2>
+        <section class="party-section" aria-labelledby="party-tap-<%= serving.tapNumber %>">
+          <%~ include("/partials/section-heading", { id: "party-tap-" + serving.tapNumber, title: "Tap " + serving.tapNumber }) %>
           <% if(serving.openHref){ %>
             <p><a class="button button--secondary button--touch" href="<%= serving.openHref %>">Open current party</a></p>
           <% }else if(it.hasOrigin){ %>
@@ -34,11 +35,16 @@
                 <p class="muted">Mystery hides the drink’s name and details.</p>
               <% }else{ %>
                 <label class="field">Name and details
-                  <select name="identity" aria-describedby="party-identity-<%= serving.tapNumber %>"><option value="1">Shown</option><option value="0">Hidden</option></select>
+                  <select name="identity" aria-describedby="party-identity-<%= serving.tapNumber %>">
+                    <option value="1">Shown</option>
+                    <option value="0">Hidden</option>
+                  </select>
                 </label>
-                <p class="muted" id="party-identity-<%= serving.tapNumber %>">Hiding the name here leaves it visible on the tap display and Story.<% if(it.beer){ %> When predictions are hidden, guests see only the beer name if shown.<% } %></p>
+                <p class="muted field__help" id="party-identity-<%= serving.tapNumber %>">Hiding the name here leaves it
+                  visible on the tap display and Story.<% if(it.beer){ %> When predictions are hidden, guests see only
+                  the beer name if shown.<% } %></p>
               <% } %>
-              <p class="muted">These choices are fixed once the party starts.</p>
+              <p class="muted field__help">These choices are fixed once the party starts.</p>
               <button type="submit" class="button button--primary button--touch">Start party</button>
             </form>
           <% } %>
@@ -47,12 +53,21 @@
     <% } %>
     <% if(it.parties.length){ %>
       <section class="party-section" aria-labelledby="parties-heading">
-        <h2 id="parties-heading">Parties</h2>
-        <ul class="party-list">
-          <% for(const party of it.parties){ %>
-            <li><a class="text-link" href="<%= party.href %>"><%= party.date %></a> · <%= party.decision === "approved" ? "Approved" : party.decision === "rejected" ? "Rejected" : party.decision === "expired" ? "Answers expired" : party.endedAt ? "Ready to review" : "Voting open" %></li>
-          <% } %>
-        </ul>
+        <%~ include("/partials/section-heading", { id: "parties-heading", title: "Parties" }) %>
+        <table class="table">
+          <caption class="sr-only">Tasting parties</caption>
+          <thead><tr><th scope="col">Started</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+          <tbody>
+            <% for(const party of it.parties){ %>
+              <tr>
+                <th scope="row"><%= party.date %></th>
+                <td data-label="Status"><%~ include("/partials/status-badge", party.badge) %></td>
+                <td><a class="button button--secondary button--small" href="<%= party.href %>">Open<span
+                  class="sr-only"> party from <%= party.date %></span></a></td>
+              </tr>
+            <% } %>
+          </tbody>
+        </table>
       </section>
     <% } %>
   </div>

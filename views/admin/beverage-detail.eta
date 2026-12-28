@@ -98,7 +98,16 @@
   <% } %>
 
   <% if(it.styleChoice){ %>
-  <%~ include("/partials/tasting-style-picker", { ...it.styleChoice, path:it.base, returnTo:"info", csrf:it.page.csrfToken }) %>
+    <section aria-labelledby="info-tasting-style-heading">
+      <%~ include("/partials/section-heading", {
+        id: "info-tasting-style-heading",
+        title: "BJCP tasting style",
+        intro: "Private to Admin for tasting guidance; never shown to guests.",
+      }) %>
+      <%~ include("/partials/tasting-style-picker", {
+        ...it.styleChoice, path: it.base, returnTo: "info", csrf: it.page.csrfToken,
+      }) %>
+    </section>
   <% } %>
 <% } else if (it.tab === "presentation") { %>
   <section aria-labelledby="presentation-heading">
@@ -210,7 +219,16 @@
   </section>
 
   <% if(it.styleChoice){ %>
-  <%~ include("/partials/tasting-style-picker", { ...it.styleChoice, path:it.base, returnTo:"presentation", csrf:it.page.csrfToken }) %>
+    <section aria-labelledby="presentation-tasting-style-heading">
+      <%~ include("/partials/section-heading", {
+        id: "presentation-tasting-style-heading",
+        title: "BJCP tasting style",
+        intro: "Private to Admin for tasting guidance; never shown to guests.",
+      }) %>
+      <%~ include("/partials/tasting-style-picker", {
+        ...it.styleChoice, path: it.base, returnTo: "presentation", csrf: it.page.csrfToken,
+      }) %>
+    </section>
   <% } %>
 <% } else if (it.tab === "usage") { %>
   <section aria-labelledby="fill-heading">
@@ -365,20 +383,37 @@
 
 <% } else if (it.tab === "flavor") { %>
 <section class="taste-sheet">
-<% if (it.showFlavorProfile) { %><%~ include("/partials/flavor-profile",it) %><% } else { %><p class="muted">Nothing to show yet.</p><% } %>
+<% if (it.showFlavorProfile) { %><%~ include("/partials/flavor-profile", { ...it, adminHeading: true }) %><% } else { %><p class="muted">Nothing to show yet.</p><% } %>
 <div class="cluster">
-  <a class="button button--primary" href="<%= it.base %>/taste"><%= it.history.length?"Taste it again":it.beer?"Taste this beer":"Taste this" %></a>
+  <a class="button button--primary button--touch" href="<%= it.base %>/taste"><%=
+    it.history.length ? "Taste it again" : it.beer ? "Taste this beer" : "Taste this" %></a>
   <a class="button button--secondary button--touch" href="<%= it.partyHref %>">Start tasting party</a>
 </div>
 </section>
-<section><h2>Past tastings</h2>
-<% if(!it.history.length){ %><p>Not tasted yet</p><% } %>
-<% for(const [i,t] of it.history.entries()){ %>
-<article class="card"><h3><%= t.date %> · <%= t.kegNumber==null?"No keg":"Keg "+t.kegNumber %></h3>
-<% if(i===0){ %><a href="<%= it.base %>/taste?tasting=<%= t.id %>">Change this tasting</a><% } %>
-<%~ include("/partials/permanent-action",{id:"delete-"+t.id,blockers:[],action:it.base+"/tastings/"+t.id+"/delete",hiddenFields:[{name:"_csrf",value:it.page.csrfToken},{name:"revision",value:t.updatedAt}],buttonLabel:"Delete tasting",disclosure:"Delete this tasting permanently"}) %>
-</article>
-<% } %>
+<section aria-labelledby="past-tastings-heading">
+  <%~ include("/partials/section-heading", { id: "past-tastings-heading", title: "Past tastings" }) %>
+  <% if (!it.history.length) { %><p class="muted">Not tasted yet</p><% } else { %>
+    <div class="stack">
+      <% for (const [i, t] of it.history.entries()) { %>
+        <article class="card">
+          <div class="header-row">
+            <h3><%= t.date %> · <%= t.kegNumber == null ? "No keg" : "Keg " + t.kegNumber %></h3>
+            <% if (i === 0) { %>
+              <a class="button button--secondary button--small" href="<%= it.base %>/taste?tasting=<%= t.id %>">Change this tasting</a>
+            <% } %>
+          </div>
+          <%~ include("/partials/permanent-action", {
+            id: "delete-" + t.id,
+            blockers: [],
+            action: it.base + "/tastings/" + t.id + "/delete",
+            hiddenFields: [{ name: "_csrf", value: it.page.csrfToken }, { name: "revision", value: t.updatedAt }],
+            buttonLabel: "Delete tasting",
+            disclosure: "Delete this tasting permanently",
+          }) %>
+        </article>
+      <% } %>
+    </div>
+  <% } %>
 </section>
   <% if (bev.guidance?.flavorDetails) { const details = bev.guidance.flavorDetails; %>
     <section aria-labelledby="sensory-why-heading">

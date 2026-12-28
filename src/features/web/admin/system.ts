@@ -164,26 +164,46 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       validationFields: validationFieldsFor(calculationFields),
     },
   );
+  const tastingFields = ["recipe", "style"] as const;
+  const saveTastingDefaults = (form: Readonly<Record<string, string>>) => {
+    systemFormFields(
+      form,
+      tastingFields.filter((field) => form[field] !== undefined),
+    );
+    for (const field of tastingFields) {
+      if (form[field] !== undefined && form[field] !== "1" && form[field] !== "false") {
+        invalidForm("Invalid default.", field);
+      }
+    }
+    const saved = {
+      showRecipe: form.recipe === "1",
+      showStyle: form.style === "1",
+    };
+    dependencies.tastingService.updateGuidanceDefaults(saved);
+    return { recipe: saved.showRecipe, style: saved.showStyle };
+  };
+  const tastingSaved = "Tasting defaults saved.";
   registerAdminAction(
     dependencies,
     "/admin/system/tasting",
     "/admin/system",
     (form) => {
-      const fields = ["recipe", "style"] as const;
-      systemFormFields(
-        form,
-        fields.filter((field) => form[field] !== undefined),
-      );
-      for (const field of fields) {
-        if (form[field] !== undefined && form[field] !== "1")
-          invalidForm("Invalid default.", field);
-      }
-      dependencies.tastingService.updateGuidanceDefaults({
-        showRecipe: form.recipe === "1",
-        showStyle: form.style === "1",
-      });
+      saveTastingDefaults(form);
     },
-    "Tasting defaults saved.",
+    tastingSaved,
+    {},
+    {
+      // These settings keep no revision, so the whole form saves as the form post does.
+      handle: (body) => ({
+        resource: saveTastingDefaults(autosaveFieldStrings(body, tastingFields)),
+        message: tastingSaved,
+      }),
+      current: () => {
+        const current = dependencies.tastingService.guidanceDefaults();
+        return { current: { recipe: current.showRecipe, style: current.showStyle } };
+      },
+      validationFields: validationFieldsFor(tastingFields),
+    },
   );
   const sessionPolicyFields = ["inactivityMinutes", "absoluteMinutes", "expectedRevision"] as const;
   const saveSessionPolicy = (form: Readonly<Record<string, string>>, context: AdminContext) => {
