@@ -529,7 +529,7 @@ void test("reject requires confirmation and deletion warnings count retained or 
 });
 
 void test("guest validation errors keep posted bar and word choices with the original answer ID", async (context) => {
-  const { admin, start, repository, guestPost } = await fixture(context);
+  const { start, repository, guestPost } = await fixture(context);
   const party = await start("0", "1");
   const token = randomPartyToken();
   const id = randomUUID();

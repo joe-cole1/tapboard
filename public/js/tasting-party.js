@@ -40,7 +40,7 @@ if (partyPage instanceof HTMLElement && partyForm instanceof HTMLFormElement) {
   for (const axis of partyForm.querySelectorAll(".taste-axis")) {
     const clear = axis.querySelector("[data-clear]");
     const skip = axis.querySelector('input[type="radio"][value="clear"]');
-    if (!(clear instanceof HTMLButtonElement)) continue;
+    if (!(clear instanceof HTMLElement)) continue;
     const update = () => {
       clear.hidden = !axis.querySelector(".taste-choice :checked");
     };
