@@ -40,9 +40,8 @@
                     <option value="0">Hidden</option>
                   </select>
                 </label>
-                <p class="muted field__help" id="party-identity-<%= serving.tapNumber %>">Hiding the name here leaves it
-                  visible on the tap display and Story.<% if(it.beer){ %> When predictions are hidden, guests see only
-                  the beer name if shown.<% } %></p>
+                <p class="muted field__help" id="party-identity-<%= serving.tapNumber %>">Hiding the name here leaves it visible on the tap display and Story.<% if(it.beer){ %>
+                  When predictions are hidden, guests see only the beer name if shown.<% } %></p>
               <% } %>
               <p class="muted field__help">These choices are fixed once the party starts.</p>
               <button type="submit" class="button button--primary button--touch">Start party</button>

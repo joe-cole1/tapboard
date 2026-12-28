@@ -33,7 +33,7 @@
         <tbody>
           <% for (const bar of it.report.bars) { %>
             <tr>
-              <th scope="row"><%= bar.label %><% if (group.key === "all" && bar.styleOnly) { %><small><%=
+              <th scope="row"><%= bar.label %><% if (group.key === "all" && bar.styleOnly) { %><br><small><%=
                 bar.styleOnly %> with style guidance only</small><% } %></th>
               <% for (const [label, counts] of group.key === "all"
                 ? [["Today", bar.allToday], ["When tasted", bar.allWhenTasted]]

@@ -409,7 +409,7 @@
     font-variant-numeric: tabular-nums;
   }
   .calibration-table tbody th[scope="row"] small {
-    display: block;
+    display: inline-block;
     margin-top: var(--space-1);
     color: var(--muted);
     font-weight: var(--weight-regular);
