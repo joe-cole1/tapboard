@@ -7,7 +7,7 @@
     <%~ include("/partials/head-icons", { themeColors: it.themeColors }) %>
     <link rel="stylesheet" href="/assets/css/tokens.css" />
     <link rel="stylesheet" href="/assets/css/components.css?v=e2281a6451" />
-    <link rel="stylesheet" href="/assets/css/dashboard.css?v=e2207c18fd" />
+    <link rel="stylesheet" href="/assets/css/dashboard.css?v=1cbea4c373" />
     <link id="display-stylesheet" data-display-stylesheet rel="stylesheet" href="<%= it.displayStylesheetHref %>" />
     <script src="/assets/js/preference-bootstrap.js"></script>
   </head>
