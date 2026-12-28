@@ -241,6 +241,10 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "index", name: "idx_tap_wars_one_published_completed" },
         { type: "index", name: "idx_tap_wars_one_unfinished" },
         { type: "index", name: "idx_taps_tap_number" },
+        { type: "index", name: "idx_tasting_parties_beverage" },
+        { type: "index", name: "idx_tasting_parties_fill" },
+        { type: "index", name: "idx_tasting_parties_one_open" },
+        { type: "index", name: "idx_tasting_parties_pending_review" },
         { type: "index", name: "idx_telemetry_epoch_samples_epoch_time" },
         { type: "index", name: "idx_telemetry_epochs_assignment_id" },
         { type: "index", name: "idx_telemetry_epochs_fill_id" },
@@ -344,6 +348,8 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "tap_war_competitors" },
         { type: "table", name: "tap_wars" },
         { type: "table", name: "taps" },
+        { type: "table", name: "tasting_parties" },
+        { type: "table", name: "tasting_party_answers" },
         { type: "table", name: "tasting_settings" },
         { type: "table", name: "telemetry_epoch_flow_state" },
         { type: "table", name: "telemetry_epoch_samples" },
@@ -413,6 +419,7 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 1, name: "starting-schema" },
         { version: 2, name: "beverage-tastings" },
         { version: 3, name: "tasting-guidance" },
+        { version: 4, name: "tasting-parties" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -2561,6 +2568,30 @@ void test("migration 3 preserves prior tasting evidence and initializes the guid
         .all(),
       [{ stop: 2, answer: "blind", recipe_stop: 1, style_guided: 0 }],
     );
+    assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
+  } finally {
+    upgraded.close();
+  }
+});
+
+void test("migration 4 opens a version 3 database without changing existing tastings", (context) => {
+  const path = makeDatabasePath(context);
+  const previous = openDatabase(path, { migrations: MIGRATIONS.slice(0, 3) });
+  seedFill(previous);
+  const id = "e0000000-0000-4000-8000-000000000000";
+  previous
+    .prepare(
+      "INSERT INTO beverage_tastings(id, beverage_id, fill_id, tasted_at, still_green, note, updated_at) VALUES (?, ?, ?, ?, 0, 'private', ?)",
+    )
+    .run(id, ids.beverage, ids.fill, timestamp, timestamp);
+  const before = previous.prepare("SELECT * FROM beverage_tastings").all();
+  previous.close();
+  const upgraded = openDatabase(path);
+  try {
+    assert.equal(upgraded.pragma("user_version", { simple: true }), 4);
+    assert.deepEqual(upgraded.prepare("SELECT * FROM beverage_tastings").all(), before);
+    assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_parties").all(), []);
+    assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_party_answers").all(), []);
     assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
   } finally {
     upgraded.close();

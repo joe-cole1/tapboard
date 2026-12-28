@@ -8,6 +8,7 @@ import {
 } from "../../display/palette.ts";
 import { type AdminContext, adminContext, pageMessage, signInLocation } from "./context.ts";
 import { adminBreadcrumbs, adminNav } from "./layout.ts";
+import { showPartyPage } from "../party-routes.ts";
 import type {
   RenderAdminNotFoundDependencies,
   RegisterAdminNotFoundDependencies,
@@ -43,6 +44,10 @@ export function renderAdminNotFound(
 
 export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDependencies): void {
   dependencies.router.setNotFoundHandler((request, response, pathname) => {
+    if (pathname.startsWith("/party/")) {
+      showPartyPage(dependencies, response, 404, "Party link not found");
+      return;
+    }
     if (!pathname.startsWith("/admin/")) {
       if (wantsPage(request, pathname)) {
         const sharedDisplay = dependencies.dashboardService.getDisplayDefaults();

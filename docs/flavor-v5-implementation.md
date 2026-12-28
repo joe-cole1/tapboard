@@ -457,26 +457,14 @@ Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 6. PR 3 ch
 
 Combining or averaging tastings, naming tasters, guests' own flavor votes, automatic tuning, reminders that notify, swipe gestures, mash temperature or titratable acidity models, and downloading style data. Ask the operator before adding any of them.
 
-## 10. Later: v6
+## 10. Tasting parties
 
-**Don't build any of this in v5.** The operator has agreed the direction below, not a design. It is here so that v5 doesn't block it.
+Start a party for one Filled Keg from the Beverage’s **Flavor** tab. The host sees a link, QR code and response count. Beer defaults to hidden engine predictions and a visible name. With predictions shown, guests may also see public style, ABV and IBU. The host can hide the name and details entirely. Mystery requires that choice and allows predictions only when Flavor is revealed. The choices are fixed at start. Other drinks have three bars and no predictions setting. Guest pages have no BJCP guidance.
 
-**One brewer, many days: a timeline.** A beer that starts hoppy and fades should show that change. Averaging its tastings would describe a beer that never existed. So v6 shows how each bar moved from tasting to tasting, such as "Hop aroma: Saturated → Pronounced → Moderate". Guests still see the latest. This needs only what v5 already stores.
+Guests use the same tasting bars and vocabulary as Admin, in one phone-first form that works without JavaScript. An untouched bar is skipped, even with predictions shown. Each browser can edit its answer while voting is open. The random party cookie discourages repeat answers but cannot fully prevent them. Tapboard stores no guest IP addresses. If cookies are blocked, the page keeps the guest’s choices and asks them to allow cookies.
 
-**Many people, one evening: a tasting party.** Friends taste the same keg and their answers become one result.
+A party follows its Filled Keg between Taps. Taking the Fill off tap, changing what Mystery hides in conflict with the party, or reaching 24 hours ends voting. At least three explicit picks qualify a bar for the result. It uses the middle stop, with the host choosing if the two middle stops differ. A word needs at least two picks, and the result includes up to three. **None of these** overrides them if picked more often than every word.
 
-- Someone in Admin starts it for a keg and ends it. Guests join by scanning a code, on a guest page of their own. They never enter Admin.
-- The recipe is always hidden and an untouched bar is always skipped, so nobody counts as agreeing by doing nothing. The style lines are hidden too.
-- Each bar takes the **middle** answer, not the average: half Dry and half Sweet isn't Balanced. Admin also sees the spread, such as "7 of 10 said High". Words are the three picked most often.
-- Nobody sees results while it runs. Once it ends, Admin sees them, and **someone in Admin must approve the result before guests see it.** Until then, guests keep seeing what they saw before. A result that is turned down changes nothing.
-- An approved result is saved as **one** tasting, so twelve guests don't outweigh every other tasting of that beer.
+Approval saves one tasting at the time voting ended. An existing newer tasting stays current in Story. A party result is blind for Calibration only when predictions were hidden, and **Still tastes green** excludes it. Approval and confirmed rejection keep totals and delete individual answers. After 30 days without a decision, accessing parties removes the expired individual answers and retains the totals. Deleting a Fill preserves its closed party with the Beverage. Deleting the Beverage removes its parties and their answers.
 
-Still to decide: how to stop one guest answering many times without identifying anyone, the fewest answers that make a result, what an even split does, and what is kept of single answers.
-
-**What this asks of v5** is only good boundaries, with no extra columns, flags or settings:
-
-- One registry of axes and labels, and one step bar that doesn't depend on an Admin page or session.
-- One place that decides which tasting guests see.
-- The rules that turn a posted form into answers are a pure function, apart from the Admin route.
-
-v6 brings its own migration.
+Migration 4 adds the party and answer tables. See [architecture](architecture.md#tasting-parties) for the privacy and transaction boundaries.

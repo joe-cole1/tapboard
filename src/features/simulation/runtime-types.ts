@@ -12,10 +12,12 @@ import type { EquipmentService } from "../equipment/service.ts";
 import type { LiveStateReader } from "../outbound/live-state.ts";
 import type { LiveUpdateService } from "../live/service.ts";
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
+import type { TastingPartyService } from "../tasting-parties/service.ts";
 
 /** Composition-only seam; each workspace owns its domain services and connection. */
 export interface SimulationRuntimeServices {
   readonly database: DatabaseConnection;
+  readonly tastingPartyService: TastingPartyService;
   readonly authService: AuthService;
   readonly beverageService: BeverageService;
   readonly kegService: KegService;

@@ -40,6 +40,10 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["GET", "/api/public/taps/:tapId/story"],
   ["POST", "/api/public/taps/:tapId/ratings"],
   ["GET", "/api/public/events"],
+  ["GET", "/party"],
+  ["POST", "/party"],
+  ["GET", "/party/:code"],
+  ["POST", "/party/:code"],
   ["GET", "/admin"],
   ["GET", "/admin/login"],
   ["POST", "/admin/login"],
@@ -74,6 +78,9 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/admin/beverages/:id/tastings"],
   ["POST", "/admin/beverages/:id/tastings/:tastingId"],
   ["POST", "/admin/beverages/:id/tastings/:tastingId/delete"],
+  ["GET", "/admin/tasting-parties"],
+  ["GET", "/admin/tasting-parties/:partyId"],
+  ["GET", "/api/admin/tasting-parties/:partyId/status"],
   ["GET", "/admin/keg-room"],
   ["GET", "/admin/keg-room/kegs"],
   ["GET", "/admin/keg-room/kegs/new"],
@@ -223,6 +230,10 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/admin/tap-wars/:id/stop"],
   ["POST", "/admin/tap-wars/:id/mystery"],
   ["POST", "/admin/tap-wars/:id/dismiss"],
+  ["POST", "/admin/tasting-parties"],
+  ["POST", "/admin/tasting-parties/:partyId/end"],
+  ["POST", "/admin/tasting-parties/:partyId/approve"],
+  ["POST", "/admin/tasting-parties/:partyId/reject"],
 ];
 
 void test("Web composition preserves the complete ordered route and not-found contract", () => {

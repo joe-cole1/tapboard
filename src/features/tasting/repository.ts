@@ -106,6 +106,7 @@ export class TastingRepository {
               a.axis, a.answer, a.stop, a.recipe_stop AS recipeStop, a.style_guided AS styleGuided
        FROM beverage_tastings t LEFT JOIN beverage_tasting_axes a
          ON a.tasting_id = t.id AND a.axis IN ('bitterness', 'body', 'finish', 'hopAroma', 'roast')
+       WHERE t.still_green = 0 OR NOT EXISTS (SELECT 1 FROM tasting_parties p WHERE p.tasting_id = t.id)
        ORDER BY t.beverage_id, t.tasted_at, t.rowid`,
       )
       .all();

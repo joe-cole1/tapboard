@@ -1,0 +1,224 @@
+import { randomUUID } from "node:crypto";
+import qrcode from "qrcode-generator";
+import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
+import { parseCanonicalOrigin } from "../../../infrastructure/http/security/origin.ts";
+import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
+import { rejectUnknownKeys, requireUuid, validationError } from "../../../shared/validation.ts";
+import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
+import { hasPartyResult, medianChoices, resultWords } from "../../tasting-parties/answers.ts";
+import { axes, otherAxes } from "../../tasting/answers.ts";
+import type { WebRouteDependencies } from "../contracts.ts";
+import { adminContext, requestUrl } from "./context.ts";
+import { registerAdminAction, registerAdminGet } from "./http.ts";
+import { renderAdmin } from "./layout.ts";
+import { timestampLabel } from "./presentation.ts";
+
+type Dependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "beverageService"
+  | "canonicalOrigin"
+  | "dashboardService"
+  | "displayService"
+  | "logger"
+  | "renderer"
+  | "router"
+  | "tastingPartyService"
+  | "tastingService"
+>;
+
+const root = "/admin/tasting-parties";
+const setupPath = (id: string) => root + "?beverage=" + encodeURIComponent(id);
+const detailPath = (id: string) => root + "/" + encodeURIComponent(id);
+const flavorPath = (id: string) => "/admin/beverages/" + encodeURIComponent(id) + "/flavor";
+const navPath = "/admin/beverages";
+
+function flag(value: string | undefined, key: string) {
+  if (value !== "0" && value !== "1") throw validationError(key, "Choose a visibility setting.");
+  return value === "1";
+}
+
+function closedMessage(reason: string | null) {
+  if (reason === "mystery")
+    return "Voting closed when Mystery hid information shared by this party.";
+  if (reason === "timeout") return "Voting ended after 24 hours.";
+  if (reason === "unavailable") return "Voting closed when the original keg was taken off tap.";
+  return "Voting is closed.";
+}
+
+export function registerAdminTastingPartyPages(d: Dependencies) {
+  const partyService = d.tastingPartyService;
+  registerAdminGet(d, root, (request, response, context) => {
+    const value = requestUrl(request).searchParams.get("beverage");
+    const id = value ? requireUuid(value, "beverage") : null;
+    const beer = id ? d.beverageService.getBeverage(id).effectivePresentation : null;
+    const timeZone = d.displayService.getSettings().timeZone;
+    const list = id ? partyService.list(id) : [];
+    const servings = id ? partyService.servings(id) : [];
+    renderAdmin(
+      d,
+      response,
+      request,
+      context,
+      "/admin/tasting-parties",
+      "Tasting parties",
+      navPath,
+      {
+        title: beer ? "Tasting parties for " + beer.name : "Tasting parties",
+        beer: beer?.beverageType === "beer",
+        flavorHref: id ? flavorPath(id) : navPath,
+        id,
+        root,
+        hasOrigin: !!parseCanonicalOrigin(d.canonicalOrigin),
+        servings: servings.map((serving) => ({
+          ...serving,
+          intent: randomUUID(),
+          openHref: serving.openPartyId ? detailPath(serving.openPartyId) : null,
+        })),
+        parties: list.map((party) => ({
+          ...party,
+          href: detailPath(party.id),
+          date: timestampLabel(party.startedAt, timeZone),
+        })),
+      },
+    );
+  });
+  registerAdminGet(d, root + "/:partyId", (request, response, context, params) => {
+    const id = requireUuid(params.partyId, "party");
+    const { party, count, totals } = partyService.admin(id);
+    const path = detailPath(id);
+    const drink = d.beverageService.getBeverage(party.beverageId).effectivePresentation.name;
+    const origin = parseCanonicalOrigin(d.canonicalOrigin);
+    const share = !party.endedAt && origin ? origin + "/party/" + party.code : null;
+    let qr = null;
+    if (share) {
+      const symbol = qrcode(0, "M");
+      symbol.addData(share);
+      symbol.make();
+      qr = symbol.createDataURL(5);
+    }
+    const bars =
+      totals &&
+      (party.beer ? axes : otherAxes).map((key) => {
+        const { label, stops } = TASTING_AXES[key];
+        const counts = totals.bars[key];
+        const total = counts.reduce((sum, n) => sum + n, 0);
+        return {
+          key,
+          label,
+          stops,
+          total,
+          counts: counts.flatMap((count, stop) => (count ? [{ label: stops[stop], count }] : [])),
+          choices:
+            total < 3 ? [] : medianChoices(counts).map((stop) => ({ stop, label: stops[stop] })),
+        };
+      });
+    const latest =
+      party.endedAt && !party.decision ? d.tastingService.latest(party.beverageId) : undefined;
+    const wordResult = totals && resultWords(totals);
+    renderAdmin(d, response, request, context, "/admin/tasting-party", "Tasting party", navPath, {
+      drink,
+      count,
+      bars,
+      path,
+      share,
+      qr,
+      closed: !!party.endedAt,
+      closedMessage: closedMessage(party.endReason),
+      decision: party.decision,
+      canApprove: !party.decision && totals && hasPartyResult(totals),
+      newerTasting: latest && party.endedAt && latest.tastedAt > party.endedAt ? latest.id : null,
+      beer: party.beer,
+      showBeer: party.showBeer,
+      showPredictions: party.showPredictions,
+      words: wordResult?.words ?? [],
+      none: wordResult?.none ?? false,
+      listHref: setupPath(party.beverageId),
+      tastingHref: party.tastingId
+        ? "/admin/beverages/" + party.beverageId + "/tastings/" + party.tastingId
+        : null,
+    });
+  });
+  d.router.get("/api/admin/tasting-parties/:partyId/status", (request, response, params) => {
+    if (!adminContext(request, d.authService)) {
+      sendJson(response, 401, { error: { message: "Admin sign-in required." } });
+      return;
+    }
+    try {
+      sendJson(response, 200, partyService.status(requireUuid(params.partyId, "party")));
+    } catch (error) {
+      const missing =
+        isApplicationError(error) && ["not_found", "validation"].includes(error.category);
+      sendJson(response, missing ? 404 : 500, {
+        error: { message: "Tasting party status unavailable." },
+      });
+    }
+  });
+}
+
+export function registerAdminTastingPartyActions(d: Dependencies) {
+  const partyService = d.tastingPartyService;
+  registerAdminAction(
+    d,
+    root,
+    (_params, form) => (form.beverage ? setupPath(form.beverage) : root),
+    (form) => {
+      rejectUnknownKeys(form, ["_csrf", "id", "beverage", "fill", "predictions", "identity"]);
+      if (!parseCanonicalOrigin(d.canonicalOrigin))
+        throw new ApplicationError({
+          category: "conflict",
+          code: "tasting_party.origin",
+          clientMessage: "Configure Tapboard’s external origin before starting a party.",
+        });
+      const id = partyService.start({
+        id: requireUuid(form.id, "party"),
+        beverageId: requireUuid(form.beverage, "beverage"),
+        fillId: requireUuid(form.fill, "keg"),
+        showPredictions: flag(form.predictions ?? "0", "engine predictions"),
+        showBeer: flag(form.identity, "beer details"),
+      });
+      return detailPath(id);
+    },
+    "Tasting party started.",
+    { maxBytes: 2048, maxFields: 6 },
+  );
+
+  registerAdminAction(
+    d,
+    root + "/:partyId/end",
+    (params) => detailPath(params.partyId!),
+    (form, _context, params) => {
+      rejectUnknownKeys(form, ["_csrf"]);
+      partyService.end(requireUuid(params.partyId, "party"));
+    },
+    "Voting ended.",
+    { maxBytes: 1024, maxFields: 1 },
+  );
+
+  for (const decision of ["approved", "rejected"] as const) {
+    const action = decision === "approved" ? "approve" : "reject";
+    registerAdminAction(
+      d,
+      root + "/:partyId/" + action,
+      (params) => detailPath(params.partyId!),
+      (form, _context, params) => {
+        rejectUnknownKeys(
+          form,
+          decision === "approved" ? ["_csrf", "green", "newer", ...axes] : ["_csrf", "confirm"],
+        );
+        const { _csrf, green, newer, confirm, ...ties } = form;
+        if (decision === "rejected" && confirm !== "1")
+          return { error: "Confirm that rejecting permanently deletes the individual answers." };
+        partyService.decide(
+          requireUuid(params.partyId, "party"),
+          decision,
+          ties,
+          flag(green ?? "0", "green beer"),
+          newer === undefined ? undefined : requireUuid(newer, "newer tasting"),
+        );
+      },
+      decision === "approved" ? "Tasting approved." : "Tasting result rejected.",
+      { maxBytes: 2048, maxFields: 9 },
+    );
+  }
+}

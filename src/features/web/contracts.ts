@@ -34,6 +34,7 @@ import type { SystemService } from "../system/index.ts";
 
 export interface WebRouteDependencies {
   readonly tastingService: import("../tasting/service.ts").TastingService;
+  readonly tastingPartyService: import("../tasting-parties/service.ts").TastingPartyService;
   readonly readCalibration: ReturnType<
     typeof import("../tasting/calibration.ts").createCalibrationReader
   >;

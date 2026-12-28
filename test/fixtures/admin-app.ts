@@ -114,7 +114,12 @@ export async function adminApp(
       method: string,
       path: string,
       options: { headers?: Record<string, string>; body?: string } = {},
-    ): Promise<{ status: number; body: string; location: string | undefined }> {
+    ): Promise<{
+      status: number;
+      body: string;
+      location: string | undefined;
+      headers: Record<string, string>;
+    }> {
       const input = Object.assign(
         Readable.from(options.body === undefined ? [] : [Buffer.from(options.body)]),
         {
@@ -130,6 +135,7 @@ export async function adminApp(
         status: response.status,
         body: response.chunks.join(""),
         location: response.headers.location,
+        headers: response.headers,
       };
     },
     /** An Admin JSON API call, signed in. */

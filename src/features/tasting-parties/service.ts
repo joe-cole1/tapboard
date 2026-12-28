@@ -1,0 +1,306 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
+import { ApplicationError } from "../../shared/errors.ts";
+import type { RecipeFlavor, TastingAxis } from "../story/flavor/recipe-flavor.ts";
+import { axes, otherAxes } from "../tasting/answers.ts";
+import type { Tasting } from "../tasting/types.ts";
+import {
+  ANSWER_LIMIT,
+  hasPartyResult,
+  medianChoices,
+  resultWords,
+  tally,
+  type PartyAnswer,
+} from "./answers.ts";
+import { PartyRepository, type Decision, type Party, type Serving } from "./repository.ts";
+
+const ANSWER_RETENTION_MS = 30 * 86_400_000;
+
+function conflict(message: string): never {
+  throw new ApplicationError({
+    category: "conflict",
+    code: "tasting_party.conflict",
+    clientMessage: message,
+  });
+}
+
+export function randomPartyToken() {
+  return randomBytes(32).toString("base64url");
+}
+
+export function validPartyToken(value: string | undefined): value is string {
+  return (
+    value !== undefined &&
+    /^[A-Za-z0-9_-]{43}$/.test(value) &&
+    Buffer.from(value, "base64url").toString("base64url") === value
+  );
+}
+
+function browserDigest(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+function violatesMystery(serving: Serving, options: Pick<Party, "showBeer" | "showPredictions">) {
+  return (
+    serving.mystery === 1 &&
+    (options.showBeer || (options.showPredictions && serving.revealSensory !== 1))
+  );
+}
+
+type GuestView =
+  | { state: "unknown" | "ended" }
+  | {
+      state: "open";
+      identity: { tapId: string; assignmentId: string } | null;
+      axes: TastingAxis[];
+      predictions: Party["predictions"] | null;
+      answer: ReturnType<PartyRepository["answer"]>;
+    };
+
+interface Options {
+  readDrink: (beverageId: string) => { beer: boolean; flavor: RecipeFlavor | null };
+  latestTasting: (beverageId: string) => Pick<Tasting, "id" | "tastedAt"> | undefined;
+  writeTasting: (tasting: Tasting) => void;
+  publishTasting: (beverageId: string) => void;
+  now?: () => Date;
+}
+
+export class TastingPartyService {
+  readonly #db: DatabaseExecutor;
+  readonly #repo: PartyRepository;
+  readonly #options: Options;
+  readonly #now: () => Date;
+
+  constructor(db: DatabaseExecutor, repo: PartyRepository, options: Options) {
+    this.#db = db;
+    this.#repo = repo;
+    this.#options = options;
+    this.#now = options.now ?? (() => new Date());
+  }
+
+  #updateDeadlines(now: Date) {
+    const at = now.toISOString();
+    this.#repo.endOverdue(at);
+    const endedBy = new Date(now.getTime() - ANSWER_RETENTION_MS).toISOString();
+    for (const { id } of this.#repo.pendingEndedBy(endedBy)) {
+      this.#repo.decide(id, "expired", tally(this.#repo.answers(id)), null, at);
+    }
+  }
+
+  list(beverageId: string) {
+    return this.#db.withTransaction(() => {
+      this.#updateDeadlines(this.#now());
+      return this.#repo.list(beverageId);
+    });
+  }
+
+  servings(beverageId: string) {
+    return this.#repo.servings(beverageId);
+  }
+
+  start(input: {
+    id: string;
+    beverageId: string;
+    fillId: string;
+    showPredictions: boolean;
+    showBeer: boolean;
+  }) {
+    return this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      const prior = this.#repo.get(input.id);
+      if (prior) {
+        if (prior.beverageId !== input.beverageId) conflict("Reload the tasting party setup.");
+        return prior.id;
+      }
+      const serving = this.#repo.serving(input.fillId);
+      if (!serving || !serving.enabled || serving.beverageId !== input.beverageId)
+        conflict("Choose a keg that is still on tap for this drink.");
+      if (serving.openPartyId) conflict("This Filled Keg already has a tasting party open.");
+      if (violatesMystery(serving, input)) {
+        if (input.showBeer) conflict("Mystery requires hiding the drink’s name and details.");
+        conflict("Mystery must reveal the flavor profile to show engine predictions.");
+      }
+      const { beer, flavor } = this.#options.readDrink(input.beverageId);
+      if (!beer && input.showPredictions)
+        conflict("Engine predictions are available for beer parties.");
+      const stops: PartyAnswer["stops"] = {};
+      if (flavor) {
+        for (const axis of axes) {
+          const stop = flavor.axes[axis].stop;
+          if (stop !== null) stops[axis] = stop;
+        }
+      }
+      this.#repo.insert({
+        ...input,
+        code: randomPartyToken(),
+        beer,
+        predictions: { stops, words: flavor?.words.slice(0, 3).map(({ word }) => word) ?? [] },
+        startedAt: now.toISOString(),
+        endedAt: null,
+        endReason: null,
+        decidedAt: null,
+        decision: null,
+        totals: null,
+        tastingId: null,
+      });
+      return input.id;
+    });
+  }
+
+  #requireParty(id: string): Party {
+    const party = this.#repo.get(id);
+    if (!party)
+      throw new ApplicationError({
+        category: "not_found",
+        code: "tasting_party.unknown",
+        clientMessage: "Tasting party not found.",
+      });
+    return party;
+  }
+
+  /** Run under the same transaction as an answer or host action. Lifecycle hooks close eagerly. */
+  #eligible(party: Party, now: Date) {
+    if (party.endedAt) return undefined;
+    const serving = this.#repo.serving(party.fillId);
+    if (serving && !violatesMystery(serving, party)) return serving;
+    this.#repo.end(party.id, serving ? "mystery" : "unavailable", now.toISOString());
+    return undefined;
+  }
+
+  guest(code: string, token: string | undefined): GuestView {
+    if (!validPartyToken(code)) return { state: "unknown" };
+    return this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      const party = this.#repo.byCode(code);
+      if (!party) return { state: "unknown" } as const;
+      const serving = this.#eligible(party, now);
+      if (!serving) return { state: "ended" } as const;
+      return {
+        state: "open",
+        identity: party.showBeer
+          ? { tapId: serving.tapId, assignmentId: serving.assignmentId }
+          : null,
+        axes: party.beer ? axes : otherAxes,
+        predictions: party.showPredictions ? party.predictions : null,
+        answer: validPartyToken(token)
+          ? this.#repo.answer(party.id, browserDigest(token))
+          : undefined,
+      } as const;
+    });
+  }
+
+  submit(code: string, token: string, answerId: string, answer: PartyAnswer) {
+    if (!validPartyToken(code) || !validPartyToken(token)) return "unavailable";
+    return this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      const party = this.#repo.byCode(code);
+      if (!party || !this.#eligible(party, now)) return "unavailable";
+      const digest = browserDigest(token);
+      const prior = this.#repo.answer(party.id, digest);
+      if (!prior) {
+        if (this.#repo.hasAnswerId(party.id, answerId)) return "answer_id";
+        if (this.#repo.count(party.id) >= ANSWER_LIMIT) return "full";
+      }
+      this.#repo.saveAnswer(party.id, prior?.id ?? answerId, digest, answer);
+      return "saved";
+    });
+  }
+
+  admin(id: string) {
+    return this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      let party = this.#requireParty(id);
+      if (!party.endedAt && !this.#eligible(party, now)) party = this.#requireParty(id);
+      const totals = party.totals ?? (party.endedAt ? tally(this.#repo.answers(id)) : null);
+      return { party, count: totals?.responses ?? this.#repo.count(id), totals };
+    });
+  }
+
+  status(id: string) {
+    return this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      const party = this.#requireParty(id);
+      const open = this.#eligible(party, now) !== undefined;
+      return { open, count: party.totals?.responses ?? this.#repo.count(id) };
+    });
+  }
+
+  end(id: string) {
+    this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      const party = this.#requireParty(id);
+      if (this.#eligible(party, now)) this.#repo.end(id, "host", now.toISOString());
+    });
+  }
+
+  decide(
+    id: string,
+    decision: Exclude<Decision, "expired">,
+    ties: Readonly<Record<string, string>>,
+    stillGreen = false,
+    acknowledgedTasting?: string,
+  ) {
+    const published = this.#db.withTransaction(() => {
+      const now = this.#now();
+      this.#updateDeadlines(now);
+      const party = this.#requireParty(id);
+      if (party.decision === decision) return null;
+      if (party.decision === "expired") return false;
+      if (party.decision) conflict("This tasting party already has a decision.");
+      if (!party.endedAt) conflict("End the tasting party first.");
+      const totals = tally(this.#repo.answers(id));
+      const at = now.toISOString();
+      if (decision === "rejected") {
+        this.#repo.decide(id, decision, totals, null, at);
+        return null;
+      }
+      if (!hasPartyResult(totals))
+        conflict("There are too few qualifying answers to approve a tasting.");
+      const latest = this.#options.latestTasting(party.beverageId);
+      if (latest && latest.tastedAt > party.endedAt && latest.id !== acknowledgedTasting)
+        conflict(
+          "A newer tasting exists. Guests will keep seeing it. Review the party before approving.",
+        );
+      const tastingId = randomUUID();
+      const answer = party.showPredictions ? "tapped" : "blind";
+      const bars: Tasting["axes"] = {};
+      const expectedTies = new Set<TastingAxis>();
+      for (const axis of party.beer ? axes : otherAxes) {
+        const counts = totals.bars[axis];
+        if (counts.reduce((sum, count) => sum + count, 0) < 3) continue;
+        const stops = medianChoices(counts);
+        const tied = stops.length > 1;
+        if (tied) expectedTies.add(axis);
+        const stop = tied ? stops.find((candidate) => String(candidate) === ties[axis]) : stops[0];
+        if (stop === undefined) conflict("Pick one of the middle values for each tied bar.");
+        bars[axis] = { stop, recipeStop: party.predictions.stops[axis] ?? null, answer };
+      }
+      if (Object.keys(ties).some((axis) => !expectedTies.has(axis as TastingAxis)))
+        conflict("Only tied bars need a choice.");
+      const { words, none } = resultWords(totals);
+      this.#options.writeTasting({
+        id: tastingId,
+        beverageId: party.beverageId,
+        fillId: party.fillId,
+        tastedAt: party.endedAt,
+        updatedAt: at,
+        note: null,
+        stillGreen,
+        axes: bars,
+        words: words.map(({ word }) => word),
+        wordsAnswer: words.length || none ? answer : null,
+      });
+      this.#repo.decide(id, decision, totals, tastingId, at);
+      return party.beverageId;
+    });
+    if (published === false)
+      conflict("The individual answers for this tasting party have expired.");
+    if (published) this.#options.publishTasting(published);
+  }
+}

@@ -11,6 +11,7 @@ import { DAY_MS } from "../forecasting/forecast.ts";
 import { createHealthService } from "../health/service.ts";
 import { createMachineKeyService } from "../machine-keys/service.ts";
 import { RatingsService } from "../ratings/service.ts";
+import { randomPartyToken, type TastingPartyService } from "../tasting-parties/service.ts";
 import type { Rating } from "../ratings/types.ts";
 import { createTapService } from "../taps/service.ts";
 import { DetectorService } from "../telemetry/detector-service.ts";
@@ -258,6 +259,36 @@ function seedRatings({ database, tapService }: SimulationDependencies): void {
   rate(3, { not_for_me: 2, good: 3, love_it: 1 });
 }
 
+function seedTastingParty(
+  tapService: SimulationDependencies["tapService"],
+  parties: TastingPartyService,
+) {
+  const assignment = tapService.listTaps().find((tap) => tap.tapNumber === 1)?.activeAssignment;
+  if (!assignment) throw new Error("The sample tasting party needs a keg on Tap 1.");
+  const id = parties.start({
+    id: randomUUID(),
+    beverageId: assignment.beverageId,
+    fillId: assignment.fillId,
+    showBeer: true,
+    showPredictions: false,
+  });
+  const { code } = parties.admin(id).party;
+  for (const [finish, body, word] of [
+    [0, 2, "bready"],
+    [0, 2, "toasty"],
+    [3, 2, "bready"],
+    [4, 2, "caramel"],
+  ] as const) {
+    if (
+      parties.submit(code, randomPartyToken(), randomUUID(), {
+        stops: { finish, body, bitterness: 1 },
+        words: [word],
+      }) !== "saved"
+    )
+      throw new Error("The sample tasting party could not save its sample answers.");
+  }
+}
+
 /** Two lines cleaned lately; Tap 1 also has a reminder, so its next cleaning has a date. */
 function seedLineCleanings({ database, tapService }: SimulationDependencies, now: Date): void {
   const actor = { actorType: "system" } as const;
@@ -363,6 +394,7 @@ function seedBrewing(dependencies: SimulationDependencies, now: Date): void {
 export function seedSimulation(
   dependencies: SimulationDependencies,
   now: () => Date = () => new Date(),
+  tastingParties?: TastingPartyService,
 ): readonly SimulationSensor[] {
   const {
     database,
@@ -637,6 +669,7 @@ export function seedSimulation(
     }
     seedQuietSensors(dependencies, now());
     seedRatings(dependencies);
+    if (tastingParties) seedTastingParty(tapService, tastingParties);
     seedTank(dependencies);
     seedLineCleanings(dependencies, now());
     seedBrewing(dependencies, now());

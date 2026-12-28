@@ -630,6 +630,26 @@ export class PublicStoryService {
     }
   }
 
+  /** The current assignment can move to another Tap while the drink remains the same. */
+  getPartyDrink(tapId: string, assignmentId: string) {
+    return orMissing(() => {
+      const tap = this.#dependencies.tapService.getTap(tapId);
+      if (tap.isRetired || tap.activeAssignment?.id !== assignmentId) return undefined;
+      const policy = mysteryVisibilityPolicy(
+        this.#dependencies.tapService.getAssignmentMystery(tap.id),
+      );
+      if (policy.enabled) return undefined;
+      const detail = this.#dependencies.beverageService.getBeverage(
+        tap.activeAssignment.beverageId,
+      );
+      const { beverageName, style, abv, ibu } = this.#presentation(
+        detail.effectivePresentation,
+        policy,
+      );
+      return { beverageName, style, abv, ibu };
+    });
+  }
+
   /**
    * Return the same redacted guidance used by Story.  This is intentionally a
    * read-only helper for future authenticated surfaces; it does not return

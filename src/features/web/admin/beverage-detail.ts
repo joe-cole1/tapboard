@@ -138,13 +138,18 @@ export function renderBeverageDetail(
     typeof dependencies.storyService?.getAdminBeverageGuidance === "function"
       ? dependencies.storyService.getAdminBeverageGuidance(id)
       : undefined;
-  const impacts =
-    tab === "delete" ? dependencies.beverageService.getDeletionImpact(id).impacts : [];
+  const deletion = tab === "delete" ? dependencies.beverageService.getDeletionImpact(id) : null;
   const name = detail.effectivePresentation.name;
   const current = BEVERAGE_TABS.find((item) => item.id === tab)!;
   const display = dependencies.displayService.getSettings();
   const { timeZone } = display;
-  const beverage = adminBeverageDetailDto(detail, usage, impacts, guidance, unitSystemOf(display));
+  const beverage = adminBeverageDetailDto(
+    detail,
+    usage,
+    deletion?.impacts ?? [],
+    guidance,
+    unitSystemOf(display),
+  );
   const linked = detail.beverage.ownershipType === "brewfather";
   const beer = detail.effectivePresentation.beverageType === "beer";
   const styleChoice =
@@ -210,6 +215,8 @@ export function renderBeverageDetail(
       profile: guidance?.flavorProfile,
       showFlavorProfile: hasFlavorProfileContent(guidance?.flavorProfile),
       base: "/admin/beverages/" + id,
+      partyHref: "/admin/tasting-parties?beverage=" + encodeURIComponent(id),
+      deletedPartyCount: deletion?.tastingPartyCount ?? 0,
       beer,
       history:
         tab === "flavor"

@@ -366,7 +366,10 @@
 <% } else if (it.tab === "flavor") { %>
 <section class="taste-sheet">
 <% if (it.showFlavorProfile) { %><%~ include("/partials/flavor-profile",it) %><% } else { %><p class="muted">Nothing to show yet.</p><% } %>
-<a class="button button--primary" href="<%= it.base %>/taste"><%= it.history.length?"Taste it again":it.beer?"Taste this beer":"Taste this" %></a>
+<div class="cluster">
+  <a class="button button--primary" href="<%= it.base %>/taste"><%= it.history.length?"Taste it again":it.beer?"Taste this beer":"Taste this" %></a>
+  <a class="button button--secondary button--touch" href="<%= it.partyHref %>">Start tasting party</a>
+</div>
 </section>
 <section><h2>Past tastings</h2>
 <% if(!it.history.length){ %><p>Not tasted yet</p><% } %>
@@ -439,7 +442,7 @@
       intro: "This removes the beverage and everything recorded with it.",
     }) %>
     <%~ include("/partials/permanent-action", { id: `beverage-delete-${bev.id}`, blockers: [],
-      impact: bev.deletionImpact, action: `/admin/beverages/${bev.id}/delete`, hiddenFields: revisionFields,
+      impact: [bev.deletionImpact, it.deletedPartyCount ? `This also deletes ${it.deletedPartyCount} tasting ${it.deletedPartyCount === 1 ? "party" : "parties"} and their answers. Their links stop working.` : ""].filter(Boolean).join(" "), action: `/admin/beverages/${bev.id}/delete`, hiddenFields: revisionFields,
       confirmation: { field: "confirmationName", value: bev.name }, reason: true,
       buttonLabel: "Delete beverage" }) %>
   </section>

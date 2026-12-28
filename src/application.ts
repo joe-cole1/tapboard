@@ -1,4 +1,6 @@
 import { TastingService } from "./features/tasting/service.ts";
+import { PartyRepository } from "./features/tasting-parties/repository.ts";
+import { TastingPartyService } from "./features/tasting-parties/service.ts";
 import { createCalibrationReader } from "./features/tasting/calibration.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -608,6 +610,7 @@ class FoundationApplication implements Application {
         }
       };
 
+      const partyRepository = new PartyRepository(this.#database);
       const tapExtensionPort: TapAssignmentExtensionPort = {
         onAssignmentOpened: (
           database: DatabaseExecutor,
@@ -623,6 +626,8 @@ class FoundationApplication implements Application {
         ): void => {
           rawDetectorService.onAssignmentClosed(database, context);
           healthService.onAssignmentClosed(database, context);
+          if (context.reason !== "moved")
+            partyRepository.endForFill(context.fillId, context.occurredAt);
           rawTapWarsService.pauseForAssignmentClose(
             database,
             context.assignmentId,
@@ -633,6 +638,7 @@ class FoundationApplication implements Application {
           database: DatabaseExecutor,
           context: AssignmentMysteryChangedContext,
         ): void => {
+          partyRepository.endForMystery(context.assignmentId, context.occurredAt);
           rawTapWarsService.refreshPublicTitleFallback(
             database,
             context.tapId,
@@ -1127,6 +1133,16 @@ class FoundationApplication implements Application {
         logger: this.#logger,
       });
       storyServiceRef.current = storyService;
+      const tastingPartyService = new TastingPartyService(this.#database, partyRepository, {
+        latestTasting: (id) => tastingService.latest(id),
+        readDrink: (id) => {
+          const detail = beverageService.getBeverage(id);
+          const beer = detail.effectivePresentation.beverageType === "beer";
+          return { beer, flavor: beer ? storyService.getRecipeFlavor(detail).flavor : null };
+        },
+        writeTasting: (tasting) => tastingService.writePartyResult(tasting),
+        publishTasting: publishFillUpdatesForBeverage,
+      });
       const ratingsService = new RatingsService({ database: this.#database, tapService });
       const publicTapWarsService: PublicTapWarsService = createPublicTapWarsService({
         tapWarsService: rawTapWarsService,
@@ -1262,6 +1278,7 @@ class FoundationApplication implements Application {
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
         tastingService,
+        tastingPartyService,
         readCalibration: createCalibrationReader(this.#database, (id) => {
           const detail = beverageService.getBeverage(id);
           if (detail.effectivePresentation.beverageType !== "beer") return undefined;
@@ -1314,6 +1331,7 @@ class FoundationApplication implements Application {
       });
       this.#workspaceHooks.onComposed({
         database: this.#database,
+        tastingPartyService,
         authService,
         beverageService,
         kegService,
@@ -1395,6 +1413,7 @@ class FoundationApplication implements Application {
           { kind: "js", file: "admin-autosave.js", path: "js/admin-autosave.js" },
           { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },
           { kind: "js", file: "tasting.js", path: "js/tasting.js" },
+          { kind: "js", file: "tasting-party.js", path: "js/tasting-party.js" },
           { kind: "js", file: "admin-tap-wars.js", path: "js/admin-tap-wars.js" },
           { kind: "js", file: "simulator.js", path: "js/simulator.js" },
           { kind: "js", file: "weigh.js", path: "js/weigh.js" },

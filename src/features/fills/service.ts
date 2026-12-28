@@ -1,3 +1,4 @@
+import { PartyRepository } from "../tasting-parties/repository.ts";
 import { tastingCount } from "../tasting/repository.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -861,7 +862,12 @@ export class FillService {
       impacts.push({ code: "beverages", count: 1 });
     }
 
+    const parties = new PartyRepository(this.#database);
+    const tastingPartyCount = beverageAutoDeleted
+      ? parties.countForBeverage(fill.beverageId)
+      : parties.countForFill(fillId);
     return {
+      ...(tastingPartyCount ? { tastingPartyCount } : {}),
       fillId: fill.id,
       fills: 1,
       isLastFillForBeverage: isLastFill,

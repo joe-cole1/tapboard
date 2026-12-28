@@ -1,6 +1,11 @@
 import { registerTastings } from "./admin/tastings.ts";
 import { registerAdminNotFound } from "./admin/not-found.ts";
 import { registerPublicRoutes } from "./public-routes.ts";
+import { registerPartyRoutes } from "./party-routes.ts";
+import {
+  registerAdminTastingPartyActions,
+  registerAdminTastingPartyPages,
+} from "./admin/tasting-parties.ts";
 import { registerAuthenticationRoutes } from "./authentication-routes.ts";
 import { registerOverviewPages, registerAdminEventRoutes } from "./admin/overview.ts";
 import { registerConnectionMapping } from "./admin/connection-mapping.ts";
@@ -31,12 +36,14 @@ export type { WebRouteDependencies } from "./contracts.ts";
 export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerAdminNotFound(dependencies);
   registerPublicRoutes(dependencies);
+  registerPartyRoutes(dependencies);
   registerAuthenticationRoutes(dependencies);
   // Preserve the original page and API registration pass.
   registerOverviewPages(dependencies);
   registerConnectionPages(dependencies);
   registerBeveragePages(dependencies);
   registerTastings(dependencies);
+  registerAdminTastingPartyPages(dependencies);
   registerKegRoomPages(dependencies);
   registerTapPages(dependencies);
   registerScalePages(dependencies);
@@ -59,4 +66,5 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerKegRoomMutations(dependencies);
   registerTapMutations(dependencies);
   registerTapWarsMutations(dependencies);
+  registerAdminTastingPartyActions(dependencies);
 }
