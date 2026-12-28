@@ -72,7 +72,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
       "Tasting parties",
       navPath,
       {
-        breadcrumbParents: beer && id ? [{ label: beer.name, href: flavorPath(id) }] : undefined,
+        ...(beer && id ? { breadcrumbParents: [{ label: beer.name, href: flavorPath(id) }] } : {}),
         title: beer ? "Tasting parties for " + beer.name : "Tasting parties",
         beer: beer?.beverageType === "beer",
         flavorHref: id ? flavorPath(id) : navPath,
