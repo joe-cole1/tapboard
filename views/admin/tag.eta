@@ -29,10 +29,10 @@
         <% if (action.post) { %>
           <form action="<%= action.post %>" method="post">
             <%~ include("/partials/hidden-fields", { fields: [{ name: "_csrf", value: it.page.csrfToken }, ...(action.fields ?? [])] }) %>
-            <button class="button button--secondary button--small" type="submit"><%= action.label %></button>
+            <button class="button button--secondary button--small button--touch" type="submit"><%= action.label %></button>
           </form>
         <% } else { %>
-          <a class="button button--secondary button--small" href="<%= action.href %>"><%= action.label %></a>
+          <a class="button button--secondary button--small button--touch" href="<%= action.href %>"><%= action.label %></a>
         <% } %>
       <% } %>
     </div>

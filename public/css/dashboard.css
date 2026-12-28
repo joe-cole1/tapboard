@@ -951,22 +951,6 @@
   .story-recipe-steps li {
     margin-block: var(--space-2);
   }
-  .flavor-notes,
-  .flavor-process-tags {
-    list-style: none;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    padding: 0;
-    margin: var(--space-2) 0 var(--space-4);
-  }
-  .flavor-notes li,
-  .flavor-process-tags li {
-    border: 1px solid var(--border);
-    padding: var(--space-1) var(--space-2-5);
-    border-radius: var(--radius-sm);
-    overflow-wrap: anywhere;
-  }
   .story-rating {
     margin-bottom: var(--space-5);
   }

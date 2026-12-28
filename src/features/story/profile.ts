@@ -84,9 +84,7 @@ export function effective(
   ) as Record<string, SensoryProfile["body"]>;
   for (const key of axes) {
     const estimate = r.axes[key].stop;
-    // Keep the legacy incomplete flag independent of which bars guests see.
-    const expectedEstimate = key !== "tartness" || r.souring || input.format === "none";
-    if (beer && !tasting && expectedEstimate && estimate === null) incomplete = true;
+    if (beer && !tasting && key !== "tartness" && estimate === null) incomplete = true;
     const stop = known[key] ?? estimate;
     if (stop == null) continue;
     const manual = !!tasting || known[key] !== undefined;

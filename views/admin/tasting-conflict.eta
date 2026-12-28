@@ -1,0 +1,24 @@
+<% layout("/layouts/admin", { page: it.page }) %>
+<%~ include("/partials/admin-nav", { page: it.page, nav: it.nav }) %>
+<main id="main-content" class="admin-page">
+  <div class="taste-sheet">
+    <%~ include("/partials/page-header", it.header) %>
+    <p class="error" role="alert"><%= it.message %> This draft was not saved.</p>
+    <p>Keep this page open while you reopen Flavor or start a fresh tasting.</p>
+    <% if (it.bars.length) { %>
+      <dl class="key-value-list">
+        <% for (const bar of it.bars) { %><div><dt><%= bar.label %></dt><dd><%= bar.value %></dd></div><% } %>
+      </dl>
+    <% } %>
+    <% if (it.words?.length) { %><p>Flavor words · <%= it.words.join(", ") %></p><% } %>
+    <% if (it.stillGreen) { %><p>Marked as still tasting green.</p><% } %>
+    <% if (it.note) { %>
+      <label class="field">Draft note<textarea readonly rows="5">
+<%= it.note %></textarea></label>
+    <% } %>
+    <div class="cluster">
+      <a class="button button--secondary button--touch" href="<%= it.flavorHref %>" target="_blank" rel="noopener">Open Flavor (new tab)</a>
+      <a class="button button--secondary button--touch" href="<%= it.newHref %>" target="_blank" rel="noopener">Start a tasting (new tab)</a>
+    </div>
+  </div>
+</main>

@@ -16,6 +16,6 @@
         <% } %>
       </select>
     </label>
-    <button class="button button--secondary" type="submit">Save BJCP style</button>
+    <button class="button button--secondary button--touch" type="submit">Save BJCP style</button>
   </form>
 </details>

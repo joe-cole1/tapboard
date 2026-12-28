@@ -261,6 +261,15 @@ void test("roast compares weighted percentage, explains actual shares, and absta
   assert.equal(beer({ fermentables: [black(10), { name: "Unknown" }] }).axes.roast.stop, null);
 });
 
+void test("a zero dose cannot block a hop estimate or give yeast character", () => {
+  const hops = [dry(120)];
+  const known = beer({ batchSize: 20, hops }).axes.hopAroma;
+  assert.deepEqual(beer({ batchSize: 20, hops: [...hops, { amount: 0 }] }).axes.hopAroma, known);
+  const yeast = { name: "Wunderbar Hefeweizen", laboratory: "Bootleg Biology" };
+  assert.ok(beer({ yeasts: [yeast] }).words.some(({ word }) => word === "banana"));
+  assert.deepEqual(beer({ yeasts: [{ ...yeast, amount: 0 }] }).words, []);
+});
+
 void test("tartness stays null, even for a recognized culture or finished acid", () => {
   const acid = { name: "Lactic Acid", unit: "ml", amount: 5 };
   for (const recipe of [

@@ -225,6 +225,7 @@ export function renderAdmin(
     readonly documentTitle?: string;
     /** The form this page shows again after refusing it; its view fills it in from `typed`. */
     readonly refused?: RefusedForm | undefined;
+    readonly httpStatus?: number;
   } = {},
 ): void {
   const message = pageMessage(request);
@@ -235,6 +236,7 @@ export function renderAdmin(
     breadcrumbParents,
     documentTitle,
     refused,
+    httpStatus,
     ...viewData
   } = data;
   const breadcrumbs = adminBreadcrumbs(
@@ -263,7 +265,7 @@ export function renderAdmin(
   };
   sendHtml(
     response,
-    refused?.status ?? 200,
+    refused?.status ?? httpStatus ?? 200,
     dependencies.renderer.render(view, {
       page,
       nav: adminNav(path, breadcrumbs),

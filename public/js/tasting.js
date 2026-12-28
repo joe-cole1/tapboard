@@ -10,6 +10,14 @@ if (setup) {
 
 const form = document.querySelector(".taste-form");
 if (form) {
+  const status = form.querySelector("[data-tasting-status]");
+  form.addEventListener("submit", (event) => {
+    status.textContent =
+      event.submitter?.name === "editStyle" ? "Updating style guidance…" : "Saving tasting…";
+  });
+  window.addEventListener("pageshow", () => {
+    status.textContent = "";
+  });
   const phone = matchMedia("(max-width: 59.99rem)");
   function sizeReasons() {
     for (const detail of form.querySelectorAll(".taste-why")) {

@@ -6,11 +6,15 @@ import type {
   SensoryAxis,
   SensoryPredictionMap,
   SensoryProfile,
-  SensoryProfileInput,
   PublicFlavorGuidance,
-  FlavorCalculation,
 } from "../../../src/features/story/types.ts";
-import { resolveFlavorProfile as calculate, sensoryBand, styleBaseline } from "./v4-engine.ts";
+import {
+  resolveFlavorProfile as calculate,
+  sensoryBand,
+  styleBaseline,
+  type FlavorCalculation,
+  type SensoryProfileInput,
+} from "./v4-engine.ts";
 import { finite } from "../../../src/features/story/flavor/math.ts";
 export { sensoryBand } from "./v4-engine.ts";
 export function canonicalSensoryToPublic(value: number): number | null {

@@ -27,6 +27,7 @@ export interface Tasting extends Answers {
 export interface Opening {
   hidden: boolean;
   styleGuided?: true;
+  folded?: readonly TastingAxis[];
   shown: Partial<Record<TastingAxis, Stop>>;
   selected: Partial<Record<TastingAxis, Stop>>;
   top: string[];
@@ -35,4 +36,5 @@ export interface Opening {
 export interface Choices {
   stops: Partial<Record<TastingAxis, Stop>>;
   words: string[] | null;
+  cleared?: readonly TastingAxis[];
 }

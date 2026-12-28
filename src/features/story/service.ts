@@ -676,7 +676,14 @@ export class PublicStoryService {
       activeSnapshot,
       inputs,
       flavor: calculation,
-    } = this.#recipeCalculation(detail, snapshots);
+    } = this.#recipeCalculation(
+      detail,
+      detail.recipeSnapshot ??
+        snapshots.find((snapshot) => {
+          const state = safeSnapshotState(snapshot.state);
+          return state === "linked_current" || state === "detached";
+        }),
+    );
     const manualOverrides = detail.sensoryOverrides
       ? (Object.fromEntries(
           BEVERAGE_SENSORY_AXES.map((axis) => [axis, detail.sensoryOverrides![axis]]),
@@ -703,21 +710,11 @@ export class PublicStoryService {
 
   /** The current recipe calculation without tasting answers or a public projection. */
   getRecipeFlavor(detail: BeverageDetailResult) {
-    const { flavor, recipeSavedAt } = this.#recipeCalculation(
-      detail,
-      this.#recipeSnapshots(detail, detail.beverage.id),
-    );
+    const { flavor, recipeSavedAt } = this.#recipeCalculation(detail);
     return { flavor, recipeSavedAt };
   }
 
-  #recipeCalculation(
-    detail: BeverageDetailResult,
-    snapshots: readonly BeverageSourceRecipeSnapshot[],
-  ) {
-    const activeSnapshot = snapshots.find((snapshot) => {
-      const state = safeSnapshotState(snapshot.state);
-      return state === "linked_current" || state === "detached";
-    });
+  #recipeCalculation(detail: BeverageDetailResult, activeSnapshot = detail.recipeSnapshot) {
     const predictionRecipe =
       detail.customRecipe != null
         ? boundedFreeze(detail.customRecipe)

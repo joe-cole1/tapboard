@@ -207,6 +207,7 @@ function fixture(
     },
     density: { source: "fg_derived", value: 1.01 },
     customRecipe: options.flavorBatch || options.recipeKind ? undefined : customRecipe,
+    recipeSnapshot: sourceSnapshots[0],
     presentationOverrides: options.overrideFlags,
     sensoryOverrides: {
       beverageId: BEVERAGE_ID,

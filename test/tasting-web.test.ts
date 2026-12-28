@@ -253,12 +253,16 @@ void test("Admin tasting retains all 148 checked words and a full UTF-8 note on 
   };
   const response = await admin.submit(post, full);
   assert.match(response.body, /three at most/u);
+  assert.match(response.body, /aria-describedby="taste-word-hint taste-word-error"/u);
   assert.equal([...response.body.matchAll(/name="word_[^"]+" value="1" checked/gu)].length, 148);
   assert.ok(response.body.includes(note));
   assert.match(response.body, /name="body" value="0" checked/u);
   assert.match(response.body, /name="green" value="1" checked/u);
   assert.match((await admin.submit(post, { ...f, note, green: "1" })).body, /Nothing to save yet/u);
   assert.match((await admin.submit(post, { ...f, word_pine: "1", none: "1" })).body, /not both/u);
+  const longNote = await admin.submit(post, { ...f, body: "0", note: "é".repeat(1001) });
+  assert.match(longNote.body, /aria-invalid="true" aria-describedby="taste-note-error"/u);
+  assert.ok(longNote.body.includes("é".repeat(1001)));
   assert.match(await admin.post(post, { ...f, body: "5" }), /error=/u);
   assert.match(await admin.post(post, { ...f, body: "1", _csrf: "bad" }), /error=/u);
   assert.equal(new TastingRepository(db).count(), 0);
@@ -268,6 +272,62 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
+
+void test("an intervening tasting refuses stale prefill evidence and returns the draft", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const repo = new TastingRepository(db);
+  const { beverage } = createBeverageService(db).createCustomBeverage({
+    name: "Legacy beer",
+    fg: 1.014,
+    sensoryOverrides: { body: 7.5 },
+  });
+  const root = "/admin/beverages/" + beverage.id;
+  const post = root + "/tastings";
+  const stale = fields(await admin.get(root + "/taste?start=1&recipe=1"));
+  assert.equal(stale.initial_body, "3");
+  const blind = fields(await admin.get(root + "/taste?start=1"));
+  const saved = await admin.post(post, { ...blind, body: "3", green: "1" });
+  const refused = await admin.submit(post, { ...stale, body: "3", note: "Private draft" });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body, /Private draft/u);
+  assert.equal(repo.count(), 1);
+  assert.equal(repo.latest(beverage.id)?.axes.body?.answer, "blind");
+
+  const edit = fields(await admin.get(root + "/taste?tasting=" + blind.id));
+  await admin.post(saved, { ...edit, body: "3", note: "Saved first" });
+  const staleEdit = await admin.submit(saved, { ...edit, body: "4", note: "Second draft" });
+  assert.equal(staleEdit.status, 409);
+  assert.match(staleEdit.body, /Second draft/u);
+  assert.match(staleEdit.body, /<dt>Body<\/dt><dd>Full<\/dd>/u);
+  assert.equal(repo.latest(beverage.id)?.note, "Saved first");
+});
+
+void test("changing edit guidance keeps draft answers and leaves the tasting untouched", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const repo = new TastingRepository(db);
+  const { beverage } = createBeverageService(db).createCustomBeverage({
+    name: "Porter",
+    style: "American Porter",
+  });
+  const root = "/admin/beverages/" + beverage.id;
+  const first = fields(await admin.get(root + "/taste?start=1"));
+  const saved = await admin.post(root + "/tastings", { ...first, body: "1" });
+  const edit = fields(await admin.get(root + "/taste?tasting=" + first.id));
+  const draft = await admin.submit(saved, {
+    ...edit,
+    body: "4",
+    note: "Working note",
+    editStyle: "1",
+  });
+  assert.equal(draft.status, 200);
+  assert.match(draft.body, /American Porter \(BJCP 20A\)/u);
+  assert.match(draft.body, /name="body" value="4" checked/u);
+  assert.match(draft.body, /Working note/u);
+  assert.equal(fields(draft.body).revision, edit.revision);
+  assert.equal(repo.latest(beverage.id)?.axes.body?.stop, 1);
+});
 
 void test("the six visible beer bars record low predictions and tally taps in Calibration", async (ctx) => {
   const db = openDatabase(":memory:");
@@ -279,17 +339,14 @@ void test("the six visible beer bars record low predictions and tally taps in Ca
   for (const query of ["", "&recipe=1", "&style=1", "&recipe=1&style=1"]) {
     const html = await admin.get(root + "/taste?start=1" + query);
     assert.deepEqual(
-      [...html.matchAll(/<legend[^>]*>([^<]+)<\/legend>/gu)].map((m) => m[1]),
+      [...html.matchAll(/class="taste-axis">\s*<legend[^>]*>([^<]+)<\/legend>/gu)].map((m) => m[1]),
       ["Bitterness", "Body", "Finish", "Hop aroma", "Roast", "Tartness"],
     );
     assert.doesNotMatch(html, /More bars|name="more"/u);
   }
   const untouched = fields(await admin.get(root + "/taste?start=1&recipe=1"));
   const post = root + "/tastings";
-  assert.equal(
-    await admin.post(post, { ...untouched, more: "hopAroma,roast,tartness" }),
-    post + "/" + untouched.id,
-  );
+  assert.equal(await admin.post(post, untouched), post + "/" + untouched.id);
   assert.deepEqual(repo.latest(beer.id)?.axes.roast, { answer: "left", stop: 0, recipeStop: 0 });
   assert.deepEqual(repo.latest(beer.id)?.axes.hopAroma, { answer: "left", stop: 1, recipeStop: 1 });
   assert.equal(repo.latest(beer.id)?.axes.tartness, undefined);
@@ -366,6 +423,13 @@ void test("None and Subtle predictions save as shown when the recipe changes und
     ).run(HISTORY_BEERS[newRecipe].snapshotJson, beer.id);
     const reopened = fields(await admin.get(root + "/taste?start=1&recipe=1"));
     assert.notEqual(reopened["shown_" + axis], String(stop));
+    const redrawn = await admin.submit(root + "/tastings", {
+      ...open,
+      none: "1",
+      word_pine: "1",
+    });
+    assert.match(redrawn.body, /The recipe changed\. This form keeps the original estimate\./u);
+    assert.equal(fields(redrawn.body)["shown_" + axis], String(stop));
     await admin.post(root + "/tastings", open);
     assert.deepEqual(repo.latest(beer.id)?.axes[axis], { answer: "left", stop, recipeStop: stop });
   }
@@ -392,6 +456,29 @@ function storyOnTap(
   taps.assignFill(tap.id, { fillId: fill.id });
   return "/taps/" + tap.id + "/story";
 }
+
+void test("the saved preview follows the selected Tap’s public flavor projection", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const beverages = createBeverageService(db);
+  const beer = offlineBeer(beverages, 4, "Preview fixture");
+  const story = storyOnTap(db, beverages, beer.id);
+  const taps = createTapService(db, { extensionPort: new DetectorService(db) });
+  const tapId = taps.listTaps()[0]!.id;
+  const root = "/admin/beverages/" + beer.id;
+  const form = fields(await admin.get(root + "/taste?tap=1&start=1&recipe=1"));
+  const saved = await admin.post(root + "/tastings", form);
+  assert.match(await admin.get(saved), /Bourbon barrel-aged/u);
+  taps.updateAssignmentMystery(tapId, {
+    ...taps.getAssignmentMystery(tapId),
+    enabled: true,
+    revealSensory: true,
+  });
+  const preview = await admin.get(saved);
+  assert.match(preview, /What guests see on Tap 1/u);
+  assert.doesNotMatch(preview, /Bourbon barrel-aged/u);
+  assert.doesNotMatch((await admin.request("GET", story)).body, /Bourbon barrel-aged/u);
+});
 
 void test("guests see Hop aroma from Moderate up, estimated or tasted", async (ctx) => {
   const db = openDatabase(":memory:");

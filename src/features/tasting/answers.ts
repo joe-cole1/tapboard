@@ -96,7 +96,7 @@ export function decide(
   for (const a of axes) {
     const v = c.stops[a],
       recipeStop = (o.hidden ? currentEstimates?.[a].stop : o.shown[a]) ?? null;
-    if (edit && v === o.selected[a]) {
+    if (edit && v === o.selected[a] && !c.cleared?.includes(a)) {
       const prior = edit.axes[a];
       if (prior) rows[a] = prior;
     } else if (v !== undefined) {
@@ -107,7 +107,11 @@ export function decide(
           o.hidden && !o.styleGuided ? "blind" : !edit && v === o.selected[a] ? "kept" : "tapped",
         ...(o.styleGuided ? { styleGuided: true } : {}),
       };
-    } else if (!o.hidden && recipeStop !== null) {
+    } else if (
+      !o.hidden &&
+      recipeStop !== null &&
+      (!o.folded?.includes(a) || c.cleared?.includes(a))
+    ) {
       rows[a] = { stop: recipeStop, recipeStop, answer: "left" };
     }
   }

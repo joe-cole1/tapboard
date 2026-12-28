@@ -1,8 +1,12 @@
 import { requireUuid, validationError } from "../../shared/validation.ts";
-import type { Stop } from "../story/flavor/recipe-flavor.ts";
+import type { Stop, TastingAxis } from "../story/flavor/recipe-flavor.ts";
 import { axes, otherAxes, vocabulary } from "./answers.ts";
 import type { Choices, Opening } from "./types.ts";
 export type Form = Readonly<Record<string, string>>;
+export interface TastingError {
+  field: "words" | "note" | "answers";
+  message: string;
+}
 function invalid(): never {
   throw validationError("tasting", "Invalid tasting fields.");
 }
@@ -33,19 +37,31 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
   const hidden = f.hidden === "1";
   const styleCode = f.style || null;
   if (styleCode && (!beer || !/^[1-9][0-9]?[A-Z]$/.test(styleCode))) invalid();
+  if (f.prefillId === undefined ? f.prefillRevision !== undefined : !!editId) invalid();
+  const prefill =
+    f.prefillId === undefined
+      ? undefined
+      : f.prefillId === "" && f.prefillRevision === ""
+        ? null
+        : { id: requireUuid(f.prefillId, "prefillId"), revision: revision(f.prefillRevision) };
+  const folded = list(f.more ?? "", ["hopAroma", "roast", "tartness"]) as TastingAxis[];
   const top = list(f.top, vocabulary);
   const selectedWords =
     f.initial === "" ? null : f.initial === "none" ? [] : list(f.initial, vocabulary);
   const order = list(f.order, vocabulary);
-  if ((hidden && selectedWords) || (!beer && top.length)) invalid();
+  if ((hidden && (selectedWords || folded.length)) || (!beer && (top.length || folded.length)))
+    invalid();
   const shown: Opening["shown"] = {},
     selected: Opening["selected"] = {},
     stops: Choices["stops"] = {};
+  const cleared: TastingAxis[] = [];
   const fields = new Set([
     "_csrf",
     "id",
     "fill",
     "revision",
+    "prefillId",
+    "prefillRevision",
     "hidden",
     "style",
     // Forms opened before the six-bar layout still post this field.
@@ -67,7 +83,8 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
       if (hidden && prefix === "shown_") continue;
       const k = prefix + a;
       fields.add(k);
-      if (f[k] !== undefined) target[a] = stop(f[k]);
+      if (prefix === "" && f[k] === "clear") cleared.push(a);
+      else if (f[k] !== undefined) target[a] = stop(f[k]);
     }
     if (
       ((!beer || a === "tartness") && shown[a] !== undefined) ||
@@ -94,18 +111,19 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
     invalid();
   if (f.tap && !/^[1-9]\d{0,8}$/.test(f.tap)) invalid();
   const note = f.note?.trim() ? f.note : null;
-  const error =
+  const error: TastingError | null =
     words.length > 3
-      ? "Choose three at most."
+      ? { field: "words", message: "Choose three at most." }
       : none && words.length
-        ? "Choose words or None of these, not both."
+        ? { field: "words", message: "Choose words or None of these, not both." }
         : note && Buffer.byteLength(note) > 2000
-          ? "Keep your note within 2,000 bytes."
+          ? { field: "note", message: "Keep your note within 2,000 bytes." }
           : null;
   return {
     id,
     fillId,
     revision: editId ? revision(f.revision) : null,
+    prefill,
     note,
     stillGreen,
     none,
@@ -117,8 +135,9 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
       hidden,
       top,
       selectedWords,
+      ...(folded.length ? { folded } : {}),
       ...(hidden && styleCode ? { styleGuided: true as const } : {}),
     },
-    choices: { stops, words: words.length || none ? words : null },
+    choices: { stops, words: words.length || none ? words : null, cleared },
   };
 }

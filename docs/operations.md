@@ -28,13 +28,13 @@ The image is [distroless](https://github.com/GoogleContainerTools/distroless): N
 This proves that the image was built from this repository's `main` by its release workflow. It needs the [GitHub CLI](https://cli.github.com/), signed in:
 
 ```sh
-gh attestation verify oci://ghcr.io/joe-cole1/tapboard:1.0.1 --repo joe-cole1/tapboard --signer-workflow joe-cole1/tapboard/.github/workflows/release.yml --source-ref refs/heads/main
+gh attestation verify oci://ghcr.io/joe-cole1/tapboard:1.1.0 --repo joe-cole1/tapboard --signer-workflow joe-cole1/tapboard/.github/workflows/release.yml --source-ref refs/heads/main
 ```
 
 The image also holds a list of everything in it:
 
 ```sh
-docker buildx imagetools inspect ghcr.io/joe-cole1/tapboard:1.0.1 --format '{{ json (index .SBOM "linux/amd64") }}'
+docker buildx imagetools inspect ghcr.io/joe-cole1/tapboard:1.1.0 --format '{{ json (index .SBOM "linux/amd64") }}'
 ```
 
 ### Build it yourself
