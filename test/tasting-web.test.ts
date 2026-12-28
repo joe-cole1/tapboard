@@ -363,7 +363,7 @@ void test("None and Subtle predictions save as shown when the recipe changes und
     assert.equal(open["shown_" + axis], String(stop));
     db.prepare(
       "UPDATE beverage_source_recipe_snapshots SET recipe_json = ? WHERE beverage_id = ?",
-    ).run(HISTORY_BEERS[newRecipe]!.snapshotJson, beer.id);
+    ).run(HISTORY_BEERS[newRecipe].snapshotJson, beer.id);
     const reopened = fields(await admin.get(root + "/taste?start=1&recipe=1"));
     assert.notEqual(reopened["shown_" + axis], String(stop));
     await admin.post(root + "/tastings", open);
