@@ -1,6 +1,6 @@
 # Recipe-informed flavor guidance
 
-The [v5 implementation guide](flavor-v5-implementation.md) contains the stop thresholds and answer rules. Admin and Story use the same local recipe calculation. Brewfather aroma scores are ignored, including when selecting words guests see.
+The [flavor-v5 implementation guide](flavor-v5-implementation.md) contains the stop thresholds and answer rules. Admin and Story use the same local recipe calculation. Brewfather aroma scores are ignored, including when selecting words guests see.
 
 Tapboard computes deterministic guidance from local normalized brewing inputs. This is a transparent heuristic, not measured tasting data, a trained model, or a claim that recipes predict an individual drinker's perception. The offline 107-recipe corpus checks normalization, coverage, regression behavior, and counterfactuals; it is neither training data nor tasting ground truth.
 
@@ -8,9 +8,9 @@ The beer tasting form shows six bars in every guidance mode, in order from Bitte
 
 ## Recipe estimates
 
-The `recipeFlavor` calculation in `src/features/story/flavor/recipe-flavor.ts` takes the existing normalized recipe after scalar overrides. It shares ingredient resolution, dose weights, Body and Finish calculations with v4. It ignores style and tasting answers. Each axis has a five-stop estimate or null and a typed reason. The Admin presenter formats those facts in the operator's units.
+The `recipeFlavor` calculation in `src/features/story/flavor/recipe-flavor.ts` takes the existing normalized recipe after scalar overrides. It shares ingredient resolution, dose weights, Body and Finish calculations with flavor-v4. It ignores style and tasting answers. Each axis has a five-stop estimate or null and a typed reason. The Admin presenter formats those facts in the operator's units.
 
-Bitterness averages continuous IBU and gravity-adjusted balance positions before flooring. Without usable gravity it uses the IBU position alone. Hop aroma uses weighted grams per liter before saturation and Roast uses weighted grist percentage before the curve. Tartness stays null. The souring flag records evidence from a culture or finished-beer acid. Words above the existing salience floor rank together without role caps. Unknown-dose suggestions stay separate. See [the calculation rules](flavor-v5-implementation.md#4-pr-2-engine-v5).
+Bitterness averages continuous IBU and gravity-adjusted balance positions before flooring. Without usable gravity it uses the IBU position alone. Hop aroma uses weighted grams per liter before saturation and Roast uses weighted grist percentage before the curve. Tartness stays null. The souring flag records evidence from a culture or finished-beer acid. Words above the existing salience floor rank together without role caps. Unknown-dose suggestions stay separate. See [the calculation rules](flavor-v5-implementation.md#4-pr-2-engine-flavor-v5).
 
 ## Inputs and source selection
 
@@ -86,4 +86,4 @@ node scripts/report-flavor-corpus.ts
 node scripts/report-flavor-corpus.ts /tmp/flavor-corpus.json
 ```
 
-The report preserves the historical v4 corpus including fingerprints in test tooling. The same run prints v5 stop counts and changed words. Neither report uses tasting history.
+The report preserves the historical flavor-v4 corpus including fingerprints in test tooling. The same run prints flavor-v5 stop counts and changed words. Neither report uses tasting history.
