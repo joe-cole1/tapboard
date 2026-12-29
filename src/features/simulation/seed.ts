@@ -1,3 +1,4 @@
+import { LIVE_JUDGING_DISCUSSION } from "../judging/lifecycle.ts";
 import { readEntry } from "../judging/entry.ts";
 import type { PartyJudgingService } from "../judging/party-service.ts";
 import { PartyRepository } from "../tasting-parties/repository.ts";
@@ -354,7 +355,8 @@ function seedJudgingParty(
     );
   }
   judging.control(id, judging.host(id).session.version, { act: "close" });
-  judging.control(id, judging.host(id).session.version, { act: "start_round" });
+  if (LIVE_JUDGING_DISCUSSION)
+    judging.control(id, judging.host(id).session.version, { act: "start_round" });
 }
 
 /** Two lines cleaned lately; Tap 1 also has a reminder, so its next cleaning has a date. */

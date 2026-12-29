@@ -195,15 +195,18 @@ export class PartyRepository {
           json_extract(j.snapshot,'$.name') AS historicalName,
           json_extract(j.snapshot,'$.daysSinceFill') AS daysSinceFill,
           CASE WHEN j.scoring <> 'open' OR j.host_judging=0 OR j.host_override_at IS NOT NULL OR e.host_scored > 0
-            THEN json_extract(j.result,'$.count') END AS accepted,
+            THEN json_extract(CASE WHEN published.version IS NULL THEN j.result ELSE published.result END,'$.count') END AS accepted,
           CASE WHEN j.scoring <> 'open' OR j.host_judging=0 OR j.host_override_at IS NOT NULL OR e.host_scored > 0
-            THEN json_extract(j.result,'$.headline') END AS score,
+            THEN json_extract(CASE WHEN published.version IS NULL THEN j.result ELSE published.result END,'$.headline') END AS score,
           CASE WHEN j.scoring <> 'open' OR j.host_judging=0 OR j.host_override_at IS NOT NULL OR e.host_scored > 0
-            THEN CASE WHEN j.consensus IS NULL THEN 'Average' ELSE 'Consensus' END END AS scoreSource,
-          CASE WHEN j.scoring <> 'open' OR j.host_judging=0 OR j.host_override_at IS NOT NULL OR e.host_scored > 0
-            THEN json_extract(j.result,'$.spread') END AS spread
+            THEN CASE WHEN json_extract(CASE WHEN published.version IS NULL THEN j.result ELSE published.result END,'$.consensus') IS NULL
+              THEN 'Average' ELSE 'Consensus' END END AS scoreSource,
+          CASE WHEN j.scoring <> 'open' AND p.ended_at IS NOT NULL
+            THEN json_extract(published.result,'$.spread') END AS spread
         FROM tasting_parties p
         LEFT JOIN party_judging_sessions j ON j.party_id = p.id
+        LEFT JOIN judging_party_publications published ON published.party_id = p.id
+          AND published.version = (SELECT max(version) FROM judging_party_publications WHERE party_id = p.id)
         LEFT JOIN (SELECT party_id, count(*) AS count FROM tasting_party_answers GROUP BY party_id) a ON a.party_id = p.id
         LEFT JOIN (SELECT party_id, count(*) AS count FROM tasting_party_participants GROUP BY party_id) u ON u.party_id = p.id
         LEFT JOIN (SELECT party_id, count(*) AS count,

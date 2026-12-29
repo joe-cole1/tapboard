@@ -58,6 +58,7 @@ export function registerActivities(d: WebRouteDependencies) {
           : d.tastingPartyService.dashboard().map((party) => {
               const complete =
                 !!party.endedAt &&
+                party.scoring !== "open" &&
                 (!!party.decision || party.casualCount === 0) &&
                 party.judgingDecision !== "pending";
               return {
@@ -66,19 +67,17 @@ export function registerActivities(d: WebRouteDependencies) {
                 name: party.historicalName ?? names.get(party.beverageId),
                 date: timestampLabel(party.startedAt, timeZone),
                 href: "/admin/tasting-parties/" + party.id,
-                needsDiscussion:
-                  party.scoring === "closed" &&
-                  party.judgingDecision === "pending" &&
-                  (party.spread ?? 0) > 7,
                 state: !party.endedAt
                   ? party.scoring === "closed"
                     ? "Casual voting open · Scoring closed"
                     : "Voting open"
-                  : complete
-                    ? party.decision === "expired"
-                      ? "Answers expired"
-                      : "Decided"
-                    : "Voting closed · Review pending",
+                  : party.scoring === "open"
+                    ? "Casual voting closed · Scoring open"
+                    : complete
+                      ? party.decision === "expired"
+                        ? "Answers expired"
+                        : "Decided"
+                      : "Voting closed · Review pending",
               };
             });
       renderAdmin(d, response, request, context, "/admin/activities", "Tastings", root, {

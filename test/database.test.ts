@@ -325,6 +325,7 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "judging_evaluation_revisions" },
         { type: "table", name: "judging_evaluations" },
         { type: "table", name: "judging_events" },
+        { type: "table", name: "judging_party_publications" },
         { type: "table", name: "judging_story_publications" },
         { type: "table", name: "keg_maintenance_records" },
         { type: "table", name: "keg_tare_history" },
@@ -382,6 +383,7 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "telemetry_source_tap_readings" },
         { type: "table", name: "telemetry_source_tap_status" },
         { type: "table", name: "telemetry_sources" },
+        { type: "trigger", name: "judging_publications_immutable" },
         { type: "trigger", name: "judging_revisions_immutable" },
         { type: "trigger", name: "trg_activity_log_no_update" },
         { type: "trigger", name: "trg_deletion_audit_no_delete" },
@@ -441,6 +443,7 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 5, name: "tasting-party-comparisons" },
         { version: 6, name: "tasting-visibility-and-off-tap-parties" },
         { version: 7, name: "activities-and-judging" },
+        { version: 8, name: "independent-judging-publications" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -465,7 +468,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      231,
+      233,
     );
     assert.equal(
       database

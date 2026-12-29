@@ -5,7 +5,7 @@ import { readAnswer, tally } from "../tasting-parties/answers.ts";
 import { groupComparison } from "../tasting-parties/comparison.ts";
 import { PartyRepository, type Party } from "../tasting-parties/repository.ts";
 import { type TastingPartyService, validPartyToken } from "../tasting-parties/service.ts";
-import { accessExpiry, judgingGuard, revealEligible } from "./lifecycle.ts";
+import { accessExpiry, judgingGuard, revealEligible, votingClosed } from "./lifecycle.ts";
 import {
   allocateParticipant,
   findParticipant,
@@ -25,7 +25,13 @@ import {
   missingJudging,
   type EvaluationSave,
 } from "./service.ts";
-import type { DiscussionRound, Evaluation, JudgingSession, JudgingSnapshot } from "./types.ts";
+import type {
+  DiscussionRound,
+  Evaluation,
+  JudgingSession,
+  JudgingSnapshot,
+  PublishedMember,
+} from "./types.ts";
 
 type Context = { party: Party; session: JudgingSession; at: string };
 type PartyStart = Parameters<TastingPartyService["start"]>[0];
@@ -70,6 +76,10 @@ export class PartyJudgingService {
           judgingConflict("Reload the tasting party setup.");
         return party.id;
       }
+      for (const existing of this.#repo.judgingAfterCasual(input.beverageId, input.fillId)) {
+        if (this.#context(existing.id).session.scoring === "open")
+          judgingConflict("This beverage already has a tasting party with open judging.");
+      }
       const blind = snapshot.blind && !!snapshot.entry;
       const id = this.#casual.start({
         ...input,
@@ -91,6 +101,7 @@ export class PartyJudgingService {
         hostJudging: Number(hostJudging && !!snapshot.entry),
         hostOverrideAt: null,
         scoring: snapshot.entry ? "open" : "disabled",
+        scoringClosedAt: null,
         decision: snapshot.entry ? "pending" : "not_applicable",
         retentionDays,
         revokedAt: null,
@@ -147,6 +158,11 @@ export class PartyJudgingService {
         party.totals = tally(this.#parties.answers(id));
         this.#parties.freezeCasualTotals(id, party.totals);
       }
+      if (session.scoring === "open" && !this.#casual.acceptsStructured(party, new Date(at))) {
+        this.#closeScoring({ party, session, at });
+        session.version++;
+        this.#refreshCasualPublication({ party, session, at });
+      }
       const expiry = accessExpiry(party, session);
       if (expiry) {
         this.#repo.expireAtClosure(id, expiry);
@@ -163,10 +179,6 @@ export class PartyJudgingService {
             session.version++;
           }
         }
-      }
-      if (session.scoring === "open") {
-        this.#closeScoring({ party, session, at });
-        session.version++;
       }
       this.#parties.cleanupParticipantAnswers(at);
     }
@@ -185,17 +197,36 @@ export class PartyJudgingService {
       .filter(({ evaluation }) => !evaluation.excludedAt);
   }
 
-  #stats(context: Context, except?: string) {
+  #stats(context: Context, approvedOnly = false) {
     return judgingStatistics(
       this.#accepted(context)
-        .filter(({ evaluation }) => evaluation.id !== except)
+        .filter(({ evaluation }) => !approvedOnly || evaluation.approved)
         .map(({ revision }) => revision),
-      except ? null : context.session.consensus,
+      context.session.consensus,
     );
   }
 
-  #save(context: Context) {
-    if (!this.#repo.saveSession(context.session, this.#stats(context)))
+  #publicationStats(
+    partyId: string,
+    members: readonly PublishedMember[],
+    change?: {
+      act: "exclude" | "restore";
+      evaluation: string;
+    },
+  ) {
+    const included = this.#repo
+      .publishedRevisions(partyId, members)
+      .filter(({ excludedAt, revision }) =>
+        revision.evaluationId === change?.evaluation ? change.act === "restore" : !excludedAt,
+      );
+    return judgingStatistics(
+      included.map(({ revision }) => revision),
+      null,
+    );
+  }
+
+  #save(context: Context, bump = true) {
+    if (!this.#repo.saveSession(context.session, this.#stats(context), bump))
       judgingConflict("The party changed. Review the current information.");
   }
 
@@ -216,14 +247,16 @@ export class PartyJudgingService {
     const mysteryAllowsIdentity = !mystery;
     const round = this.#repo.activeRound(party.id);
     const casualCount = party.totals?.responses ?? this.#parties.count(party.id);
-    const final = revealEligible(party, session, !!round, casualCount);
+    const publication = this.#repo.publishedJudging(party.id);
+    const final = revealEligible(party, session, !!publication);
     return {
       mystery,
       final,
       round,
+      publication,
       casualCount,
       identity: mysteryAllowsIdentity && (session.blind ? final : party.showBeer),
-      flavor: this.#parties.allowsFlavor(party) && (!session.blind || final),
+      flavor: this.#parties.allowsFlavor(party),
     };
   }
 
@@ -260,10 +293,7 @@ export class PartyJudgingService {
           : p && shown.flavor && party.showGroupImmediately && !party.decision
             ? groupComparison(tally(this.#parties.answers(party.id)), shownAxes, false)
             : null;
-      const result =
-        p && shown.flavor && shown.final && session.decision === "approved"
-          ? this.#stats(context)
-          : null;
+      const result = p && shown.flavor ? (shown.publication?.result ?? null) : null;
       const lastRound = evaluation && !shown.round ? this.#repo.lastRound(party.id) : undefined;
       const withdrawal =
         p &&
@@ -302,18 +332,14 @@ export class PartyJudgingService {
         styleCode: !session.blind && shown.identity ? party.styleCode : null,
         group,
         result: result && result.count >= 3 ? result : null,
+        publicationVersion: shown.publication?.version ?? null,
         discussion:
           p && evaluation && shown.round
             ? this.#discussion(context, shown.round, evaluation)
             : null,
         withdrawal,
         expectedRevision: revision?.revision ?? 0,
-        phase:
-          party.decision === "approved" && shown.final
-            ? "approved"
-            : party.endedAt
-              ? "review"
-              : "voting",
+        phase: party.decision === "approved" ? "approved" : party.endedAt ? "review" : "voting",
       };
     });
   }
@@ -394,6 +420,7 @@ export class PartyJudgingService {
           snapshot: null,
           judge,
           excludedAt: null,
+          approved: 0,
           correctionOpen: 0,
           provenance: identity.host
             ? ctx.session.hostOverrideAt
@@ -485,18 +512,19 @@ export class PartyJudgingService {
         rows,
         participants,
         round: shown.round,
-        finalized: shown.final,
+        finalized: shown.final && !shown.mystery,
         responses: shown.round ? this.#repo.responses(shown.round.id) : [],
         lastRound: this.#repo.lastRound(id),
         stats: guarded ? null : this.#stats(ctx),
-        publication: this.#repo.publication(ctx.party.beverageId)?.partyId === id,
+        staged: guarded ? null : this.#stats(ctx, true),
+        guestPublication: guarded ? null : (shown.publication ?? null),
+        story: guarded ? null : this.#story(ctx),
         canPublish:
           !guarded &&
-          shown.final &&
+          votingClosed(ctx.party, ctx.session) &&
           shown.flavor &&
           !shown.mystery &&
-          ctx.session.decision === "approved" &&
-          rows.filter(({ evaluation }) => !evaluation.excludedAt).length >= 3,
+          (shown.publication?.result?.count ?? 0) >= 3,
         events: this.#repo.events(id),
       };
     });
@@ -507,15 +535,13 @@ export class PartyJudgingService {
       const ctx = this.#context(id);
       const shown = this.#visible(ctx);
       const count = this.#repo.partyParticipants(id).length;
-      const result =
-        shown.final && shown.flavor && ctx.session.decision === "approved"
-          ? this.#stats(ctx)
-          : null;
+      const result = shown.flavor ? (shown.publication?.result ?? null) : null;
       const responses = shown.round
         ? this.#repo.responses(shown.round.id).filter(({ status }) => status !== "ineligible")
         : [];
       return {
-        open: !ctx.party.endedAt,
+        open: !votingClosed(ctx.party, ctx.session),
+        entryNumber: ctx.session.snapshot.entry?.entryNumber,
         axes: ctx.party.beer ? axes : otherAxes,
         code: ctx.party.code,
         name: shown.identity ? ctx.session.snapshot.name : null,
@@ -528,7 +554,7 @@ export class PartyJudgingService {
         eligible: responses.length,
         result: result && result.count >= 3 ? result : null,
         casual:
-          shown.final && shown.flavor && ctx.party.decision === "approved" && ctx.party.totals
+          shown.flavor && ctx.party.decision === "approved" && ctx.party.totals
             ? groupComparison(ctx.party.totals, ctx.party.beer ? axes : otherAxes, true)
             : null,
       };
@@ -538,6 +564,7 @@ export class PartyJudgingService {
   #closeScoring(ctx: Context) {
     if (ctx.session.scoring !== "open") return;
     ctx.session.scoring = "closed";
+    ctx.session.scoringClosedAt = ctx.at;
     this.#repo.closeCorrections(ctx.party.id);
     if (this.#repo.partyEvaluations(ctx.party.id).length === 0)
       ctx.session.decision = "not_applicable";
@@ -579,16 +606,36 @@ export class PartyJudgingService {
     if (beverage) this.#casual.publishTasting(beverage);
   }
 
+  closeCasual(id: string) {
+    this.#closeVoting(id, false);
+  }
+
   closeAll(id: string) {
+    this.#closeVoting(id, true);
+  }
+
+  #closeVoting(id: string, closeStructured: boolean) {
+    let beverage: string | undefined;
     this.#db.withTransaction(() => {
       const before = this.#context(id);
       this.#casual.end(id);
-      const after = this.#context(id);
-      if (!before.party.endedAt && after.party.endedAt && before.session.scoring !== "open") {
-        this.#repo.event(id, "voting_closed", after.at);
-        this.#save(after);
+      const ctx = this.#context(id);
+      if (!before.party.endedAt && ctx.party.endedAt) {
+        this.#repo.event(id, "voting_closed", ctx.at);
+        if (!closeStructured || ctx.session.scoring !== "open") {
+          this.#save(ctx);
+          ctx.session.version++;
+        }
       }
+      if (closeStructured) this.#closeScoring(ctx);
+      if (this.#refreshCasualPublication(ctx)) beverage = ctx.party.beverageId;
     });
+    if (beverage) this.#casual.publishTasting(beverage);
+  }
+
+  #story(ctx: Context) {
+    const story = this.#repo.publication(ctx.party.beverageId);
+    return story?.partyId === ctx.party.id ? story : null;
   }
 
   #version(ctx: Context, version: number) {
@@ -601,7 +648,8 @@ export class PartyJudgingService {
     version: number,
     command:
       | { act: "override" | "close" | "start_round" | "finish_round" }
-      | { act: "approve" | "reject" | "publish" | "unpublish"; confirm: boolean }
+      | { act: "reject" | "publish_results" | "publish" | "unpublish"; confirm: boolean }
+      | { act: "approve_sheet" | "unapprove_sheet"; evaluation: string }
       | {
           act: "reopen" | "restore" | "exclude";
           evaluation: string;
@@ -617,7 +665,7 @@ export class PartyJudgingService {
       this.#version(ctx, version);
       const { session, party, at } = ctx;
       const round = this.#repo.activeRound(id);
-      const stats = this.#stats(ctx);
+      const staged = this.#stats(ctx, true);
       const guarded = this.#guard(ctx);
       if (
         guarded &&
@@ -633,66 +681,125 @@ export class PartyJudgingService {
           break;
         case "close":
           this.#closeScoring(ctx);
+          if (this.#refreshCasualPublication(ctx)) publicChange = party.beverageId;
           return;
         case "reopen":
-        case "restore":
-        case "exclude":
           this.#disposition(ctx, command, round);
-          if (
-            command.act === "exclude" &&
-            this.#repo.publication(party.beverageId)?.partyId === id
-          ) {
-            const next = this.#stats(ctx);
-            if (next && next.count >= 3) this.#repo.publish(party.beverageId, id, next, at);
-            else this.#repo.unpublish(id);
-            publicChange = party.beverageId;
+          break;
+        case "restore":
+        case "exclude": {
+          const published = this.#repo.publishedJudging(id);
+          this.#disposition(ctx, command, round);
+          if (published) {
+            const next = published.members.some(({ id }) => id === command.evaluation)
+              ? this.#publicationStats(id, published.members)
+              : published.result;
+            this.#repo.appendPublication(id, at, {
+              ...published,
+              version: published.version + 1,
+              result: next,
+            });
+            const story = this.#story(ctx);
+            const storySnapshot = story && this.#repo.publishedJudging(id, story.version);
+            if (storySnapshot?.members.some(({ id }) => id === command.evaluation)) {
+              const nextStory = this.#publicationStats(id, storySnapshot.members);
+              if (nextStory && nextStory.count >= 3)
+                this.#repo.publish(party.beverageId, id, storySnapshot.version, nextStory, at);
+              else this.#repo.hideStory(id);
+              publicChange = party.beverageId;
+            }
+          } else if (command.act === "restore") {
+            this.#repo.event(id, "restore", at, undefined, command.evaluation);
+            this.#save(ctx, false);
+            return;
           }
           break;
+        }
+        case "approve_sheet":
+        case "unapprove_sheet": {
+          const record = this.#repo.evaluation(command.evaluation);
+          if (!record || record.partyId !== id || record.excludedAt) missingJudging();
+          if (session.scoring !== "closed" || session.decision === "rejected" || round)
+            judgingConflict("Close scoring before reviewing judging sheets.");
+          const approved = command.act === "approve_sheet";
+          if (record.approved === Number(approved)) return;
+          this.#repo.review(record.id, approved);
+          session.consensus = null;
+          break;
+        }
         case "revoke":
           if (!command.confirm) judgingConflict("Confirm that access should be revoked.");
           this.#revoke(ctx, command.participant, round);
           break;
         case "consensus":
           if (
-            !stats ||
-            stats.count < 2 ||
+            !staged ||
+            staged.count < 2 ||
             session.scoring !== "closed" ||
-            session.decision !== "pending" ||
+            session.decision === "rejected" ||
             round
           )
-            judgingConflict(
-              "Consensus needs two accepted sheets, closed scoring and no active discussion.",
-            );
+            judgingConflict("Consensus needs two approved sheets and closed scoring.");
           if (!Number.isInteger(command.score) || command.score < 0 || command.score > 50)
             judgingConflict("Choose a whole score between 0 and 50.");
-          if ((command.score < stats.minimum || command.score > stats.maximum) && !command.confirm)
-            judgingConflict("Confirm the consensus score outside the accepted range.");
+          if (
+            (command.score < staged.minimum || command.score > staged.maximum) &&
+            !command.confirm
+          )
+            judgingConflict("Confirm the consensus score outside the approved range.");
           session.consensus = command.score;
           break;
-        case "approve":
         case "reject":
           if (
             !command.confirm ||
             session.scoring !== "closed" ||
             session.decision !== "pending" ||
+            round ||
+            this.#repo.publishedJudging(id)
+          )
+            judgingConflict("Confirm rejection after scoring is closed and before publishing.");
+          session.decision = "rejected";
+          break;
+        case "publish_results": {
+          if (
+            !command.confirm ||
+            session.scoring !== "closed" ||
+            session.decision === "rejected" ||
+            !staged ||
             round
           )
-            judgingConflict("Confirm the decision after scoring and discussion are closed.");
-          if (command.act === "approve" && !stats)
-            judgingConflict("Approval needs at least one accepted evaluation.");
-          session.decision = command.act === "approve" ? "approved" : "rejected";
+            judgingConflict("Confirm publication after closing scoring and approving a sheet.");
+          const previous = this.#repo.publishedJudging(id);
+          const members = this.#repo
+            .partyEvaluations(id)
+            .filter(
+              ({ evaluation }) =>
+                evaluation.approved &&
+                (!evaluation.excludedAt ||
+                  previous?.members.some(({ id }) => id === evaluation.id)),
+            )
+            .map(({ evaluation, revision }) => ({
+              id: evaluation.id,
+              revision: revision.revision,
+            }));
+          this.#repo.appendPublication(id, at, {
+            version: (previous?.version ?? 0) + 1,
+            members,
+            result: staged,
+          });
+          session.decision = "approved";
           if (this.#refreshCasualPublication(ctx)) publicChange = party.beverageId;
           break;
+        }
         case "publish":
         case "unpublish": {
           if (!command.confirm) judgingConflict("Confirm the Story change.");
           const shown = this.#visible(ctx);
           if (command.act === "publish") {
             if (
-              !stats ||
-              stats.count < 3 ||
-              session.decision !== "approved" ||
-              !shown.final ||
+              !shown.publication?.result ||
+              shown.publication.result.count < 3 ||
+              !votingClosed(party, session) ||
               !shown.flavor ||
               shown.mystery
             )
@@ -702,7 +809,13 @@ export class PartyJudgingService {
               this.#repo.bumpVersion(prior.partyId);
               this.#repo.event(prior.partyId, "publication_replaced", at);
             }
-            this.#repo.publish(party.beverageId, id, stats, at);
+            this.#repo.publish(
+              party.beverageId,
+              id,
+              shown.publication.version,
+              shown.publication.result,
+              at,
+            );
           } else this.#repo.unpublish(id);
           publicChange = party.beverageId;
           break;
@@ -749,17 +862,19 @@ export class PartyJudgingService {
       this.#repo.correction(record.id, true);
       return;
     }
-    if (!command.confirm) judgingConflict("Confirm this moderation change.");
+    const published = this.#repo.publishedJudging(ctx.party.id);
+    if ((command.act === "exclude" || published) && !command.confirm)
+      judgingConflict("Confirm this moderation change.");
     if (command.act === "exclude") {
       if (record.excludedAt || !command.reason?.trim())
         judgingConflict("A private exclusion reason is required.");
       this.#repo.disposition(record.id, ctx.at);
       if (round) this.#repo.removeResponse(round.id, record.id);
     } else {
-      if (!record.excludedAt || ctx.session.decision !== "pending")
-        judgingConflict("This evaluation can no longer be restored.");
+      if (!record.excludedAt) judgingConflict("This evaluation is already active.");
       this.#repo.disposition(record.id, null);
     }
+    if (!published) this.#repo.review(record.id, false);
     ctx.session.consensus = null;
     this.#panelChanged(ctx, round);
   }
@@ -790,18 +905,47 @@ export class PartyJudgingService {
     });
   }
 
-  exclusionPreview(id: string, evaluationId: string) {
+  moderationPreview(id: string, evaluationId: string, act: "exclude" | "restore") {
     return this.#db.withTransaction(() => {
       const ctx = this.#context(id);
       if (this.#guard(ctx)) missingJudging();
       const row = this.#repo.evaluation(evaluationId);
-      if (!row || row.partyId !== id || row.excludedAt) missingJudging();
+      const published = this.#repo.publishedJudging(id);
+      if (
+        !row ||
+        row.partyId !== id ||
+        (act === "exclude" ? row.excludedAt : !row.excludedAt || !published)
+      )
+        missingJudging();
+      const change = { act, evaluation: row.id };
+      const story = this.#story(ctx);
+      const storySnapshot = story && this.#repo.publishedJudging(id, story.version);
+      const storyChanges = !!storySnapshot?.members.some(({ id }) => id === row.id);
+      const storyAfter =
+        storyChanges && storySnapshot && this.#publicationStats(id, storySnapshot.members, change);
+      const shown = this.#visible(ctx);
+      const storyPermitted = shown.final && shown.flavor && !shown.mystery;
       return {
+        act,
         row,
         ctx,
-        current: this.#stats(ctx),
-        after: this.#stats(ctx, row.id),
-        published: this.#repo.publication(ctx.party.beverageId)?.partyId === id,
+        current: published ? published.result : this.#stats(ctx),
+        after: published
+          ? published.members.some(({ id }) => id === row.id)
+            ? this.#publicationStats(id, published.members, change)
+            : published.result
+          : judgingStatistics(
+              this.#accepted(ctx)
+                .filter(({ evaluation }) => evaluation.id !== row.id)
+                .map(({ revision }) => revision),
+              null,
+            ),
+        published: !!published,
+        storyBefore: storyPermitted && !!story && !story.hidden,
+        storyAfter:
+          storyPermitted &&
+          (storyChanges ? !!storyAfter && storyAfter.count >= 3 : !!story && !story.hidden),
+        storyResult: storyAfter || null,
       };
     });
   }
@@ -984,7 +1128,7 @@ export class PartyJudgingService {
 
   publication(beverageId: string) {
     const publication = this.#repo.publication(beverageId);
-    if (!publication) return null;
+    if (!publication || publication.hidden) return null;
     const party = this.#parties.get(publication.partyId);
     const session = this.#repo.session(publication.partyId);
     if (!party || !session) return null;

@@ -67,12 +67,11 @@
         <article class="card">
           <h3><a class="text-link" href="<%= party.href %>"><%= party.name %></a></h3>
           <p><%= party.state %> · <%= party.date %></p>
-          <% if(party.needsDiscussion){ %><p class="warning">Discussion recommended · <%= party.spread %>-point spread</p><% } %>
           <% if(it.mode==="history" && party.score!==null){ %><p><%= party.scoreSource %> · <%= party.score %> / 50 · <%= party.accepted %> judges<%= party.daysSinceFill===null ? "" : " · " + party.daysSinceFill + " days since filling" %></p><% } %>
           <p><%= party.participants %> participants · <%= party.casualCount %> casual tastings<% if(party.scoring && party.scoring !== "disabled"){ %> · <%= party.sheets %> submitted sheets<% } %></p>
           <div class="cluster">
             <a class="button button--secondary button--touch" href="<%= party.href %>">Manage</a>
-            <% if(party.needsDiscussion || (it.mode==="history" && party.scoring && party.scoring!=="disabled")){ %><a class="button button--secondary button--touch" href="<%= party.href %>/judging">Review scores</a><% } %>
+            <% if(party.scoring && party.scoring!=="disabled"){ %><a class="button button--secondary button--touch" href="<%= party.href %>/judging">Judging</a><% } %>
             <% if(!party.endedAt){ %><a class="button button--secondary button--touch" href="<%= party.href %>/presentation">Presentation and QR code</a><% } %>
           </div>
         </article>

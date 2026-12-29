@@ -1,3 +1,4 @@
+import { LIVE_JUDGING_DISCUSSION } from "../../judging/lifecycle.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import type { ServerResponse } from "node:http";
@@ -64,12 +65,13 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     const id = requireUuid(params.partyId, "party");
     const summary = party.host(id);
     const entry = summary.session.snapshot.entry;
-    const discussion = summary.round ? party.hostDiscussion(id) : null;
+    const discussion = LIVE_JUDGING_DISCUSSION && summary.round ? party.hostDiscussion(id) : null;
     const q = requestUrl(request).searchParams;
     const editing = q.get("host") === "1";
     const preview = q.get("preview") === "publish";
     renderAdmin(d, response, request, context, "/admin/party-judging", "Party judging", navPath, {
       ...summary,
+      liveDiscussion: LIVE_JUDGING_DISCUSSION,
       entry,
       path: pathFor(id),
       casualHref: partyRoot + "/" + id,
@@ -91,14 +93,15 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     });
   });
 
-  registerAdminGet(
-    d,
-    "/api/admin/tasting-parties/:partyId/discussion",
-    (_request, response, _ctx, params) => {
-      sendJson(response, 200, party.discussionProgress(requireUuid(params.partyId, "party")));
-    },
-    (_request, response) => sendJson(response, 403, { active: false }),
-  );
+  if (LIVE_JUDGING_DISCUSSION)
+    registerAdminGet(
+      d,
+      "/api/admin/tasting-parties/:partyId/discussion",
+      (_request, response, _ctx, params) => {
+        sendJson(response, 200, party.discussionProgress(requireUuid(params.partyId, "party")));
+      },
+      (_request, response) => sendJson(response, 403, { active: false }),
+    );
 
   registerAdminAction(
     d,
@@ -108,6 +111,7 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
       const id = requireUuid(params.partyId, "party");
       const input = revisionRequest(form);
       if (form.operation === "discussion") {
+        if (!LIVE_JUDGING_DISCUSSION) missingJudging();
         party.discussionAction({ hostParty: id }, requireUuid(form.round, "round"), {
           save: input,
           unchanged: form.confirmUnchanged === "1",
@@ -124,31 +128,37 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     judgingFormLimits,
   );
 
-  registerAdminAction(
-    d,
-    base + "/consent",
-    (params) => pathFor(params.partyId!),
-    (form, _ctx, params) => {
-      const id = requireUuid(params.partyId, "party");
-      if (form.share !== "0" && form.share !== "1")
-        throw validationError("share", "Choose a comparison preference.");
-      party.discussionAction({ hostParty: id }, requireUuid(form.round, "round"), {
-        consent: form.share === "1",
-      });
-    },
-    "Comparison preference saved.",
-  );
+  if (LIVE_JUDGING_DISCUSSION)
+    registerAdminAction(
+      d,
+      base + "/consent",
+      (params) => pathFor(params.partyId!),
+      (form, _ctx, params) => {
+        const id = requireUuid(params.partyId, "party");
+        if (form.share !== "0" && form.share !== "1")
+          throw validationError("share", "Choose a comparison preference.");
+        party.discussionAction({ hostParty: id }, requireUuid(form.round, "round"), {
+          consent: form.share === "1",
+        });
+      },
+      "Comparison preference saved.",
+    );
 
-  function renderExclusion(page: AdminPageRequest, evaluation: string, refused?: RefusedForm) {
+  function renderModeration(
+    page: AdminPageRequest,
+    evaluation: string,
+    act: "exclude" | "restore",
+    refused?: RefusedForm,
+  ) {
     const id = requireUuid(page.params.partyId, "party");
-    const preview = party.exclusionPreview(id, requireUuid(evaluation, "evaluation"));
+    const preview = party.moderationPreview(id, requireUuid(evaluation, "evaluation"), act);
     renderAdmin(
       d,
       page.response,
       page.request,
       page.context,
       "/admin/judging-exclusion",
-      "Exclude judge sheet",
+      act === "restore" ? "Restore judge sheet" : "Exclude judge sheet",
       navPath,
       {
         ...preview,
@@ -170,15 +180,25 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
       switch (act) {
         case "override":
         case "close":
-        case "start_round":
-        case "finish_round":
           party.control(id, version, { act });
           break;
-        case "approve":
+        case "start_round":
+        case "finish_round":
+          if (!LIVE_JUDGING_DISCUSSION) missingJudging();
+          party.control(id, version, { act });
+          break;
+        case "publish_results":
         case "reject":
         case "publish":
         case "unpublish":
           party.control(id, version, { act, confirm });
+          break;
+        case "approve_sheet":
+        case "unapprove_sheet":
+          party.control(id, version, {
+            act,
+            evaluation: requireUuid(form.evaluation, "evaluation"),
+          });
           break;
         case "restore":
         case "reopen":
@@ -212,9 +232,10 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     { maxBytes: 6000, maxFields: 10 },
     undefined,
     (page, refused) => {
-      if (refused.form.act === "exclude" && refused.form.evaluation) {
+      const act = refused.form.act;
+      if ((act === "exclude" || act === "restore") && refused.form.evaluation) {
         try {
-          return renderExclusion(page, refused.form.evaluation, refused);
+          return renderModeration(page, refused.form.evaluation, act, refused);
         } catch (error) {
           if (page.response.headersSent) throw error;
         }
@@ -226,9 +247,11 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     },
   );
 
-  registerAdminGet(d, base + "/exclude/:evaluation", (request, response, context, params) =>
-    renderExclusion({ request, response, context, params }, params.evaluation!),
-  );
+  for (const act of ["exclude", "restore"] as const) {
+    registerAdminGet(d, base + "/" + act + "/:evaluation", (request, response, context, params) =>
+      renderModeration({ request, response, context, params }, params.evaluation!, act),
+    );
+  }
 
   registerAdminGet(d, base + "/sheet/:evaluation", (request, response, context, params) => {
     const id = requireUuid(params.partyId, "party");

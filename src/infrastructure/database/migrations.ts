@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2484,6 +2484,59 @@ CREATE TABLE judging_story_publications (
   score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 50),
   judge_count INTEGER NOT NULL CHECK (judge_count BETWEEN 3 AND 100)
 );
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 8,
+    name: "independent-judging-publications",
+    apply(database): undefined {
+      database.execute(`
+ALTER TABLE party_judging_sessions ADD COLUMN scoring_closed_at TEXT;
+UPDATE party_judging_sessions SET scoring_closed_at = coalesce(
+  (SELECT max(occurred_at) FROM judging_events
+    WHERE party_id = party_judging_sessions.party_id AND kind = 'scoring_closed'),
+  (SELECT coalesce(ended_at, started_at) FROM tasting_parties WHERE id = party_id))
+  WHERE scoring = 'closed';
+
+ALTER TABLE judging_evaluations ADD COLUMN approved INTEGER NOT NULL DEFAULT 0
+  CHECK (approved IN (0, 1));
+UPDATE judging_evaluations SET approved = 1
+  WHERE excluded_at IS NULL AND party_id IN (
+    SELECT party_id FROM party_judging_sessions WHERE decision = 'approved'
+  );
+
+CREATE TABLE judging_party_publications (
+  party_id TEXT NOT NULL REFERENCES party_judging_sessions(party_id) ON DELETE CASCADE,
+  version INTEGER NOT NULL CHECK (version > 0),
+  published_at TEXT NOT NULL,
+  members TEXT NOT NULL CHECK (json_valid(members) AND json_type(members) = 'array'),
+  result TEXT CHECK (result IS NULL OR (json_valid(result) AND json_type(result) = 'object')),
+  PRIMARY KEY (party_id, version)
+) WITHOUT ROWID;
+
+CREATE TRIGGER judging_publications_immutable BEFORE UPDATE ON judging_party_publications
+  BEGIN SELECT RAISE(ABORT, 'Judging publications are immutable'); END;
+
+ALTER TABLE judging_story_publications ADD COLUMN snapshot_version INTEGER CHECK (snapshot_version > 0);
+ALTER TABLE judging_story_publications ADD COLUMN moderation_hidden INTEGER NOT NULL DEFAULT 0
+  CHECK (moderation_hidden IN (0, 1));
+
+INSERT INTO judging_party_publications(party_id,version,published_at,members,result)
+SELECT p.party_id,1,p.published_at,(
+  SELECT json_group_array(json_object('id',e.id,'revision',r.revision))
+  FROM judging_evaluations e JOIN judging_evaluation_revisions r ON r.evaluation_id = e.id
+  WHERE e.party_id = p.party_id AND e.approved = 1 AND r.revision = (
+    SELECT max(revision) FROM judging_evaluation_revisions WHERE evaluation_id = e.id
+  )
+), s.result
+FROM judging_story_publications p JOIN party_judging_sessions s ON s.party_id = p.party_id;
+UPDATE judging_story_publications SET snapshot_version = 1;
+
+UPDATE judging_discussion_rounds SET
+  ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), end_reason = 'host'
+  WHERE ended_at IS NULL;
 `);
       return undefined;
     },

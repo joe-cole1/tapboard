@@ -1,3 +1,5 @@
+import { missingJudging } from "../judging/service.ts";
+import { LIVE_JUDGING_DISCUSSION } from "../judging/lifecycle.ts";
 import { printJudging } from "./admin/party-judging.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -167,6 +169,7 @@ export function registerUnifiedParties(d: Dependencies) {
       clearDraft?: string;
     } = {},
   ) {
+    const discussion = LIVE_JUDGING_DISCUSSION ? guest.discussion : null;
     const q = requestUrl(request).searchParams;
     const draft = options.draft ?? {};
     const browser = cookieValues(request).browser;
@@ -191,13 +194,13 @@ export function registerUnifiedParties(d: Dependencies) {
       ":" +
       (guest.entry?.definition ?? "") +
       ":" +
-      (guest.discussion?.roundId ?? guest.expectedRevision);
+      (discussion?.roundId ?? guest.expectedRevision);
     const editingCasual =
       guest.casualOpen && (!guest.answer || q.get("edit") === "1" || draft.operation === "casual");
     const showScoreForm =
       (guest.canScore &&
         (!guest.evaluation || q.get("edit") === "1" || draft.operation === "structured")) ||
-      guest.discussion?.status === "pending";
+      discussion?.status === "pending";
     const identity = guest.legacyIdentity
       ? { tapId: guest.legacyIdentity.tapId, assignmentId: guest.legacyIdentity.assignmentId }
       : guest.beverageId
@@ -234,7 +237,7 @@ export function registerUnifiedParties(d: Dependencies) {
         (q.get("saved") === "1"
           ? q.get("section") === "casual"
             ? casualDraftKey
-            : guest.discussion?.status !== "pending"
+            : discussion?.status !== "pending"
               ? scoreDraftKey
               : null
           : null),
@@ -255,12 +258,12 @@ export function registerUnifiedParties(d: Dependencies) {
       canScore: guest.canScore,
       editingCasual,
       scoreDraftKey,
-      discussion: guest.discussion,
-      withdrawal: guest.withdrawal,
+      discussion,
+      withdrawal: LIVE_JUDGING_DISCUSSION ? guest.withdrawal : null,
       allowGuess: guest.mystery,
       setupFields: [
-        { key: "operation", value: guest.discussion ? "discussion" : "structured" },
-        ...(guest.discussion ? [{ key: "round", value: guest.discussion.roundId }] : []),
+        { key: "operation", value: discussion ? "discussion" : "structured" },
+        ...(discussion ? [{ key: "round", value: discussion.roundId }] : []),
       ],
       casual: {
         facts,
@@ -290,6 +293,7 @@ export function registerUnifiedParties(d: Dependencies) {
         personal: true,
       },
       result: guest.result,
+      publicationVersion: guest.publicationVersion,
       notice: q.get("saved") === "1" ? "Your evaluation is saved." : null,
     });
   }
@@ -470,6 +474,7 @@ export function registerUnifiedParties(d: Dependencies) {
       const keyToClear = draftKey(value, request, "scoring", prior);
       const input = revisionRequest(form);
       if (form.operation === "discussion") {
+        if (!LIVE_JUDGING_DISCUSSION) missingJudging();
         service.discussionAction(
           { code: value, credential: jar.credential },
           requireUuid(form.round, "round"),
@@ -489,35 +494,36 @@ export function registerUnifiedParties(d: Dependencies) {
     }
   });
 
-  d.router.post("/party/:code/consent", async (request, response, { code }) => {
-    try {
-      origin(request);
-      const credential = cookieValues(request).credential;
-      if (
-        !credential ||
-        !rate(response, "consent:" + tokenDigest("rate", credential), 35, 60_000)
-      ) {
-        if (!response.headersSent)
-          view(response, 403, {
-            error: "Return with your private recovery link to change consent.",
+  if (LIVE_JUDGING_DISCUSSION)
+    d.router.post("/party/:code/consent", async (request, response, { code }) => {
+      try {
+        origin(request);
+        const credential = cookieValues(request).credential;
+        if (
+          !credential ||
+          !rate(response, "consent:" + tokenDigest("rate", credential), 35, 60_000)
+        ) {
+          if (!response.headersSent)
+            view(response, 403, {
+              error: "Return with your private recovery link to change consent.",
+            });
+          return;
+        }
+        const form = await readFormBody(request, { maxBytes: 512, maxFields: 2 });
+        if (form.share !== "1" && form.share !== "0")
+          throw new ApplicationError({
+            category: "validation",
+            code: "party.consent",
+            clientMessage: "Choose a comparison preference.",
           });
-        return;
-      }
-      const form = await readFormBody(request, { maxBytes: 512, maxFields: 2 });
-      if (form.share !== "1" && form.share !== "0")
-        throw new ApplicationError({
-          category: "validation",
-          code: "party.consent",
-          clientMessage: "Choose a comparison preference.",
+        service.discussionAction({ code: code!, credential }, requireUuid(form.round, "round"), {
+          consent: form.share === "1",
         });
-      service.discussionAction({ code: code!, credential }, requireUuid(form.round, "round"), {
-        consent: form.share === "1",
-      });
-      redirect(response, rootPath(code!));
-    } catch (error) {
-      refused(request, response, code!, error, {});
-    }
-  });
+        redirect(response, rootPath(code!));
+      } catch (error) {
+        refused(request, response, code!, error, {});
+      }
+    });
 
   d.router.get("/party/:code/print", (request, response, { code }) => {
     const view = service.guestPrint(code!, cookieValues(request).credential);
@@ -531,22 +537,23 @@ export function registerUnifiedParties(d: Dependencies) {
     );
   });
 
-  d.router.get("/party/:code/discussion", (request, response, { code }) => {
-    try {
-      const jar = cookieValues(request);
-      if (
-        !jar.credential ||
-        !limits.consume("poll:" + tokenDigest("rate", jar.credential), 35, 60_000)
-      )
-        return sendJson(response, 403, { active: false });
-      const guest = service.guest(code!, jar.credential);
-      if (!guest.discussion)
-        return sendJson(response, guest.participant ? 200 : 403, { active: false });
-      sendJson(response, 200, { active: true, ...guest.discussion });
-    } catch {
-      sendJson(response, 404, { active: false });
-    }
-  });
+  if (LIVE_JUDGING_DISCUSSION)
+    d.router.get("/party/:code/discussion", (request, response, { code }) => {
+      try {
+        const jar = cookieValues(request);
+        if (
+          !jar.credential ||
+          !limits.consume("poll:" + tokenDigest("rate", jar.credential), 35, 60_000)
+        )
+          return sendJson(response, 403, { active: false });
+        const guest = service.guest(code!, jar.credential);
+        if (!guest.discussion)
+          return sendJson(response, guest.participant ? 200 : 403, { active: false });
+        sendJson(response, 200, { active: true, ...guest.discussion });
+      } catch {
+        sendJson(response, 404, { active: false });
+      }
+    });
 
   for (const action of ["switch", "recovery-link"] as const) {
     d.router.post("/party/:code/" + action, async (request, response, { code }) => {

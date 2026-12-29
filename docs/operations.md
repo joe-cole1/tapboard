@@ -417,7 +417,7 @@ docker compose logs -f --tail=200 tapboard
 
 ## Tasting history and upgrades
 
-Run `operator:backup` before the first start on schema 7. The migration adds Activities and judging tables, marks existing tasting parties as legacy and leaves their answers, decisions and signed browser receipts in place. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
+Run `operator:backup` before the first start on schema 8. The Activities migration preserves legacy parties, answers, decisions and signed browser receipts. Schema 8 adds independent judging publication snapshots, carries forward existing explicit Story publications and closes any previously active discussion rounds. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
 
 Start a tasting from the beverage’s **Flavor** tab at any time. **Public tasting** is on by default. The latest public tasting supplies flavor results to the guest Story when the drink is on tap and Flavor is visible. Turn the switch off to save the result in Admin only.
 
@@ -435,17 +435,17 @@ Casual tasting uses Tapboard's existing sensory bars, flavor words and optional 
 
 For a party, choose an eligible Filled Keg or an off-tap beverage. One party can be open per Filled Keg or per off-tap beverage. Share the guest link or open the presentation QR code. Guests can submit casual tasting, a judge sheet, or both. A successful first submission allocates one of the party's 100 places. Opening the link and saving a local draft do not allocate a place. Voting closes after 24 hours. A party can also close when its original keg leaves service or when a Mystery change conflicts with what is shared.
 
-Blind judging defaults to on when BJCP Scoring is enabled. Guests see entry details and permitted declarations while scoring. The name and identifying results stay concealed until both voting sections are closed, every section with submissions has a final decision, discussion has finished and at least one section is approved. Empty sections are treated as not applicable. Mystery takes precedence over party visibility and can hide the declared style, reference link or results. A blind sheet locks when submitted. Before closing scoring, the host can reopen an individual sheet for correction.
+Blind judging defaults to on when BJCP Scoring is enabled. Guests see the entry number and permitted declarations while scoring. Casual and BJCP can close and publish independently. Published snapshots appear under the entry number while the other section is still accepting submissions. A published result can reveal the beverage identity once both sections stop accepting submissions. Mystery can still hide the declared style, reference link, identity or results. Submitted blind sheets lock unless the host reopens one before scoring closes. Non-blind sheets remain editable until scoring closes, with an immutable revision for every committed save.
 
 Choose **I am not judging this party** during setup to release the host score guard. Otherwise, the guard lasts until the host submits or closes scoring. **Show scores anyway** releases it early and records private provenance. The host can still submit and counts once as a non-blind judge.
 
-### Discussion, moderation and Story publication
+### Review, moderation and publication
 
-Close BJCP scoring to start discussion with at least two eligible judges. Casual voting can continue. Two judges must both consent to share category scores and descriptor counts. An uninterrupted pair keeps unanimous consent into the next round. Three or more eligible judges can compare scores under neutral round labels. Guests can revise a sheet or confirm it once per round. Ending a round preserves the last scores from anyone still pending.
+Close Casual voting, review the aggregate and choose **Approve and publish Casual**. This uses the existing sensory aggregation and Calibration rules. Close BJCP scoring to review and approve individual judge sheets. Approval stages a sheet for the next **Publish party results** action, which freezes a numbered snapshot. Use **Republish party results** to add late approvals. One or two approved sheets can publish a personal-only result. Three approved sheets are required for guest group statistics. A static warning appears after reveal if a published spread exceeds seven points.
 
-Exclude an evaluation with a private reason. Restoration is available until the structured decision, and recalculates results and clears consensus and affected consent. Revoking access is separate and keeps eligible scores in the aggregate. After judging closes, two accepted sheets can support a manually agreed consensus. Approve or reject each submitted section independently after discussion ends. Approving casual tasting uses the existing sensory aggregation and Calibration rules.
+Use **Exclude evaluation** with a private reason. Before the first BJCP publication, **Restore evaluation** returns a sheet to Pending review in one step. After publication, both actions show a preview before saving. Revoking guest access leaves accepted scores in the aggregate. The host can record an agreed consensus when at least two sheets are approved. Keep it separate from the original individual scores.
 
-Preview and confirm a score under **Story publication**. It requires three accepted sheets, structured approval, the reveal gate and applicable Mystery visibility. A Story shows only score, classification and judge count. A new party leaves an existing publication in place until it is explicitly replaced, removed or made ineligible. Excluding a published sheet previews the recalculated score and removes publication if the count falls below three.
+Use **Publish score to Story** to publish separately after both sections close. This requires a published BJCP snapshot with at least three approved sheets and applicable Mystery visibility. A Story shows only the score, classification and judge count. Explicitly publishing a new Story score can replace the prior one. Moderation removes a Story score that falls below the three-judge minimum. An eligible restoration can return that score automatically, as shown in the preview.
 
 ### Guest access, shared devices and printing
 
@@ -459,4 +459,4 @@ Use **History** to filter by beverage, date, type or decision. The snapshot reco
 
 Tapboard independently implements traditional BJCP scoring. It uses the Beer 2021, Mead 2026 and Cider 2025 v2 taxonomy and declaration requirements. See the [BJCP guidelines](https://www.bjcp.org/bjcp-style-guidelines/), [2026 Mead announcement](https://www.bjcp.org/news/2026-mead-guidelines-official-announcement/) and [name and logo policy](https://www.bjcp.org/policies/logo-and-name-usage-policy/).
 
-A new or reset Simulation workspace includes a legacy casual comparison party and a blind judging party with three sample sheets and an active discussion.
+A new or reset Simulation workspace includes a legacy casual comparison party and a blind judging party with three sample sheets ready to review and publish.

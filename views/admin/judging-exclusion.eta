@@ -1,11 +1,11 @@
 <% layout("/layouts/admin",{page:it.page}) %>
 <%~ include("/partials/admin-nav",{page:it.page,nav:it.nav}) %>
 <main id="main-content" class="admin-page"><div class="taste-sheet">
-  <h1>Exclude judge sheet?</h1>
+  <h1><%= it.act==="restore" ? "Restore judge sheet?" : "Exclude judge sheet?" %></h1>
   <%~ include("/partials/admin-messages",{page:it.page}) %>
   <p><%= it.row.judge.displayName %></p>
   <table class="table">
-    <caption>Effect of excluding this sheet</caption>
+    <caption><%= it.act==="restore" ? "Effect of restoring this sheet" : "Effect of excluding this sheet" %></caption>
     <thead><tr><th scope="col">Result</th><th scope="col">Current</th><th scope="col">After</th></tr></thead>
     <tbody>
       <tr><th scope="row">Accepted judges</th><td><%= it.current?.count ?? 0 %></td><td><%= it.after?.count ?? 0 %></td></tr>
@@ -15,17 +15,19 @@
     </tbody>
   </table>
   <% if(it.current?.consensus !== null && it.current){ %><p>The existing consensus will be cleared.</p><% } %>
-  <% if(it.ctx.session.decision !== "pending"){ %><p class="warning">This exclusion cannot be restored after the final judging decision.</p><% } %>
-  <% if(it.published && (it.after?.count ?? 0)<3){ %><p class="warning">The published Story score and guest group score will be removed.</p><% } %>
+  <% if(it.published && (it.after?.count ?? 0)<3){ %><p class="warning">This snapshot will offer personal sheets only.</p><% } %>
+  <% if(it.storyBefore && !it.storyAfter){ %><p class="warning">The public Story score will be removed.</p><% } %>
+  <% if(!it.storyBefore && it.storyAfter){ %><p class="warning">The public Story score will return.</p><% } %>
+  <% if(it.storyAfter && it.storyResult){ %><p>Story after confirmation · <%= it.storyResult.headline %> / 50 · <%= it.storyResult.classification %> · <%= it.storyResult.count %> judges</p><% } %>
   <form method="post" action="<%= it.path %>/control" class="form">
     <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
     <input type="hidden" name="expectedVersion" value="<%= it.ctx.session.version %>" />
     <input type="hidden" name="evaluation" value="<%= it.row.id %>" />
-    <label class="field">Private reason<textarea name="reason" required maxlength="1000"><%= it.typed?.reason ?? "" %></textarea></label>
-    <label class="choice"><input type="checkbox" name="confirm" value="1" required /> Confirm exclusion</label>
+    <% if(it.act==="exclude"){ %><label class="field">Private reason<textarea name="reason" required maxlength="1000"><%= it.refused?.form?.reason ?? "" %></textarea></label><% } %>
+    <label class="choice"><input type="checkbox" name="confirm" value="1" required /> <%= it.act==="restore" ? "Confirm restoration" : "Confirm exclusion" %></label>
     <div class="cluster">
       <a class="button button--secondary button--touch" href="<%= it.path %>">Cancel</a>
-      <button class="button button--danger button--touch" type="submit" name="act" value="exclude"><%= it.published ? "Exclude and update Story" : "Exclude evaluation" %></button>
+      <button class="button button--danger button--touch" type="submit" name="act" value="<%= it.act %>"><%= it.act==="restore" ? "Restore evaluation" : "Exclude evaluation" %></button>
     </div>
   </form>
 </div></main>

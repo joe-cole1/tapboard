@@ -14,14 +14,16 @@ import {
 import { readEntry } from "../src/features/judging/entry.ts";
 import { revealEligible } from "../src/features/judging/lifecycle.ts";
 import { PartyJudgingService } from "../src/features/judging/party-service.ts";
+import { JudgingRepository } from "../src/features/judging/repository.ts";
 import {
   SCORESHEETS,
   classification,
   judgingStatistics,
+  readJudge,
   readSheet,
 } from "../src/features/judging/scoring.ts";
 import { JudgingService } from "../src/features/judging/service.ts";
-import type { JudgingSnapshot } from "../src/features/judging/types.ts";
+import type { JudgingSnapshot, Revision } from "../src/features/judging/types.ts";
 import { PartyRepository } from "../src/features/tasting-parties/repository.ts";
 import { randomPartyToken, TastingPartyService } from "../src/features/tasting-parties/service.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";
@@ -363,18 +365,98 @@ void test("host override retains judging eligibility and records provenance priv
   assert.equal(summary.events.filter(({ kind }) => kind === "override").length, 1);
 });
 
-void test("partial approval conceals identity and does not block discussion, then published exclusion is atomic", (t) => {
+void test("independent judging publication freezes staging and Story moderation can restore a score", (t) => {
   const f = fixture(t);
   const a = submit(f, "One", 5),
     b = submit(f, "Two"),
     c = submit(f, "Three", 20);
+  const people = [a, b, c];
+  const ids = people.map(
+    ({ sessionToken }) => f.judging.guest(f.code, sessionToken).evaluation!.id,
+  );
+  f.update({ act: "close" });
+  f.update({ act: "approve_sheet", evaluation: ids[0]! });
+  f.update({ act: "approve_sheet", evaluation: ids[1]! });
+  assert.equal(f.judging.guest(f.code, a.sessionToken).identity, null);
+  assert.equal(f.judging.guest(f.code, a.sessionToken).result, null);
+  assert.equal(f.judging.guest(f.code, a.sessionToken).publicationVersion, null);
+  assert.equal(f.casual.dashboard()[0]?.spread, null);
+  f.update({ act: "publish_results", confirm: true });
+  let guest = f.judging.guest(f.code, a.sessionToken);
+  assert.equal(guest.publicationVersion, 1);
+  assert.equal(guest.identity, null);
+  assert.equal(guest.result, null);
+  assert.ok(guest.casualOpen);
+  f.update({ act: "approve_sheet", evaluation: ids[2]! });
+  assert.equal(f.judging.guest(f.code, a.sessionToken).result, null);
+  f.update({ act: "publish_results", confirm: true });
+  guest = f.judging.guest(f.code, a.sessionToken);
+  assert.equal(guest.publicationVersion, 2);
+  assert.equal(guest.result?.count, 3);
+  assert.equal(guest.identity, null);
+  assert.equal(f.judging.presentation(f.id).name, null);
+  assert.throws(() => f.update({ act: "publish", confirm: true }), /not eligible/u);
+  f.judging.closeCasual(f.id);
+  assert.equal(f.judging.guest(f.code, a.sessionToken).identity, f.snapshot.name);
+  assert.equal(f.judging.publication(f.beverage.id), null);
+  f.update({ act: "publish", confirm: true });
+  assert.equal(f.judging.publication(f.beverage.id)?.count, 3);
+  const summary = f.judging.host(f.id);
+  const evaluation = ids[0]!;
+  const preview = f.judging.moderationPreview(f.id, evaluation, "exclude");
+  assert.equal(preview.after?.count, 2);
+  assert.equal(preview.storyAfter, false);
+  assert.equal(f.judging.publication(f.beverage.id)?.count, 3);
+  f.update({ act: "exclude", evaluation, confirm: true, reason: "Duplicate" });
+  assert.equal(f.judging.publication(f.beverage.id), null);
+  assert.equal(f.judging.guest(f.code, a.sessionToken).result, null);
+  assert.throws(
+    () =>
+      f.judging.control(f.id, summary.session.version, {
+        act: "restore",
+        evaluation,
+        confirm: true,
+      }),
+    /changed/u,
+  );
+  const restore = f.judging.moderationPreview(f.id, evaluation, "restore");
+  assert.equal(restore.storyBefore, false);
+  assert.equal(restore.storyAfter, true);
+  assert.throws(() => f.update({ act: "restore", evaluation, confirm: false }), /confirm/iu);
+  f.update({ act: "restore", evaluation, confirm: true });
+  assert.equal(f.judging.publication(f.beverage.id)?.count, 3);
+  assert.equal(f.judging.guest(f.code, a.sessionToken).publicationVersion, 4);
+});
+
+void test("Casual can publish while blind BJCP is open and pre-publication Restore is one tap", (t) => {
+  const f = fixture(t, { days: 2 });
+  const a = submit(f, "One"),
+    b = submit(f, "Two"),
+    c = submit(f, "Three");
   for (const player of [a, b, c])
     f.judging.submitCasual(
       f.code,
       { credential: player.sessionToken, submissionId: randomUUID() },
       { body: "2" },
     );
-  f.judging.closeAll(f.id);
+  f.judging.closeCasual(f.id);
+  assert.equal(f.judging.host(f.id).session.scoring, "open");
+  assert.throws(
+    () =>
+      f.judging.start(
+        {
+          id: randomUUID(),
+          beverageId: f.beverage.id,
+          fillId: null,
+          showBeer: true,
+          showPredictions: false,
+        },
+        f.snapshot,
+        false,
+        null,
+      ),
+    /already has a tasting party/u,
+  );
   f.judging.decideCasual(
     f.id,
     "approved",
@@ -383,39 +465,25 @@ void test("partial approval conceals identity and does not block discussion, the
     undefined,
     f.judging.host(f.id).session.version,
   );
-  assert.equal(f.judging.guest(f.code, a.sessionToken).identity, null);
+  const early = f.judging.guest(f.code, a.sessionToken);
+  assert.equal(early.identity, null);
+  assert.ok(early.group);
   assert.equal(f.tastings.latest(f.beverage.id, true), undefined);
-  f.update({ act: "start_round" });
-  const view = f.judging.guest(f.code, a.sessionToken);
-  assert.equal(view.identity, null);
-  assert.equal(view.discussion?.compared.length, 3);
-  assert.ok(!JSON.stringify(view.discussion).includes("Keep the same malt balance"));
-  assert.throws(() => f.update({ act: "approve", confirm: true }), /discussion/u);
-  f.update({ act: "finish_round" });
-  f.update({ act: "approve", confirm: true });
-  assert.equal(f.judging.guest(f.code, a.sessionToken).identity, f.snapshot.name);
+  f.advance(60_000);
+  const another = submit(f, "Four");
+  assert.ok(another.sessionToken);
+  f.update({ act: "close" });
   assert.ok(f.tastings.latest(f.beverage.id, true));
-  f.update({ act: "publish", confirm: true });
-  assert.equal(f.judging.publication(f.beverage.id)?.count, 3);
-  const summary = f.judging.host(f.id);
-  const evaluation = summary.rows[0]!.evaluation.id;
-  const preview = f.judging.exclusionPreview(f.id, evaluation);
-  assert.equal(preview.after?.count, 2);
-  assert.equal(f.judging.publication(f.beverage.id)?.count, 3);
-  f.update({ act: "exclude", evaluation, confirm: true, reason: "Duplicate" });
-  assert.equal(f.judging.publication(f.beverage.id), null);
-  assert.equal(f.judging.guest(f.code, a.sessionToken).result, null);
-  assert.throws(
-    () =>
-      f.judging.control(f.id, summary.session.version, {
-        act: "exclude",
-        evaluation,
-        confirm: true,
-        reason: "stale",
-      }),
-    /changed/u,
-  );
-  assert.throws(() => f.update({ act: "restore", evaluation, confirm: true }), /no longer/u);
+  assert.equal(f.judging.guest(f.code, a.sessionToken).identity, f.snapshot.name);
+  const evaluation = early.evaluation!.id;
+  f.update({ act: "approve_sheet", evaluation });
+  f.update({ act: "exclude", evaluation, confirm: true, reason: "Review" });
+  const before = f.judging.host(f.id).session.version;
+  f.update({ act: "restore", evaluation, confirm: false });
+  assert.equal(f.judging.host(f.id).session.version, before);
+  const active = f.judging.guest(f.code, a.sessionToken).evaluation!;
+  assert.equal(active.excludedAt, null);
+  assert.equal(active.approved, 0);
 });
 
 void test("two-judge consent survives rounds and recovery but resets after restore or removal", (t) => {
@@ -475,27 +543,21 @@ void test("two-judge consent survives rounds and recovery but resets after resto
   assert.equal(f.judging.guest(f.code, newDevice).discussion?.compared.length, 0);
 });
 
-void test("reveal waits for both decisions, an approval and no active discussion", (t) => {
+void test("reveal requires closure of both voting sections and at least one explicit publication", (t) => {
   const f = fixture(t);
+  const open = f.judging.host(f.id);
   f.judging.closeAll(f.id);
   const { party, session } = f.judging.host(f.id);
   for (const casual of [null, "approved", "rejected"] as const) {
-    for (const judging of ["pending", "approved", "rejected", "not_applicable"] as const) {
-      const result =
-        casual !== null &&
-        judging !== "pending" &&
-        (casual === "approved" || judging === "approved");
+    for (const published of [false, true]) {
       assert.equal(
-        revealEligible({ ...party, decision: casual }, { ...session, decision: judging }, false, 1),
-        result,
+        revealEligible({ ...party, decision: casual }, session, published),
+        casual === "approved" || published,
       );
-      assert.equal(
-        revealEligible({ ...party, decision: casual }, { ...session, decision: judging }, true, 1),
-        false,
-      );
+      assert.equal(revealEligible({ ...open.party, decision: casual }, session, published), false);
+      assert.equal(revealEligible({ ...party, decision: casual }, open.session, published), false);
     }
   }
-  assert.equal(revealEligible(party, { ...session, decision: "approved" }, false, 0), true);
 });
 
 void test("a populated v6 backup upgrades with signed receipt rows and new tables intact", (t) => {
@@ -536,6 +598,145 @@ void test("a populated v6 backup upgrades with signed receipt rows and new table
   assert.deepEqual(db.pragma("foreign_key_check"), []);
   db.close();
   verifyDatabaseFile(backup);
+});
+
+void test("schema 8 migrates a schema 7 Story publication and closes an old active round", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "tapboard-published-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "judging.sqlite");
+  const old = openDatabase(path, { migrations: MIGRATIONS.slice(0, 7) });
+  const { beverage } = createBeverageService(old).createCustomBeverage({
+    name: "Migrated beer",
+    beverageType: "beer",
+  });
+  const date = "2026-12-04T00:00:00.000Z";
+  const id = randomUUID(),
+    round = randomUUID();
+  const repo = new JudgingRepository(old);
+  const parties = new PartyRepository(old);
+  const casOptions = {
+    now: () => new Date(date),
+    readDrink: () => ({ beer: true, flavor: null }),
+    latestTasting: () => undefined,
+    writeTasting: () => undefined,
+    publishTasting: () => undefined,
+  };
+  const casual = new TastingPartyService(old, parties, casOptions);
+  casual.start({
+    id,
+    beverageId: beverage.id,
+    fillId: null,
+    showBeer: false,
+    showPredictions: false,
+    participantVersion: 2,
+  });
+  casual.end(id);
+  const entry = readEntry({ format: "beer", styleId: "21A", serving: "Draft", entryNumber: "005" });
+  repo.insertSession({
+    partyId: id,
+    snapshot: {
+      name: "Migrated beer",
+      evaluatedAt: date,
+      fillId: null,
+      kegNumber: null,
+      tapNumber: null,
+      daysSinceBrew: null,
+      daysSinceFill: null,
+      daysSinceTap: null,
+      entry,
+      blind: true,
+      mystery: false,
+    },
+    blind: 1,
+    hostJudging: 0,
+    hostOverrideAt: null,
+    scoring: "closed",
+    scoringClosedAt: null,
+    decision: "approved",
+    retentionDays: null,
+    revokedAt: null,
+    consensus: null,
+    version: 0,
+  });
+  const revisions: Revision[] = [];
+  for (const receipt of [1, 2, 3]) {
+    const participant = randomUUID(),
+      evaluationId = randomUUID();
+    old
+      .prepare(
+        `INSERT INTO tasting_party_participants
+      (id,party_id,receipt,is_host,first_submission_id,first_submission_digest,created_at)
+      VALUES (?,?,?,0,?,?,?)`,
+      )
+      .run(participant, id, receipt, randomUUID(), "0".repeat(64), date);
+    const fields = sheetFields("Judge " + receipt);
+    repo.insertEvaluation({
+      id: evaluationId,
+      beverageId: beverage.id,
+      partyId: id,
+      participantId: participant,
+      createdAt: date,
+      snapshot: null,
+      judge: readJudge(fields),
+      provenance: "blind",
+      excludedAt: null,
+      approved: 0,
+      correctionOpen: 0,
+    });
+    const revision: Revision = {
+      evaluationId,
+      revision: 1,
+      submissionId: randomUUID(),
+      submissionDigest: "0".repeat(64),
+      createdAt: date,
+      kind: "initial",
+      total: 40,
+      sheet: readSheet("beer", "Draft", fields),
+    };
+    repo.appendRevision(revision);
+    revisions.push(revision);
+  }
+  const result = judgingStatistics(revisions, null)!;
+  old
+    .prepare("UPDATE party_judging_sessions SET result=? WHERE party_id=?")
+    .run(JSON.stringify(result), id);
+  old
+    .prepare(
+      `INSERT INTO judging_story_publications (beverage_id,party_id,published_at,score,judge_count)
+    VALUES (?,?,?,?,?)`,
+    )
+    .run(beverage.id, id, date, result.headline, result.count);
+  repo.insertRound({
+    id: round,
+    partyId: id,
+    number: 1,
+    startedAt: date,
+    endedAt: null,
+    endReason: null,
+  });
+  old.close();
+
+  const upgraded = openDatabase(path);
+  t.after(() => upgraded.close());
+  const judging = new PartyJudgingService(
+    upgraded,
+    new TastingPartyService(upgraded, new PartyRepository(upgraded), casOptions),
+    casOptions.now,
+  );
+  const snapshot = new JudgingRepository(upgraded).publishedJudging(id)!;
+  assert.equal(snapshot.version, 1);
+  assert.equal(snapshot.members.length, 3);
+  assert.deepEqual(snapshot.result, result);
+  assert.deepEqual(judging.publication(beverage.id), {
+    score: 40,
+    count: 3,
+    classification: "Excellent",
+  });
+  assert.equal(judging.host(id).round, undefined);
+  assert.throws(
+    () => upgraded.prepare("UPDATE judging_party_publications SET version=2").run(),
+    /immutable/u,
+  );
 });
 
 void test("shared-browser drafts cannot allocate two places and established participants can finish at capacity", (t) => {
@@ -618,7 +819,9 @@ void test("the latest published result belongs to its party, and deleting its be
     b = submit(f, "Two"),
     c = submit(f, "Three");
   f.judging.closeAll(f.id);
-  f.update({ act: "approve", confirm: true });
+  for (const { evaluation } of f.judging.host(f.id).rows)
+    f.update({ act: "approve_sheet", evaluation: evaluation.id });
+  f.update({ act: "publish_results", confirm: true });
   f.update({ act: "publish", confirm: true });
   const published = f.judging.publication(f.beverage.id);
   const newer = randomUUID();
@@ -638,6 +841,7 @@ void test("the latest published result belongs to its party, and deleting its be
     "tasting_party_participants",
     "tasting_participant_credentials",
     "judging_evaluation_revisions",
+    "judging_party_publications",
     "judging_story_publications",
   ]) {
     assert.equal(f.db.prepare<[], { n: number }>("SELECT count(*) AS n FROM " + table).get()?.n, 0);

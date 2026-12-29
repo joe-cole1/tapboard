@@ -8,7 +8,7 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/admin\/overview$/u);
 }
 
-test("blind scoring, lost first response, two-party discussion and shared-device recovery", async ({
+test("blind scoring, independent publication, lost first response and shared-device recovery", async ({
   browser,
   baseURL,
 }, testInfo) => {
@@ -151,28 +151,59 @@ test("blind scoring, lost first response, two-party discussion and shared-device
     await admin.getByRole("checkbox", { name: "Confirm exclusion" }).check();
     await admin.getByRole("button", { name: "Exclude evaluation" }).click();
     await admin.getByRole("button", { name: "Close BJCP scoring" }).click();
-    await admin.getByRole("button", { name: "Start discussion round" }).click();
+    await expect(admin.getByRole("button", { name: "Start discussion round" })).toHaveCount(0);
+    expect((await guestA.request.get(guestPath + "/discussion")).status()).toBe(404);
+    expect((await host.request.get("/api" + management + "/discussion")).status()).toBe(404);
+    while (await admin.getByRole("button", { name: "Approve sheet", exact: true }).count())
+      await admin.getByRole("button", { name: "Approve sheet", exact: true }).first().click();
     await guestA.reload();
-    await guestB.getByRole("link", { name: "Return to tasting" }).click();
-    await expect(guestA.getByRole("heading", { name: "Discussion round 1" })).toBeVisible();
-    await guestA.getByRole("button", { name: "Share my scores" }).click();
-    await guestB.getByRole("button", { name: "Share my scores" }).click();
-    await expect(guestA.locator("[data-discussion-comparison]")).toContainText("Judge");
-    await guestA.getByRole("button", { name: "Confirm unchanged" }).click();
-    await expect(guestA.getByText("Your evaluation is saved.").first()).toBeVisible();
-    await admin.reload();
-    await admin.getByRole("button", { name: "Finish discussion round" }).click();
+    await expect(guestA.getByText("Waiting for the host", { exact: false })).toBeVisible();
     await admin
-      .getByRole("checkbox", { name: "Confirm the final judging decision." })
-      .first()
+      .getByRole("checkbox", {
+        name: "Publish this snapshot of the approved sheets to eligible guests.",
+      })
       .check();
-    await admin.getByRole("button", { name: "Approve judging" }).click();
+    await admin.getByRole("button", { name: "Publish party results" }).click();
+    await expect(admin.getByText("Party results publication 1", { exact: false })).toBeVisible();
     await guestA.reload();
     await expect(guestA.getByRole("heading", { name: "Tasting party", exact: true })).toBeVisible();
+    await expect(guestA.getByText("Waiting for the host", { exact: false })).toHaveCount(0);
     await admin.goto(management);
     await admin.getByRole("button", { name: "End voting" }).click();
     await guestA.reload();
     await expect(guestA.getByRole("heading", { name: "E2E Pale Ale", exact: true })).toBeVisible();
+
+    await admin.goto(management + "/judging");
+    await admin.getByRole("link", { name: "Restore evaluation" }).click();
+    await admin.getByRole("checkbox", { name: "Confirm restoration" }).check();
+    await admin.getByRole("button", { name: "Restore evaluation" }).click();
+    await admin.getByRole("button", { name: "Approve sheet", exact: true }).click();
+    await admin
+      .getByRole("checkbox", {
+        name: "Publish this snapshot of the approved sheets to eligible guests.",
+      })
+      .check();
+    await admin.getByRole("button", { name: "Republish party results" }).click();
+    await admin.getByRole("link", { name: "Preview Story score" }).click();
+    await admin.getByRole("checkbox", { name: "Publish this score for the beverage." }).check();
+    await admin.getByRole("button", { name: "Publish score to Story" }).click();
+    await expect(admin.getByText("This party supplies the published Story score.")).toBeVisible();
+
+    await admin.getByRole("link", { name: "Exclude evaluation" }).last().click();
+    await expect(admin.getByText("The public Story score will be removed.")).toBeVisible();
+    await admin.getByLabel("Private reason").fill("Test moderation preview");
+    await admin.getByRole("checkbox", { name: "Confirm exclusion" }).check();
+    await admin.getByRole("button", { name: "Exclude evaluation" }).click();
+    await admin.getByRole("link", { name: "Restore evaluation" }).click();
+    await expect(admin.getByText("The public Story score will return.")).toBeVisible();
+    await admin.getByRole("checkbox", { name: "Confirm restoration" }).check();
+    await admin.getByRole("button", { name: "Restore evaluation" }).click();
+    await expect(admin.getByText("This party supplies the published Story score.")).toBeVisible();
+    await guestA.reload();
+    await expect(guestA.getByRole("region", { name: "Judging result" })).toContainText(
+      "3 accepted sheets",
+    );
+
     await guestA.getByText("Switch participant", { exact: true }).click();
     await guestA.getByRole("button", { name: "Confirm participant switch" }).click();
     await expect(guestA.getByText("Balanced finish.")).toHaveCount(0);

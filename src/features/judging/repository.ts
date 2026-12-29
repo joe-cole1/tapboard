@@ -6,16 +6,18 @@ import type {
   JudgingSession,
   JudgingSnapshot,
   Participant,
+  PublishedJudging,
+  PublishedMember,
   Revision,
   Statistics,
 } from "./types.ts";
 
 const sessions = `SELECT party_id AS partyId, snapshot, blind, host_judging AS hostJudging,
-  host_override_at AS hostOverrideAt, scoring, decision, retention_days AS retentionDays,
+  host_override_at AS hostOverrideAt, scoring, scoring_closed_at AS scoringClosedAt, decision, retention_days AS retentionDays,
   revoked_at AS revokedAt, consensus, version FROM party_judging_sessions`;
 const evaluations = `SELECT e.id, e.beverage_id AS beverageId, e.party_id AS partyId,
   e.participant_id AS participantId, e.created_at AS createdAt, e.snapshot, e.judge, e.provenance,
-  e.excluded_at AS excludedAt, e.correction_open AS correctionOpen FROM judging_evaluations e`;
+  e.excluded_at AS excludedAt, e.approved, e.correction_open AS correctionOpen FROM judging_evaluations e`;
 const revisionFields = `r.evaluation_id AS evaluationId,r.revision,r.submission_id AS submissionId,
   r.submission_digest AS submissionDigest,r.created_at AS createdAt,r.kind,r.total,r.sheet`;
 const revisions = `SELECT ${revisionFields} FROM judging_evaluation_revisions r`;
@@ -82,26 +84,37 @@ export class JudgingRepository {
     return row && { ...row, snapshot: JSON.parse(row.snapshot) as JudgingSnapshot };
   }
 
+  judgingAfterCasual(beverageId: string, fillId: string | null) {
+    return this.#db
+      .prepare<[string, string | null], { id: string }>(
+        `SELECT p.id FROM tasting_parties p JOIN party_judging_sessions s ON s.party_id=p.id
+      WHERE p.beverage_id=? AND p.fill_id IS ? AND p.ended_at IS NOT NULL AND s.scoring='open'`,
+      )
+      .all(beverageId, fillId);
+  }
+
   bumpVersion(id: string) {
     this.#db
       .prepare("UPDATE party_judging_sessions SET version=version+1 WHERE party_id=?")
       .run(id);
   }
 
-  saveSession(session: JudgingSession, result: Statistics | null) {
+  saveSession(session: JudgingSession, result: Statistics | null, bump = true) {
     return (
       this.#db
         .prepare(
-          `UPDATE party_judging_sessions SET host_override_at=?,scoring=?,decision=?,
-      revoked_at=?,consensus=?,result=?,version=version+1 WHERE party_id=? AND version=?`,
+          `UPDATE party_judging_sessions SET host_override_at=?,scoring=?,scoring_closed_at=?,decision=?,
+      revoked_at=?,consensus=?,result=?,version=version+? WHERE party_id=? AND version=?`,
         )
         .run(
           session.hostOverrideAt,
           session.scoring,
+          session.scoringClosedAt,
           session.decision,
           session.revokedAt,
           session.consensus,
           result === null ? null : JSON.stringify(result),
+          Number(bump),
           session.partyId,
           session.version,
         ).changes === 1
@@ -157,7 +170,7 @@ export class JudgingRepository {
         `
       SELECT ${revisionFields}, json_object('id',e.id,'beverageId',e.beverage_id,'partyId',e.party_id,
         'participantId',e.participant_id,'createdAt',e.created_at,'snapshot',NULL,'judge',e.judge,
-        'provenance',e.provenance,'excludedAt',e.excluded_at,'correctionOpen',e.correction_open) AS record
+        'provenance',e.provenance,'excludedAt',e.excluded_at,'approved',e.approved,'correctionOpen',e.correction_open) AS record
       FROM judging_evaluations e JOIN judging_evaluation_revisions r ON r.evaluation_id=e.id
         AND r.revision=(SELECT max(rv.revision) FROM judging_evaluation_revisions rv WHERE rv.evaluation_id=e.id)
       WHERE e.party_id=? ORDER BY e.created_at,e.id`,
@@ -226,6 +239,63 @@ export class JudgingRepository {
         "UPDATE judging_evaluations SET correction_open=0 WHERE party_id=? AND correction_open=1",
       )
       .run(partyId);
+  }
+
+  review(id: string, approved: boolean) {
+    this.#db
+      .prepare("UPDATE judging_evaluations SET approved=? WHERE id=?")
+      .run(Number(approved), id);
+  }
+
+  publishedJudging(id: string, version?: number): PublishedJudging | undefined {
+    const columns =
+      "SELECT version,members,result FROM judging_party_publications WHERE party_id=?";
+    const row =
+      version === undefined
+        ? this.#db
+            .prepare<[string], { version: number; members: string; result: string | null }>(
+              columns + " ORDER BY version DESC LIMIT 1",
+            )
+            .get(id)
+        : this.#db
+            .prepare<[string, number], { version: number; members: string; result: string | null }>(
+              columns + " AND version=?",
+            )
+            .get(id, version);
+    return (
+      row && {
+        version: row.version,
+        members: JSON.parse(row.members) as PublishedMember[],
+        result: row.result === null ? null : (JSON.parse(row.result) as Statistics),
+      }
+    );
+  }
+
+  appendPublication(id: string, at: string, publication: PublishedJudging) {
+    this.#db
+      .prepare(
+        "INSERT INTO judging_party_publications (party_id,version,published_at,members,result) VALUES (?,?,?,?,?)",
+      )
+      .run(
+        id,
+        publication.version,
+        at,
+        JSON.stringify(publication.members),
+        publication.result === null ? null : JSON.stringify(publication.result),
+      );
+  }
+
+  publishedRevisions(id: string, members: readonly PublishedMember[]) {
+    return this.#db
+      .prepare<[string, string], RevisionRow & { excludedAt: string | null }>(
+        `SELECT ${revisionFields},e.excluded_at AS excludedAt FROM json_each(?) member
+      JOIN judging_evaluations e ON e.id=json_extract(member.value,'$.id')
+      JOIN judging_evaluation_revisions r ON r.evaluation_id=e.id
+        AND r.revision=json_extract(member.value,'$.revision')
+      WHERE e.party_id=?`,
+      )
+      .all(JSON.stringify(members), id)
+      .map(({ excludedAt, ...row }) => ({ excludedAt, revision: sheet(row) }));
   }
 
   disposition(id: string, excludedAt: string | null) {
@@ -452,20 +522,38 @@ export class JudgingRepository {
 
   publication(beverageId: string) {
     return this.#db
-      .prepare<[string], { partyId: string; score: number; count: number }>(
-        "SELECT party_id AS partyId,score,judge_count AS count FROM judging_story_publications WHERE beverage_id=?",
+      .prepare<
+        [string],
+        {
+          partyId: string;
+          score: number;
+          count: number;
+          version: number;
+          hidden: number;
+        }
+      >(
+        `SELECT party_id AS partyId,score,judge_count AS count,snapshot_version AS version,
+         moderation_hidden AS hidden FROM judging_story_publications WHERE beverage_id=?`,
       )
       .get(beverageId);
   }
 
-  publish(beverageId: string, partyId: string, result: Statistics, at: string) {
+  publish(beverageId: string, partyId: string, version: number, result: Statistics, at: string) {
     this.#db
       .prepare(
-        `INSERT INTO judging_story_publications (beverage_id,party_id,published_at,score,judge_count)
-      VALUES (?,?,?,?,?) ON CONFLICT(beverage_id) DO UPDATE SET party_id=excluded.party_id,
-      published_at=excluded.published_at,score=excluded.score,judge_count=excluded.judge_count`,
+        `INSERT INTO judging_story_publications
+        (beverage_id,party_id,published_at,score,judge_count,snapshot_version,moderation_hidden)
+        VALUES (?,?,?,?,?,?,0) ON CONFLICT(beverage_id) DO UPDATE SET party_id=excluded.party_id,
+        published_at=excluded.published_at,score=excluded.score,judge_count=excluded.judge_count,
+        snapshot_version=excluded.snapshot_version,moderation_hidden=0`,
       )
-      .run(beverageId, partyId, at, result.headline, result.count);
+      .run(beverageId, partyId, at, result.headline, result.count, version);
+  }
+
+  hideStory(id: string) {
+    this.#db
+      .prepare("UPDATE judging_story_publications SET moderation_hidden=1 WHERE party_id=?")
+      .run(id);
   }
 
   unpublish(partyId: string) {

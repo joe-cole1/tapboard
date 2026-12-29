@@ -408,6 +408,14 @@ export class TastingPartyService {
     return party;
   }
 
+  acceptsStructured(party: Party, now: Date) {
+    if (party.endReason !== "host" || now.getTime() - Date.parse(party.startedAt) >= 86_400_000)
+      return false;
+    if (party.startedOffTap) return true;
+    const serving = this.#repo.serving(party.fillId);
+    return !!(serving && !violatesMystery(serving, party));
+  }
+
   publishTasting(beverageId: string) {
     this.#options.publishTasting(beverageId);
   }

@@ -150,3 +150,25 @@ A published version never changes. If the last steps fail, choose **Re-run faile
 The workflow uses only GitHub's own token, and only the approved job may write packages. It needs the `release` environment with a required reviewer and `main` as its only branch, and refuses to start without them. Release immutability is on in the repository's settings.
 
 Dependabot proposes updates every week: one pull request each for npm packages, actions and base images, and major versions alone. `.github/workflows/dependabot-merge.yml` lets npm and base image updates merge by themselves once the required checks pass. Major versions and updates of actions wait for a person. A pull request that falls behind `main` waits until Dependabot rebases it, or for `gh pr update-branch <number>`. A new base image reaches servers only with the next release. The three pinned tools in `scripts/release-image.sh` are updated by hand.
+
+## BJCP judging release handoff
+
+Live discussion is deferred to the post-Preact `v3.1.0` release. The domain implementation,
+normalized discussion tables and draft workflow tests remain available. Before enabling
+the release gate in `src/features/judging/lifecycle.ts`, complete these items.
+
+- [ ] Reconnect Admin and guest discussion controls, protected routes and visibility-aware
+      polling. Keep the static warning usable on its own.
+- [ ] Scope two-judge consent to a single beverage and active round. Remove carry-over.
+      Lock the initial score while consent is active and allow pre-peer withdrawal to reset
+      consent. Preserve original individual scores during reconciliation and alongside consensus.
+- [ ] Exercise anonymous comparisons, two-person consent, concurrent responses, panel
+      transitions, recovery and draft preservation under the re-enabled routes.
+- [ ] Restore a live discussion Simulation scenario and update the operator documentation.
+- [ ] Verify release routes, privacy and mobile behavior in Chromium. Exercise Safari
+      and Android Chrome on physical devices when available and record the coverage.
+
+The current release uses separate numbered BJCP snapshots and explicit Story publication.
+Casual decisions publish through their own action. For blind parties, enforce the identity
+hold across both sections until all submissions close, and keep Mystery restrictions in
+effect at every projection.

@@ -27,7 +27,7 @@
       <% }else if(it.discussion){ %><%~ include("/partials/judging-discussion",{...it,csrf:it.page.csrfToken}) %><% } %>
     </section>
   <% } %>
-  <% if(it.round){ %>
+  <% if(it.liveDiscussion && it.round){ %>
     <section class="party-section"<% if(!it.discussion){ %> data-discussion data-poll="/api<%= it.casualHref %>/discussion" data-admin-observer<% } %>>
       <% if(!it.discussion){ %>
         <h2>Discussion round <%= it.round.number %></h2>
@@ -36,31 +36,38 @@
       <% } %>
       <%~ include("/partials/judging-action",{...cmd,act:"finish_round",label:"Finish discussion round"}) %>
     </section>
-  <% }else if(it.lastRound?.endReason==="panel"){ %><p class="notice">The last discussion ended because fewer than two judges remained eligible. Submitted scores and revisions were kept.</p><% } %>
+  <% }else if(it.liveDiscussion && it.lastRound?.endReason==="panel"){ %><p class="notice">The last discussion ended because fewer than two judges remained eligible. Submitted scores and revisions were kept.</p><% } %>
   <% if(!it.guarded && it.entry){ %>
     <section class="party-section">
       <h2>Judging review</h2>
       <% if(it.stats){ %>
         <%~ include("/partials/judging-result",{result:it.stats,categories:it.categories}) %>
-        <% if(it.stats.discuss){ %><p class="warning">Discussion recommended · <%= it.stats.spread %>-point spread</p><% } %>
         <% if(it.stats.minimum < 13){ %><p class="warning">At least one score is below the BJCP courtesy minimum of 13.</p><% } %>
         <p><a class="button button--secondary button--touch" href="<%= it.path %>/print">Print all accepted sheets</a></p>
       <% } %>
-      <% if(it.session.scoring==="closed" && it.session.decision==="pending" && !it.round){ %>
-        <% if(it.stats?.count>=2){ %>
+      <% if(it.guestPublication){ %>
+        <p class="notice">Party results publication <%= it.guestPublication.version %> · <%= it.guestPublication.result?.count ?? 0 %> included</p>
+        <% if(it.finalized && it.guestPublication.result?.discuss){ %><p class="warning">A spread of <%= it.guestPublication.result.spread %> points may be worth discussing.</p><% } %>
+      <% } %>
+      <% if(it.session.scoring==="closed" && it.session.decision!=="rejected" && !it.round){ %>
+        <% if(it.liveDiscussion && it.session.decision==="pending" && it.stats?.count>=2){ %>
           <%~ include("/partials/judging-action",{...cmd,act:"start_round",label:"Start discussion round"}) %>
+        <% } %>
+        <% if(it.staged?.count>=2){ %>
           <form method="post" action="<%= it.path %>/control" class="form party-section">
             <input type="hidden" name="_csrf" value="<%= cmd.csrf %>" />
             <input type="hidden" name="expectedVersion" value="<%= cmd.version %>" />
             <label class="field">Agreed consensus (0–50)<input name="consensus" type="number" min="0" max="50" step="1" required value="<%= it.session.consensus ?? "" %>" /></label>
-            <label class="choice"><input type="checkbox" name="confirm" value="1" /> Confirm a consensus outside the current range of <%= it.stats.minimum %>–<%= it.stats.maximum %></label>
+            <label class="choice"><input type="checkbox" name="confirm" value="1" /> Confirm a consensus outside the approved range of <%= it.staged.minimum %>–<%= it.staged.maximum %></label>
             <button class="button button--secondary button--touch" name="act" value="consensus">Save consensus</button>
           </form>
         <% } %>
-        <% if(it.stats){ %><%~ include("/partials/judging-action",{...cmd,act:"approve",label:"Approve judging",confirm:"Confirm the final judging decision."}) %><% } %>
-        <%~ include("/partials/judging-action",{...cmd,act:"reject",label:"Reject judging",confirm:"Confirm the final judging decision."}) %>
+        <% if(it.staged){ %>
+          <p><%= it.staged.count %> approved for the next publication.<% if(it.staged.count<3){ %> Guest access will be limited to personal sheets.<% } %></p>
+          <%~ include("/partials/judging-action",{...cmd,act:"publish_results",label:it.guestPublication ? "Republish party results" : "Publish party results",confirm:"Publish this snapshot of the approved sheets to eligible guests."}) %>
+        <% } %>
+        <% if(it.session.decision==="pending" && !it.guestPublication){ %><%~ include("/partials/judging-action",{...cmd,act:"reject",label:"Reject judging",confirm:"Confirm the final judging decision."}) %><% } %>
       <% } %>
-      <% if(it.session.decision!=="pending"){ %><p>Judging decision · <%= it.session.decision.replaceAll("_"," ") %></p><% } %>
       <% if(it.rows.length){ %>
         <h3>Judge sheets</h3>
         <% for(const row of it.rows){ const evaluation=row.evaluation; %>
@@ -71,9 +78,15 @@
             <% }else{ %><p><%= evaluation.provenance==="blind"?"Blind":"Non-blind" %></p><% } %>
             <% if(evaluation.excludedAt){ %>
               <p>Excluded</p>
-              <% if(it.session.decision==="pending"){ %><%~ include("/partials/judging-action",{...cmd,act:"restore",label:"Restore evaluation",confirm:"Restore this evaluation and clear the current consensus and comparison consent.",hidden:{evaluation:evaluation.id}}) %><% } %>
+              <% if(it.guestPublication){ %>
+                <a class="button button--secondary button--touch" href="<%= it.path %>/restore/<%= evaluation.id %>">Restore evaluation</a>
+              <% }else{ %><%~ include("/partials/judging-action",{...cmd,act:"restore",label:"Restore evaluation",hidden:{evaluation:evaluation.id}}) %><% } %>
             <% }else{ %>
+              <% if(it.session.scoring==="closed"){ %><p><%= evaluation.approved ? "Approved for publication" : "Pending review" %></p><% } %>
               <div class="cluster">
+                <% if(it.session.scoring==="closed" && it.session.decision!=="rejected" && !it.round){ %>
+                  <%~ include("/partials/judging-action",{...cmd,act:evaluation.approved?"unapprove_sheet":"approve_sheet",label:evaluation.approved?"Move to pending review":"Approve sheet",hidden:{evaluation:evaluation.id}}) %>
+                <% } %>
                 <% if(it.session.blind && it.session.scoring==="open" && !evaluation.correctionOpen && evaluation.provenance==="blind"){ %>
                   <%~ include("/partials/judging-action",{...cmd,act:"reopen",label:"Reopen for correction",hidden:{evaluation:evaluation.id}}) %>
                 <% } %>
@@ -84,14 +97,14 @@
           </article>
         <% } %>
       <% } %>
-      <% if(it.canPublish || it.publication){ %>
+      <% if(it.canPublish || it.story){ %>
         <h3>Story publication</h3>
         <% if(it.preview && it.canPublish){ %>
           <p>Story preview</p>
-          <p><strong>BJCP Scoring · <%= it.stats.headline %> / 50 · <%= it.stats.classification %> · <%= it.stats.count %> judges</strong></p>
+          <p><strong>BJCP Scoring · <%= it.guestPublication.result.headline %> / 50 · <%= it.guestPublication.result.classification %> · <%= it.guestPublication.result.count %> judges</strong></p>
           <%~ include("/partials/judging-action",{...cmd,act:"publish",label:"Publish score to Story",confirm:"Publish this score for the beverage."}) %>
         <% }else if(it.canPublish){ %><p><a class="button button--secondary button--touch" href="<%= it.path %>?preview=publish">Preview Story score</a></p><% } %>
-        <% if(it.publication){ %><p>This party supplies the published Story score.</p>
+        <% if(it.story){ %><p><%= it.story.hidden ? "Moderation removed this party’s Story score." : "This party supplies the published Story score." %></p>
           <%~ include("/partials/judging-action",{...cmd,act:"unpublish",label:"Remove Story score",confirm:"Remove this score from the public Story."}) %>
         <% } %>
       <% } %>

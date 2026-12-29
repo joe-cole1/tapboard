@@ -112,6 +112,7 @@ export class JudgingService {
           participantId: null,
           provenance: "solo",
           excludedAt: null,
+          approved: 0,
           correctionOpen: 0,
         };
         this.#repo.insertEvaluation(evaluation);

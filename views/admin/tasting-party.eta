@@ -15,17 +15,8 @@
         <% if(it.unified.activeDiscussion){ %><p class="notice">Discussion is in progress. Finish the round before deciding results.</p><% } %>
       <% }else{ %><p class="muted">Parties close after 24 hours. Individual answers expire 30 days after voting ends if no decision has been made.</p><% } %>
     </div>
-    <% if(!it.closed){ %>
-      <section class="party-section" aria-labelledby="party-answer-count">
-        <%~ include("/partials/section-heading", { id: "party-answer-count", title: "Answers received" }) %>
-        <p class="party-count" aria-live="polite" aria-atomic="true">
-          <strong data-party-status="/api<%= it.path %>/status"><%= it.count %></strong>
-          <a class="text-link" data-party-open href="<%= it.path %>">Refresh count</a>
-        </p>
-        <p data-party-closed hidden>Voting closed. <a class="text-link" href="<%= it.path %>">Review party</a></p>
-      </section>
       <% if(it.share){ %>
-        <section class="party-section" data-party-open aria-labelledby="party-share-title">
+        <section class="party-section" <% if(!it.unified){ %>data-party-open<% } %> aria-labelledby="party-share-title">
           <%~ include("/partials/section-heading", { id: "party-share-title", title: "Share with guests" }) %>
           <div class="party-share">
             <div data-copy-group>
@@ -40,15 +31,25 @@
           </div>
         </section>
       <% } %>
+    <% if(!it.closed){ %>
+      <section class="party-section" aria-labelledby="party-answer-count">
+        <%~ include("/partials/section-heading", { id: "party-answer-count", title: "Answers received" }) %>
+        <p class="party-count" aria-live="polite" aria-atomic="true">
+          <strong data-party-status="/api<%= it.path %>/status"><%= it.count %></strong>
+          <a class="text-link" data-party-open href="<%= it.path %>">Refresh count</a>
+        </p>
+        <p data-party-closed hidden>Voting closed. <a class="text-link" href="<%= it.path %>">Review party</a></p>
+      </section>
       <section class="party-section" data-party-open aria-labelledby="party-end-heading">
         <%~ include("/partials/section-heading", {
           id: "party-end-heading",
           title: "End voting",
-          intro: "Close the guest link and review the combined results before saving.",
+          intro: it.unified?.scoringOpen ? "Close Casual separately or end both sections." : "Close voting and review the answers before publishing.",
         }) %>
         <form action="<%= it.path %>/end" method="post">
           <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
-          <button type="submit" class="button button--secondary button--touch">End voting</button>
+          <% if(it.unified?.scoringOpen){ %><button type="submit" class="button button--secondary button--touch" name="section" value="casual">Close casual voting</button><% } %>
+          <button type="submit" class="button button--secondary button--touch"><%= it.unified?.scoringOpen ? "End all voting" : "End voting" %></button>
         </form>
       </section>
     <% }else{ %>
@@ -124,7 +125,7 @@
               <input type="checkbox" name="green" value="1" />
               <span>Still tastes green<small>Green party tastings stay out of Calibration.</small></span>
             </label>
-            <button type="submit" class="button button--primary button--touch">Approve tasting</button>
+            <button type="submit" class="button button--primary button--touch"><%= it.unified ? "Approve and publish Casual" : "Approve tasting" %></button>
           <% } %>
         </form>
         <% if(!it.decision && !it.unified?.noCasual && !it.unified?.activeDiscussion){ %>

@@ -123,31 +123,33 @@ of the algorithm it describes.
 
 ## Locked BJCP release defaults (`bjcp-judging-r4`)
 
-1. **Partial approvals and reveal.** Approval stages an individual sheet for inclusion.
-   Until the host explicitly publishes, early submitters see a waiting state and can open
-   their own read-only sheet using their fragment recovery link. Approval by itself exposes
-   no peer scores or rolling aggregates. **Publish** atomically creates publication
-   version 1. Late approvals require explicit republication to produce version 2.
-   Keep host score-visibility guards and Mystery restrictions effective throughout.
+1. **Independent publication.** Casual and BJCP close and publish separately. Casual uses
+   **Approve and publish Casual**. Approving an individual BJCP sheet stages it. **Publish
+   party results** atomically freezes a numbered snapshot. Late approvals require explicit
+   republication. One or two approved sheets can publish a limited result with personal
+   sheets only. Group statistics and a public Story score require three approved sheets.
+   **Publish to Story** is a separate host action. In a blind party, published results use
+   the entry number until both sections stop accepting submissions. Story publication
+   waits for the same closure. Mystery restrictions and host score guards still apply.
+   Submitted blind sheets are read-only unless the host reopens them. Non-blind sheets
+   remain editable until scoring closes. Every committed save appends an immutable revision.
 2. **Exclusion and restoration.** Soft-exclude with `excluded_at` and retain the original
-   sheet and revisions. Before publication, one tap on **Restore** clears `excluded_at`
+   sheet and revisions. Before BJCP publication, one tap on **Restore** clears `excluded_at`
    and returns the sheet to `pending_review` without a publication preview or a session
-   version increment. After publication, both **Exclude** and **Restore** require the
-   post-publication moderation preview and increment the judging session version.
-3. **Two-judge consent.** Scope consent to a single beer and active discussion round.
+   version increment. After publication, **Exclude** and **Restore** require a preview
+   and increment the session version. Restoring a sheet can automatically reinstate a
+   Story score that moderation hid, when the preview confirms that the score qualifies.
+3. **Two-judge consent (post-cutover).** Scope consent to a single beer and active round.
    Start each round with fresh consent. Consent locks that judge's initial score while it
    remains in effect. Withdrawal before the peer consents resets consent. Once both judges
-   consent, consent stays active through reconciliation. Preserve the two original scores
-   alongside any consensus score.
-4. **Release scope.** Ship structured scoring for `beer-2021`, `mead-2026` and
-   `cider-2025-v2` (including perry), mobile dual-tab evaluation, lazy participant
-   allocation up to 100, fragment recovery links, host score-visibility guards,
-   session-versioned post-publication exclusion previews, and a static post-reveal
-   warning for a spread greater than seven points. Reserve additive SQLite hooks and
-   store individual and consensus scores separately. Live judge discussion rounds belong
-   to the post-cutover `v3.1.0` release. Flag any existing live discussion routes, controls,
-   polling or fixture behavior during the release audit so the operator can decide
-   whether to gate or trim them before merge.
+   consent, consent stays active through reconciliation. Preserve the original individual
+   scores alongside any consensus score.
+4. **Release scope.** Ship `beer-2021`, `mead-2026` and `cider-2025-v2` (including perry),
+   mobile dual-tab evaluation, lazy participant allocation up to 100, fragment recovery,
+   score-visibility guards, versioned moderation and a static post-reveal warning for a
+   spread greater than seven points. Gate live discussion until `v3.1.0`. Keep the domain
+   code, tests and additive schema. Track the deferred work in the
+   [judging release handoff](docs/development.md#bjcp-judging-release-handoff).
 
 ## Pre-Refactor Guardrails
 

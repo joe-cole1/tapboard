@@ -156,7 +156,10 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
     const { party, count, totals } = partyService.admin(id);
     const path = detailPath(id);
     const drink = d.beverageService.getBeverage(party.beverageId).effectivePresentation.name;
-    const share = guestLink(d.canonicalOrigin, party.endedAt ? null : party.code);
+    const share = guestLink(
+      d.canonicalOrigin,
+      party.endedAt && unified?.session.scoring !== "open" ? null : party.code,
+    );
     const bars =
       totals &&
       (party.beer ? axes : otherAxes).map((key) => {
@@ -194,6 +197,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
       unified: unified && {
         version: unified.session.version,
         activeDiscussion: !!unified.round,
+        scoringOpen: unified.session.scoring === "open",
         judgingHref: path + "/judging",
         noCasual: count === 0 && !!party.endedAt,
       },
@@ -369,13 +373,15 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
     root + "/:partyId/end",
     (params) => detailPath(params.partyId!),
     (form, _context, params) => {
-      rejectUnknownKeys(form, ["_csrf"]);
+      rejectUnknownKeys(form, ["_csrf", "section"]);
       const id = requireUuid(params.partyId, "party");
-      if (d.partyJudgingService.isUnifiedId(id)) d.partyJudgingService.closeAll(id);
-      else partyService.end(id);
+      if (d.partyJudgingService.isUnifiedId(id)) {
+        if (form.section === "casual") d.partyJudgingService.closeCasual(id);
+        else d.partyJudgingService.closeAll(id);
+      } else partyService.end(id);
     },
-    "Voting ended.",
-    { maxBytes: 1024, maxFields: 1 },
+    "Voting updated.",
+    { maxBytes: 1024, maxFields: 2 },
   );
 
   for (const decision of ["approved", "rejected"] as const) {

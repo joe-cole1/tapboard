@@ -36,6 +36,7 @@ export interface JudgingSession {
   hostJudging: number;
   hostOverrideAt: string | null;
   scoring: "disabled" | "open" | "closed";
+  scoringClosedAt: string | null;
   decision: JudgingDecision;
   retentionDays: number | null;
   revokedAt: string | null;
@@ -53,7 +54,19 @@ export interface Evaluation {
   judge: JudgeProfile;
   provenance: "solo" | "blind" | "non_blind" | "host" | "host_override";
   excludedAt: string | null;
+  approved: number;
   correctionOpen: number;
+}
+
+export interface PublishedMember {
+  id: string;
+  revision: number;
+}
+
+export interface PublishedJudging {
+  version: number;
+  members: readonly PublishedMember[];
+  result: Statistics | null;
 }
 
 export interface Revision {

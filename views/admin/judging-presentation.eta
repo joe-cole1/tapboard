@@ -4,14 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
-  <title><%= it.name ?? "Tasting party" %> · Tapboard</title>
+  <title><%= it.name ?? (it.entryNumber ? "Entry " + it.entryNumber : "Tasting party") %> · Tapboard</title>
   <link rel="stylesheet" href="/assets/css/tokens.css" />
   <link rel="stylesheet" href="/assets/css/components.css" />
   <link rel="stylesheet" href="<%= it.stylesheet %>" />
 </head>
 <body>
 <main class="party-page taste-sheet" id="main-content" data-party-refresh="<%= it.refreshHref %>">
-  <h1><%= it.name ?? "Tasting party" %></h1>
+  <h1><%= it.name ?? (it.entryNumber ? "Entry " + it.entryNumber : "Tasting party") %></h1>
   <p><%= it.count %> participants · <%= it.casualCount %> casual answers · <%= it.sheets %> judge sheets</p>
   <p><%= it.open ? "Casual voting open" : "Casual voting closed" %><%= it.scoring === "disabled" ? "" : it.scoring === "open" ? " · Scoring open" : " · Scoring closed" %></p>
   <% if(it.round){ %><h2>Discussion round <%= it.round %></h2><p><%= it.completed %> of <%= it.eligible %> responded</p><% } %>
