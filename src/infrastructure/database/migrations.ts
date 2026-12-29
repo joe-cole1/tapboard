@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 8;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2339,6 +2339,204 @@ ALTER TABLE tasting_parties ADD COLUMN started_off_tap INTEGER NOT NULL DEFAULT 
   CHECK (started_off_tap IN (0, 1) AND (started_off_tap = 0 OR fill_id IS NULL));
 CREATE UNIQUE INDEX idx_tasting_parties_one_open_off_tap ON tasting_parties (beverage_id)
   WHERE started_off_tap = 1 AND ended_at IS NULL;
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 7,
+    name: "activities-and-judging",
+    apply(database): undefined {
+      database.execute(`
+ALTER TABLE tasting_settings ADD COLUMN guest_retention_days INTEGER CHECK (guest_retention_days > 0);
+
+ALTER TABLE tasting_parties ADD COLUMN participant_version INTEGER NOT NULL DEFAULT 1
+  CHECK (participant_version IN (1, 2));
+
+ALTER TABLE tasting_parties ADD COLUMN casual_frozen_totals TEXT
+  CHECK (casual_frozen_totals IS NULL OR (json_valid(casual_frozen_totals)
+    AND json_type(casual_frozen_totals) = 'object' AND ended_at IS NOT NULL AND participant_version = 2));
+
+CREATE TABLE party_judging_sessions (
+  party_id TEXT PRIMARY KEY NOT NULL REFERENCES tasting_parties(id) ON DELETE CASCADE,
+  snapshot TEXT NOT NULL CHECK (json_valid(snapshot) AND json_type(snapshot) = 'object'),
+  blind INTEGER NOT NULL CHECK (blind IN (0, 1)),
+  host_judging INTEGER NOT NULL CHECK (host_judging IN (0, 1)),
+  host_override_at TEXT,
+  scoring TEXT NOT NULL CHECK (scoring IN ('disabled', 'open', 'closed')),
+  decision TEXT NOT NULL DEFAULT 'pending'
+    CHECK (decision IN ('pending', 'approved', 'rejected', 'not_applicable')),
+  retention_days INTEGER CHECK (retention_days > 0),
+  revoked_at TEXT,
+  consensus INTEGER CHECK (consensus BETWEEN 0 AND 50),
+  result TEXT CHECK (result IS NULL OR (json_valid(result) AND json_type(result) = 'object')),
+  version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0)
+);
+
+CREATE TABLE tasting_party_participants (
+  id TEXT PRIMARY KEY NOT NULL,
+  party_id TEXT NOT NULL REFERENCES tasting_parties(id) ON DELETE CASCADE,
+  receipt INTEGER NOT NULL CHECK (receipt BETWEEN 1 AND 100),
+  is_host INTEGER NOT NULL CHECK (is_host IN (0, 1)),
+  first_submission_id TEXT NOT NULL CHECK (length(first_submission_id) = 36),
+  first_submission_digest TEXT NOT NULL CHECK (length(first_submission_digest) = 64),
+  created_at TEXT NOT NULL,
+  UNIQUE (party_id, id),
+  UNIQUE (party_id, receipt),
+  UNIQUE (party_id, first_submission_id)
+);
+CREATE UNIQUE INDEX idx_tasting_participants_host ON tasting_party_participants(party_id)
+  WHERE is_host = 1;
+
+CREATE TABLE tasting_participant_credentials (
+  participant_id TEXT PRIMARY KEY NOT NULL REFERENCES tasting_party_participants(id) ON DELETE CASCADE,
+  session_digest TEXT UNIQUE CHECK (session_digest IS NULL OR length(session_digest) = 64),
+  recovery_digest TEXT UNIQUE CHECK (recovery_digest IS NULL OR length(recovery_digest) = 64),
+  initial_browser_digest TEXT CHECK (initial_browser_digest IS NULL OR length(initial_browser_digest) = 64),
+  expires_at TEXT,
+  revoked_at TEXT
+);
+CREATE INDEX idx_tasting_credentials_expiry ON tasting_participant_credentials(expires_at)
+  WHERE expires_at IS NOT NULL;
+
+ALTER TABLE tasting_party_answers ADD COLUMN participant_id TEXT
+  REFERENCES tasting_party_participants(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX idx_tasting_answers_participant ON tasting_party_answers(participant_id)
+  WHERE participant_id IS NOT NULL;
+
+CREATE TABLE judging_evaluations (
+  id TEXT PRIMARY KEY NOT NULL,
+  beverage_id TEXT NOT NULL REFERENCES beverages(id) ON DELETE CASCADE,
+  party_id TEXT REFERENCES party_judging_sessions(party_id) ON DELETE CASCADE,
+  participant_id TEXT UNIQUE,
+  created_at TEXT NOT NULL,
+  snapshot TEXT CHECK (snapshot IS NULL OR (json_valid(snapshot) AND json_type(snapshot) = 'object')),
+  judge TEXT NOT NULL CHECK (json_valid(judge) AND json_type(judge) = 'object'),
+  provenance TEXT NOT NULL CHECK (provenance IN ('solo', 'blind', 'non_blind', 'host', 'host_override')),
+  excluded_at TEXT,
+  correction_open INTEGER NOT NULL DEFAULT 0 CHECK (correction_open IN (0, 1)),
+  UNIQUE (party_id, id),
+  FOREIGN KEY (party_id, participant_id) REFERENCES tasting_party_participants(party_id, id) ON DELETE CASCADE,
+  CHECK ((party_id IS NULL AND participant_id IS NULL AND snapshot IS NOT NULL)
+      OR (party_id IS NOT NULL AND participant_id IS NOT NULL AND snapshot IS NULL))
+);
+CREATE INDEX idx_judging_evaluations_history ON judging_evaluations(beverage_id, created_at DESC);
+CREATE INDEX idx_judging_evaluations_party ON judging_evaluations(party_id, excluded_at);
+
+CREATE TABLE judging_evaluation_revisions (
+  evaluation_id TEXT NOT NULL REFERENCES judging_evaluations(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  submission_id TEXT NOT NULL CHECK (length(submission_id) = 36),
+  submission_digest TEXT NOT NULL CHECK (length(submission_digest) = 64),
+  created_at TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('initial', 'edit', 'correction', 'discussion', 'confirmed')),
+  total INTEGER NOT NULL CHECK (total BETWEEN 0 AND 50),
+  sheet TEXT NOT NULL CHECK (json_valid(sheet) AND json_type(sheet) = 'object'),
+  PRIMARY KEY (evaluation_id, revision),
+  UNIQUE (evaluation_id, submission_id)
+) WITHOUT ROWID;
+CREATE TRIGGER judging_revisions_immutable BEFORE UPDATE ON judging_evaluation_revisions
+  BEGIN SELECT RAISE(ABORT, 'Judging revisions are immutable'); END;
+
+CREATE TABLE judging_discussion_rounds (
+  id TEXT PRIMARY KEY NOT NULL,
+  party_id TEXT NOT NULL REFERENCES party_judging_sessions(party_id) ON DELETE CASCADE,
+  number INTEGER NOT NULL CHECK (number > 0),
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  end_reason TEXT CHECK (end_reason IN ('host', 'panel')),
+  UNIQUE (party_id, number),
+  UNIQUE (party_id, id)
+);
+CREATE UNIQUE INDEX idx_judging_discussion_active ON judging_discussion_rounds(party_id)
+  WHERE ended_at IS NULL;
+
+CREATE TABLE judging_discussion_responses (
+  party_id TEXT NOT NULL,
+  round_id TEXT NOT NULL,
+  evaluation_id TEXT NOT NULL,
+  label INTEGER NOT NULL CHECK (label BETWEEN 1 AND 100),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'revised', 'ineligible')),
+  consent INTEGER CHECK (consent IN (0, 1)),
+  revision INTEGER,
+  responded_at TEXT,
+  PRIMARY KEY (round_id, evaluation_id),
+  UNIQUE (round_id, label),
+  FOREIGN KEY (party_id, round_id) REFERENCES judging_discussion_rounds(party_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (party_id, evaluation_id) REFERENCES judging_evaluations(party_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (evaluation_id, revision) REFERENCES judging_evaluation_revisions(evaluation_id, revision) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+CREATE TABLE judging_events (
+  id INTEGER PRIMARY KEY,
+  party_id TEXT NOT NULL REFERENCES party_judging_sessions(party_id) ON DELETE CASCADE,
+  evaluation_id TEXT REFERENCES judging_evaluations(id) ON DELETE CASCADE,
+  occurred_at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  detail TEXT CHECK (detail IS NULL OR (json_valid(detail) AND json_type(detail) = 'object'))
+);
+CREATE INDEX idx_judging_events_party ON judging_events(party_id, id);
+
+CREATE TABLE judging_story_publications (
+  beverage_id TEXT PRIMARY KEY NOT NULL REFERENCES beverages(id) ON DELETE CASCADE,
+  party_id TEXT NOT NULL UNIQUE REFERENCES party_judging_sessions(party_id) ON DELETE CASCADE,
+  published_at TEXT NOT NULL,
+  score INTEGER NOT NULL CHECK (score BETWEEN 0 AND 50),
+  judge_count INTEGER NOT NULL CHECK (judge_count BETWEEN 3 AND 100)
+);
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 8,
+    name: "independent-judging-publications",
+    apply(database): undefined {
+      database.execute(`
+ALTER TABLE party_judging_sessions ADD COLUMN scoring_closed_at TEXT;
+UPDATE party_judging_sessions SET scoring_closed_at = coalesce(
+  (SELECT max(occurred_at) FROM judging_events
+    WHERE party_id = party_judging_sessions.party_id AND kind = 'scoring_closed'),
+  (SELECT coalesce(ended_at, started_at) FROM tasting_parties WHERE id = party_id))
+  WHERE scoring = 'closed';
+
+ALTER TABLE judging_evaluations ADD COLUMN approved INTEGER NOT NULL DEFAULT 0
+  CHECK (approved IN (0, 1));
+UPDATE judging_evaluations SET approved = 1
+  WHERE excluded_at IS NULL AND party_id IN (
+    SELECT party_id FROM party_judging_sessions WHERE decision = 'approved'
+  );
+
+CREATE TABLE judging_party_publications (
+  party_id TEXT NOT NULL REFERENCES party_judging_sessions(party_id) ON DELETE CASCADE,
+  version INTEGER NOT NULL CHECK (version > 0),
+  published_at TEXT NOT NULL,
+  members TEXT NOT NULL CHECK (json_valid(members) AND json_type(members) = 'array'),
+  result TEXT CHECK (result IS NULL OR (json_valid(result) AND json_type(result) = 'object')),
+  PRIMARY KEY (party_id, version)
+) WITHOUT ROWID;
+
+CREATE TRIGGER judging_publications_immutable BEFORE UPDATE ON judging_party_publications
+  BEGIN SELECT RAISE(ABORT, 'Judging publications are immutable'); END;
+
+ALTER TABLE judging_story_publications ADD COLUMN snapshot_version INTEGER CHECK (snapshot_version > 0);
+ALTER TABLE judging_story_publications ADD COLUMN moderation_hidden INTEGER NOT NULL DEFAULT 0
+  CHECK (moderation_hidden IN (0, 1));
+
+INSERT INTO judging_party_publications(party_id,version,published_at,members,result)
+SELECT p.party_id,1,p.published_at,(
+  SELECT json_group_array(json_object('id',e.id,'revision',r.revision))
+  FROM judging_evaluations e JOIN judging_evaluation_revisions r ON r.evaluation_id = e.id
+  WHERE e.party_id = p.party_id AND e.approved = 1 AND r.revision = (
+    SELECT max(revision) FROM judging_evaluation_revisions WHERE evaluation_id = e.id
+  )
+), s.result
+FROM judging_story_publications p JOIN party_judging_sessions s ON s.party_id = p.party_id;
+UPDATE judging_story_publications SET snapshot_version = 1;
+
+UPDATE judging_discussion_rounds SET
+  ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), end_reason = 'host'
+  WHERE ended_at IS NULL;
 `);
       return undefined;
     },

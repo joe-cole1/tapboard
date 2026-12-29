@@ -33,6 +33,8 @@ import type { OutboundService } from "../outbound/service.ts";
 import type { SystemService } from "../system/index.ts";
 
 export interface WebRouteDependencies {
+  readonly partyJudgingService: import("../judging/party-service.ts").PartyJudgingService;
+  readonly judgingService: import("../judging/service.ts").JudgingService;
   readonly tastingService: import("../tasting/service.ts").TastingService;
   readonly tastingPartyService: import("../tasting-parties/service.ts").TastingPartyService;
   readonly readCalibration: ReturnType<
@@ -263,6 +265,7 @@ export type RegisterSystemPagesDependencies = Pick<
   | "renderer"
   | "router"
   | "systemService"
+  | "partyJudgingService"
   | "tastingService"
   | "trustedProxies"
 >;
@@ -281,7 +284,13 @@ export type RegisterAdminTapWarsApiDependencies = Pick<
 >;
 export type RegisterSystemMutationsDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "logger" | "router" | "systemService" | "tastingService"
+  | "authService"
+  | "canonicalOrigin"
+  | "logger"
+  | "router"
+  | "systemService"
+  | "tastingService"
+  | "partyJudgingService"
 >;
 export type RegisterDisplayMutationsDependencies = Pick<
   WebRouteDependencies,

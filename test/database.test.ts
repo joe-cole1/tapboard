@@ -215,6 +215,10 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "index", name: "idx_health_incidents_resolved_at" },
         { type: "index", name: "idx_health_incidents_tap_opened" },
         { type: "index", name: "idx_health_leak_samples_tap_time" },
+        { type: "index", name: "idx_judging_discussion_active" },
+        { type: "index", name: "idx_judging_evaluations_history" },
+        { type: "index", name: "idx_judging_evaluations_party" },
+        { type: "index", name: "idx_judging_events_party" },
         { type: "index", name: "idx_keg_maintenance_keg_recorded" },
         { type: "index", name: "idx_keg_tare_history_keg_recorded" },
         { type: "index", name: "idx_outbound_deliveries_destination_state" },
@@ -241,6 +245,9 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "index", name: "idx_tap_wars_one_published_completed" },
         { type: "index", name: "idx_tap_wars_one_unfinished" },
         { type: "index", name: "idx_taps_tap_number" },
+        { type: "index", name: "idx_tasting_answers_participant" },
+        { type: "index", name: "idx_tasting_credentials_expiry" },
+        { type: "index", name: "idx_tasting_participants_host" },
         { type: "index", name: "idx_tasting_parties_beverage" },
         { type: "index", name: "idx_tasting_parties_fill" },
         { type: "index", name: "idx_tasting_parties_one_open" },
@@ -313,6 +320,13 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "health_tap_overrides" },
         { type: "table", name: "health_threshold_global_config" },
         { type: "table", name: "health_threshold_tap_overrides" },
+        { type: "table", name: "judging_discussion_responses" },
+        { type: "table", name: "judging_discussion_rounds" },
+        { type: "table", name: "judging_evaluation_revisions" },
+        { type: "table", name: "judging_evaluations" },
+        { type: "table", name: "judging_events" },
+        { type: "table", name: "judging_party_publications" },
+        { type: "table", name: "judging_story_publications" },
         { type: "table", name: "keg_maintenance_records" },
         { type: "table", name: "keg_tare_history" },
         { type: "table", name: "kegs" },
@@ -329,6 +343,7 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "outbox_degradation" },
         { type: "table", name: "outbox_overflow_incidents" },
         { type: "table", name: "outbox_retention" },
+        { type: "table", name: "party_judging_sessions" },
         { type: "table", name: "pours" },
         { type: "table", name: "read_clients" },
         { type: "table", name: "schema_migrations" },
@@ -349,8 +364,10 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "tap_war_competitors" },
         { type: "table", name: "tap_wars" },
         { type: "table", name: "taps" },
+        { type: "table", name: "tasting_participant_credentials" },
         { type: "table", name: "tasting_parties" },
         { type: "table", name: "tasting_party_answers" },
+        { type: "table", name: "tasting_party_participants" },
         { type: "table", name: "tasting_settings" },
         { type: "table", name: "telemetry_epoch_flow_state" },
         { type: "table", name: "telemetry_epoch_samples" },
@@ -366,6 +383,8 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "telemetry_source_tap_readings" },
         { type: "table", name: "telemetry_source_tap_status" },
         { type: "table", name: "telemetry_sources" },
+        { type: "trigger", name: "judging_publications_immutable" },
+        { type: "trigger", name: "judging_revisions_immutable" },
         { type: "trigger", name: "trg_activity_log_no_update" },
         { type: "trigger", name: "trg_deletion_audit_no_delete" },
         { type: "trigger", name: "trg_deletion_audit_no_update" },
@@ -423,6 +442,8 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 4, name: "tasting-parties" },
         { version: 5, name: "tasting-party-comparisons" },
         { version: 6, name: "tasting-visibility-and-off-tap-parties" },
+        { version: 7, name: "activities-and-judging" },
+        { version: 8, name: "independent-judging-publications" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -447,7 +468,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      214,
+      233,
     );
     assert.equal(
       database
@@ -2643,7 +2664,15 @@ void test("migration 5 preserves schema 4 parties and answers with the new optio
         },
       ],
     );
-    assert.deepEqual(upgraded.prepare("SELECT * FROM tasting_party_answers").all(), answers);
+    assert.deepEqual(
+      upgraded
+        .prepare("SELECT party_id,answer_id,browser_digest,choices FROM tasting_party_answers")
+        .all(),
+      answers,
+    );
+    assert.deepEqual(upgraded.prepare("SELECT participant_id FROM tasting_party_answers").all(), [
+      { participant_id: null },
+    ]);
     assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
   } finally {
     upgraded.close();

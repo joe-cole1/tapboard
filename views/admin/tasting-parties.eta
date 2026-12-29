@@ -6,15 +6,32 @@
     <%~ include("/partials/admin-messages",{page:it.page}) %>
     <p><a class="text-link" href="<%= it.flavorHref %>"><%= it.id ? "Back to Flavor" : "Back to Beverages" %></a></p>
     <% if(it.id){ %>
-      <p class="muted">Voting closes after 24 hours. If you haven’t decided within 30 days of closure,
-        Tapboard removes individual answers and keeps the totals.</p>
+      <p class="muted">Voting closes after 24 hours.</p>
+      <% if(it.insecure){ %><p class="warning">This installation uses HTTP. Anyone able to monitor the network can read session and recovery credentials sent over HTTP. Use HTTPS on shared networks when possible.</p><% } %>
+      <% if(it.hasOrigin){ %>
+        <form class="form" method="get" action="<%= it.root %>">
+          <input type="hidden" name="beverage" value="<%= it.id %>" />
+          <label class="choice"><input type="checkbox" name="structured" value="1"<% if(it.structured){ %> checked<% } %> /> BJCP Scoring</label>
+          <% if(it.structured && it.setup){ %>
+            <p>Tapboard implements BJCP scoring independently for tasting and education.</p>
+            <label class="field">Beverage type<select name="format">
+              <% for(const option of it.setup.formats){ %><option value="<%= option.value %>"<% if(option.value===it.setup.format){ %> selected<% } %>><%= option.label %></option><% } %>
+            </select></label>
+            <label class="field">Judging style<select name="styleId">
+              <option value="">Select style</option>
+              <% for(const style of it.setup.styles){ %><option value="<%= style.id %>"<% if(style.id===it.setup.selectedStyle?.id){ %> selected<% } %>><%= style.code %> · <%= style.name %><%= style.kind === "provisional" ? " (provisional)" : "" %></option><% } %>
+            </select></label>
+          <% } %>
+          <button class="button button--secondary button--touch" type="submit"><%= it.structured ? "Set judging style" : "Configure scoring" %></button>
+        </form>
+      <% } %>
       <% if(!it.hasOrigin){ %><p class="warning">Configure Tapboard’s external origin before starting a party.</p><% } %>
       <% for(const serving of it.servings){ %>
         <section class="party-section" aria-labelledby="party-serving-<%= serving.key %>">
           <%~ include("/partials/section-heading", { id: "party-serving-" + serving.key, title: serving.label }) %>
           <% if(serving.openHref){ %>
             <p><a class="button button--secondary button--touch" href="<%= serving.openHref %>">Open current party</a></p>
-          <% }else if(it.hasOrigin){ %>
+          <% }else if(it.hasOrigin && (!it.structured || it.setup?.selectedStyle)){ %>
             <form class="form" method="post" action="<%= it.root %>">
               <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
               <input type="hidden" name="id" value="<%= serving.intent %>" />
@@ -55,6 +72,24 @@
                 </label>
                 <p class="muted field__help">Requires engine predictions and the beer’s name and details to be shown.</p>
               <% } %>
+              <% if(it.structured){ %>
+                <input type="hidden" name="structured" value="1" />
+                <input type="hidden" name="format" value="<%= it.setup.format %>" />
+                <input type="hidden" name="styleId" value="<%= it.setup.selectedStyle.id %>" />
+                <label class="field">Blind judging
+                  <select name="blind"><option value="1">On</option><option value="0">Off</option></select>
+                </label>
+                <label class="choice"><input type="checkbox" name="hostOptOut" value="1" /> I am not judging this party</label>
+                <%~ include("/partials/judging-declarations",{setup:it.setup,selected:it.setup.selectedStyle}) %>
+              <% } %>
+              <label class="field">Guest result access
+                <select name="retention">
+                  <option value="default">Use default · <%= it.retentionDays ? it.retentionDays + " days after closure" : "Until revoked" %></option>
+                  <option value="forever">Until revoked</option>
+                  <option value="timed">Expire after a number of days</option>
+                </select>
+              </label>
+              <label class="field">Days after voting closes<input name="retentionDays" type="number" min="1" max="36500" value="<%= it.retentionDays ?? 90 %>" /></label>
               <p class="muted field__help">These choices are fixed once the party starts.</p>
               <button type="submit" class="button button--primary button--touch">Start party</button>
             </form>

@@ -1,3 +1,4 @@
+import { wholePoint } from "../../judging/scoring.ts";
 import { connectionsBadge } from "./connection-presentation.ts";
 import { CURRENT_SCHEMA_VERSION } from "../../../infrastructure/database/migrations.ts";
 import { clientAddress } from "../../../infrastructure/http/security/client-address.ts";
@@ -112,6 +113,7 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
             units: unitSystem,
           },
           tasting: dependencies.tastingService.guidanceDefaults(),
+          guestRetentionDays: dependencies.partyJudgingService.defaults(),
           display,
           timeZoneGroups: timeZoneGroups(timeZone),
           sessionPolicy: dependencies.authService.getSessionPolicy(),
@@ -204,6 +206,18 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       },
       validationFields: validationFieldsFor(tastingFields),
     },
+  );
+  registerAdminAction(
+    dependencies,
+    "/admin/system/guest-retention",
+    "/admin/system",
+    (form) => {
+      systemFormFields(form, ["days"]);
+      const days = form.days ? wholePoint(form.days, 36500, "days") : null;
+      if (days === 0) invalidForm("Enter a positive number of days or leave it empty.", "days");
+      dependencies.partyJudgingService.setDefaults(days);
+    },
+    "Guest access default saved.",
   );
   const sessionPolicyFields = ["inactivityMinutes", "absoluteMinutes", "expectedRevision"] as const;
   const saveSessionPolicy = (form: Readonly<Record<string, string>>, context: AdminContext) => {

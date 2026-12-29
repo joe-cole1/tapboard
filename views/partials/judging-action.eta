@@ -1,0 +1,7 @@
+<form method="post" action="<%= it.path %>/control" class="<%= it.formClass ?? "" %>">
+  <input type="hidden" name="_csrf" value="<%= it.csrf %>" />
+  <input type="hidden" name="expectedVersion" value="<%= it.version %>" />
+  <% for(const [name,value] of Object.entries(it.hidden ?? {})){ %><input type="hidden" name="<%= name %>" value="<%= value %>" /><% } %>
+  <% if(it.confirm){ %><label class="choice"><input type="checkbox" name="confirm" value="1" required /><%= it.confirm %></label><% } %>
+  <button type="submit" name="act" value="<%= it.act %>" class="button button--<%= it.danger ? "danger" : "secondary" %> button--touch"><%= it.label %></button>
+</form>

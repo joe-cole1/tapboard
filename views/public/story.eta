@@ -32,6 +32,11 @@
         <% if (presentation.description) { %><p><%= presentation.description %></p><% } %>
       </div>
     </section>
+    <% if(story.judging){ %><section aria-labelledby="story-judging">
+      <h2 id="story-judging">BJCP Scoring</h2>
+      <p><strong><%= story.judging.score %> / 50</strong> · <%= story.judging.classification %></p>
+      <p><%= story.judging.count %> judges</p>
+    </section><% } %>
     <% if(it.showFlavorProfile){ %><section aria-labelledby="story-sensory"><%~ include("/partials/flavor-profile",{profile:story.flavorProfile,registry:it.registry,summary:presentation.description?null:story.flavor?.summary}) %></section><% } %>
     <section aria-labelledby="story-recipes">
       <h2 id="story-recipes">Recipe</h2>

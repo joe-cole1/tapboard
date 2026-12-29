@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title><%= it.name ?? (it.entryNumber ? "Entry " + it.entryNumber : "Tasting party") %> · Tapboard</title>
+  <link rel="stylesheet" href="/assets/css/tokens.css" />
+  <link rel="stylesheet" href="/assets/css/components.css" />
+  <link rel="stylesheet" href="<%= it.stylesheet %>" />
+</head>
+<body>
+<main class="party-page taste-sheet" id="main-content" data-party-refresh="<%= it.refreshHref %>">
+  <h1><%= it.name ?? (it.entryNumber ? "Entry " + it.entryNumber : "Tasting party") %></h1>
+  <p><%= it.count %> participants · <%= it.casualCount %> casual answers · <%= it.sheets %> judge sheets</p>
+  <p><%= it.open ? "Casual voting open" : "Casual voting closed" %><%= it.scoring === "disabled" ? "" : it.scoring === "open" ? " · Scoring open" : " · Scoring closed" %></p>
+  <% if(it.round){ %><h2>Discussion round <%= it.round %></h2><p><%= it.completed %> of <%= it.eligible %> responded</p><% } %>
+  <% if(it.share && (it.open || it.round)){ %>
+    <p><img src="<%= it.qr %>" alt="QR code for the tasting party" /></p>
+    <p><a class="text-link" href="<%= it.share %>">Open tasting party</a></p>
+  <% } %>
+  <% if(it.comparison){ %><%~ include("/partials/party-comparison",it.comparison) %><% } %>
+  <% if(it.result){ %><%~ include("/partials/judging-result",{result:it.result,guest:true}) %><% } %>
+  <button class="button button--secondary" type="button" data-party-fullscreen hidden>Full screen</button>
+</main>
+<script type="module" src="/assets/js/tasting-party.js"></script>
+</body>
+</html>

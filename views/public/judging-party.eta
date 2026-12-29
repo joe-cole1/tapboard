@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title><%= it.title ?? "Tasting party" %> · Tapboard</title>
+  <link rel="icon" href="/assets/img/favicon.svg" />
+  <link rel="stylesheet" href="/assets/css/tokens.css" />
+  <link rel="stylesheet" href="/assets/css/components.css" />
+  <link rel="stylesheet" href="/assets/css/judging.css" />
+  <link rel="stylesheet" href="<%= it.stylesheet %>" />
+</head>
+<body>
+<main class="party-page taste-sheet" id="main-content" data-private-party data-party-scope="<%= it.partyScope ?? "" %>">
+  <h1><%= it.title ?? "Tasting party" %></h1>
+  <% if(it.error){ %><p class="error" role="alert" tabindex="-1"><%= it.error %></p><% } %>
+  <% if(it.clearDraft){ %><span data-clear-draft="<%= it.clearDraft %>" hidden></span><% } %>
+  <% if(it.blocked){ %>
+    <p>This participant session has ended. Return with your recovery link if you still have access.</p>
+  <% }else if(it.path){ %>
+    <% if(it.notice){ %><p class="notice" role="status"><%= it.notice %></p><% } %>
+    <% if(it.hasEntry){ %>
+      <nav class="tabs" aria-label="Evaluation sections"><ul class="tabs__list">
+        <% if(it.scoring === "open" || it.hasSheet){ %><li><a class="tabs__link" href="<%= it.path %>?section=scoring"<% if(it.section==="scoring"){ %> aria-current="page"<% } %>>BJCP Scoring<%= it.hasSheet ? " · Saved" : "" %></a></li><% } %>
+        <li><a class="tabs__link" href="<%= it.path %>?section=casual"<% if(it.section==="casual"){ %> aria-current="page"<% } %>>Tasting<%= it.comparison ? " · Saved" : "" %></a></li>
+      </ul></nav>
+      <% if(it.entry){ %><%~ include("/partials/judging-entry",it.entry) %><% } %>
+      <% if(it.scoring === "closed" && !it.hasSheet){ %><p>Judging is closed.</p><% } %>
+    <% } %>
+    <% if(it.section === "casual"){ %>
+      <% if(it.editingCasual){ %>
+        <% if(it.casual.facts.length){ %><p class="party-facts muted"><%= it.casual.facts.join(" · ") %></p><% } %>
+        <p>Choose the flavors you taste. Unanswered bars are skipped.</p>
+        <%~ include("/partials/party-casual-form",it.casual) %>
+      <% }else if(it.comparison){ %>
+        <p class="notice" role="status">Your tasting is saved.</p>
+        <% if(it.casualOpen){ %><p><a class="button button--secondary" href="<%= it.path %>?section=casual&amp;edit=1">Edit my answer</a></p><% } %>
+        <%~ include("/partials/party-comparison",it.comparison) %>
+      <% }else{ %><p>Casual voting is closed.</p><% } %>
+    <% }else if(it.editor){ %>
+      <% if(it.discussion){ %><%~ include("/partials/judging-discussion",{...it,csrf:null}) %><% } %>
+      <% if(it.showScoreForm){ %>
+        <%~ include("/partials/judging-form",{...it,path:it.path+"/scoring",draftKey:it.scoreDraftKey,submitLabel:it.discussion?"Save discussion response":"Submit evaluation",canConfirm:it.discussion?.status==="pending"}) %>
+      <% }else if(it.hasSheet){ %>
+        <p class="notice" role="status"><%= it.scoring === "closed" ? "Scoring is closed." : "Your evaluation is saved." %></p>
+        <% if(it.canScore){ %><p><a class="button button--secondary" href="<%= it.path %>?edit=1">Edit evaluation</a></p><% } %>
+        <%~ include("/partials/judging-readout",{editor:it.editor}) %>
+        <p><a class="text-link" href="<%= it.path %>/print">Print my evaluation</a></p>
+      <% }else{ %><p>Judging is closed.</p><% } %>
+    <% } %>
+    <% if(it.hasSheet && !it.publicationVersion){ %><p class="notice">Your sheet is saved. Waiting for the host to publish judging results.</p>
+    <% }else if(it.hasSheet && !it.result){ %><p class="notice">Published results are limited to personal sheets here.</p><% } %>
+    <% if(it.result){ %><%~ include("/partials/judging-result",{result:it.result,entry:it.editor?.entry,guest:true}) %><% } %>
+  <% } %>
+  <% if(it.path){ %>
+    <section class="party-section">
+      <p><a class="text-link" href="<%= it.path %>">Refresh party</a></p>
+      <% if(it.receipt){ %>
+        <p>Receipt #<%= it.receipt %></p>
+        <% if(it.withdrawal){ %><form method="post" action="<%= it.path %>/consent">
+          <input type="hidden" name="round" value="<%= it.withdrawal %>" />
+          <button class="button button--secondary button--touch" name="share" value="0">Withdraw comparison consent</button>
+        </form><% } %>
+        <% if(!it.showScoreForm){ %><p><button type="button" class="button button--secondary button--touch" data-forget-profile hidden>Clear saved judge profile</button></p><% } %>
+        <form method="post" action="<%= it.path %>/recovery-link">
+          <button class="button button--secondary button--touch" name="confirm" value="1">Issue a replacement recovery link</button>
+        </form>
+      <% } %>
+      <details class="party-section"><summary>Switch participant</summary>
+        <% if(it.receipt){ %><p>Save your private recovery link before handing this device to the next participant.</p><% } %>
+        <form method="post" action="<%= it.path %>/switch" data-switch-participant>
+          <button class="button button--secondary button--touch" name="confirm" value="1">Confirm participant switch</button>
+        </form>
+      </details>
+    </section>
+  <% } %>
+</main>
+<script type="module" src="/assets/js/tasting-party.js"></script>
+<script type="module" src="/assets/js/judging.js"></script>
+<script type="module" src="/assets/js/judging-party.js"></script>
+</body>
+</html>

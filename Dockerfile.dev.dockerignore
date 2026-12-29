@@ -49,6 +49,7 @@ scripts/**
 tests
 tests/**
 README.md
+AGENTS.md
 CLAUDE.md
 .claude
 .claude/**

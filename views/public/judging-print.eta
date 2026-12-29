@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>BJCP Scoresheet · Tapboard</title>
+  <link rel="stylesheet" href="/assets/css/tokens.css" />
+  <link rel="stylesheet" href="/assets/css/components.css" />
+  <link rel="stylesheet" href="/assets/css/judging.css" />
+  <script type="module" src="/assets/js/judging-print.js"></script>
+</head>
+<body class="judging-print" data-private-print>
+<main class="party-page taste-sheet">
+  <form class="form judging-no-print" method="get">
+    <% if(it.sheetFilter){ %><input type="hidden" name="sheet" value="<%= it.sheetFilter %>" /><% } %>
+    <% if(it.revisionFilter){ %><input type="hidden" name="revision" value="<%= it.revisionFilter %>" /><% } %>
+    <label class="choice"><input type="checkbox" name="email" value="1"<% if(it.email){ %> checked<% } %> /> Include judge email</label>
+    <label class="choice"><input type="checkbox" name="bjcpId" value="1"<% if(it.bjcpId){ %> checked<% } %> /> Include BJCP ID</label>
+    <div class="cluster">
+      <button class="button button--secondary" type="submit">Apply print options</button>
+      <button class="button button--primary" type="button" data-print hidden>Print or save PDF</button>
+    </div>
+  </form>
+  <% if(it.batch){ %>
+    <section><h1>BJCP Scoring · Party summary</h1><% if(it.name){ %><p><%= it.name %></p><% } %>
+      <% if(it.result){ %><%~ include("/partials/judging-result",{result:it.result}) %><% } %>
+    </section>
+  <% } %>
+  <% for(const doc of it.documents){ %>
+    <article class="<%= it.batch ? "judging-print-sheet" : "" %>">
+      <% if(it.batch){ %><h2>BJCP Scoresheet</h2><% }else{ %><h1>BJCP Scoresheet</h1><% } %>
+      <% if(it.name){ %><p><%= it.name %></p><% } %>
+      <p><%= doc.date %> · Revision <%= doc.editor.revision %> · <%= doc.kind %></p>
+      <%~ include("/partials/judging-entry",{...doc.editor.entry,print:true}) %>
+      <p>Judge · <%= doc.editor.judge.displayName %><%= doc.editor.judge.status ? " · " + doc.editor.judge.status : "" %></p>
+      <% if(doc.editor.judge.qualifications.length||doc.editor.judge.otherCredentials){ %><p>Self-reported · <%= [...doc.editor.judge.qualifications,doc.editor.judge.otherCredentials].filter(Boolean).join(" · ") %></p><% } %>
+      <% if(doc.email){ %><p>Email · <%= doc.email %></p><% } %>
+      <% if(doc.bjcpId){ %><p>BJCP ID · <%= doc.bjcpId %></p><% } %>
+      <%~ include("/partials/judging-readout",{editor:doc.editor}) %>
+      <p>Tapboard’s independent implementation of BJCP scoring.</p>
+    </article>
+  <% } %>
+</main>
+</body>
+</html>

@@ -6,6 +6,7 @@ export type Decision = "approved" | "rejected" | "expired";
 
 export interface Party {
   id: string;
+  participantVersion: 1 | 2;
   code: string;
   fillId: string | null;
   startedOffTap: boolean;
@@ -59,12 +60,12 @@ type Row = Omit<
   totals: string | null;
 };
 
-const columns = `SELECT id, code, fill_id AS fillId, started_off_tap AS startedOffTap, beverage_id AS beverageId, beer,
+const columns = `SELECT id, participant_version AS participantVersion, code, fill_id AS fillId, started_off_tap AS startedOffTap, beverage_id AS beverageId, beer,
   show_predictions AS showPredictions, show_beer AS showBeer, predictions,
   show_group_immediately AS showGroupImmediately, bjcp_style_code AS styleCode,
   hide_group_after_fill_deletion AS hideGroupAfterFillDeletion,
   started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason,
-  decided_at AS decidedAt, decision, totals, tasting_id AS tastingId FROM tasting_parties`;
+  decided_at AS decidedAt, decision, coalesce(totals,casual_frozen_totals) AS totals, tasting_id AS tastingId FROM tasting_parties`;
 
 const serving = `SELECT a.id AS assignmentId, f.id AS fillId, f.beverage_id AS beverageId,
   t.id AS tapId, t.tap_number AS tapNumber, t.enabled, m.fill_id IS NOT NULL AS mystery,
@@ -163,13 +164,66 @@ export class PartyRepository {
       .all(beverageId);
   }
 
+  dashboard() {
+    return this.#db
+      .prepare<
+        [],
+        {
+          id: string;
+          beverageId: string;
+          startedAt: string;
+          endedAt: string | null;
+          decision: Decision | null;
+          casualCount: number;
+          participants: number;
+          sheets: number;
+          scoring: "disabled" | "open" | "closed" | null;
+          judgingDecision: "pending" | "approved" | "rejected" | "not_applicable" | null;
+          historicalName: string | null;
+          daysSinceFill: number | null;
+          accepted: number | null;
+          score: number | null;
+          scoreSource: string | null;
+          spread: number | null;
+        }
+      >(
+        `
+        SELECT p.id, p.beverage_id AS beverageId, p.started_at AS startedAt, p.ended_at AS endedAt, p.decision,
+          coalesce(json_extract(coalesce(p.totals,p.casual_frozen_totals), '$.responses'), a.count, 0) AS casualCount,
+          coalesce(u.count, json_extract(coalesce(p.totals,p.casual_frozen_totals), '$.responses'), a.count, 0) AS participants,
+          coalesce(e.count, 0) AS sheets, j.scoring, j.decision AS judgingDecision,
+          json_extract(j.snapshot,'$.name') AS historicalName,
+          json_extract(j.snapshot,'$.daysSinceFill') AS daysSinceFill,
+          CASE WHEN j.scoring <> 'open' OR j.host_judging=0 OR j.host_override_at IS NOT NULL OR e.host_scored > 0
+            THEN json_extract(CASE WHEN published.version IS NULL THEN j.result ELSE published.result END,'$.count') END AS accepted,
+          CASE WHEN j.scoring <> 'open' OR j.host_judging=0 OR j.host_override_at IS NOT NULL OR e.host_scored > 0
+            THEN json_extract(CASE WHEN published.version IS NULL THEN j.result ELSE published.result END,'$.headline') END AS score,
+          CASE WHEN j.scoring <> 'open' OR j.host_judging=0 OR j.host_override_at IS NOT NULL OR e.host_scored > 0
+            THEN CASE WHEN json_extract(CASE WHEN published.version IS NULL THEN j.result ELSE published.result END,'$.consensus') IS NULL
+              THEN 'Average' ELSE 'Consensus' END END AS scoreSource,
+          CASE WHEN j.scoring <> 'open' AND p.ended_at IS NOT NULL
+            THEN json_extract(published.result,'$.spread') END AS spread
+        FROM tasting_parties p
+        LEFT JOIN party_judging_sessions j ON j.party_id = p.id
+        LEFT JOIN judging_party_publications published ON published.party_id = p.id
+          AND published.version = (SELECT max(version) FROM judging_party_publications WHERE party_id = p.id)
+        LEFT JOIN (SELECT party_id, count(*) AS count FROM tasting_party_answers GROUP BY party_id) a ON a.party_id = p.id
+        LEFT JOIN (SELECT party_id, count(*) AS count FROM tasting_party_participants GROUP BY party_id) u ON u.party_id = p.id
+        LEFT JOIN (SELECT party_id, count(*) AS count,
+          sum(provenance IN ('host','host_override')) AS host_scored FROM judging_evaluations GROUP BY party_id) e ON e.party_id = p.id
+        ORDER BY p.started_at DESC, p.id DESC
+      `,
+      )
+      .all();
+  }
+
   insert(party: Omit<Party, "hideGroupAfterFillDeletion">) {
     this.#db
       .prepare(
         `INSERT INTO tasting_parties
        (id, code, fill_id, beverage_id, beer, show_predictions, show_beer, predictions, started_at,
-        show_group_immediately, bjcp_style_code, started_off_tap)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        show_group_immediately, bjcp_style_code, started_off_tap, participant_version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         party.id,
@@ -184,6 +238,7 @@ export class PartyRepository {
         Number(party.showGroupImmediately),
         party.styleCode,
         Number(party.startedOffTap),
+        party.participantVersion,
       );
   }
 
@@ -232,7 +287,7 @@ export class PartyRepository {
   pendingEndedBy(endedBy: string) {
     return this.#db
       .prepare<[string], { id: string }>(
-        "SELECT id FROM tasting_parties WHERE decision IS NULL AND ended_at <= ?",
+        "SELECT id FROM tasting_parties WHERE participant_version=1 AND decision IS NULL AND ended_at <= ?",
       )
       .all(endedBy);
   }
@@ -308,7 +363,70 @@ export class PartyRepository {
         "UPDATE tasting_parties SET decision = ?, totals = ?, tasting_id = ?, decided_at = ? WHERE id = ?",
       )
       .run(decision, JSON.stringify(totals), tastingId, at, id);
-    this.#db.prepare("DELETE FROM tasting_party_answers WHERE party_id = ?").run(id);
+    this.#db
+      .prepare(`DELETE FROM tasting_party_answers WHERE party_id = ? AND participant_id IS NULL`)
+      .run(id);
+    this.cleanupParticipantAnswers(at);
+  }
+
+  participantAnswer(id: string) {
+    const row = this.#db
+      .prepare<[string], { id: string; choices: string }>(
+        "SELECT answer_id AS id, choices FROM tasting_party_answers WHERE participant_id=?",
+      )
+      .get(id);
+    return row && { id: row.id, choices: JSON.parse(row.choices) as PartyAnswer };
+  }
+
+  saveParticipantAnswer(
+    partyId: string,
+    participantId: string,
+    id: string,
+    digest: string,
+    answer: PartyAnswer,
+  ) {
+    this.#db
+      .prepare(
+        `INSERT INTO tasting_party_answers (party_id,answer_id,browser_digest,choices,participant_id)
+      VALUES (?,?,?,?,?) ON CONFLICT(party_id,browser_digest) DO UPDATE SET choices=excluded.choices`,
+      )
+      .run(partyId, id, digest, JSON.stringify(answer), participantId);
+  }
+
+  freezeCasualTotals(id: string, totals: PartyTotals) {
+    this.#db
+      .prepare(
+        `UPDATE tasting_parties SET casual_frozen_totals=? WHERE id=?
+      AND participant_version=2 AND ended_at IS NOT NULL AND totals IS NULL AND casual_frozen_totals IS NULL`,
+      )
+      .run(JSON.stringify(totals), id);
+  }
+
+  cleanupParticipantAnswers(at: string) {
+    this.#db
+      .prepare(
+        `DELETE FROM tasting_party_answers AS answer
+      WHERE answer.participant_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM tasting_parties p
+        JOIN tasting_participant_credentials c ON c.participant_id=answer.participant_id
+        WHERE p.id=answer.party_id AND coalesce(p.totals,p.casual_frozen_totals) IS NOT NULL
+          AND (c.expires_at <= ? OR (c.revoked_at IS NOT NULL AND p.decision IS NOT NULL))
+      )`,
+      )
+      .run(at);
+  }
+
+  setTastingPublic(id: string, isPublic: boolean) {
+    return (
+      this.#db
+        .prepare("UPDATE beverage_tastings SET is_public=? WHERE id=? AND is_public<>?")
+        .run(Number(isPublic), id, Number(isPublic)).changes === 1
+    );
+  }
+
+  mystery(party: Party) {
+    if (!party.fillId) return party.hideGroupAfterFillDeletion;
+    return !!this.#db.prepare("SELECT 1 FROM fill_mystery WHERE fill_id=?").get(party.fillId);
   }
 
   countForFill(id: string) {

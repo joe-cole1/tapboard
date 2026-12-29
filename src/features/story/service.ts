@@ -1,3 +1,4 @@
+import type { PublicJudgingScore } from "./types.ts";
 import { Buffer } from "node:buffer";
 
 import { isApplicationError } from "../../shared/errors.ts";
@@ -82,6 +83,7 @@ const POURING_PHASES: readonly string[] = ["candidate", "pouring", "cooldown"];
 const NOTHING_ON_TAP = "Nothing on this Tap";
 
 export interface PublicStoryServiceDependencies {
+  readonly publishedJudging?: (id: string) => PublicJudgingScore | null;
   readonly latestTasting?: (id: string) => Answers | undefined;
   readonly latestAdminTasting?: (id: string) => Answers | undefined;
   readonly tapService: TapService;
@@ -1133,7 +1135,12 @@ export class PublicStoryService {
       statusMessage: runtime.statusMessage,
     };
 
+    const judging =
+      !policy.enabled && visible(policy, "sensory")
+        ? this.#dependencies.publishedJudging?.(assignment.beverageId)
+        : null;
     return {
+      ...(judging ? { judging } : {}),
       tapNumber: context.tap.tapNumber,
       title,
       accessibleLabel: policy.enabled

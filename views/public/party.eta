@@ -26,26 +26,7 @@
         </ul>
       <% } %>
     </div>
-    <form action="<%= it.path %>" method="post" class="form taste-form">
-      <input type="hidden" name="id" value="<%= it.answerId %>" />
-      <% if(it.error){ %><p class="error" role="alert" tabindex="-1"><%= it.error %></p><% } %>
-      <% for(const bar of it.bars){ %><%~ include("/partials/taste-bar",{bar:{...bar,guest:true,skipped:bar.selected==null}}) %><% } %>
-      <fieldset class="fieldset taste-words" aria-describedby="party-words-hint">
-        <legend>Flavor words</legend>
-        <p class="muted" id="party-words-hint" aria-live="polite" data-hint>Choose up to three.</p>
-        <% const chips = {picks:it.picks,tinted:it.tinted,styleWords:[],unranked:true}; %>
-        <div class="cluster">
-          <%~ include("/partials/word-chips",{...chips,words:it.suggestions}) %>
-          <label class="taste-chip"><input type="checkbox" name="none" value="1"<% if(it.none){ %> checked<% } %> /><span class="taste-chip__check" aria-hidden="true">✓</span>None of these</label>
-        </div>
-        <details class="taste-more"<% if(it.extra.some(w=>it.picks.includes(w))){ %> open<% } %>>
-          <summary class="button button--secondary button--small button--touch">More words</summary>
-          <label class="field" data-filter hidden>Filter words<input type="search" /></label>
-          <div class="cluster"><%~ include("/partials/word-chips",{...chips,words:it.extra}) %></div>
-        </details>
-      </fieldset>
-      <button class="button button--primary button--touch" type="submit"><%= it.answered ? "Update answer" : "Submit answer" %></button>
-    </form>
+    <%~ include("/partials/party-casual-form",it) %>
   <% }else{ %>
     <p class="party-kicker muted">Tasting party</p>
     <h1><%= it.title %></h1>

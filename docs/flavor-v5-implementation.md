@@ -1,8 +1,8 @@
-# Tapboard flavor v5 and guided tasting
+# Tapboard flavor-v5 and guided tasting
 
 This is the approved implementation guide, revision 5. [Flavor model](flavor-model.md) describes the running code. Where the code and this guide disagree about what exists today, trust the code.
 
-Revision 5 adds independent tasting guidance switches, private BJCP style selection, and calibration across all submitted tasting modes. The v5 closeout gives every beer the same six tasting bars.
+Revision 5 adds independent tasting guidance switches, private BJCP style selection, and calibration across all submitted tasting modes. The flavor-v5 closeout gives every beer the same six tasting bars.
 
 Revision 4 keeps revision 3's design and answers an outside review. For PR 2 it changes only section 4: the Body row, the bitterness fallback, two fields on the words and the reason sentences. For PR 3 it changes how answers are worked out and stored, and adds "None of these" and "More bars".
 
@@ -10,20 +10,20 @@ The swipe deck, its server-built cards, fingerprints, re-taste prompts and gener
 
 ## 1. Start here
 
-1. **Read [`CLAUDE.md`](../CLAUDE.md) first.** Its rules apply to every coding agent, and some agents don't load it by themselves.
+1. **Read [`AGENTS.md`](../AGENTS.md) first.** Its rules apply to every coding agent, and some agents don't load it by themselves.
 2. **Look at the design before any UI work** (section 2).
 3. Find the next open row below, and check merged PRs to confirm it.
 
 | PR  | Deliverable                                                                                  | State         |
 | --- | -------------------------------------------------------------------------------------------- | ------------- |
-| 1   | Evidence integrity in the v4 engine                                                          | Merged (#307) |
-| 2   | Engine v5: five-stop estimates, reasons and ranked words. Nothing public changes yet         | Merged (#308) |
+| 1   | Evidence integrity in the flavor-v4 engine                                                   | Merged (#307) |
+| 2   | Engine flavor-v5: five-stop estimates, reasons and ranked words. Nothing public changes yet  | Merged (#308) |
 | 3   | Tastings: storage, the form, the phone tag button and the public Story, **shipped together** | Merged (#309) |
 | 4   | Calibration report                                                                           | Merged (#310) |
 | 5   | Style notes, tasting guidance defaults and calibration across all modes                      | Merged (#311) |
-| 6   | Six-bar beer form and v5 review fixes                                                        | Merged (#312) |
+| 6   | Six-bar beer form and flavor-v5 review fixes                                                 | Merged (#312) |
 
-Flavor v5 is complete.
+flavor-v5 is complete.
 
 PR 3 ships as one piece so that nobody saves a tasting that guests can't see. If it is too large to review, the migration and repository may go first, because nothing reads them yet.
 
@@ -87,9 +87,9 @@ Malt and alcohol warmth are no longer rated. ABV stays on the Story as a number.
 
 **On the Story and in `flavorProfile.axes`**, guests see the bars with values in the same order. Hop aroma is omitted at None and Subtle. Roast and Tartness are omitted at None. This applies to recipe estimates, typed values and tasting values.
 
-## 4. PR 2: engine v5
+## 4. PR 2: engine flavor-v5
 
-The engine stays pure: no database, network, clock, style or tasting input. Changing only a beer's style must not change its output. Reuse the v4 resolution, coverage rules, curves and hop and roast weights as merged in PR 1. This PR adds the v5 result beside v4; PR 3 switches the callers and deletes the parts of v4 that nothing uses.
+The engine stays pure: no database, network, clock, style or tasting input. Changing only a beer's style must not change its output. Reuse the flavor-v4 resolution, coverage rules, curves and hop and roast weights as merged in PR 1. This PR adds the flavor-v5 result beside flavor-v4; PR 3 switches the callers and deletes the parts of flavor-v4 that nothing uses.
 
 ```ts
 type Stop = 0 | 1 | 2 | 3 | 4;
@@ -123,14 +123,14 @@ interface RecipeFlavor {
 
 Each stop starts at the listed boundary. Compare unrounded values with a 1e-9 tolerance.
 
-| Axis       | Compared value                                                                  | Stops 1, 2, 3, 4 start at |
-| ---------- | ------------------------------------------------------------------------------- | ------------------------- |
-| Bitterness | The mean of two positions, below                                                | 1, 2, 3, 4                |
-| Body       | v4 body value, below                                                            | 1.0, 1.6, 2.3, 3.3        |
-| Finish     | v4 sweetness value (FG curve or attenuation, less 0.08 × the v4 IBU base)       | 0.3, 1.0, 1.9, 2.8        |
-| Hop aroma  | Weighted hop dose E in g/L: Σ(grams × stage weight) ÷ liters, before saturation | 0.25, 1.5, 4, 12          |
-| Roast      | Weighted roasted grain: 100 × Σ(fraction × class weight), before the v4 curve   | 0.5, 2, 5, 10             |
-| Tartness   | Never estimated. `souring` informs the private explanation                      | —                         |
+| Axis       | Compared value                                                                          | Stops 1, 2, 3, 4 start at |
+| ---------- | --------------------------------------------------------------------------------------- | ------------------------- |
+| Bitterness | The mean of two positions, below                                                        | 1, 2, 3, 4                |
+| Body       | flavor-v4 body value, below                                                             | 1.0, 1.6, 2.3, 3.3        |
+| Finish     | flavor-v4 sweetness value (FG curve or attenuation, less 0.08 × the flavor-v4 IBU base) | 0.3, 1.0, 1.9, 2.8        |
+| Hop aroma  | Weighted hop dose E in g/L: Σ(grams × stage weight) ÷ liters, before saturation         | 0.25, 1.5, 4, 12          |
+| Roast      | Weighted roasted grain: 100 × Σ(fraction × class weight), before the flavor-v4 curve    | 0.5, 2, 5, 10             |
+| Tartness   | Never estimated. `souring` informs the private explanation                              | —                         |
 
 **Bitterness** combines how much bitterness there is with how much the beer balances. IBU alone calls a 65 IBU imperial stout Assertive. Balance alone calls a 25 IBU saison High.
 
@@ -139,9 +139,9 @@ Each stop starts at the listed boundary. Compare unrounded values with a 1e-9 to
 3. Turn IBU into a position with boundaries 10, 20, 40, 65, and balance into one with 0.25, 0.45, 0.70, 1.00. A position is the stop plus how far the value is toward the next boundary. The first stop starts at 0. Above the last boundary, use the width of the stop before it and stop at 4.99.
 4. The estimate is the mean of the two positions, rounded down after adding the 1e-9 tolerance. Without a usable balance (no OG, or GU below 10), use the IBU position alone. Without an IBU, the stop is null.
 
-**Body** is v4's whole formula, unchanged: the FG curve (or the attenuation curve without an FG), plus 0.08 for each point of ABV above 3% up to 0.6, plus the adjunct bonus × (1 − curve value ÷ 5). A missing ABV adds nothing. Keep the ABV part: without it, 36 of the 107 corpus beers land on another stop.
+**Body** is flavor-v4's whole formula, unchanged: the FG curve (or the attenuation curve without an FG), plus 0.08 for each point of ABV above 3% up to 0.6, plus the adjunct bonus × (1 − curve value ÷ 5). A missing ABV adds nothing. Keep the ABV part: without it, 36 of the 107 corpus beers land on another stop.
 
-**Lactose** keeps its v4 floor: it can raise Finish, but never sets it alone. **Hop aroma** is null when a dose, stage or the batch volume is unusable, or for unsupported concentrates. **Roast** is null when the grain bill is incomplete. Domain limits stay as in v4: OG above 1 to 1.200, FG 0.980–1.060, IBU 0–200, liters above 0 to 10,000. An operator's gravity, IBU or ABV override still wins, including a cleared one.
+**Lactose** keeps its flavor-v4 floor: it can raise Finish, but never sets it alone. **Hop aroma** is null when a dose, stage or the batch volume is unusable, or for unsupported concentrates. **Roast** is null when the grain bill is incomplete. Domain limits stay as in flavor-v4: OG above 1 to 1.200, FG 0.980–1.060, IBU 0–200, liters above 0 to 10,000. An operator's gravity, IBU or ABV override still wins, including a cleared one.
 
 These boundaries are provisional rules of thumb, chosen so the corpus lands in sensible places. They are not measurements. The calibration report exists to improve them.
 
@@ -165,9 +165,9 @@ Corpus counts for stops 0 to 4 using unrounded positions: Bitterness 4, 26, 48, 
 
 ### Words
 
-Use the v4 word salience and floor, but rank all words together: no limit per ingredient role. The first **three** are the recipe's words for guests. The form tints up to **five**. An ingredient with an unknown dose adds no ranked word. Its words go in `unknownDoseWords`: the form offers them untinted after the others, and guests never see them unless someone picks one.
+Use the flavor-v4 word salience and floor, but rank all words together: no limit per ingredient role. The first **three** are the recipe's words for guests. The form tints up to **five**. An ingredient with an unknown dose adds no ranked word. Its words go in `unknownDoseWords`: the form offers them untinted after the others, and guests never see them unless someone picks one.
 
-For each word, sum each named ingredient's weighted contributions before saturation. List contributors strongest first in `ingredients`. Keep the strongest and any others supplying at least 20% of that word. The `role` remains the largest contributing role. Keep v4 evidence references in their original order.
+For each word, sum each named ingredient's weighted contributions before saturation. List contributors strongest first in `ingredients`. Keep the strongest and any others supplying at least 20% of that word. The `role` remains the largest contributing role. Keep flavor-v4 evidence references in their original order.
 
 The unknown-dose rule includes honey, maple and molasses or treacle. Omit explicit zero doses and remove any suggestion already in the ranked words.
 
@@ -420,7 +420,7 @@ The server leaves out the style guidance and comparison line when style is off o
 
 ## 8. Checks
 
-Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 6. PR 3 changes a migration and transactions, so `CLAUDE.md` also asks for a code review and a security review.
+Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 6. PR 3 changes a migration and transactions, so `AGENTS.md` also asks for a code review and a security review.
 
 **PR 2**
 
@@ -431,7 +431,7 @@ Run `npm run check` for every PR, and `npm run test:e2e` for PRs 3 to 6. PR 3 ch
 - The same output for any style, and for one hop addition split into two.
 - Missing OG, FG, IBU, volume and grain give null, never 0. A real 0 IBU gives Very low.
 - `node scripts/report-flavor-corpus.ts <file outside the checkout>`: report the counts and every change in words.
-- v4 results, the Story and its JSON are unchanged.
+- flavor-v4 results, the Story and its JSON are unchanged.
 
 **PR 3**
 

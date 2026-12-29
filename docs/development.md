@@ -1,6 +1,6 @@
 # Development
 
-How to run, test, and change Tapboard locally. Project rules for changes are in [`CLAUDE.md`](../CLAUDE.md); the design is in [architecture](architecture.md); production operation is in [operations](operations.md).
+How to run, test, and change Tapboard locally. Project rules for changes are in [`AGENTS.md`](../AGENTS.md); the design is in [architecture](architecture.md); production operation is in [operations](operations.md).
 
 ## Run from source
 
@@ -55,7 +55,7 @@ To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHRO
 
 CI (`.github/workflows/rebuild-guardrails.yml`) runs these jobs on every pull request: `check` (the gate plus a changed-line whitespace check), `e2e` (the browser suite; failed specs are rerun once and the first run's traces are uploaded as the `e2e-first-run` artifact), `production-container`, and `production-container-arm64`, the same check on an ARM runner. A ruleset requires the first three and requires the pull request to be up to date with `main`; a pull request that falls behind waits for `gh pr update-branch <number>` and a passing rerun.
 
-Flavor tools: `node scripts/flavor-resolve.ts <fermentables|hops|yeasts|miscs> "<name>" [--maker M] [--code C] [--type T] [--form F] [--color SRM]` shows how one ingredient resolves, and `node scripts/report-flavor-corpus.ts [output-path]` regenerates the offline corpus report (default `docs/reports/flavor-corpus.json`). The file remains the v4 report, using the archived engine in `test/fixtures/flavor`. Run the tasting web tests for restart, duplicate submissions and full form limits. Use a disposable database for migration checks. Standard output also compares v5, with counts in stop order 0–4 then null and each changed word list by fixture ID. [The catalog sources](flavor-catalog-sources.md#adding-or-updating-an-ingredient) explain how to add an ingredient.
+Flavor tools: `node scripts/flavor-resolve.ts <fermentables|hops|yeasts|miscs> "<name>" [--maker M] [--code C] [--type T] [--form F] [--color SRM]` shows how one ingredient resolves, and `node scripts/report-flavor-corpus.ts [output-path]` regenerates the offline corpus report (default `docs/reports/flavor-corpus.json`). The file remains the flavor-v4 report, using the archived engine in `test/fixtures/flavor`. Run the tasting web tests for restart, duplicate submissions and full form limits. Use a disposable database for migration checks. Standard output also compares flavor-v5, with counts in stop order 0–4 then null and each changed word list by fixture ID. [The catalog sources](flavor-catalog-sources.md#adding-or-updating-an-ingredient) explain how to add an ingredient.
 
 ## Development container
 
@@ -150,3 +150,25 @@ A published version never changes. If the last steps fail, choose **Re-run faile
 The workflow uses only GitHub's own token, and only the approved job may write packages. It needs the `release` environment with a required reviewer and `main` as its only branch, and refuses to start without them. Release immutability is on in the repository's settings.
 
 Dependabot proposes updates every week: one pull request each for npm packages, actions and base images, and major versions alone. `.github/workflows/dependabot-merge.yml` lets npm and base image updates merge by themselves once the required checks pass. Major versions and updates of actions wait for a person. A pull request that falls behind `main` waits until Dependabot rebases it, or for `gh pr update-branch <number>`. A new base image reaches servers only with the next release. The three pinned tools in `scripts/release-image.sh` are updated by hand.
+
+## BJCP judging release handoff
+
+Live discussion is deferred to the post-Preact `v3.1.0` release. The domain implementation,
+normalized discussion tables and draft workflow tests remain available. Before enabling
+the release gate in `src/features/judging/lifecycle.ts`, complete these items.
+
+- [ ] Reconnect Admin and guest discussion controls, protected routes and visibility-aware
+      polling. Keep the static warning usable on its own.
+- [ ] Scope two-judge consent to a single beverage and active round. Remove carry-over.
+      Lock the initial score while consent is active and allow pre-peer withdrawal to reset
+      consent. Preserve original individual scores during reconciliation and alongside consensus.
+- [ ] Exercise anonymous comparisons, two-person consent, concurrent responses, panel
+      transitions, recovery and draft preservation under the re-enabled routes.
+- [ ] Restore a live discussion Simulation scenario and update the operator documentation.
+- [ ] Verify release routes, privacy and mobile behavior in Chromium. Exercise Safari
+      and Android Chrome on physical devices when available and record the coverage.
+
+The current release uses separate numbered BJCP snapshots and explicit Story publication.
+Casual decisions publish through their own action. For blind parties, enforce the identity
+hold across both sections until all submissions close, and keep Mystery restrictions in
+effect at every projection.

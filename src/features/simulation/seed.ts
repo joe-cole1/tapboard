@@ -1,3 +1,7 @@
+import { LIVE_JUDGING_DISCUSSION } from "../judging/lifecycle.ts";
+import { readEntry } from "../judging/entry.ts";
+import type { PartyJudgingService } from "../judging/party-service.ts";
+import { PartyRepository } from "../tasting-parties/repository.ts";
 import { TastingRepository } from "../tasting/repository.ts";
 import { recipeFlavor } from "../story/flavor/recipe-flavor.ts";
 import { readBrewingInputs } from "../beverages/brewing-inputs.ts";
@@ -291,6 +295,70 @@ function seedTastingParty(
   }
 }
 
+function seedJudgingParty(
+  dependencies: SimulationDependencies,
+  judging: PartyJudgingService,
+  now: Date,
+) {
+  const { tapService, beverageService, fillService, database } = dependencies;
+  const tap = tapService.listTaps().find(({ tapNumber }) => tapNumber === 3);
+  const assignment = tap?.activeAssignment;
+  if (!tap || !assignment) throw new Error("Sample judging requires the porter on Tap 3.");
+  const { name } = beverageService.getBeverage(assignment.beverageId).effectivePresentation;
+  const fill = fillService.getFill(assignment.fillId);
+  const id = randomUUID();
+  const entry = readEntry({ format: "beer", styleId: "13C", serving: "Draft", entryNumber: "003" });
+  judging.start(
+    {
+      id,
+      beverageId: assignment.beverageId,
+      fillId: assignment.fillId,
+      showPredictions: false,
+      showBeer: false,
+    },
+    {
+      name,
+      evaluatedAt: now.toISOString(),
+      fillId: fill.id,
+      kegNumber: fill.kegNumber,
+      tapNumber: tap.tapNumber,
+      daysSinceBrew: null,
+      daysSinceFill: Math.floor((now.getTime() - Date.parse(fill.fillDate)) / DAY_MS),
+      daysSinceTap: Math.floor((now.getTime() - Date.parse(assignment.assignedAt)) / DAY_MS),
+      entry,
+      blind: true,
+      mystery: false,
+    },
+    false,
+    null,
+  );
+  const code = new PartyRepository(database).get(id)!.code;
+  for (const [index, flavor] of [11, 15, 20].entries()) {
+    const submissionId = randomUUID();
+    judging.submitSheet(
+      { code },
+      { browser: randomPartyToken(), submissionId },
+      {
+        submissionId,
+        expectedRevision: 0,
+        fields: {
+          displayName: "Sample Judge " + (index + 1),
+          "score.aroma": "8",
+          "score.appearance": "2",
+          "score.flavor": String(flavor),
+          "score.mouthfeel": "4",
+          "score.overall": "7",
+          "observation.overall": "Toasted malt carries through the finish.",
+          "descriptor.Toast": "Present",
+        },
+      },
+    );
+  }
+  judging.control(id, judging.host(id).session.version, { act: "close" });
+  if (LIVE_JUDGING_DISCUSSION)
+    judging.control(id, judging.host(id).session.version, { act: "start_round" });
+}
+
 /** Two lines cleaned lately; Tap 1 also has a reminder, so its next cleaning has a date. */
 function seedLineCleanings({ database, tapService }: SimulationDependencies, now: Date): void {
   const actor = { actorType: "system" } as const;
@@ -397,6 +465,7 @@ export function seedSimulation(
   dependencies: SimulationDependencies,
   now: () => Date = () => new Date(),
   tastingParties?: TastingPartyService,
+  judgingParties?: PartyJudgingService,
 ): readonly SimulationSensor[] {
   const {
     database,
@@ -674,6 +743,7 @@ export function seedSimulation(
     seedQuietSensors(dependencies, now());
     seedRatings(dependencies);
     if (tastingParties) seedTastingParty(tapService, tastingParties);
+    if (judgingParties) seedJudgingParty(dependencies, judgingParties, now());
     seedTank(dependencies);
     seedLineCleanings(dependencies, now());
     seedBrewing(dependencies, now());

@@ -1,3 +1,4 @@
+import type { PartyJudgingService } from "../judging/party-service.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { BeverageService } from "../beverages/service.ts";
 import type { KegService } from "../kegs/service.ts";
@@ -18,6 +19,7 @@ import type { TastingPartyService } from "../tasting-parties/service.ts";
 export interface SimulationRuntimeServices {
   readonly database: DatabaseConnection;
   readonly tastingPartyService: TastingPartyService;
+  readonly partyJudgingService: PartyJudgingService;
   readonly authService: AuthService;
   readonly beverageService: BeverageService;
   readonly kegService: KegService;

@@ -28,6 +28,7 @@ type Dependencies = Pick<
   | "displayService"
   | "storyService"
   | "tastingPartyService"
+  | "partyJudgingService"
 >;
 type OpenView = Extract<ReturnType<TastingPartyService["guest"]>, { state: "open" }>;
 const cookieName = "tapboard_party";
@@ -80,7 +81,10 @@ export function showPartyPage(
   );
 }
 
-export function registerPartyRoutes(d: Dependencies) {
+export function registerPartyRoutes(
+  d: Dependencies,
+  unified: ReturnType<typeof import("./judging-party-routes.ts").registerUnifiedParties>,
+) {
   const secure = d.canonicalOrigin?.startsWith("https://") ? "; Secure" : "";
 
   function setCookie(
@@ -162,6 +166,7 @@ export function registerPartyRoutes(d: Dependencies) {
   d.router.get("/party/:code", (request, response, { code }) => {
     setPartyHeaders(response);
     try {
+      if (d.partyJudgingService.isUnified(code!)) return unified(request, response, code!);
       const { token, receipt } = partyCookies(request);
       const view = d.tastingPartyService.guest(code!, token);
       if (view.state === "unknown") return showPartyPage(d, response, 404, "Party link not found");

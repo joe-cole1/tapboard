@@ -42,10 +42,17 @@ export const ADMIN_NAV = [
     activePaths: ["/admin/beverages"],
   },
   {
+    key: "tastings",
+    label: "Tastings",
+    href: "/admin/tastings",
+    group: "Activities",
+    activePaths: ["/admin/tastings", "/admin/tasting-parties"],
+  },
+  {
     key: "tap-wars",
     label: "Tap Wars",
     href: "/admin/tap-wars",
-    group: "Manage",
+    group: "Activities",
     activePaths: ["/admin/tap-wars"],
   },
   {
@@ -85,7 +92,7 @@ export const ADMIN_NAV = [
   },
 ] as const;
 
-const ADMIN_NAV_GROUPS = ["Overview", "Manage", "Configure"] as const;
+const ADMIN_NAV_GROUPS = ["Overview", "Manage", "Activities", "Configure"] as const;
 
 /** The Admin menu and the breadcrumb's back link, rendered by `views/partials/admin-nav.eta`. */
 export interface AdminNav {
@@ -160,6 +167,14 @@ export function adminBreadcrumbs(
 }
 
 const ADMIN_TABS = {
+  tastings: {
+    label: "Tastings",
+    items: [
+      { label: "Parties", href: "/admin/tastings" },
+      { label: "Solo", href: "/admin/tastings/solo" },
+      { label: "History", href: "/admin/tastings/history" },
+    ],
+  },
   "keg-room": {
     label: "Keg Room",
     items: [

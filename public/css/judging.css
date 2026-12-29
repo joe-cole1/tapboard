@@ -1,0 +1,152 @@
+@layer components {
+  .judging-form details > summary {
+    cursor: pointer;
+    min-block-size: 2.75rem;
+    padding-block: var(--space-2);
+  }
+
+  .judging-declarations {
+    margin-block: var(--space-3);
+  }
+
+  .judging-declarations summary {
+    cursor: pointer;
+    padding-block: var(--space-2);
+  }
+
+  .judging-declaration-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .judging-declaration-list dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .judging-form fieldset {
+    min-inline-size: 0;
+  }
+
+  .judging-form fieldset.judging-category {
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+  }
+
+  .judging-category legend {
+    padding-inline: var(--space-2);
+  }
+
+  .judging-points button {
+    min-inline-size: 2.75rem;
+  }
+
+  .judging-points {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: var(--space-2);
+    align-items: center;
+  }
+
+  .judging-points select,
+  .judging-points button,
+  .judging-choices select {
+    min-block-size: 2.75rem;
+  }
+
+  .judging-category [data-scale] {
+    inline-size: 100%;
+    min-block-size: 2.75rem;
+    margin: 0;
+    accent-color: var(--accent);
+    touch-action: pan-y;
+    cursor: pointer;
+  }
+
+  .judging-category[data-unanswered] [data-scale] {
+    accent-color: var(--muted);
+  }
+
+  .judging-scale-heading,
+  .judging-scale-endpoints {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .judging-scale-heading {
+    min-block-size: 2.75rem;
+  }
+
+  .judging-scale-endpoints {
+    margin-inline: calc(2.75rem + var(--space-2));
+    margin-block-end: var(--space-2);
+    font-size: var(--text-small);
+  }
+
+  .judging-choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: var(--space-3);
+  }
+
+  .judging-progress {
+    position: sticky;
+    inset-block-end: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--space-2);
+    background: var(--surface);
+    border-block-start: 1px solid var(--border);
+  }
+
+  .judging-form dialog {
+    padding: var(--space-4);
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    max-inline-size: min(96vw, 32rem);
+  }
+
+  .judging-observation {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+@layer features {
+  @media print {
+    @page {
+      margin: 15mm;
+    }
+
+    .judging-print,
+    .judging-print * {
+      color: black;
+      background: white;
+    }
+
+    .judging-print .taste-sheet {
+      max-inline-size: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .judging-no-print {
+      display: none;
+    }
+
+    .judging-print-sheet {
+      break-before: page;
+    }
+
+    .judging-print-block {
+      break-inside: avoid;
+    }
+  }
+}
