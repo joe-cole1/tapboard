@@ -2,7 +2,7 @@ import type { HealthMaintenanceType } from "../../health/types.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { getVesselDescriptor } from "../../story/vessels.ts";
 import { type TapService } from "../../taps/service.ts";
-import { mergeDetectorConfig } from "../../telemetry/detector-config.ts";
+import { mergeDetectorConfig } from "../../../shared/telemetry/detector-config.ts";
 import { validateCompleteDetectorConfig } from "../../telemetry/detector-validation.ts";
 import { adminTapPageQueryFromRequest, adminTapPageHref } from "./list-query.ts";
 import { safeTapOverrideResource } from "../presenters/display.ts";

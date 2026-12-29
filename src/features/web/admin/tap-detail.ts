@@ -1,9 +1,9 @@
 import { calendarDate } from "../../../shared/time-zone.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { reportFailure } from "../../../shared/diagnostics.ts";
+import { reportFailure } from "../../../infrastructure/diagnostics.ts";
 import { tapDeletionConfirmationLabel, type TapService } from "../../taps/service.ts";
 import type { AdminTapView } from "../../taps/types.ts";
-import { DETECTOR_CONFIG_FIELDS } from "../../telemetry/detector-config.ts";
+import { DETECTOR_CONFIG_FIELDS } from "../../../shared/telemetry/detector-config.ts";
 import { HEALTH_CHECK_IDS } from "../../health/types.ts";
 import { type AdminContext, requestUrl } from "./context.ts";
 import {

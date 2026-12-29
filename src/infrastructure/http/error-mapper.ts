@@ -1,8 +1,8 @@
 import type { ServerResponse } from "node:http";
 
 import { isApplicationError, redactSafeErrorDetails } from "../../shared/errors.ts";
-import { reportFailure } from "../../shared/diagnostics.ts";
-import type { Logger } from "../../shared/logging.ts";
+import { reportFailure } from "../diagnostics.ts";
+import type { Logger } from "../logging.ts";
 
 export function sendJson(
   response: ServerResponse,

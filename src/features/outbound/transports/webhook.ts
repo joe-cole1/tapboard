@@ -9,7 +9,7 @@ import {
   validateHeaders,
   type DnsLookupAddress,
   type DnsLookupAll,
-} from "../../../shared/network-address.ts";
+} from "../../../infrastructure/network-address.ts";
 import type { MessageNamesResolver, StateMessage } from "../messages.ts";
 import { DEFAULT_SENTENCE_SETTINGS, type SentenceSettings } from "../sentences.ts";
 import { NO_TEMPLATES, type MessageTemplates } from "../template.ts";

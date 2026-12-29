@@ -1,5 +1,5 @@
 import type { BrewingIngredientRole, HopStage } from "../../beverages/brewing-types.ts";
-import { CATALOG_VERSION } from "./catalog.ts";
+import { CATALOG_VERSION, type ResolveIngredient } from "./catalog.ts";
 import {
   recipeMetrics,
   recipeDiagnostics,
@@ -223,9 +223,12 @@ function souringIngredient({ rows }: Features, ingredients: RecipeInputs["ingred
   return culture ?? acid;
 }
 
-export function recipeFlavor(inputs: RecipeInputs): RecipeFlavor {
+export function recipeFlavor(
+  inputs: RecipeInputs,
+  resolveIngredient: ResolveIngredient,
+): RecipeFlavor {
   const beer = inputs.beverageType.toLowerCase() === "beer";
-  const features = resolveFeatures(inputs);
+  const features = resolveFeatures(inputs, resolveIngredient);
   const m = recipeMetrics(inputs, features);
   const basis: Basis | null =
     m.validFg !== null

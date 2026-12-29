@@ -1,3 +1,4 @@
+import { resolveIngredient } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -7,7 +8,7 @@ import {
   priorityCases,
   corpusReport,
 } from "./fixtures/flavor/corpus.ts";
-import { resolveIngredient } from "../src/features/story/flavor/catalog.ts";
+
 const result = (id: string) => evaluateFixture(batchFixture(id));
 void test("all107 production fixture paths are bounded, immutable, deterministic and every null/zero has a reason", () => {
   assert.equal(corpus.batches.length, 61);

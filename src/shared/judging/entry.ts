@@ -1,4 +1,4 @@
-import { validationError } from "../../shared/validation.ts";
+import { validationError } from "../validation.ts";
 import { CATALOGS, readDeclarations, type JudgingFormat } from "./catalog.ts";
 import { SCORESHEETS, SERVING_FORMATS, textField } from "./scoring.ts";
 import type { JudgingEntry } from "./types.ts";

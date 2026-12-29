@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { BrewingIngredientRole } from "../../src/features/beverages/brewing-types.ts";
+import type { BrewingIngredientRole } from "../../src/shared/beverages/brewing-types.ts";
 import { extractDescriptors } from "./extract.ts";
 import { pdfText } from "./fetch.ts";
 

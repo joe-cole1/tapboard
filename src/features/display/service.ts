@@ -20,7 +20,7 @@ import type {
   EffectiveTapCardDisplaySettings,
   TapCardDisplayOverride,
   TapCardDisplaySettings,
-} from "./types.ts";
+} from "../../shared/display/types.ts";
 import {
   validateBottomLineSettingsInput,
   validateTapCardDisplayOverridePatch,

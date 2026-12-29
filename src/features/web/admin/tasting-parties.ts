@@ -1,5 +1,5 @@
-import { readEntry } from "../../judging/entry.ts";
-import { wholePoint } from "../../judging/scoring.ts";
+import { readEntry } from "../../../shared/judging/entry.ts";
+import { wholePoint } from "../../../shared/judging/scoring.ts";
 import { captureSnapshot, setupView } from "../judging-view.ts";
 import { randomUUID } from "node:crypto";
 import qrcode from "qrcode-generator";
@@ -9,10 +9,14 @@ import { parseCanonicalOrigin } from "../../../infrastructure/http/security/orig
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import { rejectUnknownKeys, requireUuid, validationError } from "../../../shared/validation.ts";
 import { displayStylesheetHref } from "../../display/palette.ts";
-import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
-import { hasPartyResult, medianChoices, resultWords } from "../../tasting-parties/answers.ts";
-import { axes, otherAxes } from "../../tasting/answers.ts";
-import { matchStyle } from "../../tasting/styles.ts";
+import { TASTING_AXES } from "../../../shared/story/flavor/recipe-flavor.ts";
+import {
+  hasPartyResult,
+  medianChoices,
+  resultWords,
+} from "../../../shared/tasting-parties/answers.ts";
+import { axes, otherAxes } from "../../../shared/tasting/answers.ts";
+import { matchStyle } from "../../../shared/tasting/styles.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import { comparisonBars, partyStyle } from "../tasting-party-view.ts";
 import { adminContext, requestUrl } from "./context.ts";

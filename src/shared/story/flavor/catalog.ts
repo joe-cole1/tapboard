@@ -1,12 +1,12 @@
 import type { BrewingIngredient, BrewingIngredientRole } from "../../beverages/brewing-types.ts";
 import type { FermentableFamily, IngredientFact, IngredientResolution } from "./catalog-types.ts";
-import { BREWFATHER_COLOUR_SERIES, INGREDIENT_CLASSES, INGREDIENT_FACTS } from "./catalog-data.ts";
+import { BREWFATHER_COLOUR_SERIES, INGREDIENT_CLASSES } from "./catalog-data.ts";
 
 export const CATALOG_VERSION = "tapboard-flavor-catalog-5";
 
 /** Bounded exact identity normalization. Accents fold away so
  * "Mittelfruh" and "Mittelfrüh" are one name. */
-function normalizeIdentity(value: string | null): string {
+export function identity(value: string | null): string {
   return (value ?? "")
     .slice(0, 240)
     .replace(/[®™℠]/g, "")
@@ -17,21 +17,6 @@ function normalizeIdentity(value: string | null): string {
     .replace(/\s+/g, " ")
     .trim();
 }
-const catalogIdentities: ReadonlyMap<string, string> = new Map(
-  INGREDIENT_FACTS.flatMap(({ manufacturer, manufacturerAliases, aliases, codes }) =>
-    [
-      ...(manufacturer === null ? [] : [manufacturer]),
-      ...manufacturerAliases,
-      ...aliases,
-      ...codes,
-    ].map((name) => [name, normalizeIdentity(name)] as const),
-  ),
-);
-
-export function identity(value: string | null): string {
-  return (value === null ? undefined : catalogIdentities.get(value)) ?? normalizeIdentity(value);
-}
-
 function manufacturerMatches(fact: IngredientFact, manufacturer: string): boolean {
   return (
     fact.manufacturer === null ||
@@ -255,213 +240,242 @@ function hopVariety(name: string): string {
   return variety;
 }
 
-// A fermentable fact without a family is a maltster's own product entry: it names the product and
-// its words, while family, body and roast come from the reviewed identity guards and from
-// Brewfather's category and colour, so a maltster page never decides how a malt is dosed.
-const MALTSTER_PRODUCTS = INGREDIENT_FACTS.filter(
-  (fact) => fact.role === "fermentables" && fact.family === null,
-);
-const CLASSIFYING_FACTS = INGREDIENT_FACTS.filter((fact) => !MALTSTER_PRODUCTS.includes(fact));
-
-/** The product of a Brewfather colour series whose stated range holds the row's colour. */
-function seriesProduct(
-  item: BrewingIngredient,
-  name: string,
-  supplier: string,
-): { product: IngredientFact; note: string } | null {
-  const entry = Object.entries(BREWFATHER_COLOUR_SERIES).find(
-    ([seriesName]) => identity(seriesName) === name,
-  );
-  if (!entry) return null;
-  const { unit, ranges } = entry[1];
-  const colour = unit === "srm" ? item.color : lovibondOf(item);
-  if (colour === null || !Number.isFinite(colour)) return null;
-  const rounded = Math.round(colour);
-  const matches = MALTSTER_PRODUCTS.filter((fact) => {
-    const range = ranges[fact.id];
-    return (
-      range !== undefined &&
-      manufacturerMatches(fact, supplier) &&
-      range[0] <= rounded &&
-      rounded <= range[1]
-    );
-  });
-  if (matches.length !== 1) return null;
-  const [min, max] = ranges[matches[0]!.id]!;
-  const symbol = unit === "srm" ? "SRM" : "°L";
-  return {
-    product: matches[0]!,
-    note: `Product picked by colour: ${Number(colour.toFixed(1))} ${symbol} matches the maltster's stated ${min === max ? min : `${min}–${max}`} ${symbol} to the whole number.`,
-  };
-}
-
-export function resolveIngredient(
+export type ResolveIngredient = (
   role: BrewingIngredientRole,
   item: BrewingIngredient,
-): IngredientResolution {
-  if (role !== "fermentables") return resolveFrom(role, item, CLASSIFYING_FACTS);
-  const name = identity(item.name);
-  const supplier = identity(item.supplier);
-  const classification = resolveFrom(role, item, CLASSIFYING_FACTS);
-  if (!name || !supplier) return classification;
-  const named = MALTSTER_PRODUCTS.filter(
-    (fact) =>
-      manufacturerMatches(fact, supplier) && fact.aliases.some((alias) => identity(alias) === name),
-  );
-  // An exact name wins; a colour series applies only when no product has the row's name.
-  const match =
-    named.length === 1
-      ? { product: named[0]!, note: null }
-      : named.length === 0
-        ? seriesProduct(item, name, supplier)
-        : null;
-  if (!match) return classification;
-  const { product, note } = match;
-  return {
-    ...classification,
-    id: product.id,
-    level: "product",
-    descriptors: product.descriptors,
-    sourceUrls: product.sourceUrls,
-    diagnostics: [
-      ...product.limitations,
-      ...(note ? [note] : []),
-      ...(classification.level === "unresolved"
-        ? [`Family unknown: ${classification.diagnostics[0] ?? "no classification rule applies."}`]
-        : [
-            `Family ${classification.family} from ${classification.id}, not from the maltster.`,
-            // A data-entry error stays visible even when the product is known.
-            ...classification.diagnostics.filter((value) => value.includes("conflict")),
-          ]),
-    ],
-  };
-}
+) => IngredientResolution;
 
-function resolveFrom(
-  role: BrewingIngredientRole,
-  item: BrewingIngredient,
-  catalog: readonly IngredientFact[],
-): IngredientResolution {
-  const name = identity(item.name);
-  const manufacturer = identity(role === "yeasts" ? item.laboratory : item.supplier);
-  const code = identity(item.productId);
-  const facts = catalog.filter((fact) => fact.role === role);
-  const fallback = (reason: string) =>
-    classResolution(role, item, name, reason) ?? unresolved(reason);
-  if (
-    role === "hops" &&
-    CONCENTRATED_HOP.test(`${item.name ?? ""} ${item.form ?? ""} ${item.type ?? ""}`)
-  )
-    return unresolved(
-      "Concentrated hop product; dose equivalence is not modelled, so it adds no hop character.",
-    );
-  // Manufacturer + code is the strongest contract; conflicting identity is retained as a diagnostic.
-  if (code && manufacturer) {
-    const coded = facts.filter(
-      (fact) =>
-        fact.manufacturer !== null &&
-        manufacturerMatches(fact, manufacturer) &&
-        fact.codes.some((candidate) => identity(candidate) === code),
-    );
-    if (coded.length === 1) {
-      const fact = coded[0]!;
-      const conflicts =
-        name && !fact.aliases.some((alias) => identity(alias) === name)
-          ? ["Product code/name conflict; manufacturer and code selected."]
-          : [];
-      return result(fact, item, conflicts);
-    }
-  }
-  const exactNamed = facts.filter(
-    (fact) =>
-      fact.aliases.some((alias) => identity(alias) === name) &&
-      manufacturerMatches(fact, manufacturer),
-  );
-  const manufacturerNamed = exactNamed.filter((fact) => fact.manufacturer !== null);
-  const named = manufacturerNamed.length ? manufacturerNamed : exactNamed;
-  if (named.length === 1) {
-    const fact = named[0]!;
-    // An unknown populated yeast code cannot be silently discarded to force a familiar name.
-    if (
-      role === "yeasts" &&
-      code &&
-      fact.codes.length &&
-      !fact.codes.some((candidate) => identity(candidate) === code)
-    )
-      return fallback("Unknown/conflicting yeast product code prevents name resolution.");
-    if (role === "yeasts" && !manufacturer && fact.manufacturer !== null)
-      return fallback("Specific yeast laboratory is required for this name.");
-    return result(fact, item);
-  }
-  // Exception only for a full exact branded name with no laboratory or product code.
-  if (role === "yeasts" && !manufacturer && !code && name === "lallemand verdant ipa yeast") {
-    return result(
-      INGREDIENT_FACTS.find((fact) => fact.id === "lallemand-verdant-ipa")!,
-      item,
-      ["Laboratory established by exact branded product name."],
-    );
-  }
-  if (role === "hops" && name === "arctic blend")
-    return unresolved("Proprietary blend composition is not published.");
-  if (role === "hops") {
-    const variety = hopVariety(name);
-    const named =
-      variety === name
-        ? []
-        : facts.filter((fact) => fact.aliases.some((alias) => identity(alias) === variety));
-    if (named.length === 1)
-      return result(named[0]!, item, [
-        "Variety matched after removing origin or form words; growing region and lot can change character.",
-      ]);
-  }
-  if (role === "fermentables") {
-    // Product exceptions must not fall through into misleading source categories.
-    if (
+export function createIngredientResolver(factsInput: readonly IngredientFact[]): ResolveIngredient {
+  const catalogIdentities: ReadonlyMap<string, string> = new Map(
+    factsInput.flatMap(({ manufacturer, manufacturerAliases, aliases, codes }) =>
       [
-        "carapils",
-        "cara-pils",
-        "carapils copper",
-        "carapils/carafoam",
-        "carafoam",
-        "special roast",
-        "special roast malt",
-      ].includes(name)
+        ...(manufacturer === null ? [] : [manufacturer]),
+        ...manufacturerAliases,
+        ...aliases,
+        ...codes,
+      ].map((name) => [name, identity(name)] as const),
+    ),
+  );
+
+  function catalogIdentity(value: string | null): string {
+    return (value === null ? undefined : catalogIdentities.get(value)) ?? identity(value);
+  }
+
+  // A fermentable fact without a family is a maltster's own product entry: it names the product and
+  // its words, while family, body and roast come from the reviewed identity guards and from
+  // Brewfather's category and colour, so a maltster page never decides how a malt is dosed.
+  const MALTSTER_PRODUCTS = factsInput.filter(
+    (fact) => fact.role === "fermentables" && fact.family === null,
+  );
+  const CLASSIFYING_FACTS = factsInput.filter((fact) => !MALTSTER_PRODUCTS.includes(fact));
+
+  /** The product of a Brewfather colour series whose stated range holds the row's colour. */
+  function seriesProduct(
+    item: BrewingIngredient,
+    name: string,
+    supplier: string,
+  ): { product: IngredientFact; note: string } | null {
+    const entry = Object.entries(BREWFATHER_COLOUR_SERIES).find(
+      ([seriesName]) => catalogIdentity(seriesName) === name,
+    );
+    if (!entry) return null;
+    const { unit, ranges } = entry[1];
+    const colour = unit === "srm" ? item.color : lovibondOf(item);
+    if (colour === null || !Number.isFinite(colour)) return null;
+    const rounded = Math.round(colour);
+    const matches = MALTSTER_PRODUCTS.filter((fact) => {
+      const range = ranges[fact.id];
+      return (
+        range !== undefined &&
+        manufacturerMatches(fact, supplier) &&
+        range[0] <= rounded &&
+        rounded <= range[1]
+      );
+    });
+    if (matches.length !== 1) return null;
+    const [min, max] = ranges[matches[0]!.id]!;
+    const symbol = unit === "srm" ? "SRM" : "°L";
+    return {
+      product: matches[0]!,
+      note: `Product picked by colour: ${Number(colour.toFixed(1))} ${symbol} matches the maltster's stated ${min === max ? min : `${min}–${max}`} ${symbol} to the whole number.`,
+    };
+  }
+
+  function resolveIngredient(
+    role: BrewingIngredientRole,
+    item: BrewingIngredient,
+  ): IngredientResolution {
+    if (role !== "fermentables") return resolveFrom(role, item, CLASSIFYING_FACTS);
+    const name = catalogIdentity(item.name);
+    const supplier = catalogIdentity(item.supplier);
+    const classification = resolveFrom(role, item, CLASSIFYING_FACTS);
+    if (!name || !supplier) return classification;
+    const named = MALTSTER_PRODUCTS.filter(
+      (fact) =>
+        manufacturerMatches(fact, supplier) &&
+        fact.aliases.some((alias) => catalogIdentity(alias) === name),
+    );
+    // An exact name wins; a colour series applies only when no product has the row's name.
+    const match =
+      named.length === 1
+        ? { product: named[0]!, note: null }
+        : named.length === 0
+          ? seriesProduct(item, name, supplier)
+          : null;
+    if (!match) return classification;
+    const { product, note } = match;
+    return {
+      ...classification,
+      id: product.id,
+      level: "product",
+      descriptors: product.descriptors,
+      sourceUrls: product.sourceUrls,
+      diagnostics: [
+        ...product.limitations,
+        ...(note ? [note] : []),
+        ...(classification.level === "unresolved"
+          ? [
+              `Family unknown: ${classification.diagnostics[0] ?? "no classification rule applies."}`,
+            ]
+          : [
+              `Family ${classification.family} from ${classification.id}, not from the maltster.`,
+              // A data-entry error stays visible even when the product is known.
+              ...classification.diagnostics.filter((value) => value.includes("conflict")),
+            ]),
+      ],
+    };
+  }
+
+  function resolveFrom(
+    role: BrewingIngredientRole,
+    item: BrewingIngredient,
+    catalog: readonly IngredientFact[],
+  ): IngredientResolution {
+    const name = catalogIdentity(item.name);
+    const manufacturer = catalogIdentity(role === "yeasts" ? item.laboratory : item.supplier);
+    const code = catalogIdentity(item.productId);
+    const facts = catalog.filter((fact) => fact.role === role);
+    const fallback = (reason: string) =>
+      classResolution(role, item, name, reason) ?? unresolved(reason);
+    if (
+      role === "hops" &&
+      CONCENTRATED_HOP.test(`${item.name ?? ""} ${item.form ?? ""} ${item.type ?? ""}`)
     )
       return unresolved(
-        "Manufacturer-specific product requires reviewed identity; category fallback blocked.",
+        "Concentrated hop product; dose equivalence is not modelled, so it adds no hop character.",
       );
-    const family = CATEGORY_FAMILIES[identity(item.grainCategory)];
-    if (family && identity(item.type) === "grain") {
-      return {
-        id: "category-" + family,
-        level: "family",
-        family,
-        descriptors: [],
-        sourceUrls: ["https://docs.brewfather.app/api/types"],
-        souring: null,
-        functions: [],
-        bodyClass: family === "wheat" ? "wheat" : null,
-        roastClass: "none",
-        noticeableGPerL: null,
-        diagnostics: [
-          "Provider base-grain category supports family only; specific product character unresolved.",
-        ],
-      };
+    // Manufacturer + code is the strongest contract; conflicting identity is retained as a diagnostic.
+    if (code && manufacturer) {
+      const coded = facts.filter(
+        (fact) =>
+          fact.manufacturer !== null &&
+          manufacturerMatches(fact, manufacturer) &&
+          fact.codes.some((candidate) => catalogIdentity(candidate) === code),
+      );
+      if (coded.length === 1) {
+        const fact = coded[0]!;
+        const conflicts =
+          name && !fact.aliases.some((alias) => catalogIdentity(alias) === name)
+            ? ["Product code/name conflict; manufacturer and code selected."]
+            : [];
+        return result(fact, item, conflicts);
+      }
     }
-    // Fruit, spices and processing aids listed as fermentables; grains, sugars and extracts never.
-    if (["", "other", "adjunct"].includes(identity(item.type))) {
-      const adjunct = classResolution(role, item, name);
-      if (adjunct) return adjunct;
-    }
-    const property = propertyResolution(item, name);
-    if (property) return property;
-    return unresolved(
-      name
-        ? "Ingredient identity is outside the reviewed catalog."
-        : "Ingredient name is missing; no identity inferred.",
+    const exactNamed = facts.filter(
+      (fact) =>
+        fact.aliases.some((alias) => catalogIdentity(alias) === name) &&
+        manufacturerMatches(fact, manufacturer),
     );
+    const manufacturerNamed = exactNamed.filter((fact) => fact.manufacturer !== null);
+    const named = manufacturerNamed.length ? manufacturerNamed : exactNamed;
+    if (named.length === 1) {
+      const fact = named[0]!;
+      // An unknown populated yeast code cannot be silently discarded to force a familiar name.
+      if (
+        role === "yeasts" &&
+        code &&
+        fact.codes.length &&
+        !fact.codes.some((candidate) => catalogIdentity(candidate) === code)
+      )
+        return fallback("Unknown/conflicting yeast product code prevents name resolution.");
+      if (role === "yeasts" && !manufacturer && fact.manufacturer !== null)
+        return fallback("Specific yeast laboratory is required for this name.");
+      return result(fact, item);
+    }
+    // Exception only for a full exact branded name with no laboratory or product code.
+    if (role === "yeasts" && !manufacturer && !code && name === "lallemand verdant ipa yeast") {
+      return result(
+        factsInput.find((fact) => fact.id === "lallemand-verdant-ipa")!,
+        item,
+        ["Laboratory established by exact branded product name."],
+      );
+    }
+    if (role === "hops" && name === "arctic blend")
+      return unresolved("Proprietary blend composition is not published.");
+    if (role === "hops") {
+      const variety = hopVariety(name);
+      const named =
+        variety === name
+          ? []
+          : facts.filter((fact) =>
+              fact.aliases.some((alias) => catalogIdentity(alias) === variety),
+            );
+      if (named.length === 1)
+        return result(named[0]!, item, [
+          "Variety matched after removing origin or form words; growing region and lot can change character.",
+        ]);
+    }
+    if (role === "fermentables") {
+      // Product exceptions must not fall through into misleading source categories.
+      if (
+        [
+          "carapils",
+          "cara-pils",
+          "carapils copper",
+          "carapils/carafoam",
+          "carafoam",
+          "special roast",
+          "special roast malt",
+        ].includes(name)
+      )
+        return unresolved(
+          "Manufacturer-specific product requires reviewed identity; category fallback blocked.",
+        );
+      const family = CATEGORY_FAMILIES[catalogIdentity(item.grainCategory)];
+      if (family && catalogIdentity(item.type) === "grain") {
+        return {
+          id: "category-" + family,
+          level: "family",
+          family,
+          descriptors: [],
+          sourceUrls: ["https://docs.brewfather.app/api/types"],
+          souring: null,
+          functions: [],
+          bodyClass: family === "wheat" ? "wheat" : null,
+          roastClass: "none",
+          noticeableGPerL: null,
+          diagnostics: [
+            "Provider base-grain category supports family only; specific product character unresolved.",
+          ],
+        };
+      }
+      // Fruit, spices and processing aids listed as fermentables; grains, sugars and extracts never.
+      if (["", "other", "adjunct"].includes(catalogIdentity(item.type))) {
+        const adjunct = classResolution(role, item, name);
+        if (adjunct) return adjunct;
+      }
+      const property = propertyResolution(item, name);
+      if (property) return property;
+      return unresolved(
+        name
+          ? "Ingredient identity is outside the reviewed catalog."
+          : "Ingredient name is missing; no identity inferred.",
+      );
+    }
+    return name
+      ? fallback("Ingredient identity is outside the reviewed catalog.")
+      : unresolved("Ingredient name is missing; no identity inferred.");
   }
-  return name
-    ? fallback("Ingredient identity is outside the reviewed catalog.")
-    : unresolved("Ingredient name is missing; no identity inferred.");
+
+  return resolveIngredient;
 }

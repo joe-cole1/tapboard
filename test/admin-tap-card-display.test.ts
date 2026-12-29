@@ -5,8 +5,8 @@ import { DEFAULT_HEALTH_CONFIG } from "../src/features/health/config.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
-import { createLogger } from "../src/shared/logging.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";

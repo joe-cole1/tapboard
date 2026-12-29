@@ -1,3 +1,4 @@
+import { resolveRecipeFeatures } from "../../../src/features/story/flavor/server-catalog.ts";
 // Historical comparison for the archived v4 corpus and integrity tests only.
 import {
   recipeMetrics,
@@ -6,13 +7,13 @@ import {
   catalogGaps,
   recipeDiagnostics,
   saturate,
-} from "../../../src/features/story/flavor/engine.ts";
+} from "../../../src/shared/story/flavor/engine.ts";
 import { createHash } from "node:crypto";
 import type {
   BrewingInputs,
   BrewingIngredientRole,
-} from "../../../src/features/beverages/brewing-types.ts";
-import { BEVERAGE_SENSORY_AXES } from "../../../src/features/beverages/types.ts";
+} from "../../../src/shared/beverages/brewing-types.ts";
+import { BEVERAGE_SENSORY_AXES } from "../../../src/shared/beverages/types.ts";
 import type {
   SensoryAxis,
   FlavorCoverage,
@@ -21,25 +22,20 @@ import type {
   SensoryProfile,
   SensorySource,
   SensoryAxisResult,
-} from "../../../src/features/story/types.ts";
+} from "../../../src/shared/story/types.ts";
 import {
   ACID_MALT,
   CATALOG_VERSION,
   SOURING_CULTURE,
-} from "../../../src/features/story/flavor/catalog.ts";
-import {
-  inGrist,
-  resolveFeatures,
-  ROLES,
-  type ResolvedRow,
-} from "../../../src/features/story/flavor/features.ts";
+} from "../../../src/shared/story/flavor/catalog.ts";
+import { inGrist, ROLES, type ResolvedRow } from "../../../src/shared/story/flavor/features.ts";
 import {
   clamp,
   finite,
   defineCurve,
   interpolateCurve,
   stableSerialize,
-} from "../../../src/features/story/flavor/math.ts";
+} from "../../../src/shared/story/flavor/math.ts";
 
 /**
  * Inputs accepted by the pure profile resolver. The index signature lets a
@@ -254,7 +250,7 @@ function refs(rows: readonly ResolvedRow[]): string[] {
 }
 function predictions(
   inputs: BrewingInputs,
-  features: ReturnType<typeof resolveFeatures>,
+  features: ReturnType<typeof resolveRecipeFeatures>,
 ): Record<SensoryAxis, FlavorAxisResult> {
   const axes = Object.fromEntries(
     BEVERAGE_SENSORY_AXES.map((axis) => [axis, result(null, ["missing_relevant_inputs"])]),
@@ -526,7 +522,10 @@ function predictions(
     ]);
   return axes;
 }
-function descriptorSelection(inputs: BrewingInputs, features: ReturnType<typeof resolveFeatures>) {
+function descriptorSelection(
+  inputs: BrewingInputs,
+  features: ReturnType<typeof resolveRecipeFeatures>,
+) {
   const { ranked, diagnostics } = rankedDescriptors(inputs, {
     ...features,
     rows: {
@@ -580,7 +579,7 @@ export function flavorInputFingerprint(
 }
 export function resolveFlavorProfile(input: SensoryProfileInput): FlavorCalculation {
   const inputs = input.brewingInputs ?? null;
-  const features = inputs === null ? null : resolveFeatures(inputs);
+  const features = inputs === null ? null : resolveRecipeFeatures(inputs);
   const axes =
     inputs === null || features === null
       ? (Object.fromEntries(

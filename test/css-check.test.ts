@@ -27,7 +27,10 @@ function files(entries: Readonly<Record<string, string>>): SourceFile[] {
 function layered(entries: Readonly<Record<string, string>>): SourceFile[] {
   return files(
     Object.fromEntries(
-      Object.entries(entries).map(([path, text]) => [path, `@layer components { ${text}\n}`]),
+      Object.entries(entries).map(([path, text]) => [
+        path,
+        `${path.endsWith("/tokens.css") ? "@layer tokens, base, components, features;\n" : ""}@layer components { ${text}\n}`,
+      ]),
     ),
   );
 }
@@ -281,7 +284,7 @@ void test("!important outside the allow-list fails", () => {
       { rule: "important", path: "public/css/app.css", line: 1 },
       { rule: "important", path: "public/css/app.css", line: 3 },
       { rule: "important", path: "public/css/app.css", line: 5 },
-      { rule: "important", path: "public/css/tokens.css", line: 2 },
+      { rule: "important", path: "public/css/tokens.css", line: 3 },
     ],
   );
 });
@@ -377,4 +380,30 @@ void test("the command reports each violation and exits non-zero", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+void test("checks TSX class use, CSSOM styles and bundled stylesheets", () => {
+  const violations = checkCss({
+    stylesheets: [
+      { path: "client/smoke.css", text: "@layer features { .panel { display: grid; } }" },
+    ],
+    generatedStylesheets: [],
+    scripts: [],
+    views: [],
+    components: [
+      {
+        path: "client/example.tsx",
+        text: `<>
+        <div className="panel" style={{ color: "var(--text)" }} />
+        <div style="color: red" />
+        <div style={"color: red"} />
+        <div style={{ color: "#fff", opacity: "1 !important" }} />
+      </>`,
+      },
+    ],
+  });
+  assert.deepEqual(
+    violations.map((violation) => violation.rule),
+    ["inline-style", "inline-style", "colour-literal", "important"],
+  );
 });

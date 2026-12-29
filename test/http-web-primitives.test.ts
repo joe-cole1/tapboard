@@ -10,7 +10,7 @@ import { redirect, sendHtml } from "../src/infrastructure/http/html.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { createStaticAssetHandler } from "../src/infrastructure/http/static-assets.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 class Response {
   status = 0;

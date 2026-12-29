@@ -6,10 +6,10 @@ import {
 } from "../story/flavor/recipe-flavor.ts";
 import {
   INGREDIENT_CLASSES,
-  INGREDIENT_FACTS,
   FAMILY_CHARACTER,
   SUGAR_CHARACTER,
 } from "../story/flavor/catalog-data.ts";
+import type { IngredientFact } from "../story/flavor/catalog-types.ts";
 import type { BeverageSensoryOverrides } from "../beverages/types.ts";
 import type { Opening, Choices, Answers } from "./types.ts";
 
@@ -19,14 +19,16 @@ export const common =
   "banana,berry,biscuit,bready,caramel,chocolate,citrus,clove,coffee,dark fruit,earthy,floral,grassy,herbal,honey,pine,roast,spicy,stone fruit,toasty,tropical fruit".split(
     ",",
   );
-export const vocabulary = [
-  ...new Set([
-    ...INGREDIENT_CLASSES.flatMap((i) => i.descriptors),
-    ...INGREDIENT_FACTS.flatMap((i) => i.descriptors),
-    ...Object.values(FAMILY_CHARACTER).flat(),
-    ...SUGAR_CHARACTER.flatMap((i) => i.words),
-  ]),
-].sort();
+export function tastingVocabulary(facts: readonly IngredientFact[]): string[] {
+  return [
+    ...new Set([
+      ...INGREDIENT_CLASSES.flatMap((i) => i.descriptors),
+      ...facts.flatMap((i) => i.descriptors),
+      ...Object.values(FAMILY_CHARACTER).flat(),
+      ...SUGAR_CHARACTER.flatMap((i) => i.words),
+    ]),
+  ].sort();
+}
 export function legacyKey(a: TastingAxis) {
   return a === "finish" ? "sweetness" : a === "hopAroma" ? "hops" : a;
 }

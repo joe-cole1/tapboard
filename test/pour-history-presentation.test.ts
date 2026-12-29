@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ML_PER_US_FL_OZ } from "../src/features/forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../src/shared/forecasting/forecast.ts";
 import {
   pourHistoryEntry,
   pourVolume,

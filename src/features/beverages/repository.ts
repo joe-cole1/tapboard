@@ -18,10 +18,8 @@ import {
   type BeverageUsage,
   type BeverageCurrentFill,
   type BeverageOwnershipType,
-  type BeverageSensoryOverrides,
   type BeverageSettings,
   type BeverageSourceRecipeSnapshot,
-  type BeverageType,
   type BrewfatherAccount,
   type BrewfatherBeverageLink,
   type BrewfatherLinkCounts,
@@ -37,6 +35,7 @@ import {
   type EffectiveBeveragePresentation,
   type RecipeSnapshotState,
 } from "./types.ts";
+import { type BeverageSensoryOverrides, type BeverageType } from "../../shared/beverages/types.ts";
 
 interface BeverageRow {
   readonly id: string;

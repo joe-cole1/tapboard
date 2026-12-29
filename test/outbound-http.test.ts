@@ -4,7 +4,7 @@ import test from "node:test";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { ConnectionService } from "../src/features/connectors/service.ts";
 import type { ConnectorDependencies } from "../src/features/connectors/registry.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";

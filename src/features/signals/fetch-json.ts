@@ -10,7 +10,7 @@ import {
   validateHeaders,
   type DnsLookupAddress,
   type DnsLookupAll,
-} from "../../shared/network-address.ts";
+} from "../../infrastructure/network-address.ts";
 
 /** Looking up, connecting and reading the whole answer together. */
 const TIMEOUT_MS = 10_000;

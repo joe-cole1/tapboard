@@ -1,20 +1,21 @@
-import type { PublicJudgingScore } from "./types.ts";
+import { predictRecipeFlavor, resolveRecipeFeatures } from "./flavor/server-catalog.ts";
+import type { PublicJudgingScore } from "../../shared/story/types.ts";
 import { Buffer } from "node:buffer";
 
 import { isApplicationError } from "../../shared/errors.ts";
-import type { Logger } from "../../shared/logging.ts";
+import type { Logger } from "../../infrastructure/logging.ts";
 import type { BeverageDetailResult, BeverageService } from "../beverages/service.ts";
 import type {
   BeverageSourceRecipeSnapshot,
-  BeverageType,
   EffectiveBeveragePresentation,
 } from "../beverages/types.ts";
+import type { BeverageType } from "../../shared/beverages/types.ts";
 import type { PublicTapBadge, PublicTapCardView, PublicTapMetricView } from "../dashboard/types.ts";
 import type { DisplaySettingsService } from "../display/service.ts";
-import type { TapCardDisplaySettings } from "../display/types.ts";
+import type { TapCardDisplaySettings } from "../../shared/display/types.ts";
 import type { FillService } from "../fills/service.ts";
 import type { AdminFillView } from "../fills/types.ts";
-import { estimateWords } from "../forecasting/forecast.ts";
+import { estimateWords } from "../../shared/forecasting/forecast.ts";
 import type { ForecastService } from "../forecasting/service.ts";
 import type { HealthService } from "../health/service.ts";
 import type { BeverageNames, MessageNames, TapNames } from "../outbound/messages.ts";
@@ -26,24 +27,23 @@ import type {
   TapAssignmentMysteryConfig,
 } from "../taps/types.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
-import { showsNumber } from "./drink-numbers.ts";
+import { showsNumber } from "../../shared/story/drink-numbers.ts";
 import { MAX_SOURCE_JSON_BYTES, projectCustomRecipe, projectSourceRecipe } from "./recipe.ts";
-import { effective } from "./profile.ts";
-import { recipeFlavor } from "./flavor/recipe-flavor.ts";
-import { resolveFeatures } from "./flavor/features.ts";
-import type { Answers } from "../tasting/types.ts";
+import { effective } from "../../shared/story/profile.ts";
+
+import type { Answers } from "../../shared/tasting/types.ts";
 import {
   readBrewingInputs,
   normalizeCustomBrewingInputs,
   brewingInputsWithoutRecipe,
 } from "../beverages/brewing-inputs.ts";
-import { BEVERAGE_SENSORY_AXES } from "../beverages/types.ts";
+import { BEVERAGE_SENSORY_AXES } from "../../shared/beverages/types.ts";
 import {
   OFFLINE_RECIPE_ACCOUNT_ID,
   RECIPE_FILE_FORMAT_NAMES,
   type RecipeFileFormat,
 } from "../beverages/recipe-files/import.ts";
-import type { BrewingInputs } from "../beverages/brewing-types.ts";
+import type { BrewingInputs } from "../../shared/beverages/brewing-types.ts";
 import type {
   PublicBeverageGuidance,
   AdminBeverageGuidance,
@@ -56,7 +56,7 @@ import type {
   PublicStoryView,
   PublicStoryVesselView,
   MysteryVisibilityPolicy,
-} from "./types.ts";
+} from "../../shared/story/types.ts";
 import { mysteryVisibilityPolicy } from "./visibility.ts";
 import { beverageDisplayColor, resolveVessel } from "./vessels.ts";
 
@@ -676,7 +676,7 @@ export class PublicStoryService {
       ...publicGuidance,
       flavorDetails: {
         scalars: inputs.scalars,
-        coverage: resolveFeatures(inputs).coverage,
+        coverage: resolveRecipeFeatures(inputs).coverage,
         recipe: calculation,
         noRecipe: inputs.format === "none",
         diagnostics: calculation.diagnostics,
@@ -753,7 +753,7 @@ export class PublicStoryService {
     return {
       activeSnapshot,
       inputs,
-      flavor: recipeFlavor({ beverageType, scalars, ingredients, diagnostics }),
+      flavor: predictRecipeFlavor({ beverageType, scalars, ingredients, diagnostics }),
       recipeSavedAt,
     };
   }

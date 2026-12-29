@@ -1,8 +1,9 @@
+import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import { axes, otherAxes } from "../tasting/answers.ts";
-import { readAnswer, tally } from "../tasting-parties/answers.ts";
-import { groupComparison } from "../tasting-parties/comparison.ts";
+import { axes, otherAxes } from "../../shared/tasting/answers.ts";
+import { readAnswer, tally } from "../../shared/tasting-parties/answers.ts";
+import { groupComparison } from "../../shared/tasting-parties/comparison.ts";
 import { PartyRepository, type Party } from "../tasting-parties/repository.ts";
 import { type TastingPartyService, validPartyToken } from "../tasting-parties/service.ts";
 import { accessExpiry, judgingGuard, revealEligible, votingClosed } from "./lifecycle.ts";
@@ -17,7 +18,12 @@ import {
   type SubmitIdentity,
 } from "./participants.ts";
 import { JudgingRepository } from "./repository.ts";
-import { classification, judgingStatistics, readJudge, readSheet } from "./scoring.ts";
+import {
+  classification,
+  judgingStatistics,
+  readJudge,
+  readSheet,
+} from "../../shared/judging/scoring.ts";
 import {
   appendSheet,
   judgingConflict,
@@ -31,7 +37,7 @@ import type {
   JudgingSession,
   JudgingSnapshot,
   PublishedMember,
-} from "./types.ts";
+} from "../../shared/judging/types.ts";
 
 type Context = { party: Party; session: JudgingSession; at: string };
 type PartyStart = Parameters<TastingPartyService["start"]>[0];
@@ -347,7 +353,7 @@ export class PartyJudgingService {
   submitCasual(code: string, identity: SubmitIdentity, fields: Readonly<Record<string, string>>) {
     return this.#db.withTransaction(() => {
       const ctx = this.#byCode(code);
-      const answer = readAnswer(fields, ctx.party.beer ? axes : otherAxes);
+      const answer = readAnswer(vocabulary, fields, ctx.party.beer ? axes : otherAxes);
       const available = () => {
         if (ctx.party.endedAt) judgingConflict("Casual voting has closed. Your draft was kept.");
       };

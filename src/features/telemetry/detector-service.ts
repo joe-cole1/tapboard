@@ -33,7 +33,7 @@ import {
   type DetectorConfig,
   type DetectorConfigField,
   type DetectorConfigOverride,
-} from "./detector-config.ts";
+} from "../../shared/telemetry/detector-config.ts";
 import {
   activateCandidate,
   advanceDetector,
@@ -44,13 +44,13 @@ import {
   suppressCandidate,
   type DetectorEffect,
   type DetectorSample,
-} from "./detector.ts";
+} from "../../shared/telemetry/detector.ts";
 import {
   measureScale,
   TUNING_SAMPLES,
   tuneDetectorConfig,
   type ScaleMeasurement,
-} from "./detector-tuning.ts";
+} from "../../shared/telemetry/detector-tuning.ts";
 import type {
   DetectorArbitrationGroup,
   DetectorGlobalConfig,
@@ -66,7 +66,7 @@ import {
   closeFlowPour,
   reduceFlow,
   type FlowDetectorTransition,
-} from "./flow-detector.ts";
+} from "../../shared/telemetry/flow-detector.ts";
 import { interpretTelemetry } from "./interpretation.ts";
 import { readSourceTapReading, readTapTelemetryAuthority } from "./repository.ts";
 import {

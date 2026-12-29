@@ -6,8 +6,8 @@ import type {
   TapCardRemainingMode,
   DisplayTheme,
   DisplayUnitSystem,
-} from "../display/types.ts";
-import type { VesselGeometryDescriptor } from "../story/types.ts";
+} from "../../shared/display/types.ts";
+import type { VesselGeometryDescriptor } from "../../shared/story/types.ts";
 import type { PublicTapWarView } from "../tap-wars/types.ts";
 
 export interface PublicDisplayDefaultsView {

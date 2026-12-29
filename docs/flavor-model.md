@@ -8,7 +8,7 @@ The beer tasting form shows six bars in every guidance mode, in order from Bitte
 
 ## Recipe estimates
 
-The `recipeFlavor` calculation in `src/features/story/flavor/recipe-flavor.ts` takes the existing normalized recipe after scalar overrides. It shares ingredient resolution, dose weights, Body and Finish calculations with flavor-v4. It ignores style and tasting answers. Each axis has a five-stop estimate or null and a typed reason. The Admin presenter formats those facts in the operator's units.
+The `recipeFlavor` calculation in `src/shared/story/flavor/recipe-flavor.ts` takes the existing normalized recipe after scalar overrides. It shares ingredient resolution, dose weights, Body and Finish calculations with flavor-v4. It ignores style and tasting answers. Each axis has a five-stop estimate or null and a typed reason. The Admin presenter formats those facts in the operator's units.
 
 Bitterness averages continuous IBU and gravity-adjusted balance positions before flooring. Without usable gravity it uses the IBU position alone. Hop aroma uses weighted grams per liter before saturation and Roast uses weighted grist percentage before the curve. Tartness stays null. The souring flag records evidence from a culture or finished-beer acid. Words above the existing salience floor rank together without role caps. Unknown-dose suggestions stay separate. See [the calculation rules](flavor-v5-implementation.md#4-pr-2-engine-flavor-v5).
 

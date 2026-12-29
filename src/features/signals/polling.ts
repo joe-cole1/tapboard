@@ -1,6 +1,6 @@
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 import { ApplicationError, isApplicationError } from "../../shared/errors.ts";
-import { parseNetworkUrl } from "../../shared/network-address.ts";
+import { parseNetworkUrl } from "../../infrastructure/network-address.ts";
 import { recordConnectionResult } from "../connectors/repository.ts";
 import type { ConnectionTestResult } from "../connectors/types.ts";
 import type { SecretsService } from "../secrets/service.ts";

@@ -1,4 +1,4 @@
-import { isObviousSecretKey } from "./errors.ts";
+import { isObviousSecretKey } from "../shared/errors.ts";
 
 /** Values accepted by the small, deterministic JSON encoder used by durable boundaries. */
 export type CanonicalJsonPrimitive = string | number | boolean | null;

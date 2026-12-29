@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 
 import { createApplication, type Application } from "./application.ts";
-import { createLogger, type Logger } from "./shared/logging.ts";
+import { createLogger, type Logger } from "./infrastructure/logging.ts";
 
 type ShutdownSignal = "SIGINT" | "SIGTERM";
 

@@ -4,7 +4,7 @@ import type { Party } from "../tasting-parties/repository.ts";
 import type { JudgingRepository } from "./repository.ts";
 import { judgingConflict } from "./service.ts";
 import { accessExpiry, GUEST_GRACE_MS } from "./lifecycle.ts";
-import type { JudgingSession, Participant } from "./types.ts";
+import type { JudgingSession, Participant } from "../../shared/judging/types.ts";
 
 export function tokenDigest(kind: string, token: string) {
   return createHash("sha256")

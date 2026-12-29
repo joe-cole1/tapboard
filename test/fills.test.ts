@@ -18,7 +18,7 @@ import { ApplicationError } from "../src/shared/errors.ts";
 import type { DatabaseExecutor } from "../src/infrastructure/database/connection.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { listActivity, listDeletionAudits } from "../src/features/activity/repository.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { adminApp } from "./fixtures/admin-app.ts";

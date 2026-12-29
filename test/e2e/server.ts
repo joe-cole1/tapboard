@@ -12,7 +12,7 @@ import { DetectorService } from "../../src/features/telemetry/detector-service.t
 import { TelemetryService } from "../../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../../src/infrastructure/database/connection.ts";
-import { createLogger } from "../../src/shared/logging.ts";
+import { createLogger } from "../../src/infrastructure/logging.ts";
 import { startFakeBroker, toFakeBroker } from "../fixtures/fake-broker.ts";
 import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
 
@@ -322,6 +322,7 @@ const application = createApplication({
   config: {
     host: "127.0.0.1",
     port,
+    requireClientBuild: true,
     databasePath,
     shutdownGraceMs: 2_000,
     canonicalExternalOrigin: origin,

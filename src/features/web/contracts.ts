@@ -1,7 +1,7 @@
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 import type { Router } from "../../infrastructure/http/router.ts";
 import type { Renderer } from "../../infrastructure/rendering/renderer.ts";
-import type { Logger } from "../../shared/logging.ts";
+import type { Logger } from "../../infrastructure/logging.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { ConnectionService } from "../connectors/service.ts";
 import type { DashboardService } from "../dashboard/service.ts";

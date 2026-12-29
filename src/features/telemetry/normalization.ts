@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalizeJson } from "../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../infrastructure/canonical-json.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { telemetryMetric } from "./metrics.ts";
 import type {

@@ -9,7 +9,7 @@ import {
   type FlowDetectorConfig,
   type FlowDetectorEffect,
   type FlowDetectorState,
-} from "../src/features/telemetry/flow-detector.ts";
+} from "../src/shared/telemetry/flow-detector.ts";
 
 const config: FlowDetectorConfig = {
   quietPeriodMs: 5_000,

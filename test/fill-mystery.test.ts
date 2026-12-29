@@ -25,7 +25,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { ADMIN_CSRF_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
 const SECRET = "Zanzibar Secret Stout";

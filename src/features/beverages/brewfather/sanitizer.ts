@@ -1,12 +1,8 @@
 import { normalizeBrewfatherBrewingInputs } from "./brewing.ts";
-import type { BrewingInputFormat } from "../brewing-types.ts";
+import type { BrewingInputFormat } from "../../../shared/beverages/brewing-types.ts";
 import { createHash } from "node:crypto";
-import {
-  BEVERAGE_TYPES,
-  BREWFATHER_BATCH_STATUSES,
-  type BeverageType,
-  type BrewfatherCandidate,
-} from "../types.ts";
+import { BREWFATHER_BATCH_STATUSES, type BrewfatherCandidate } from "../types.ts";
+import { BEVERAGE_TYPES, type BeverageType } from "../../../shared/beverages/types.ts";
 
 export { BREWFATHER_BATCH_STATUSES };
 

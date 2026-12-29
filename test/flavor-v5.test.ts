@@ -1,22 +1,25 @@
+import {
+  predictRecipeFlavor,
+  resolveRecipeFeatures,
+} from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { normalizeBrewfatherBrewingInputs as normalize } from "../src/features/beverages/brewfather/brewing.ts";
-import { recipeMetrics, roastShare } from "../src/features/story/flavor/engine.ts";
-import { resolveFeatures } from "../src/features/story/flavor/features.ts";
+import { recipeMetrics, roastShare } from "../src/shared/story/flavor/engine.ts";
+
 import {
   bitternessPositions,
-  recipeFlavor,
   recipeStop,
   type RecipeFlavor,
   type TastingAxis,
-} from "../src/features/story/flavor/recipe-flavor.ts";
+} from "../src/shared/story/flavor/recipe-flavor.ts";
 import { flavorReason, wordReasons } from "../src/features/web/admin/flavor-reasons.ts";
 import { batchFixture, corpus, evaluateFixture } from "./fixtures/flavor/corpus.ts";
 
 type Row = Record<string, unknown>;
 const input = (recipe: Row, batch?: Row) =>
   normalize(recipe, batch, { format: "brewfather-export-v3" });
-const beer = (recipe: Row, batch?: Row) => recipeFlavor(input(recipe, batch));
+const beer = (recipe: Row, batch?: Row) => predictRecipeFlavor(input(recipe, batch));
 const reason = (result: RecipeFlavor, axis: TastingAxis, units: "us" | "metric" = "us") =>
   flavorReason(axis, result.axes[axis], units);
 const close = (actual: number | null, expected: number, delta = 0.00051) =>
@@ -30,7 +33,7 @@ const black = (amount: number) => ({ name: "Black Malt", lovibond: 500, amount }
 const dry = (amount: number) => ({ name: "Citra", type: "Pellet", use: "Dry Hop", amount });
 function metrics(recipe: Row) {
   const i = input(recipe);
-  return recipeMetrics(i, resolveFeatures(i));
+  return recipeMetrics(i, resolveRecipeFeatures(i));
 }
 
 void test("bitterness averages continuous positions before flooring, including the audit recipes", () => {
@@ -48,13 +51,19 @@ void test("bitterness averages continuous positions before flooring, including t
   close(bitternessPositions(50, 1.065, 1.012).balance, 0.8076, 0.00001);
   const saison = corpus.recipes.find((x) => x.caseId === "R042")!;
   assert.equal(
-    recipeFlavor(evaluateFixture(saison.input, "recipe").inputs).axes.bitterness.stop,
+    predictRecipeFlavor(evaluateFixture(saison.input, "recipe").inputs).axes.bitterness.stop,
     2,
   );
-  assert.equal(recipeFlavor(evaluateFixture(batchFixture("B026")).inputs).axes.bitterness.stop, 3);
+  assert.equal(
+    predictRecipeFlavor(evaluateFixture(batchFixture("B026")).inputs).axes.bitterness.stop,
+    3,
+  );
   // Rounding B038's balance to 0.44 before interpolation would move it to Moderate.
   close(bitternessPositions(21, 1.052, 1.008).mean, 1.99104475, 0.0000001);
-  assert.equal(recipeFlavor(evaluateFixture(batchFixture("B038")).inputs).axes.bitterness.stop, 1);
+  assert.equal(
+    predictRecipeFlavor(evaluateFixture(batchFixture("B038")).inputs).axes.bitterness.stop,
+    1,
+  );
   assert.equal(bitternessPositions(30, 1.005, null).mean, 2.5);
   assert.equal(bitternessPositions(200, 1.01, null).mean, 4.99);
   close(bitternessPositions(20, 1.04, 0.98).balance, 0.86725);
@@ -111,7 +120,7 @@ void test("missing and invalid quantities abstain, operator null and zero surviv
   const base = input({ ibu: 50, fg: 1.014, abv: 9, og: 1.065 });
   const cleared = { ...base.scalars.ibu, value: null, provenance: "operator_override" as const };
   const override = (value: number | null) =>
-    recipeFlavor({ ...base, scalars: { ...base.scalars, ibu: { ...cleared, value } } });
+    predictRecipeFlavor({ ...base, scalars: { ...base.scalars, ibu: { ...cleared, value } } });
   assert.equal(override(null).axes.bitterness.stop, null);
   assert.equal(reason(override(0), "bitterness"), "Very low: 0 IBU.");
   const cider = beer({ type: "Cider", ibu: 50, fg: 1.01, hops: [dry(40)], batchSize: 20 });
@@ -320,7 +329,7 @@ void test("only ranked words get contributors, unknown doses are separate and ne
   });
   assert.equal(both.words[0]?.word, "raspberry");
   assert.deepEqual(both.unknownDoseWords, []);
-  const rich = recipeFlavor(
+  const rich = predictRecipeFlavor(
     evaluateFixture(corpus.recipes.find((x) => x.caseId === "R016")!.input, "recipe").inputs,
   );
   assert.ok(
@@ -345,7 +354,7 @@ void test("unquantified hops offer catalog words only and carry no estimated aro
 void test("credit follows strength, while v4 retains source order and weak words stay below the floor", () => {
   const fixture = corpus.recipes.find((x) => x.caseId === "R042")!;
   const { inputs, calculation } = evaluateFixture(fixture.input, "recipe");
-  const saison = recipeFlavor(inputs);
+  const saison = predictRecipeFlavor(inputs);
   assert.deepEqual(
     saison.words.map(({ word, ingredients }) => [word, ingredients]),
     [
@@ -356,7 +365,7 @@ void test("credit follows strength, while v4 retains source order and weak words
   );
   assert.deepEqual(wordReasons(saison.words), ["French Saison: pepper, spicy, and citrus."]);
   assert.match(calculation.descriptors[0]!.evidenceReferences[0]!, /^recipe\.hops/);
-  const ipa = recipeFlavor(evaluateFixture(batchFixture("B001")).inputs);
+  const ipa = predictRecipeFlavor(evaluateFixture(batchFixture("B001")).inputs);
   assert.deepEqual(ipa.words[0]?.ingredients, ["Citra", "Voss Kveik", "Simcoe"]);
   assert.deepEqual(wordReasons(ipa.words), [
     "Citra: citrus and tropical fruit.",
@@ -444,7 +453,7 @@ void test("finish wording follows the unmasked sweetness, with gravity provenanc
     assert.ok(line.includes(phrase + " sweetness"), line);
   }
   const original = input({ fg: 1.01 });
-  const overridden = recipeFlavor({
+  const overridden = predictRecipeFlavor({
     ...original,
     scalars: {
       ...original.scalars,

@@ -131,3 +131,22 @@ for (const violation of violations) {
     assert.match(result.output, new RegExp(violation.path.replaceAll("/", "\\/")));
   });
 }
+
+void test("client boundaries are enforced through re-exports, types and dynamic imports", () => {
+  const result = runFixture({
+    "client/entry.tsx": 'import "../src/shared/bridge.ts";',
+    "src/shared/bridge.ts": 'export type { Content } from\n "../features/story/types.ts";',
+    "src/shared/dynamic.ts": "const load = (path: string) => import(path);",
+    "client/types.ts": 'export type Stats = import("node:fs").Stats;',
+    "client/compat.ts": 'import "preact/compat";',
+  });
+  assert.notEqual(result.status, 0, result.output);
+  for (const path of [
+    "src/shared/bridge.ts",
+    "src/shared/dynamic.ts",
+    "client/types.ts",
+    "client/compat.ts",
+  ]) {
+    assert.ok(result.output.includes(path), result.output);
+  }
+});

@@ -1,6 +1,6 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import type { TastingAxis } from "../story/flavor/recipe-flavor.ts";
-import type { Tasting, AxisAnswer, TastingGuidance } from "./types.ts";
+import type { TastingAxis } from "../../shared/story/flavor/recipe-flavor.ts";
+import type { Tasting, AxisAnswer, TastingGuidance } from "../../shared/tasting/types.ts";
 
 type Parent = Omit<Tasting, "words" | "axes" | "stillGreen" | "isPublic"> & {
   green: number;

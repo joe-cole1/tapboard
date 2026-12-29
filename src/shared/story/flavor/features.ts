@@ -4,7 +4,7 @@ import type {
   BrewingIngredientRole,
 } from "../../beverages/brewing-types.ts";
 import type { FlavorCoverage } from "../types.ts";
-import { CONCENTRATED_HOP, identity, resolveIngredient } from "./catalog.ts";
+import { CONCENTRATED_HOP, identity, type ResolveIngredient } from "./catalog.ts";
 import type { IngredientResolution } from "./catalog-types.ts";
 import { finite, defineCurve, interpolateCurve } from "./math.ts";
 export type RecipeInputs = Pick<
@@ -138,7 +138,10 @@ function aggregate(rows: ResolvedRow[]): ResolvedRow[] {
   });
 }
 
-export function resolveFeatures(inputs: RecipeInputs): {
+export function resolveFeatures(
+  inputs: RecipeInputs,
+  resolveIngredient: ResolveIngredient,
+): {
   rows: Readonly<Record<BrewingIngredientRole, readonly ResolvedRow[]>>;
   coverage: Readonly<Record<BrewingIngredientRole, FlavorCoverage>>;
 } {

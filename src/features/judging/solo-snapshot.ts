@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { judgingConflict } from "./service.ts";
-import type { JudgingSnapshot } from "./types.ts";
+import type { JudgingSnapshot } from "../../shared/judging/types.ts";
 
 function signSolo(payload: string, session: string, evaluation: string, beverage: string) {
   return createHmac("sha256", session)

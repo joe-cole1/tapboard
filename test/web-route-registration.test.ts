@@ -6,7 +6,7 @@ import {
   type NotFoundHandler,
   type RouteHandler,
 } from "../src/infrastructure/http/router.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
 
 type RegistrationEvent = readonly ["NOT_FOUND"] | readonly [string, string];

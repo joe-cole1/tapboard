@@ -16,7 +16,7 @@ import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { Router } from "../src/infrastructure/http/router.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const { createDirtyQueue } = (await import(
   new URL("../public/js/dirty-targets.js", import.meta.url).href

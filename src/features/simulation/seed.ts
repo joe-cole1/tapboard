@@ -1,9 +1,10 @@
+import { predictRecipeFlavor } from "../story/flavor/server-catalog.ts";
 import { LIVE_JUDGING_DISCUSSION } from "../judging/lifecycle.ts";
-import { readEntry } from "../judging/entry.ts";
+import { readEntry } from "../../shared/judging/entry.ts";
 import type { PartyJudgingService } from "../judging/party-service.ts";
 import { PartyRepository } from "../tasting-parties/repository.ts";
 import { TastingRepository } from "../tasting/repository.ts";
-import { recipeFlavor } from "../story/flavor/recipe-flavor.ts";
+
 import { readBrewingInputs } from "../beverages/brewing-inputs.ts";
 import { upsertSensoryOverrides } from "../beverages/repository.ts";
 import { randomUUID } from "node:crypto";
@@ -11,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { ApplicationError } from "../../shared/errors.ts";
 import { calendarDay, zonedInstant } from "../../shared/time-zone.ts";
 import { saveBrewingStatus, saveBrewingVisibility } from "../beverages/repositories/brewing.ts";
-import { DAY_MS } from "../forecasting/forecast.ts";
+import { DAY_MS } from "../../shared/forecasting/forecast.ts";
 import { createHealthService } from "../health/service.ts";
 import { createMachineKeyService } from "../machine-keys/service.ts";
 import { RatingsService } from "../ratings/service.ts";
@@ -596,7 +597,7 @@ export function seedSimulation(
         });
       } else if (number === 2 || number === 3) {
         if (number === 3) tastings.setStyleOverride(beverageId, "20A");
-        const r = recipeFlavor(readBrewingInputs(JSON.parse(beer.snapshotJson))!);
+        const r = predictRecipeFlavor(readBrewingInputs(JSON.parse(beer.snapshotJson))!);
         for (const days of number === 2 ? [8, 2] : [4]) {
           const at = new Date(now().getTime() - days * DAY_MS).toISOString();
           tastings.write({

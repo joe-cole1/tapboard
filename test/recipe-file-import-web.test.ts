@@ -18,7 +18,7 @@ import {
   ADMIN_CSRF_COOKIE,
   ADMIN_SESSION_COOKIE,
 } from "../src/infrastructure/http/security/cookie.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const ORIGIN = "http://tapboard.test";
 const BEERXML = readFileSync(

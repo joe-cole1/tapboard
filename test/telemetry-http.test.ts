@@ -14,7 +14,7 @@ import {
   MAX_JSON_BODY_BYTES,
 } from "../src/infrastructure/http/security/body.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { registerTelemetryRoutes } from "../src/features/telemetry/routes.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";

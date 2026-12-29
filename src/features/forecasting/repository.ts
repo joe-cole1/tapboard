@@ -1,5 +1,5 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import type { BeveragePourSetting } from "./types.ts";
+import type { BeveragePourSetting } from "../../shared/forecasting/types.ts";
 
 export interface ForecastSettings {
   readonly servingSizeMl: number;

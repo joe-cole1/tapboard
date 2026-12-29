@@ -8,6 +8,7 @@ Use Node 24 and install the locked dependencies. `better-sqlite3` is a native mo
 
 ```sh
 npm ci
+npm run build:client
 ```
 
 Run against a throwaway database. `TAPBOARD_EXTERNAL_ORIGIN` must match the address you open, or Admin sign-in fails:
@@ -27,19 +28,34 @@ The built-in [Simulation](operations.md#built-in-simulation) is the main way to 
 
 For tasting guidance, the existing Simulation data covers an in-range match (Porter on Tap 3), an out-of-range match (Oktoberfest on Tap 1), and an unmatched beer (the barrel-aged stout on Tap 7). The style table and corpus checks run offline.
 
+## Vite development
+
+The [roadmap](v3-preact-roadmap.md) schedules the new Preact shells in PRs 2 and 3.
+For client development, start Node with the proxy origin in one terminal and Vite in another.
+
+```sh
+NODE_ENV=development TAPBOARD_VITE_DEV=1 TAPBOARD_EXTERNAL_ORIGIN=http://127.0.0.1:5173 npm start
+npm run dev:client
+```
+
+Use the same disposable database as above. Open `http://127.0.0.1:5173` for browser requests. Vite serves the client modules and proxies Tapboard routes to Node on port 3000 with the original Origin and Host. HMR uses a same-origin module and the local Vite WebSocket. The standalone development container builds the production client bundle into its image and serves it on port 3000.
+
+The server, shared and client configs use NodeNext, ES2024-only and Bundler with DOM/Preact JSX respectively. `npm run typecheck` and oxlint cover all three. Keep network and filesystem adapters on the Node side.
+
 ## Checks and tests
 
-| Command                                      | What it does                                                                                                                      |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, and the unit tests. CI runs the same gate. |
-| `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                               |
-| `node --test test/<name>.test.ts`            | One test file.                                                                                                                    |
-| `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                    |
-| `npm run check:css`                          | The stylesheet rules only (`scripts/check-css.ts`).                                                                               |
-| `npm run format`                             | Rewrites files with Prettier.                                                                                                     |
-| `npm run test:e2e`                           | The Playwright browser suite against a fixture server on port 4176 (`TAPBOARD_E2E_PORT` changes it).                              |
-| `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                              |
-| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.    |
+| Command                                      | What it does                                                                                                                                        |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, client bundle budgets and unit tests. CI runs the same gate. |
+| `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                                                 |
+| `node --test test/<name>.test.ts`            | One test file.                                                                                                                                      |
+| `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                                      |
+| `npm run check:bundle-size`                  | Builds the client and checks the gzip totals of both entries and their static dependencies.                                                         |
+| `npm run check:css`                          | The stylesheet rules only (`scripts/check-css.ts`).                                                                                                 |
+| `npm run format`                             | Rewrites files with Prettier.                                                                                                                       |
+| `npm run test:e2e`                           | Builds the production client and runs Playwright against a fixture server on port 4176 (`TAPBOARD_E2E_PORT` changes it).                            |
+| `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                |
+| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                      |
 
 The browser suite needs Chromium. Install Playwright's build once:
 

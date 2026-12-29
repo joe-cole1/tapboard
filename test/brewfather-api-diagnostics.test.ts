@@ -7,7 +7,7 @@ import { BrewfatherError } from "../src/features/beverages/brewfather/adapter.ts
 import { describeBrewfatherFailure } from "../src/features/beverages/brewfather/diagnostics.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 for (const scenario of ["failed", "successful", "unauthorized"] as const) {
   void test(`authenticated Brewfather API ${scenario} sync retains its response contract and safe logging`, async (context) => {

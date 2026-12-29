@@ -1,6 +1,6 @@
 # ADR-0010: Open Connectors — Canonical Readings, Three-Layer Mapping, and Unified Connector UI
 
-- Status: Proposed (to be marked **Accepted** in PR 0 on `refactor/preact-admin`, implemented in PR 1 backend + PR 4.6 Hardware & Settings UI)
+- Status: Accepted
 - Date: 2026-12-29
 - Audited baseline: `main` @ `2f41aaee4f8e243c41935b5ea6e5463cd16d7d23` (`package.json` `1.1.0`, `CURRENT_SCHEMA_VERSION = 6`)
 - Amends: [ADR-0004](0004-canonical-telemetry-and-pour-detection.md), [ADR-0005](0005-integrations-events-and-bounded-outbox.md), [ADR-0007](0007-outbound-delivery-workers-and-discord-webhook-format.md), and [docs/telemetry-clients.md](../telemetry-clients.md)

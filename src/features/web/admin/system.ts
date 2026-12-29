@@ -1,9 +1,9 @@
-import { wholePoint } from "../../judging/scoring.ts";
+import { wholePoint } from "../../../shared/judging/scoring.ts";
 import { connectionsBadge } from "./connection-presentation.ts";
 import { CURRENT_SCHEMA_VERSION } from "../../../infrastructure/database/migrations.ts";
 import { clientAddress } from "../../../infrastructure/http/security/client-address.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
-import { APPLICATION_VERSION } from "../../../shared/version.ts";
+import { APPLICATION_VERSION } from "../../../infrastructure/version.ts";
 import type { SystemService } from "../../system/index.ts";
 import {
   registerAdminGet,

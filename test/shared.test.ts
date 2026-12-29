@@ -10,7 +10,7 @@ import {
   isObviousSecretKey,
   redactSafeErrorDetails,
 } from "../src/shared/errors.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import {
   rejectUnknownKeys,
   requireBoundedNonemptyString,

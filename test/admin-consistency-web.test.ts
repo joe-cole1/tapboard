@@ -468,13 +468,13 @@ void test("Flavor explains its estimates without the flavor model's own names", 
 
 void test("every code the flavor model explains itself with has words", () => {
   const sources = [
-    "story/flavor/engine.ts",
-    "story/flavor/recipe-flavor.ts",
-    "story/flavor/features.ts",
-    "story/service.ts",
-    "beverages/brewing-inputs.ts",
-    "beverages/brewfather/brewing.ts",
-  ].map((file) => readFileSync(new URL(`../src/features/${file}`, import.meta.url), "utf8"));
+    "shared/story/flavor/engine.ts",
+    "shared/story/flavor/recipe-flavor.ts",
+    "shared/story/flavor/features.ts",
+    "features/story/service.ts",
+    "features/beverages/brewing-inputs.ts",
+    "features/beverages/brewfather/brewing.ts",
+  ].map((file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"));
   const codes = new Set(
     sources.flatMap((source) =>
       [...source.matchAll(/"([a-z]+(?:_[a-z]+){2,})"/gu)].map((match) => match[1]!),

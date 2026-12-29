@@ -1,9 +1,9 @@
 import { openSoloSnapshot, sealSoloSnapshot } from "../../judging/solo-snapshot.ts";
 import { randomUUID } from "node:crypto";
 import { requireUuid, validationError } from "../../../shared/validation.ts";
-import { readEntry } from "../../judging/entry.ts";
-import { wholePoint } from "../../judging/scoring.ts";
-import type { JudgingEntry } from "../../judging/types.ts";
+import { readEntry } from "../../../shared/judging/entry.ts";
+import { wholePoint } from "../../../shared/judging/scoring.ts";
+import type { JudgingEntry } from "../../../shared/judging/types.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import { captureSnapshot, evaluationView, setupView } from "../judging-view.ts";
 import { requestUrl } from "./context.ts";

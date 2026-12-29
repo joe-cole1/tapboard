@@ -1,6 +1,5 @@
 import type { FermentableFamily, IngredientClass, IngredientFact } from "./catalog-types.ts";
 import type { BrewingIngredientRole } from "../../beverages/brewing-types.ts";
-import { SOURCED_FACTS } from "./sourced.ts";
 
 /** Immutable short factual tags; never manufacturer intensity scores or model coefficients. */
 function fact(
@@ -684,14 +683,18 @@ export const BREWFATHER_COLOUR_SERIES: Readonly<
     },
   },
 });
-export const INGREDIENT_FACTS: readonly IngredientFact[] = Object.freeze([
-  ...REVIEWED_FACTS,
-  ...SOURCED_FACTS.map((fact) =>
-    BREWFATHER_NAMES[fact.id]
-      ? { ...fact, aliases: [...fact.aliases, ...BREWFATHER_NAMES[fact.id]!] }
-      : fact,
-  ),
-]);
+export function ingredientFacts(
+  sourcedFacts: readonly IngredientFact[],
+): readonly IngredientFact[] {
+  return Object.freeze([
+    ...REVIEWED_FACTS,
+    ...sourcedFacts.map((fact) =>
+      BREWFATHER_NAMES[fact.id]
+        ? { ...fact, aliases: [...fact.aliases, ...BREWFATHER_NAMES[fact.id]!] }
+        : fact,
+    ),
+  ]);
+}
 
 /** Words a malt family names itself: smoked and peated malts are smoke by name. Every other
  * malt's words come only from its maltster. */

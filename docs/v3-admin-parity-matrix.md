@@ -1,0 +1,141 @@
+# Tapboard v3.0.0 Admin parity matrix
+
+Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There are no approved drops at this baseline.
+
+Routes below use literal prefixes and colon-prefixed parameters. A list of suffixes in braces enumerates routes under the preceding prefix. Authentication, session recovery, workspace switching, redirects and common form errors also depend on PRs 2 and 3. Cover these in the owning section's E2E flow against both Live and Simulation when the operation is available in both.
+
+## Route and action inventory
+
+### PR 4.1 · Home and shared navigation
+
+- `GET /admin` redirects through sign-in or to `/admin/overview`. `GET/POST /admin/login`, `POST /admin/logout` and `GET /api/admin/events` are foundation dependencies. Preserve safe return URLs, sign-in and rate-limit errors, current-session sign-out, navigation and breadcrumbs, Live/Simulation context, expired-session handling and live refresh behavior.
+- `GET /admin/overview` shows tap, inventory, and connection counts and linked attention rows. Cover zero taps, no health reports, healthy operation, warnings with reasons and drill-down links, and degraded or unavailable status.
+- Unmatched `/admin/*` uses the authenticated 404. Preserve shared notice/error banners, missing-record and unavailable states, invalid/stale form values, field feedback, CSRF rejection, access errors, inline save retries and full-page navigation equivalents. Use the common error contract from PR 3.
+
+### PR 4.2 · Taps, Scale Check and current Insights links
+
+- `GET /admin/taps` and `/admin/taps/new`. `POST /admin/taps/create`. Preserve filtering, ordering, unassigned/no matches, new tap suggestions, tap number and name validation, and capacity or duplicate-number feedback.
+- `GET /admin/taps/:id` and its `identity`, `sensors`, `maintenance`, `history` tabs. `POST /admin/taps/:id/{update,assign,unassign,move,mystery,display,authority,detector-config,health-config,rebaseline,maintenance,retire,delete}`. Preserve fill assignment and movement, public card preview and per-tap overrides, Mystery visibility, ordered sensor roles and failover, detector tuning/reset, warning thresholds and acknowledgement, maintenance history and eligibility, retirement, deletion impact and blockers. Cover no fill or candidate, stale/missing sensor, no sensor history, unavailable telemetry or deletion impact, no events or maintenance, concurrent edits and blocked actions.
+- `GET/POST /admin/taps/:id/swap`, `GET /t/:number` and `POST /admin/taps/:id/line-cleaned`. Preserve signed-in tag quick actions, guest Story redirects, printable tag address, empty tap and no eligible candidate, move confirmation and one-tap line cleaning.
+- `GET /admin/taps/:id/scale`, `POST /admin/taps/:id/scale/{start,empty,known,correct,done}`. Preserve multiple scale choices, live stable readings, lift pause, known-weight check, correction preview/apply and finish/resume. Cover no assigned scale, stale/unstable readings, too small a delta, invalid known weight, interrupted or stale check and permission to finish.
+- Existing JSON under `/api/admin/taps/*`, `/api/admin/health/*` and tap-specific `/api/admin/telemetry/*` behavior used by these views is a migration dependency. Existing feed access and errors carry forward. New Insights work beyond the existing pour, forecast and health views follows the roadmap.
+
+### PR 4.3 · Beers & Pipeline
+
+- `GET /admin/beverages`, `/calibration`, `/new`, `/from-file` under that prefix. `GET /admin/beverages/:id` with `presentation`, `usage`, `recipe`, `flavor`, `delete` tabs. `POST /admin/beverages/{create,from-file,from-file/add,brewfather/link}` and `POST /admin/beverages/:id/{presentation,create-fill,update,delete,recipe,recipe-import,unlink,brewing}`. Preserve custom and Brewfather ownership, list/search/filter/paging, candidate matching, recipe file preview and batch selections, normalized snapshots, presentation overrides, usage and fill creation, recipe inputs, flavor guidance and calibration. Cover empty lists, missing snapshots, duplicate/unsupported/invalid recipe files, no candidates or empty keg, sync errors, revision conflicts and delete blockers.
+- `GET /admin/beverages/:id/{sensory,taste,tastings/:tastingId}`. `POST /admin/beverages/:id/{tasting-style,tastings,tastings/:tastingId,tastings/:tastingId/delete}`. Preserve sensory alias, guided/blind opening, rating bars and words, notes, source selection and prefill, visibility and review/edit/delete. Cover unsupported style guidance, empty tasting/profile, stale or changed prefill, concurrent save, validation and “saved” return flow. Activities links into these forms also carry forward in PR 4.4.
+- `GET /admin/keg-room`, `/admin/keg-room/{kegs,kegs/new,kegs/:id,fills/new,fills/:id}` and legacy `/admin/keg-room/{fill,fill/:id}`, `/admin/{kegs,kegs/:id,fills,fills/:id}`. `POST /admin/kegs/{create,:id/update,:id/maintenance,:id/delete}`, `POST /admin/fills/{create,reorder-on-deck}` and `POST /admin/fills/:id/{on-deck,remove-on-deck,move,kick,featured,mystery,ratings/clear,delete}`. Preserve inventory and stages, on-deck order, fill/tap movement, closed-fill history, kick, recipe completion, Mystery/featured/ratings controls, and deletion impact. Cover no kegs or fills in each state, no active/empty keg or destination, already-filled keg, failed/stale changes and blocked deletion.
+- `GET /admin/keg-room/kegs/:id/weigh` and `GET /k/:number`. `POST /admin/kegs/:id/{weigh/read,weigh,cleaned}`. Preserve authenticated keg tag, eligible stable live/manual weights, confirmation and history, keg cleaning and return links. Cover unknown tag, unavailable or stale reading, wrong unit, movement, out-of-range weight and conflict. PR 3 owns the tag authentication redirect.
+- Preserve applicable existing `/api/admin/beverages/*`, `/api/admin/kegs/*`, `/api/admin/fills/*`, `/api/admin/forecast/settings` and fill forecast/pour route contracts. This includes deletion impact, fill/Brewfather completion, on-deck ordering, forecast availability/anomaly reasons and per-beverage serving sizes. The roadmap schedules later Insights features.
+
+### PR 4.4 · Events and Activities
+
+- `GET /admin/tastings`, `/admin/tastings/{solo,history,solo/start,solo/:id,solo/:id/print}`. `POST /admin/tastings/solo/{start/sheet,:id}`. Preserve activity start, beverage/keg/evaluation/date/status filters, active/completed lists, host sample, solo style/edition/entry setup, scoring and print. Cover no beverages, no active or decided parties/evaluations, invalid style or sheet, draft/stale revision, and safe return links.
+- `GET /admin/tasting-parties`, `/admin/tasting-parties/:partyId` and its `presentation` and `judging` children. `POST /admin/tasting-parties`, `POST /admin/tasting-parties/:partyId/{end,approved,rejected}`, `GET /api/admin/tasting-parties/:partyId/status`. Preserve casual creation, participant links, invite and recovery, entry selection and blind numbering, word/bar comparison, reminders of outstanding responses, independent close/approve/reject, preview and presentation. Cover filtering empties, no eligible entry, zero/few responses, duplicate or stale changes, hidden details, closed/error states and unpublished data.
+- `GET /admin/tasting-parties/:partyId/judging/{exclude/:evaluation,restore/:evaluation,sheet/:evaluation,print}`. `POST /admin/tasting-parties/:partyId/judging/{score,control}`. Preserve host score, stage/un-stage sheets, close, versioned atomic publish/reject, reopen, pre-publication one-tap restore and post-publication exclusion/restore preview, independent Story publish/unpublish and print privacy. Cover zero sheets, limited personal-only results, threshold for group aggregates/Story, late approvals, stale moderation preview, inactive/invalid entries, Mystery and pre-reveal guards. The feature-gated `POST .../judging/consent` and `GET /api/admin/tasting-parties/:partyId/discussion` remain mapped here for their existing disabled behavior. Live discussion follows the deferred release.
+- `GET /admin/tap-wars` and `GET /api/admin/tap-wars`. `POST /admin/tap-wars/{start,:id/resume,:id/stop,:id/mystery,:id/dismiss}`. Preserve active/history filters, candidate taps, live rankings/votes, Mystery and manual controls. Cover no eligible pair, no active/history results, invalid dates or participants, already active/conflicting state and dismissal.
+
+### PR 4.5 · Display Studio
+
+- `GET /admin/display`, `/admin/display/shared`, `/admin/display/this-display`. `POST /admin/display/{shared,tap-card,bottom-line}`. Preserve shared versus local display state, tapboard name, theme, accent, font, layout, number and remaining selectors, each keg stage in the bottom line, autosave and live preview. Cover empty preview/data, default inheritance, reset, invalid values, local storage restriction and stale or failed save. `POST /admin/system/units` owns shared defaults in PR 4.6 and feeds this preview.
+- Existing preview settings, CSS tokens and draft behavior migrate to the same-origin preview in ADR-0009. No preview polling or SSE. Tap Card detail overrides remain editable from Taps (PR 4.2).
+
+### PR 4.6 · Hardware & Settings and Sandbox
+
+- `GET /admin/connections`, `/new`, `/new/:kind`, `/:id` under that prefix. `POST /admin/connections/new/{home-assistant,mqtt,webhook,discord,json-polling,scale,json-webhook,read-key,maintenance-key}`. Preserve saved connector filters and kind chooser, inbound/outbound direction and setup, disabled/required states, credential create handoff and unavailable connector kinds. Cover no connections/no filter matches, missing connector, duplicate/invalid configuration, and degraded security.
+- `POST /admin/connections/:id/{test,polling,scope,settings,endpoint,headers,enabled,required,token,token/remove,header-secret,header-secret/remove,remove,rotate}`, `POST /admin/connections/:id/deliveries/:deliveryId/{retry,dismiss}`. Preserve Test output, intervals, selected events/taps, endpoints and origin-scoped secrets, static and secret headers, rotation/revocation, retry/dismiss, status and history. Cover never tried, disabled, not connected, blocked/pending/failed/delivered, redaction, invalid header, no history, unavailable or changed endpoint and removal blockers.
+- `GET /admin/connections/:id/{mapping,mapping.json,filter,format,live-state}`. `POST /admin/connections/:id/{mapping,mapping/preview,mapping/find,mapping/load,filter,format,format/preview,live-state}`. Preserve raw payload preview, bounded discovery/listen, JSON/HA/MQTT channel bindings, per-field scale/offset/units, tap/equipment targets, portable mapping JSON, filters/templates, live-state cadence and target selection. Cover empty payload/mapping/preview, field not found, unsupported mapping, invalid filter/template, conflicts and SSRF/credential feedback.
+- `POST /admin/connections/brewfather/{account,discovery-statuses,sync,remove-key}`. Preserve key setup/removal, account and discovery defaults, candidate sync/health/empty/no key, failed sync and degraded credentials. Link to Beers & Pipeline for import (PR 4.3).
+- Preserve redirects for `GET /admin/integrations`, its `telemetry`, `outbound`, `brewfather`, `telemetry/new`, `outbound/new`, `telemetry-sources/:id`, `outbound/:id` suffixes. Map legacy deep links to their unified connector or equivalent creation page.
+- `GET /admin/equipment`, `/admin/equipment/{new,:id}`, `POST /admin/equipment/{create,:id/update,:id/limits/:metric,:id/warnings/:incidentId/acknowledge,:id/remove}`. Preserve list filters, type/name and notes, readings and input mapping, thresholds and incident handoff, acknowledgements and removal. Cover no equipment/matches/readings, stale/missing targets, unavailable diagnostics and blocked removal.
+- `GET /admin/system`, `POST /admin/system/{calculation,tasting,guest-retention,units,session-policy,pin}`. Preserve default final gravity/serving size, recipe/style guidance, guest retention, shared units/temperature/time zone, session TTL, PIN change/session invalidation and platform/degraded status. Cover invalid settings, a wrong current PIN, incompatible timeouts, changed records and unavailable storage/configuration.
+- `GET /admin/logs`, `/admin/logs/{sessions,retention}`, `POST /admin/logs/{sessions/:id/revoke,retention}`. Preserve audit filters and time range, pagination, redaction, active/current session markers and revoke, activity/raw/receipt/reconnect/hourly/daily/outbox retention. Cover no activity or matching results, no remote sessions, expired session, invalid or incompatible settings and storage unavailable.
+- `GET /admin/simulator`, `GET /api/admin/simulation`, `POST /admin/simulation/{enable,disable,reset,pour,sensor,load,noise}`. Preserve entry/exit and workspace banner, reset confirmation, sample pours, sensor load/noise/status, live and named output previews, disabled Simulation and no live sample, reset error. A Sandbox action never affects Live data or sends real deliveries.
+- Existing Admin JSON for connection-capable telemetry sources, global telemetry settings/arbitration/retention, signal mappings, equipment-facing health and maintenance settings feeds these views and remains a migration dependency. PR 1 defines the additive integration changes.
+
+## Template inventory
+
+All files below are under `views/admin/` with the `.eta` suffix. Grouped routes retain the controls and state branches of every listed template, including shared partials invoked by that template. The source inventories below help reviewers find the underlying field validation and state logic.
+
+| PR        | Template                        | Controls and states to carry over                                                                  |
+| --------- | ------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 4.1       | `overview`                      | Counts, attention links and filters, empty tap list, no warning or health data                     |
+| 4.1       | `login`                         | PIN, return path, invalid, locked and expired flows via PR 2 and PR 3                              |
+| 4.1       | `error`                         | Safe error details, actionable back/refresh path and diagnostic reference                          |
+| 4.1       | `not-found`                     | Auth-aware 404 and recovery navigation                                                             |
+| 4.2       | `taps`                          | Active/retired and unassigned filters, order, previews and no results                              |
+| 4.2       | `tap-new`                       | Number, identity, initial defaults and invalid/duplicate fields                                    |
+| 4.2       | `tap-detail`                    | Card, identity, inventory, authority, tuning, warnings, history, maintenance and deletion branches |
+| 4.2       | `tap-scale`                     | Scale selection, live usability, check steps, correction and finish                                |
+| 4.2       | `tap-swap`                      | Fill choice, placement and active fill movement or no eligible keg                                 |
+| 4.2 / 4.3 | `tag`                           | Tap/keg action lists, unassigned/missing tag, line and keg cleaned, login/guest redirects          |
+| 4.3       | `beverages`                     | Search, source, style/sort, Brewfather candidates and zero matches                                 |
+| 4.3       | `beverage-new`                  | Custom facts and optional recipe data with validation                                              |
+| 4.3       | `beverage-from-file`            | Upload, recipe metadata/selection, duplicate or bad format                                         |
+| 4.3       | `beverage-detail`               | Facts, usage and empty kegs, presentation, recipe/flavor, tasting history and deletion impact      |
+| 4.3       | `calibration`                   | Matched and unmatched examples, no eligible observations                                           |
+| 4.3       | `keg-room`                      | Filled-keg stages, filters, list order and empty stages                                            |
+| 4.3       | `keg-room-fill`                 | Create/edit assignment, stage, Mystery, featured, history and kick/drop blockers                   |
+| 4.3       | `keg-room-kegs`                 | Keg search and filters, availability and empty inventory                                           |
+| 4.3       | `keg-room-keg-new`              | Identity, usable capacity and empty weight with validation                                         |
+| 4.3       | `keg-room-keg-detail`           | Keg facts, NFC, history, status, maintenance, weight and delete blockers                           |
+| 4.3       | `keg-weigh`                     | Live/manual weight input, freshness and confirmation, invalid reading                              |
+| 4.3       | `taste`                         | Guided or blind entry, scales, style, words, notes, visibility and prefill                         |
+| 4.3       | `tasting-conflict`              | Changed base revision and safe retry/reopen                                                        |
+| 4.3       | `tasting-saved`                 | Saved/removed acknowledgement and return                                                           |
+| 4.4       | `activities`                    | Start single/group evaluation, active/solo/history filters and empties                             |
+| 4.4       | `judging-setup`                 | Edition, style, entry metadata, required declarations and invalid choices                          |
+| 4.4       | `judging-sheet`                 | Judge profile, rubric, per-section fields and scores, total, conflict and print                    |
+| 4.4       | `judging-presentation`          | Published and personal-only results, filtered score visibility and print                           |
+| 4.4       | `judging-exclusion`             | Moderation preview, exclusion/restore impact, version and revised Story state                      |
+| 4.4       | `party-judge-sheet`             | Selected approved/staged/excluded sheet and safe printing                                          |
+| 4.4       | `party-judging`                 | Host sheet, close/override, review, staging, reopen, moderation, publish/reject and versioning     |
+| 4.4       | `tasting-parties`               | Create/filter, beverage/entry/session type and zero matches                                        |
+| 4.4       | `tasting-party`                 | Codes and links, guest progress, casual comparison, moderation and publication                     |
+| 4.4       | `tasting-party-presentation`    | Presentation, aggregate visibility, result/no-result branches                                      |
+| 4.4       | `tap-wars`                      | Start/resume/end/dismiss, standings, active/history and Mystery                                    |
+| 4.5       | `display`                       | Shared/local entry points and preview guidance                                                     |
+| 4.5       | `display-shared`                | Shared appearance, layout, tap metrics and bottom line, revision/inline errors                     |
+| 4.5       | `display-this-display`          | Local overrides and defaults, reset and unavailable browser preferences                            |
+| 4.6       | `connections`                   | Filters, status, linked targets and no configured/matching connections                             |
+| 4.6       | `connections-new`               | Direction/kind picker and available kinds                                                          |
+| 4.6       | `connections-new-kind`          | Transport-specific fields, secrets, mapping handoff and create errors                              |
+| 4.6       | `connection`                    | Settings, usage/authority, toggles, Test, removal, unavailable state                               |
+| 4.6       | `connection-brewfather`         | Brewfather sync status and candidate handoff                                                       |
+| 4.6       | `connection-brewfather-account` | Account/key, discoveries, sync, missing/degraded credential                                        |
+| 4.6       | `connection-destination`        | Output endpoint, scope, headers, token/secret operations and delivery settings                     |
+| 4.6       | `connection-filter`             | Event rules, matching values, templates and invalid fields                                         |
+| 4.6       | `connection-format`             | Custom JSON and starting templates, preview output and validation                                  |
+| 4.6       | `connection-history`            | Tests, sends, retries, dismissal, no history and status reasons                                    |
+| 4.6       | `connection-latest`             | Latest received payload/readings, no reading, error and discovery links                            |
+| 4.6       | `connection-live-state`         | Enablement, scope, timing and redacted state, validation                                           |
+| 4.6       | `connection-maintenance-key`    | Scope, rotation, key state and account boundaries                                                  |
+| 4.6       | `connection-mapping`            | Preview/find/import, mapping rows, units, bindings, empty data and field errors                    |
+| 4.6       | `connection-polling`            | Poll target, headers, interval and failed/disabled polling                                         |
+| 4.6       | `connection-read-key`           | Read scopes, allowed targets, Mystery access and key rotation                                      |
+| 4.6       | `connection-scale`              | Scale/source settings, live status, key/usage and no input                                         |
+| 4.6       | `connection-webhook`            | Source address, key lifecycle, last input, mappings and absent input                               |
+| 4.6       | `machine-key`                   | Reveal-once create/rotate handoff and return                                                       |
+| 4.6       | `equipment`                     | Filters, status, current readings and empty inventory                                              |
+| 4.6       | `equipment-new`                 | Identity/type and validation                                                                       |
+| 4.6       | `equipment-detail`              | Input bindings, reading freshness, thresholds, incidents, ack and delete                           |
+| 4.6       | `system`                        | Operational status, measurement, tasting, security and session settings                            |
+| 4.6       | `logs`                          | Audit filtering, paging, unavailable and empty results                                             |
+| 4.6       | `logs-sessions`                 | Session list, current markers, revoke, expired and empty sessions                                  |
+| 4.6       | `logs-retention`                | All retention controls, field errors and dependency limits                                         |
+| 4.6       | `simulator`                     | Isolation, workspace transitions, sample sensors/pours/noise, stale and empty previews             |
+
+## Admin handler inventory
+
+All names below are under `src/features/web/admin/` with the `.ts` extension. Shared helpers are listed with their primary owner. Their HTTP, privacy and presentation behavior follows the calling section as it migrates.
+
+| PR  | Handlers and helpers                                                                                                                                                                                                                |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 4.1 | `overview`, `context`, `forms`, `http`, `layout`, `list-query`, `not-found`, `presentation`                                                                                                                                         |
+| 4.2 | `taps`, `tap-detail`, `tap-presentation`, `tap-sensors`, `scales`, `detector-presentation`, `health-presentation`, `tags`, `tag-address`                                                                                            |
+| 4.3 | `beverages`, `beverage-detail`, `beverage-presentation`, `keg-room`, `tastings`, `flavor-notes`, `flavor-reasons`, `presentation-overrides`                                                                                         |
+| 4.4 | `activities`, `judging`, `party-judging`, `tasting-parties`, `tap-wars`                                                                                                                                                             |
+| 4.5 | `display`, `display-options`                                                                                                                                                                                                        |
+| 4.6 | `activity-sentences`, `blockers`, `connection-mapping`, `connection-outputs`, `connection-presentation`, `connection-read-key`, `connection-sentences`, `connection-targets`, `connections`, `equipment`, `logs`, `system`, `units` |
+
+Adjacent entry points are `src/features/web/authentication-routes.ts`, `src/features/web/routes.ts`, `src/features/web/judging-party-routes.ts`, `src/features/simulation/routes.ts` and the feature JSON route modules listed above.

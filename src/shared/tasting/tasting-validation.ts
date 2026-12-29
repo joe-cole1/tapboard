@@ -1,6 +1,7 @@
-import { requireUuid, validationError } from "../../shared/validation.ts";
+import { utf8ByteLength } from "../utf8.ts";
+import { requireUuid, validationError } from "../validation.ts";
 import type { Stop, TastingAxis } from "../story/flavor/recipe-flavor.ts";
-import { axes, otherAxes, vocabulary } from "./answers.ts";
+import { axes, otherAxes } from "./answers.ts";
 import type { Choices, Opening } from "./types.ts";
 export type Form = Readonly<Record<string, string>>;
 export interface TastingError {
@@ -13,7 +14,7 @@ function invalid(): never {
 export function tastingStop(v: string): Stop {
   return /^[0-4]$/.test(v) ? (Number(v) as Stop) : invalid();
 }
-export function tastingWord(key: string, value: string): string {
+export function tastingWord(key: string, value: string, vocabulary: readonly string[]): string {
   const word = key.slice(5);
   if (!key.startsWith("word_") || value !== "1" || !vocabulary.includes(word)) invalid();
   return word;
@@ -39,7 +40,7 @@ export function revision(v: string | undefined) {
   if (!v || !Number.isFinite(Date.parse(v)) || new Date(v).toISOString() !== v) invalid();
   return v;
 }
-export function parseForm(f: Form, beer: boolean, editId?: string) {
+export function parseForm(vocabulary: readonly string[], f: Form, beer: boolean, editId?: string) {
   const id = requireUuid(f.id, "id");
   const fillId = f.fill === "" ? null : requireUuid(f.fill, "fill");
   if (editId !== undefined ? editId !== id || f.hidden !== "0" : f.revision !== undefined)
@@ -108,7 +109,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
   const checked: string[] = [];
   for (const [key, value] of Object.entries(f)) {
     if (fields.has(key) || (hidden && key.startsWith("shown_"))) continue;
-    checked.push(tastingWord(key, value));
+    checked.push(tastingWord(key, value, vocabulary));
   }
   const words = [
     ...order.filter((w) => checked.includes(w)),
@@ -125,7 +126,7 @@ export function parseForm(f: Form, beer: boolean, editId?: string) {
   const note = f.note?.trim() ? f.note : null;
   const error: TastingError | null =
     tastingWordError(words, none) ??
-    (note && Buffer.byteLength(note) > 2000
+    (note && utf8ByteLength(note) > 2000
       ? { field: "note", message: "Keep your note within 2,000 bytes." }
       : null);
   return {

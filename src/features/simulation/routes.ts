@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { ML_PER_US_FL_OZ } from "../forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../../shared/forecasting/forecast.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { readFormBody } from "../../infrastructure/http/form.ts";
 import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
@@ -12,8 +12,8 @@ import {
 } from "../../infrastructure/http/security/cookie.ts";
 import type { Renderer } from "../../infrastructure/rendering/renderer.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { adminFailureMessage, reportFailure } from "../../shared/diagnostics.ts";
-import type { Logger } from "../../shared/logging.ts";
+import { adminFailureMessage, reportFailure } from "../../infrastructure/diagnostics.ts";
+import type { Logger } from "../../infrastructure/logging.ts";
 import type { AuthService, AuthenticatedSession, SessionMaterial } from "../auth/service.ts";
 import { signInLocation } from "../web/admin/context.ts";
 import { adminBreadcrumbs, adminNav } from "../web/admin/layout.ts";

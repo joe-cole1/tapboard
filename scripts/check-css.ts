@@ -8,6 +8,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseSync, Visitor, type ESTree } from "vite";
+
 import { generateDisplayStylesheet } from "../src/features/display/palette.ts";
 
 /** Class families whose modifier comes from data, such as `badge--<%= fill.state %>`. */
@@ -74,6 +76,7 @@ export interface CssCheckInput {
   readonly views: readonly SourceFile[];
   /** Browser scripts and server code that build class names. */
   readonly scripts: readonly SourceFile[];
+  readonly components?: readonly SourceFile[];
 }
 
 export type CssRuleName =
@@ -85,6 +88,8 @@ export type CssRuleName =
   | "colour-literal"
   | "important"
   | "unlayered"
+  | "layer-order"
+  | "invalid-tsx"
   | "bare-button-modifier"
   | "button-modifier"
   | "unclassed-button";
@@ -587,6 +592,92 @@ function ruleViolations(sheet: SourceFile, rule: StyleRule): CssViolation[] {
   return violations;
 }
 
+function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
+  const violations: CssViolation[] = [];
+  const line = lineFinder(file.text);
+  const report = (rule: CssRuleName, offset: number, message: string): void => {
+    violations.push({ rule, path: file.path, line: line(offset), message });
+  };
+  const styleValue = (property: string, value: string, start: number): void => {
+    if (/!important/iu.test(value))
+      report("important", start, "CSSOM values cannot use !important");
+    const literal = colourLiteral({ property, value });
+    if (literal !== undefined)
+      report("colour-literal", start, `\`${literal}\` is a colour literal; use a CSS token`);
+  };
+  const classAttribute = (attribute: ESTree.JSXAttribute): void => {
+    const value = attribute.value;
+    if (!value) return;
+    const row = line(attribute.start);
+    if (value.type === "Literal" && typeof value.value === "string")
+      classTokens({ text: value.value, expressions: [] }, file.path, row, markup);
+    if (value.type !== "JSXExpressionContainer" || value.expression.type === "JSXEmptyExpression")
+      return;
+    const text = file.text.slice(value.expression.start, value.expression.end);
+    if (value.expression.type === "TemplateLiteral") {
+      const { template } = readTemplate(text, 1, "`");
+      classTokens(template, file.path, row, markup);
+    } else {
+      classTokens({ text: EXPRESSION_MARK, expressions: [text] }, file.path, row, markup);
+    }
+  };
+
+  const parsed = parseSync(file.path, file.text);
+  for (const error of parsed.errors) report("invalid-tsx", 0, error.message);
+  new Visitor({
+    JSXOpeningElement(element) {
+      const tag = element.name.type === "JSXIdentifier" ? element.name.name : undefined;
+      if (tag === "style")
+        report("inline-style", element.start, "put stylesheet rules in CSS files");
+      let hasClass = false;
+      for (const attribute of element.attributes) {
+        if (attribute.type !== "JSXAttribute" || attribute.name.type !== "JSXIdentifier") continue;
+        const name = attribute.name.name;
+        if (name === "class" || name === "className") {
+          hasClass = true;
+          classAttribute(attribute);
+        }
+        if (name === "style") {
+          const value = attribute.value;
+          if (
+            value?.type !== "JSXExpressionContainer" ||
+            value.expression.type !== "ObjectExpression"
+          ) {
+            report(
+              "inline-style",
+              attribute.start,
+              "use a CSSOM object style={{ ... }} or a class",
+            );
+            continue;
+          }
+          for (const property of value.expression.properties) {
+            if (property.type !== "Property") continue;
+            const key = property.key.type === "Identifier" ? property.key.name : "";
+            if (property.value.type === "Literal" && typeof property.value.value === "string")
+              styleValue(key, property.value.value, property.start);
+            if (property.value.type === "TemplateLiteral") {
+              for (const part of property.value.quasis)
+                styleValue(key, part.value.cooked ?? part.value.raw, part.start);
+            }
+          }
+        }
+        if (/^(?:fill|stroke|color|stop-?color|flood-?color)$/iu.test(name)) {
+          const value =
+            attribute.value?.type === "JSXExpressionContainer"
+              ? attribute.value.expression
+              : attribute.value;
+          if (value?.type === "Literal" && typeof value.value === "string")
+            styleValue(name, value.value, attribute.start);
+        }
+      }
+      if (tag === "button" && !hasClass) {
+        report("unclassed-button", element.start, "give the button a class that styles it");
+      }
+    },
+  }).visit(parsed.program);
+  return violations;
+}
+
 export function checkCss(input: CssCheckInput): CssViolation[] {
   const violations: CssViolation[] = [
     ...input.views.flatMap(inlineStyles),
@@ -596,6 +687,8 @@ export function checkCss(input: CssCheckInput): CssViolation[] {
   const markup: Markup = { classes: [], dynamicPrefixes: [], serial: 0 };
   for (const view of input.views) collectClassAttributes(view, markup);
   for (const script of input.scripts) collectScriptClasses(script, markup);
+  for (const component of input.components ?? [])
+    violations.push(...checkComponent(component, markup));
   violations.push(...buttonClassViolations(markup.classes));
 
   const defined = new Set<string>();
@@ -638,6 +731,17 @@ export function checkCss(input: CssCheckInput): CssViolation[] {
         name.length > prefix.length,
     );
   for (const sheet of input.stylesheets) {
+    if (
+      sheet.path === "public/css/tokens.css" &&
+      !sheet.text.startsWith(`@layer ${CASCADE_LAYERS.join(", ")};`)
+    ) {
+      violations.push({
+        rule: "layer-order",
+        path: sheet.path,
+        line: 1,
+        message: "declare the cascade layer order first",
+      });
+    }
     const selectors = new Map<string, number>();
     for (const rule of parseStylesheet(sheet.text)) {
       violations.push(...ruleViolations(sheet, rule));
@@ -685,7 +789,7 @@ function filesUnder(root: string, directory: string, extension: string): SourceF
 /** Reads a checkout. The display stylesheet always comes from this checkout's palette code. */
 export function readCheckout(root: string): CssCheckInput {
   return {
-    stylesheets: filesUnder(root, "public/css", ".css"),
+    stylesheets: [...filesUnder(root, "public/css", ".css"), ...filesUnder(root, "client", ".css")],
     generatedStylesheets: [
       {
         path: "/assets/css/display.css",
@@ -694,6 +798,7 @@ export function readCheckout(root: string): CssCheckInput {
     ],
     views: filesUnder(root, "views", ".eta"),
     scripts: [...filesUnder(root, "public/js", ".js"), ...filesUnder(root, "src", ".ts")],
+    components: filesUnder(root, "client", ".tsx"),
   };
 }
 

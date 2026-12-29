@@ -7,7 +7,7 @@ import {
   KEG_PRESETS,
   readScale,
   type WeightReading,
-} from "../src/features/scales/weighing.ts";
+} from "../src/shared/scales/weighing.ts";
 
 const NOW = Date.parse("2026-12-25T12:00:00.000Z");
 const OLD = 5 * 60_000;

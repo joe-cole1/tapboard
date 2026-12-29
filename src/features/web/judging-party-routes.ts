@@ -1,9 +1,10 @@
+import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { missingJudging } from "../judging/service.ts";
 import { LIVE_JUDGING_DISCUSSION } from "../judging/lifecycle.ts";
 import { printJudging } from "./admin/party-judging.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { reportFailure } from "../../shared/diagnostics.ts";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
@@ -13,13 +14,13 @@ import { clientAddress } from "../../infrastructure/http/security/client-address
 import { parseCookieHeader } from "../../infrastructure/http/security/cookie.ts";
 import { validateMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { displayStylesheetHref } from "../display/palette.ts";
-import { entryView } from "../judging/entry.ts";
+import { entryView } from "../../shared/judging/entry.ts";
 import type { PartyJudgingService } from "../judging/party-service.ts";
 import { tokenDigest } from "../judging/participants.ts";
-import { readAnswer } from "../tasting-parties/answers.ts";
+import { readAnswer } from "../../shared/tasting-parties/answers.ts";
 import { randomPartyToken, validPartyToken } from "../tasting-parties/service.ts";
-import { TASTING_AXES } from "../story/flavor/recipe-flavor.ts";
-import { common, vocabulary } from "../tasting/answers.ts";
+import { TASTING_AXES } from "../../shared/story/flavor/recipe-flavor.ts";
+import { common } from "../../shared/tasting/answers.ts";
 import { judgingFormLimits, revisionRequest } from "./admin/judging.ts";
 import { requestUrl } from "./admin/context.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
@@ -219,6 +220,7 @@ export function registerUnifiedParties(d: Dependencies) {
     const picks =
       draft.operation === "casual"
         ? readAnswer(
+            vocabulary,
             Object.fromEntries(
               Object.entries(draft).filter(([key]) => key !== "operation" && key !== "id"),
             ),
@@ -442,6 +444,7 @@ export function registerUnifiedParties(d: Dependencies) {
     if (draft.operation === "casual") {
       try {
         readAnswer(
+          vocabulary,
           Object.fromEntries(
             Object.entries(draft).filter(([key]) => key !== "operation" && key !== "id"),
           ),

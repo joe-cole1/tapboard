@@ -7,7 +7,7 @@ import {
   type DisplayAccent,
   type DisplayFont,
   type DisplayTheme,
-} from "./types.ts";
+} from "../../shared/display/types.ts";
 
 export type DisplayStylesheetFont = DisplayFont | "all";
 // Bump whenever the generated CSS changes shape, so browsers never pair a cached

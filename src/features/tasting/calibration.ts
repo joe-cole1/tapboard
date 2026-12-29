@@ -1,7 +1,11 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import { TASTING_AXES, type RecipeFlavor, type Stop } from "../story/flavor/recipe-flavor.ts";
+import {
+  TASTING_AXES,
+  type RecipeFlavor,
+  type Stop,
+} from "../../shared/story/flavor/recipe-flavor.ts";
 import { TastingRepository } from "./repository.ts";
-import type { AxisAnswer, Tasting } from "./types.ts";
+import type { AxisAnswer, Tasting } from "../../shared/tasting/types.ts";
 
 const axes = ["bitterness", "body", "finish", "hopAroma", "roast"] as const;
 type Axis = (typeof axes)[number];

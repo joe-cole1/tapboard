@@ -1,10 +1,11 @@
-import { hasFlavorProfileContent } from "../../story/profile.ts";
+import { vocabulary } from "../../story/flavor/server-catalog.ts";
+import { hasFlavorProfileContent } from "../../../shared/story/profile.ts";
 import { randomUUID } from "node:crypto";
 import { renderAdminNotFound } from "./not-found.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import { requireUuid, validationError } from "../../../shared/validation.ts";
-import { axes, common, opening, otherAxes, vocabulary } from "../../tasting/answers.ts";
+import { axes, common, opening, otherAxes } from "../../../shared/tasting/answers.ts";
 import {
   BEER_STYLES,
   matchStyle,
@@ -12,9 +13,13 @@ import {
   styleByCode,
   styleNumber,
   styleRangeLine,
-} from "../../tasting/styles.ts";
-import { parseForm, type Form, type TastingError } from "../../tasting/tasting-validation.ts";
-import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
+} from "../../../shared/tasting/styles.ts";
+import {
+  parseForm,
+  type Form,
+  type TastingError,
+} from "../../../shared/tasting/tasting-validation.ts";
+import { TASTING_AXES } from "../../../shared/story/flavor/recipe-flavor.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import {
   registerAdminAction,
@@ -65,7 +70,7 @@ export function registerTastings(d: WebRouteDependencies) {
     const path = base(id);
     const beverage = d.beverageService.getBeverage(id).effectivePresentation;
     const beer = beverage.beverageType === "beer";
-    const draft = parseForm(form, beer, params.tastingId);
+    const draft = parseForm(vocabulary, form, beer, params.tastingId);
     const restart = new URLSearchParams(tapSuffix(tapNumber(form.tap ?? "")));
     if (draft.isPublic !== undefined) restart.set("public", draft.isPublic ? "1" : "0");
     const bars = (beer ? axes : otherAxes).flatMap<{ label: string; value: string }>((axis) => {
@@ -111,7 +116,7 @@ export function registerTastings(d: WebRouteDependencies) {
     const presentation = detail.effectivePresentation;
     const beer = presentation.beverageType === "beer";
     const previous = service.latest(id);
-    const parsed = form ? parseForm(form, beer, edit) : null;
+    const parsed = form ? parseForm(vocabulary, form, beer, edit) : null;
     if (
       edit !== undefined &&
       (previous?.id !== edit || (parsed && parsed.revision !== previous.updatedAt))

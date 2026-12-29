@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { adminFailureMessage, errorStatus, reportFailure } from "../src/shared/diagnostics.ts";
+import {
+  adminFailureMessage,
+  errorStatus,
+  reportFailure,
+} from "../src/infrastructure/diagnostics.ts";
 import { ApplicationError, type ApplicationErrorCategory } from "../src/shared/errors.ts";
-import { createLogger, type Logger } from "../src/shared/logging.ts";
+import { createLogger, type Logger } from "../src/infrastructure/logging.ts";
 
 void test("failure categories have authoritative HTTP statuses and curated expected messages", () => {
   const statuses: Record<ApplicationErrorCategory, number> = {

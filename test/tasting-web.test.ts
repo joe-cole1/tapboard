@@ -1,3 +1,4 @@
+import { vocabulary } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -7,9 +8,9 @@ import { join } from "node:path";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";
-import { vocabulary } from "../src/features/tasting/answers.ts";
+
 import { HISTORY_BEERS } from "../src/features/simulation/history-beers.ts";
-import type { PublicStoryView } from "../src/features/story/types.ts";
+import type { PublicStoryView } from "../src/shared/story/types.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
 function fields(html: string) {

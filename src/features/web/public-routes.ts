@@ -1,13 +1,13 @@
-import { hasFlavorProfileContent } from "../story/profile.ts";
+import { hasFlavorProfileContent } from "../../shared/story/profile.ts";
 import type { ServerResponse } from "node:http";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { readFormBody } from "../../infrastructure/http/form.ts";
 import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
 import { requireMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { ApplicationError, isApplicationError } from "../../shared/errors.ts";
-import { errorStatus, reportFailure } from "../../shared/diagnostics.ts";
+import { errorStatus, reportFailure } from "../../infrastructure/diagnostics.ts";
 import { displayStylesheetHref, displayThemeColors } from "../display/palette.ts";
-import { TASTING_AXES } from "../story/flavor/recipe-flavor.ts";
+import { TASTING_AXES } from "../../shared/story/flavor/recipe-flavor.ts";
 import { adminContext, messageLocation, requestUrl } from "./admin/context.ts";
 import {
   dateLabel,
@@ -18,7 +18,7 @@ import {
   type PourHistoryEntry,
 } from "./admin/presentation.ts";
 import { beverageTypeLabel } from "./admin/beverage-presentation.ts";
-import type { PublicStoryHistoryItem, PublicStoryView } from "../story/types.ts";
+import type { PublicStoryHistoryItem, PublicStoryView } from "../../shared/story/types.ts";
 import { likesLabel, RATING_BUTTONS } from "./rating-presentation.ts";
 import { recipeAmount, recipeMass, recipeNumber } from "./recipe-presentation.ts";
 import { acceptsJson, oneRequestHeader } from "./admin/http.ts";

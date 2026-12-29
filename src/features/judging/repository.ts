@@ -10,7 +10,7 @@ import type {
   PublishedMember,
   Revision,
   Statistics,
-} from "./types.ts";
+} from "../../shared/judging/types.ts";
 
 const sessions = `SELECT party_id AS partyId, snapshot, blind, host_judging AS hostJudging,
   host_override_at AS hostOverrideAt, scoring, scoring_closed_at AS scoringClosedAt, decision, retention_days AS retentionDays,

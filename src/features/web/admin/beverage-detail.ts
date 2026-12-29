@@ -1,14 +1,14 @@
-import { hasFlavorProfileContent } from "../../story/profile.ts";
+import { hasFlavorProfileContent } from "../../../shared/story/profile.ts";
 import { ratingsTable } from "../rating-presentation.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BREWING_STAGES, BREWING_STAGE_LABELS } from "../../beverages/brewing-stage.ts";
 import { MAX_RECIPE_FILE_BYTES } from "../../beverages/recipe-files/import.ts";
 import type { BeverageService, BeverageDetailResult } from "../../beverages/service.ts";
 import { beverageDisplayColor } from "../../story/vessels.ts";
-import { TASTING_AXES } from "../../story/flavor/recipe-flavor.ts";
+import { TASTING_AXES } from "../../../shared/story/flavor/recipe-flavor.ts";
 import { flavorReason } from "./flavor-reasons.ts";
-import { axes, otherAxes } from "../../tasting/answers.ts";
-import { BEER_STYLES, matchStyle } from "../../tasting/styles.ts";
+import { axes, otherAxes } from "../../../shared/tasting/answers.ts";
+import { BEER_STYLES, matchStyle } from "../../../shared/tasting/styles.ts";
 import { type AdminContext } from "./context.ts";
 import { renderAdmin } from "./layout.ts";
 import {

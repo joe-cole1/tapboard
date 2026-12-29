@@ -31,7 +31,7 @@ import { readActivities } from "../src/features/activity/operations.ts";
 import { readDeletionAudits } from "../src/features/activity/deletion-audit.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { registerBeverageRoutes } from "../src/features/beverages/routes.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const ROOT_KEY = Buffer.alloc(32, 1).toString("base64url");
 const quietLogger = createLogger({ sink: () => undefined });

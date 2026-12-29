@@ -1,16 +1,13 @@
+import { predictRecipeFlavor } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { brewingInputsWithoutRecipe } from "../src/features/beverages/brewing-inputs.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
-import {
-  recipeFlavor,
-  type Stop,
-  type TastingAxis,
-} from "../src/features/story/flavor/recipe-flavor.ts";
+import { type Stop, type TastingAxis } from "../src/shared/story/flavor/recipe-flavor.ts";
 import { createCalibrationReader } from "../src/features/tasting/calibration.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";
-import type { Answer, Tasting } from "../src/features/tasting/types.ts";
+import type { Answer, Tasting } from "../src/shared/tasting/types.ts";
 import {
   openDatabase,
   type DatabaseConnection,
@@ -19,7 +16,7 @@ import { adminApp } from "./fixtures/admin-app.ts";
 
 const tastedAt = "2026-11-01T00:00:00.000Z";
 const later = "2026-11-02T00:00:00.000Z";
-const emptyRecipe = recipeFlavor(brewingInputsWithoutRecipe({ beverageType: "beer" }));
+const emptyRecipe = predictRecipeFlavor(brewingInputsWithoutRecipe({ beverageType: "beer" }));
 const row = (answer: Answer, stop: Stop, recipeStop: Stop | null) => ({ answer, stop, recipeStop });
 
 function taste(

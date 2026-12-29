@@ -9,7 +9,7 @@ import { createAuthService } from "../../src/features/auth/service.ts";
 import type { FetchJson } from "../../src/features/signals/fetch-json.ts";
 import type { DatabaseConnection } from "../../src/infrastructure/database/connection.ts";
 import type { Router } from "../../src/infrastructure/http/router.ts";
-import { createLogger } from "../../src/shared/logging.ts";
+import { createLogger } from "../../src/infrastructure/logging.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
 

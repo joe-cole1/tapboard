@@ -12,7 +12,7 @@ import {
   souringFromStated,
 } from "../scripts/flavor-sources/maker.ts";
 import { mergeHops } from "../scripts/flavor-sources/merge.ts";
-import { REVIEWED_FACTS } from "../src/features/story/flavor/catalog-data.ts";
+import { REVIEWED_FACTS } from "../src/shared/story/flavor/catalog-data.ts";
 import { sourcedFacts } from "../src/features/story/flavor/sourced.ts";
 
 const words = (text: string, role: "fermentables" | "hops" | "yeasts" | "miscs") =>
