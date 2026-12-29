@@ -8,7 +8,7 @@ name: tapboard
 services:
   tapboard:
     # The exact version, so an update happens only when you change it.
-    image: ${TAPBOARD_IMAGE:-ghcr.io/joe-cole1/tapboard:1.1.0}
+    image: ${TAPBOARD_IMAGE:-ghcr.io/joe-cole1/tapboard:1.2.0}
     # Passes on every other setting in .env, such as the session limits in the README.
     env_file:
       - path: ${TAPBOARD_ENV_FILE:-.env}
