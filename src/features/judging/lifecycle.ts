@@ -1,5 +1,5 @@
 import type { Party } from "../tasting-parties/repository.ts";
-import type { JudgingSession } from "./types.ts";
+import type { JudgingSession } from "../../shared/judging/types.ts";
 
 export function judgingGuard(session: JudgingSession, hostSubmitted: boolean) {
   return (

@@ -1,5 +1,6 @@
+import { predictRecipeFlavor, vocabulary } from "../src/features/story/flavor/server-catalog.ts";
 import { readBrewingInputs } from "../src/features/beverages/brewing-inputs.ts";
-import { recipeFlavor } from "../src/features/story/flavor/recipe-flavor.ts";
+
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -14,13 +15,13 @@ import {
   resultWords,
   tally,
   ANSWER_LIMIT,
-} from "../src/features/tasting-parties/answers.ts";
+} from "../src/shared/tasting-parties/answers.ts";
 import { PartyRepository } from "../src/features/tasting-parties/repository.ts";
 import { randomPartyToken, TastingPartyService } from "../src/features/tasting-parties/service.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import type { PublicStoryView } from "../src/features/story/types.ts";
+import type { PublicStoryView } from "../src/shared/story/types.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
 const host = "/admin/tasting-parties";
@@ -80,7 +81,7 @@ async function fixture(
     readDrink: () => {
       const beer = type === "beer";
       const inputs = beer ? readBrewingInputs(JSON.parse(sample.snapshotJson)) : undefined;
-      return { beer, flavor: inputs ? recipeFlavor(inputs) : null, style };
+      return { beer, flavor: inputs ? predictRecipeFlavor(inputs) : null, style };
     },
     latestTasting: (id) => tastingRepo.latest(id, true),
     writeTasting: (tasting) => tastingRepo.write(tasting),
@@ -142,11 +143,11 @@ function withReceipt(token: string, response: { headers: Record<string, string> 
 }
 
 void test("party answers skip untouched bars, validate the shared vocabulary and keep zero", () => {
-  assert.deepEqual(readAnswer({ body: "clear", roast: "0", word_citrus: "1" }), {
+  assert.deepEqual(readAnswer(vocabulary, { body: "clear", roast: "0", word_citrus: "1" }), {
     stops: { roast: 0 },
     words: ["citrus"],
   });
-  assert.deepEqual(readAnswer({ none: "1" }), { stops: {}, words: [] });
+  assert.deepEqual(readAnswer(vocabulary, { none: "1" }), { stops: {}, words: [] });
   for (const bad of [
     {},
     { body: "clear" },
@@ -157,13 +158,13 @@ void test("party answers skip untouched bars, validate the shared vocabulary and
     { word_unknown: "1" },
     { shown_body: "1" },
   ])
-    assert.throws(() => readAnswer(bad), /invalid value/u);
+    assert.throws(() => readAnswer(vocabulary, bad), /invalid value/u);
   const totals = tally([
-    readAnswer({ finish: "0", word_citrus: "1" }),
-    readAnswer({ finish: "0", word_pine: "1" }),
-    readAnswer({ finish: "3", word_pine: "1" }),
-    readAnswer({ finish: "4", word_bready: "1" }),
-    readAnswer({ none: "1" }),
+    readAnswer(vocabulary, { finish: "0", word_citrus: "1" }),
+    readAnswer(vocabulary, { finish: "0", word_pine: "1" }),
+    readAnswer(vocabulary, { finish: "3", word_pine: "1" }),
+    readAnswer(vocabulary, { finish: "4", word_bready: "1" }),
+    readAnswer(vocabulary, { none: "1" }),
   ]);
   assert.deepEqual(medianChoices(totals.bars.finish), [0, 3]);
   assert.deepEqual(medianChoices([0, 3, 0, 0, 2]), [1]);
@@ -496,7 +497,8 @@ void test("24-hour closure and 30-day answer expiry are applied when a party is 
   assert.throws(() => parties.start({ ...input, id: randomUUID() }), /already has/u);
   now += DAY - 1;
   assert.equal(
-    parties.submit(code, randomPartyToken(), randomUUID(), readAnswer({ roast: "1" })).state,
+    parties.submit(code, randomPartyToken(), randomUUID(), readAnswer(vocabulary, { roast: "1" }))
+      .state,
     "saved",
   );
   now++;
@@ -504,7 +506,8 @@ void test("24-hour closure and 30-day answer expiry are applied when a party is 
   assert.equal(repository.get(id)?.endedAt, "2026-01-02T18:00:00.000Z");
   assert.equal(repository.get(id)?.endReason, "timeout");
   assert.equal(
-    parties.submit(code, randomPartyToken(), randomUUID(), readAnswer({ roast: "1" })).state,
+    parties.submit(code, randomPartyToken(), randomUUID(), readAnswer(vocabulary, { roast: "1" }))
+      .state,
     "unavailable",
   );
   assert.notEqual(parties.start({ ...input, id: randomUUID() }), id);
@@ -518,7 +521,7 @@ void test("24-hour closure and 30-day answer expiry are applied when a party is 
 });
 
 void test("minimums skip sparse bars and single words; None of these wins only with more picks", () => {
-  const answer = (form: Record<string, string>) => readAnswer(form);
+  const answer = (form: Record<string, string>) => readAnswer(vocabulary, form);
   const none = answer({ none: "1" });
   const word = answer({ word_bready: "1" });
   assert.deepEqual(resultWords(tally([none, word, word, answer({ word_pine: "1" })])), {

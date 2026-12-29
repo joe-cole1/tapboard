@@ -17,7 +17,7 @@ import {
 import { ApplicationError } from "../src/shared/errors.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { listActivity, listDeletionAudits } from "../src/features/activity/repository.ts";
 
 const CANONICAL_ORIGIN = "http://127.0.0.1:3000";

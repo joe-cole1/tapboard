@@ -1,7 +1,7 @@
 # Tapboard repository instructions
 
 Tapboard is a self-hosted taproom display for one homebrewing household. It uses Node 24, SQLite,
-and server-rendered HTML. It shows what is on tap, detects pours from keg-scale telemetry, syncs
+and a Vite-built Preact frontend in migration from Eta. It shows what is on tap, detects pours from keg-scale telemetry, syncs
 recipes from Brewfather, computes deterministic flavor guidance, and raises health incidents that
 can be delivered to any configured destination.
 
@@ -40,7 +40,7 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
 - Within `src/features/<feature>/`, `service.ts` owns behavior and `repository.ts` or
   `repositories/` owns all SQL. Use `*-validation.ts`, `types.ts`, and `routes.ts` for the rest.
 - `telemetry/` receives `/api/v1/telemetry` (contract in `openapi/telemetry-v1.json`).
-  `telemetry/detector.ts` is the pure pour detector for pours, forecasts and `health/` incidents.
+  `src/shared/telemetry/detector.ts` is the pure pour detector for pours, forecasts and `health/` incidents.
 - `signals/` maps a device's JSON to `telemetry/` readings. Inputs include `/api/v1/webhooks`
   (contract in `openapi/json-webhook-v1.json`), device addresses (`polling.ts`), Home Assistant
   sensors (`home-assistant.ts`) and MQTT topics (`mqtt.ts`).
@@ -51,11 +51,12 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
   the outbox and keeps it in memory.
 - `connectors/` registers connection kinds, their status words, Test and history. Each kind's own
   feature still owns its settings and secrets.
-- `beverages/brewfather/` handles Brewfather. `story/flavor/` houses pure flavor functions.
+- `beverages/brewfather/` handles Brewfather. `src/shared/story/flavor/` houses pure flavor functions.
   Follow `.claude/skills/flavor-catalog/SKILL.md` to add or update a catalog ingredient from a
   name and data sheet.
-- `src/features/web/` and `views/` handle server-rendered Admin and public pages (Eta). Use
-  `public/js/` only for progressive enhancement. Pages must work without JavaScript.
+- Build new frontends in `client/public/` and `client/admin/` using Preact and JSON APIs.
+  JavaScript is required for the new pages. Existing Eta pages in `src/features/web/` and
+  `views/` retain their current behavior until their scheduled replacement.
 - `src/infrastructure/database/` houses the SQLite connection and append-only migrations.
 - `src/features/simulation/` houses the built-in sample workspace on a second database. Keep it
   working as the main development tool while hardware is unavailable.
@@ -115,7 +116,7 @@ to a version, use the full identifier. Do not use bare `v3`, `v4` or `v5` labels
 
 Refer to the engine as `flavor-vN`, even when an existing metadata field uses a historical
 wire value. The current `flavor-v5` implementation in
-[`recipe-flavor.ts`](src/features/story/flavor/recipe-flavor.ts) exposes
+[`recipe-flavor.ts`](src/shared/story/flavor/recipe-flavor.ts) exposes
 `modelVersion: "recipe-flavor-5"`. Keep that value compatible in existing projections. When
 adding engine-version metadata to a new contract, use the explicit `flavor-vN` identifier.
 `flavor-v5-implementation` names the topic guide. A spec's draft revision stays independent
@@ -151,19 +152,17 @@ of the algorithm it describes.
    code, tests and additive schema. Track the deferred work in the
    [judging release handoff](docs/development.md#bjcp-judging-release-handoff).
 
-## Pre-Refactor Guardrails
+## Frontend migration
 
-These apply to `main` through the BJCP release and subsequent `flavor-vN` iterations.
-`refactor/preact-admin` is the planned Vite 8 and Preact 11 cutover.
-
-- Keep pure calculation and validation modules free of `node:*` and SQLite imports,
-  including `flavor-vN` sensory math, BJCP scoring and aggregation, `detector.ts`,
-  `forecast.ts` and `weighing.ts`. Keep I/O and persistence at the service or adapter
-  boundary. Pure modules should be portable to `src/shared/`.
-- Keep Eta under `views/` and vanilla JavaScript under `public/js/` functional,
-  progressively enhanced and test-passing until the cutover replaces them. Spend
-  effort on backend services, append-only SQLite migrations, clean JSON contracts
-  for `/api/public/*` and Admin data, and automated tests.
+- Follow [ADR-0009](docs/adr/0009-vite-preact-frontend-and-json-api.md),
+  [ADR-0010](docs/adr/0010-open-connectors.md) and the [roadmap](docs/v3-preact-roadmap.md).
+- Keep browser-shareable math, contracts and validation in `src/shared/`. Shared imports stay
+  within that directory. Client code uses `client/`, `src/shared/` and the approved Preact stack.
+  Keep storage, filesystem, entropy and network I/O in server services and adapters.
+- Follow Transport → Mapping → Binding for Open Connectors. Keep the existing telemetry,
+  webhook, read API and outbound envelope contracts compatible during migration.
+- Run the full quality gate on each migration PR. Target `refactor/preact-admin`, record Admin
+  migration coverage in the parity matrix, and follow the roadmap's sync and schema ownership rules.
 
 ## Keep it simple
 

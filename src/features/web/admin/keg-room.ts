@@ -1,6 +1,6 @@
 import { tagAddress } from "./tag-address.ts";
 import { calendarDate } from "../../../shared/time-zone.ts";
-import { KEG_PRESETS } from "../../scales/weighing.ts";
+import { KEG_PRESETS } from "../../../shared/scales/weighing.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import type { DashboardService } from "../../dashboard/service.ts";
 import type { PublicTapCardView } from "../../dashboard/types.ts";
@@ -40,7 +40,7 @@ import {
   type PageNavigation,
   type StatusBadge,
 } from "./presentation.ts";
-import { reportFailure } from "../../../shared/diagnostics.ts";
+import { reportFailure } from "../../../infrastructure/diagnostics.ts";
 import {
   decodeForecastHistoryCursor,
   type ForecastHistoryCursor,

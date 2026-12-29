@@ -1,4 +1,4 @@
-import { isApplicationError, isObviousSecretKey } from "./errors.ts";
+import { isApplicationError, isObviousSecretKey } from "../shared/errors.ts";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type LogContext = Readonly<Record<string, unknown>>;

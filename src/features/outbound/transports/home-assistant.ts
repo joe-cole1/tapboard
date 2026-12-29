@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { canonicalizeJson } from "../../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../../infrastructure/canonical-json.ts";
 import type { MessageNamesResolver, StateMessage } from "../messages.ts";
 import { LIVE_STATE_MARKER } from "../state-sensors.ts";
 import { DEFAULT_SENTENCE_SETTINGS, type SentenceSettings } from "../sentences.ts";

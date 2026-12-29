@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ApplicationError } from "../../shared/errors.ts";
-import type { Logger } from "../../shared/logging.ts";
+import type { Logger } from "../logging.ts";
 import { sendHttpError, sendJson } from "./error-mapper.ts";
 
 export type RouteHandler = (

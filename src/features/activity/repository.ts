@@ -1,5 +1,5 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import { canonicalizeJson } from "../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../infrastructure/canonical-json.ts";
 import type {
   ActivityAction,
   ActivityCategory,

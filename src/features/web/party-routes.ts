@@ -1,3 +1,4 @@
+import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFormBody } from "../../infrastructure/http/form.ts";
@@ -7,15 +8,15 @@ import { validateMutationOrigin } from "../../infrastructure/http/security/origi
 import { isApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
 import { displayStylesheetHref } from "../display/palette.ts";
-import { TASTING_AXES } from "../story/flavor/recipe-flavor.ts";
-import { readAnswer, type PartyAnswer } from "../tasting-parties/answers.ts";
+import { TASTING_AXES } from "../../shared/story/flavor/recipe-flavor.ts";
+import { readAnswer, type PartyAnswer } from "../../shared/tasting-parties/answers.ts";
 import {
   randomPartyToken,
   RECEIPT_MAX_AGE_SECONDS,
   validPartyToken,
   type TastingPartyService,
 } from "../tasting-parties/service.ts";
-import { common, vocabulary } from "../tasting/answers.ts";
+import { common } from "../../shared/tasting/answers.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
 import { requestUrl } from "./admin/context.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
@@ -222,7 +223,7 @@ export function registerPartyRoutes(
       const id = requireUuid(postedId, "answer");
       const draft = {
         id,
-        choices: readAnswer(choices, view.axes, true),
+        choices: readAnswer(vocabulary, choices, view.axes, true),
         none: choices.none === "1",
       };
       if (!token) {
@@ -237,7 +238,7 @@ export function registerPartyRoutes(
       }
       let answer: PartyAnswer;
       try {
-        answer = readAnswer(choices, view.axes);
+        answer = readAnswer(vocabulary, choices, view.axes);
       } catch (validationError) {
         if (
           isApplicationError(validationError) &&

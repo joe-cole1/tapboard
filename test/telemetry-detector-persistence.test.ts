@@ -4,9 +4,9 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import * as repo from "../src/features/telemetry/repositories/detector.ts";
-import { waitingDetectorState } from "../src/features/telemetry/detector.ts";
+import { waitingDetectorState } from "../src/shared/telemetry/detector.ts";
 import type { CreateTelemetryEpoch } from "../src/features/telemetry/epoch-types.ts";
 
 const iso = "2026-01-01T00:00:00.000Z";

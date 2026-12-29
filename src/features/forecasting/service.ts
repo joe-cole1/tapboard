@@ -10,8 +10,8 @@ import {
   listCompletedPoursForFill,
   readOpenTelemetryEpochStateForFill,
 } from "../telemetry/repositories/detector.ts";
-import { forecastFill } from "./forecast.ts";
-import { toPublicForecastProjection } from "./projections.ts";
+import { forecastFill } from "../../shared/forecasting/forecast.ts";
+import { toPublicForecastProjection } from "../../shared/forecasting/projections.ts";
 import {
   deleteBeveragePourSetting,
   readForecastSettings,
@@ -28,7 +28,7 @@ import type {
   EffectiveServingSize,
   ForecastPourInput,
   PublicForecastProjection,
-} from "./types.ts";
+} from "../../shared/forecasting/types.ts";
 import {
   encodeForecastHistoryCursor,
   validateForecastFillId,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { canonicalizeJson } from "../src/shared/canonical-json.ts";
+import { canonicalizeJson } from "../src/infrastructure/canonical-json.ts";
 
 void test("canonical JSON sorts keys and counts UTF-8 bytes", () => {
   assert.equal(canonicalizeJson({ z: 1, a: "é" }), '{"a":"é","z":1}');

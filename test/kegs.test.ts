@@ -7,7 +7,7 @@ import { KegService } from "../src/features/kegs/service.ts";
 import { registerKegRoutes } from "../src/features/kegs/routes.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 import { readActivities } from "../src/features/activity/operations.ts";
 import { readDeletionAudits } from "../src/features/activity/deletion-audit.ts";

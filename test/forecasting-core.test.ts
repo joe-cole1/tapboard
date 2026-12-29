@@ -6,9 +6,9 @@ import {
   estimateWords,
   forecastFill,
   ML_PER_US_FL_OZ,
-} from "../src/features/forecasting/forecast.ts";
-import { toPublicForecastProjection } from "../src/features/forecasting/projections.ts";
-import type { ForecastInput, OnTapPeriod } from "../src/features/forecasting/types.ts";
+} from "../src/shared/forecasting/forecast.ts";
+import { toPublicForecastProjection } from "../src/shared/forecasting/projections.ts";
+import type { ForecastInput, OnTapPeriod } from "../src/shared/forecasting/types.ts";
 
 const start = "2026-01-01T12:00:00.000Z";
 const now = "2026-01-15T12:00:00.000Z";

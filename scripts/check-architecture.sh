@@ -4,6 +4,8 @@ set -euo pipefail
 # Living architecture rules; docs/architecture.md ("Architecture enforcement")
 # describes each one. The checker reports the violated rule and path.
 
+checker_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 if [[ -n "${TAPBOARD_ARCHITECTURE_ROOT:-}" ]]; then
   repository_root="$TAPBOARD_ARCHITECTURE_ROOT"
 else
@@ -103,6 +105,13 @@ while IFS= read -r activity_file; do
     report "[activity-outbox] Activity must not depend on events or outbox: $activity_file"
   fi
 done < <(active_repository_files | grep -E '^src/features/activity/.*\.(js|mjs|cjs|ts|mts|cts)$' || true)
+
+# Verifying every import edge enforces both boundaries over the entire dependency graph.
+if ! node "$checker_directory/check-browser-imports.ts" < <(
+  active_repository_files | grep -E '^(src/shared|client)/.*\.([cm]?[jt]s|[jt]sx)$' || true
+); then
+  violations=$((violations + 1))
+fi
 
 if ((violations > 0)); then
   printf '%d architecture violation(s) found.\n' "$violations" >&2

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { isApplicationError, type ApplicationErrorCategory } from "./errors.ts";
+import { isApplicationError, type ApplicationErrorCategory } from "../shared/errors.ts";
 import type { Logger } from "./logging.ts";
 
 const STATUS_BY_CATEGORY: Readonly<Record<ApplicationErrorCategory, number>> = {

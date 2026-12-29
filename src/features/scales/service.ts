@@ -4,7 +4,12 @@ import type { TapService } from "../taps/service.ts";
 import { TELEMETRY_METRICS } from "../telemetry/metrics.ts";
 import type { DetectorActorOptions, DetectorService } from "../telemetry/detector-service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
-import { checkScale, readScale, type ScaleCheck, type ScaleReading } from "./weighing.ts";
+import {
+  checkScale,
+  readScale,
+  type ScaleCheck,
+  type ScaleReading,
+} from "../../shared/scales/weighing.ts";
 
 const RECENT_READINGS = 20;
 

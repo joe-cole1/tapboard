@@ -1,4 +1,4 @@
-import { canonicalizeJson } from "../../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../../infrastructure/canonical-json.ts";
 import { serializeEventEnvelope } from "../../events/envelope.ts";
 import type {
   EventData,

@@ -2,11 +2,7 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
-import {
-  DISPLAY_ACCENTS,
-  DISPLAY_FONTS,
-  DISPLAY_THEMES,
-} from "../../src/features/display/types.ts";
+import { DISPLAY_ACCENTS, DISPLAY_FONTS, DISPLAY_THEMES } from "../../src/shared/display/types.ts";
 
 async function noOverflow(page: Page) {
   expect(

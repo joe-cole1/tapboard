@@ -9,7 +9,7 @@ import {
   flavorSummary,
 } from "./fixtures/flavor/v4-profile.ts";
 import { batchFixture, evaluateFixture } from "./fixtures/flavor/corpus.ts";
-import { BEVERAGE_SENSORY_AXES } from "../src/features/beverages/types.ts";
+import { BEVERAGE_SENSORY_AXES } from "../src/shared/beverages/types.ts";
 void test("manual canonical scale remains independent per axis and invalid values fail closed", () => {
   const profile = resolveSensoryProfile({
     manualOverrides: { bitterness: 8, sweetness: Number.NaN, body: 0 },

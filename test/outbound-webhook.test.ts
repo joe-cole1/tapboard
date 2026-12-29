@@ -14,7 +14,7 @@ import {
   isPublicNetworkAddress,
   parseNetworkUrl,
   type DnsLookupAddress,
-} from "../src/shared/network-address.ts";
+} from "../src/infrastructure/network-address.ts";
 
 const EVENT = {
   schema_version: 1 as const,

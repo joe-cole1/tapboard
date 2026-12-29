@@ -11,11 +11,7 @@ import {
   resolveDisplayPaletteRoles,
   validateStylesheetParams,
 } from "../src/features/display/palette.ts";
-import {
-  DISPLAY_ACCENTS,
-  DISPLAY_THEMES,
-  type DisplayFont,
-} from "../src/features/display/types.ts";
+import { DISPLAY_ACCENTS, DISPLAY_THEMES, type DisplayFont } from "../src/shared/display/types.ts";
 
 void test("display stylesheet params accept only bounded themes, accents, and preview fonts", () => {
   assert.deepEqual(validateStylesheetParams("light_minimal", "#abcdef", "all"), {

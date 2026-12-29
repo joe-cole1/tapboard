@@ -22,7 +22,7 @@ import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { Router, type RouteHandler } from "../src/infrastructure/http/router.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const ORIGIN = "https://tapboard.example";
 const REQUIRED = "Authentication is required.";

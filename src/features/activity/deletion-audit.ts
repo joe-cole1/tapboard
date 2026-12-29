@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { canonicalizeJson } from "../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../infrastructure/canonical-json.ts";
 import { insertDeletionAudit, listDeletionAudits as listDeletionAuditRows } from "./repository.ts";
 import type {
   ActivityActorType,

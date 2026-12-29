@@ -1,8 +1,8 @@
-import { canonicalizeJson } from "../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../infrastructure/canonical-json.ts";
 import type { EquipmentKind } from "../equipment/types.ts";
 import { serializeEventEnvelope } from "../events/envelope.ts";
 import type { EventEnvelope } from "../events/types.ts";
-import { ML_PER_US_FL_OZ } from "../forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../../shared/forecasting/forecast.ts";
 import type { FieldValue, TemplateValues } from "./template.ts";
 
 export interface TapNames {

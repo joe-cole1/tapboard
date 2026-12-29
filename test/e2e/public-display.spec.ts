@@ -9,8 +9,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { displayStylesheetHref } from "../../src/features/display/palette.ts";
-import { DISPLAY_THEMES, type DisplayTheme } from "../../src/features/display/types.ts";
-import { VESSEL_IDS } from "../../src/features/story/types.ts";
+import { DISPLAY_THEMES, type DisplayTheme } from "../../src/shared/display/types.ts";
+import { VESSEL_IDS } from "../../src/shared/story/types.ts";
 import { getVesselDescriptor } from "../../src/features/story/vessels.ts";
 
 const VIEWPORTS = [

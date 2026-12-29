@@ -18,7 +18,7 @@ import { DetectorService } from "../../src/features/telemetry/detector-service.t
 import { TelemetryService } from "../../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../../src/infrastructure/database/connection.ts";
-import { createLogger } from "../../src/shared/logging.ts";
+import { createLogger } from "../../src/infrastructure/logging.ts";
 
 const HOUR_MS = 3_600_000;
 const port = Number(process.argv[2]);

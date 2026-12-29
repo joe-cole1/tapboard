@@ -1,3 +1,4 @@
+import { predictRecipeFlavor } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -26,12 +27,12 @@ import {
 } from "../src/features/simulation/runner.ts";
 import { createHealthService } from "../src/features/health/service.ts";
 import { seedSimulation, SIMULATION_TIME_ZONE } from "../src/features/simulation/seed.ts";
-import { estimateWords } from "../src/features/forecasting/forecast.ts";
+import { estimateWords } from "../src/shared/forecasting/forecast.ts";
 import { createForecastService } from "../src/features/forecasting/service.ts";
 import { RatingsService } from "../src/features/ratings/service.ts";
 import { HISTORY_BEERS } from "../src/features/simulation/history-beers.ts";
-import { recipeFlavor } from "../src/features/story/flavor/recipe-flavor.ts";
-import { effective } from "../src/features/story/profile.ts";
+
+import { effective } from "../src/shared/story/profile.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";
 import { VESSEL_IDS } from "../src/features/story/vessels.ts";
 import { createTapService, tapDeletionConfirmationLabel } from "../src/features/taps/service.ts";
@@ -1170,7 +1171,7 @@ void test("history snapshots retain selected batch values and real brewing/barre
       assert.ok(snapshot);
       assert.equal(snapshot.format, "brewfather-export-v3");
       assert.ok(snapshot.ingredients.fermentables.items.length > 0);
-      const flavor = recipeFlavor(snapshot);
+      const flavor = predictRecipeFlavor(snapshot);
       assert.ok(flavor.axes.bitterness.stop !== null);
       assert.ok(flavor.axes.body.stop !== null);
       if (beer.caseId === "B026") {

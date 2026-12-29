@@ -1,4 +1,4 @@
-import type { BrewingIngredientRole } from "../../src/features/beverages/brewing-types.ts";
+import type { BrewingIngredientRole } from "../../src/shared/beverages/brewing-types.ts";
 import type { SourcedEntry } from "../../src/features/story/flavor/sourced.ts";
 import { extractDescriptors, type Extraction } from "./extract.ts";
 

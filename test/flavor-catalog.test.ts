@@ -1,15 +1,15 @@
+import { catalogFacts, resolveIngredient } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { resolveIngredient, CATALOG_VERSION } from "../src/features/story/flavor/catalog.ts";
+import { CATALOG_VERSION } from "../src/shared/story/flavor/catalog.ts";
 import {
   BREWFATHER_COLOUR_SERIES,
   BREWFATHER_NAMES,
   INGREDIENT_CLASSES,
-  INGREDIENT_FACTS,
   REVIEWED_FACTS,
-} from "../src/features/story/flavor/catalog-data.ts";
-import type { BrewingIngredient } from "../src/features/beverages/brewing-types.ts";
+} from "../src/shared/story/flavor/catalog-data.ts";
+import type { BrewingIngredient } from "../src/shared/beverages/brewing-types.ts";
 const ingredient = (fields: Partial<BrewingIngredient>): BrewingIngredient => ({
   sourcePath: "recipe.ingredients[0]",
   name: null,
@@ -481,7 +481,7 @@ void test("a yeast's character comes only from its maker; no style class names a
 });
 void test("Brewfather library names match their maker-sourced products without a conflict", () => {
   for (const [id, names] of Object.entries(BREWFATHER_NAMES)) {
-    const fact = INGREDIENT_FACTS.find((candidate) => candidate.id === id);
+    const fact = catalogFacts.find((candidate) => candidate.id === id);
     assert.ok(fact, `${id} is not a catalog product`);
     for (const name of names) {
       const resolved = resolveIngredient(
@@ -614,7 +614,7 @@ void test("a colour series names no product outside its maltster's stated ranges
 void test("colour series ranges are their maltsters' own stated colours and never overlap", () => {
   for (const [name, { unit, ranges }] of Object.entries(BREWFATHER_COLOUR_SERIES)) {
     const products = Object.entries(ranges).map(([id, range]) => {
-      const fact = INGREDIENT_FACTS.find((candidate) => candidate.id === id);
+      const fact = catalogFacts.find((candidate) => candidate.id === id);
       assert.ok(fact, `${id} is not a catalog product`);
       const [min, max] = range;
       // Bairds states "13 – 17 °SRM"; Briess names the colour, as in "Caramel Malt 30L".
@@ -715,7 +715,7 @@ void test("catalog data stays well formed and every fact is in the sources ledge
     new URL("../docs/flavor-catalog-sources.md", import.meta.url),
     "utf8",
   );
-  const ids = [...INGREDIENT_FACTS, ...INGREDIENT_CLASSES].map((entry) => entry.id);
+  const ids = [...catalogFacts, ...INGREDIENT_CLASSES].map((entry) => entry.id);
   assert.equal(new Set(ids).size, ids.length);
   for (const fact of REVIEWED_FACTS) {
     assert.ok(fact.sourceUrls.length > 0, fact.id);
@@ -729,7 +729,7 @@ void test("catalog data stays well formed and every fact is in the sources ledge
     assert.ok(entry.id.startsWith("class-"), entry.id);
     assert.ok(entry.noticeableGPerL === null || entry.noticeableGPerL > 0, entry.id);
   }
-  for (const entry of [...INGREDIENT_FACTS, ...INGREDIENT_CLASSES])
+  for (const entry of [...catalogFacts, ...INGREDIENT_CLASSES])
     for (const word of entry.descriptors)
       assert.match(word, /^[a-z]+(?: [a-z]+){0,2}$/, `${entry.id}: ${word}`);
 });

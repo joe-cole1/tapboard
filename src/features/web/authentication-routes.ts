@@ -10,7 +10,7 @@ import {
 } from "../../infrastructure/http/security/cookie.ts";
 import { requireMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { reportFailure } from "../../shared/diagnostics.ts";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../display/palette.ts";
 import {
   adminContext,

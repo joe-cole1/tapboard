@@ -14,7 +14,7 @@ import {
   clientAddress,
   countedAddress,
 } from "../src/infrastructure/http/security/client-address.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const PIN = "1234";
 const WRONG = "9999";

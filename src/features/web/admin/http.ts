@@ -5,7 +5,7 @@ import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import type { RouteHandler } from "../../../infrastructure/http/router.ts";
 import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
-import { adminFailureMessage, reportFailure } from "../../../shared/diagnostics.ts";
+import { adminFailureMessage, reportFailure } from "../../../infrastructure/diagnostics.ts";
 import {
   type AdminContext,
   adminContext,

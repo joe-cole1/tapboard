@@ -5,8 +5,8 @@ import { readJsonBody, readRequestBody } from "../../infrastructure/http/securit
 import { requireMutationAuth, requireSession } from "../auth/http.ts";
 import type { AuthService } from "../auth/service.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { reportFailure } from "../../shared/diagnostics.ts";
-import type { Logger } from "../../shared/logging.ts";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
+import type { Logger } from "../../infrastructure/logging.ts";
 import {
   splitExpectedUpdatedAt,
   validateBrewfatherConfigRouteInput,

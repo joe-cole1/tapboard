@@ -1,4 +1,4 @@
-import { ML_PER_US_FL_OZ } from "../../forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../../../shared/forecasting/forecast.ts";
 import { calendarDay, zonedParts } from "../../../shared/time-zone.ts";
 
 export function volume(ml: number, unit: string): string {

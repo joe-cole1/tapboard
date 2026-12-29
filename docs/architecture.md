@@ -1,6 +1,6 @@
 # Tapboard architecture
 
-Tapboard is a Node 24 ESM modular monolith with explicit startup composition. Node executes erasable `.ts` files directly, and TypeScript only type-checks (`tsc --noEmit`). There is no transpiler, backend or frontend bundler, SPA or client framework, HTTP framework, ORM, query builder, dependency-injection framework, or global service locator. The code is the source of truth; this page describes its current design.
+Tapboard is a Node 24 ESM modular monolith with explicit startup composition. Node executes server `.ts` files directly. Vite builds the public and Admin Preact entries, and TypeScript checks separate server, shared and browser projects. [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md) defines their phased rollout over Node HTTP and SSE. The code is the source of truth; this page describes its current design.
 
 ## Source layout
 
@@ -14,7 +14,7 @@ Tapboard is a Node 24 ESM modular monolith with explicit startup composition. No
 - `src/infrastructure/rendering/` holds the file-based Eta renderer.
 - `src/operator/` holds the stdin-only PIN reset and root-key rotation commands and the online backup command.
 - `src/features/<feature>/` holds each feature: `activity`, `auth`, `beverages`, `dashboard`, `display`, `equipment`, `events`, `fills`, `forecasting`, `health`, `kegs`, `live`, `machine-keys`, `maintenance`, `outbound`, `outbox`, `ratings`, `read-api`, `scales`, `secrets`, `signals`, `simulation`, `story`, `system`, `tap-wars`, `taps`, `telemetry`, `tasting-parties`, and `web`. A feature has `service.ts` (behavior), `repository.ts` or `repositories/` (all SQL), validation, types, and routes.
-- `views/` holds Eta layouts, pages, and escaped partials; `public/` holds plain CSS and small page-specific browser modules.
+- `views/` and `public/js/` support the Eta pages through their scheduled replacement. `client/public/` and `client/admin/` contain the Preact entries. `src/shared/` contains pure modules that both runtimes can import.
 - `openapi/telemetry-v1.json` is the machine telemetry contract, `openapi/json-webhook-v1.json` the one for a device's own JSON, and `openapi/state-v1.json` the one for reading the current state, and `openapi/maintenance-v1.json` the one for logging maintenance.
 
 ## Runtime and HTTP
@@ -56,14 +56,14 @@ The config boundary accepts three deployment aliases: `PORT`, `DATA_DIR` (plus t
 ## Containers
 
 - Development: `Dockerfile.dev` and `compose.dev.yaml` run Node 24 as `node`, publish host loopback port 3000, require an external `TAPBOARD_SECRET_KEY`, and persist `/app/data/tapboard-v2.sqlite3` on the `tapboard-dev_tapboard-data` volume. The operator workstation's native WSL launcher reuses `Dockerfile.dev` (see [development](development.md)).
-- Production: the root `Dockerfile` (with `Dockerfile.dockerignore`) is a digest-pinned multi-stage Node 24 build on a distroless base, without a shell or npm. The runtime holds only the package manifests, production dependencies, `src/`, `views/`, and `public/`; environment files and data never enter the build context. Root owns the application files. It runs as UID/GID 1000, listens on `0.0.0.0:3005`, and supports a read-only root with a writable `/app/data`. `compose.production.example.yaml` runs the published image with the hardened posture, and `compose.build.yaml` builds the checkout instead; [operations](operations.md) covers deployment.
+- Production: the root `Dockerfile` (with `Dockerfile.dockerignore`) builds the browser bundles and installs server dependencies in separate Node 24 stages. The distroless runtime holds the package manifests, production dependencies, `src/`, `views/`, `public/` and `dist/client/`; environment files and data never enter the build context. Root owns the application files. It runs as UID/GID 1000, listens on `0.0.0.0:3005`, and supports a read-only root with a writable `/app/data`. `compose.production.example.yaml` runs the published image with the hardened posture, and `compose.build.yaml` builds the checkout instead; [operations](operations.md) covers deployment.
 - Releases: `.github/workflows/release.yml` builds and tests the image on native amd64 and arm64 runners, and after an approval publishes exactly the tested images. `scripts/release-plan.ts` decides whether the commit may be released; `scripts/release-image.sh` holds the image steps. [Development](development.md#releases) describes a release.
 
 `scripts/check-production-container.sh` builds the image, or takes a given one, and verifies it in a disposable project: source equality, readiness, hardening, limits, permissions, stdin PIN setup, the online backup and its restore, persistence across restart and recreate, degraded integrations, and SIGTERM.
 
 ## Rendering and live updates
 
-`src/infrastructure/rendering/renderer.ts` owns a file-based Eta instance with escaping on by default. `/` renders the complete dashboard before JavaScript (`public/js/dashboard.js` later patches the same words into the cards, so `views/partials/tap-card.eta` and it change together), and Admin pages share one semantic layout that works without JavaScript. Raw template output is limited to layout and partial composition. Static assets are served through an explicit allowlist with fixed MIME types, contained regular-file resolution without symlinks, and a short cache policy.
+`src/infrastructure/rendering/renderer.ts` owns a file-based Eta instance with escaping on by default. `/` renders the complete dashboard before JavaScript (`public/js/dashboard.js` later patches the same words into the cards, so `views/partials/tap-card.eta` and it change together), and Admin pages share one semantic layout that works without JavaScript. Raw template output is limited to layout and partial composition. Static assets use fixed MIME types and contained regular-file resolution. Node registers the Vite manifest’s hashed files at startup under `/assets/app/` with immutable one-year caching. Legacy assets use a separate allowlist and short caching. PRs 2 and 3 wire the compiled entries into new HTML shells. The production CSP permits same-origin scripts and styles and restricts framing to the Display Studio preview relationship.
 
 Small browser modules progressively enhance the pages that need them. The dashboard keeps every SSR Tap card and its SVG graphic node, coalesces dirty targets, fetches narrow projections, and reconciles the page after an SSE reconnect. Rotation pages through cards on a fixed cadence, pauses for focus and visibility, and is off under reduced motion. No server data is inserted with `innerHTML`.
 
@@ -123,6 +123,8 @@ Persisted state is owned by features: Kegs, Beverages and recipe snapshots, what
 
 ## Telemetry
 
+[ADR-0010](adr/0010-open-connectors.md) defines Transport → Mapping → Binding for Open Connectors. PR 1 extends the backend contracts and PR 4.6 unifies the Admin editor.
+
 ### JSON webhooks
 
 `src/features/signals/` turns a device's own JSON into ordinary samples. A JSON webhook is a telemetry source, so receipts, order rules, Tap roles, health, renaming, key replacement and removal are the ones below; `signal_inputs` adds where its key goes and its time field, and `signal_mappings` one row per mapped field, by Tap ID.
@@ -137,7 +139,7 @@ A JSON address (`json-polling`) is the same connection with the direction revers
 
 One timer looks each second for addresses that are due: at most one read per connection and four in all, outside any transaction. When the answer arrives, it is dropped if the connection was removed or its settings changed meanwhile. One or two failed reads say nothing; from the third in a row the connection needs attention and is read once a minute until a read works. The timer starts and stops with the application, and never runs in the Simulation.
 
-`signals/fetch-json.ts` sends one GET with the address checks outbound webhooks use (`src/shared/network-address.ts`): the name is looked up for every read, every address it has must be allowed, and the connection goes to the one that was checked. Tapboard's own addresses, link-local and metadata addresses are always refused, private ones unless the operator allows them. Redirects aren't followed, certificates are checked, and a read ends after 10 seconds or 16 KiB. A change of scheme, host or port discards the header's value in the same transaction, so it only ever goes where it was entered for. The address is shown in Admin but never written to history or logs.
+`signals/fetch-json.ts` sends one GET with the address checks outbound webhooks use (`src/infrastructure/network-address.ts`): the name is looked up for every read, every address it has must be allowed, and the connection goes to the one that was checked. Tapboard's own addresses, link-local and metadata addresses are always refused, private ones unless the operator allows them. Redirects aren't followed, certificates are checked, and a read ends after 10 seconds or 16 KiB. A change of scheme, host or port discards the header's value in the same transaction, so it only ever goes where it was entered for. The address is shown in Admin but never written to history or logs.
 
 ### Home Assistant sensors
 
@@ -395,21 +397,23 @@ New workspaces seed four on-tap beers and two On Deck, and one beer without a ke
 
 ## Dependencies
 
-Production dependencies are `better-sqlite3` (synchronous SQLite), `eta` (server rendering) and `mqtt` (the MQTT client). Development dependencies are TypeScript, `@types/node`, `@types/better-sqlite3`, oxlint with `oxlint-tsgolint` (its rules that need types), Prettier, and `@playwright/test`.
+Server runtime dependencies include `better-sqlite3`, `eta`, `mqtt` and `qrcode-generator`. The client build uses exact pins for Vite, Preact, Signals, preact-iso and the Preact Vite preset. Distroless installs the server dependencies and copies the compiled browser assets.
 
 ## Architecture enforcement
 
-`npm run check` runs format, lint, type, architecture, CSS, and unit checks. `scripts/check-architecture.sh` (`npm run check:architecture`) enforces five rules and reports the rule and path:
+`npm run check` runs format, lint, type, architecture, CSS, bundle size and unit checks. `scripts/check-architecture.sh` (`npm run check:architecture`) enforces the import and ownership rules and reports the rule and path:
 
 - `[sql-ownership]`: raw SQL appears only in `src/infrastructure/database/connection.ts`, `src/infrastructure/database/migrations.ts`, and feature `repository.ts` or `repositories/*.ts` files.
 - `[sqlite-boundary]`: only `src/infrastructure/database/connection.ts` imports `better-sqlite3` or constructs a database.
+- `[shared-purity]` and `[client-imports]` cover imports, re-exports and dynamic imports. Shared modules only reference shared modules. Client modules reference client and shared modules plus the approved Preact packages.
 - `[browser-server]`: browser code under `public/` does not import `src/application`, `src/main`, `src/config`, or anything under `src/infrastructure/`.
 - `[secret-crypto]`: only `src/features/secrets/crypto.ts` calls `createCipheriv` or `createDecipheriv`.
 - `[activity-outbox]`: `src/features/activity/` does not import events or the outbox, so Activity never feeds the outbox ([ADR-0005](adr/0005-integrations-events-and-bounded-outbox.md)).
 
-`scripts/check-css.ts` (`npm run check:css`) compares every class in `public/css/` with the markup in `views/`, `public/js/` and `src/`, checks each stylesheet's rules and declarations, and reports the rule and path:
+`scripts/check-css.ts` (`npm run check:css`) compares classes in `public/css/` and `client/` with markup in templates, scripts, server code and TSX, checks each stylesheet's rules and declarations, and reports the rule and path:
 
-- `[inline-style]`: no template under `views/` has a `style` attribute or a `<style>` element, so the CSP stays `style-src 'self'`.
+- `[inline-style]` rejects inline CSS in templates and string styles or style tags in TSX. TSX uses classes and CSSOM object styles.
+- `[layer-order]` requires `tokens.css` to declare the cascade layers first.
 - `[undefined-class]`: every class a template or script puts in markup is defined by a stylesheet. Classes defined only by the generated `/assets/css/display.css` (`.admin-shell`, `.display-preview`) count as defined because the check builds that stylesheet from `src/features/display/palette.ts`.
 - `[unused-selector]`: every class a stylesheet selects is used by a template or script.
 - `[duplicate-selector]`: a stylesheet declares each selector (the whole selector list) once per at-rule context.

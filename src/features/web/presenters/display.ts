@@ -3,7 +3,7 @@ import type {
   TapCardDisplaySettings,
   BottomLineSettings,
   EffectiveTapCardDisplaySettings,
-} from "../../display/types.ts";
+} from "../../../shared/display/types.ts";
 
 type OverrideChoice = "inherit" | "show" | "hide";
 type TapOverrideResource = Readonly<

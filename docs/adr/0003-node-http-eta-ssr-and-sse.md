@@ -1,6 +1,6 @@
 # ADR-0003: Node HTTP, Eta SSR, progressive enhancement, DTOs, and SSE
 
-- Status: Accepted and frozen
+- Status: Partially superseded by [ADR-0009](0009-vite-preact-frontend-and-json-api.md) (`node:http` and SSE retained; Eta SSR and zero-build client JS superseded)
 - Date: 2026-08-13
 
 ## Context

@@ -1,3 +1,5 @@
+@layer tokens, base, components, features;
+
 /*
  * Cascade layers, lowest priority first. Every stylesheet puts each rule in one of them:
  *   tokens      custom properties: this file and the generated /assets/css/display.css
@@ -20,8 +22,6 @@
  *   76rem   the simulator grid drops a column
  *   90rem   the Display editor shows its preview beside the settings
  */
-@layer tokens, base, components, features;
-
 @layer tokens {
   /*
    * Fallback only: modern_dark with the amber accent and system font. Themes, accents and

@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { saveLive } from "./helpers.ts";
-import type { PublicStoryView } from "../../src/features/story/types.ts";
+import type { PublicStoryView } from "../../src/shared/story/types.ts";
 
 async function noOverflow(page: Page) {
   expect(

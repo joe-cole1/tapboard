@@ -7,7 +7,7 @@ import { listOverflowIncidents } from "../src/features/outbox/repository.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 import { createTapService } from "../src/features/taps/index.ts";
 import { registerTapFirstUse } from "../src/features/taps/repository.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import {
   createInitialTelemetryEpochState,
   insertTelemetryEpoch,

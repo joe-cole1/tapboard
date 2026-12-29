@@ -1,12 +1,6 @@
 import { ApplicationError, type SafeErrorDetails } from "../../shared/errors.ts";
 import { BREWFATHER_BATCH_STATUSES, STATUS_SET } from "./brewfather/sanitizer.ts";
 import {
-  BEVERAGE_TYPES,
-  BEVERAGE_SENSORY_AXES,
-  BEVERAGE_SENSORY_CANONICAL_MAX,
-  BEVERAGE_SENSORY_CANONICAL_MIN,
-  type BeverageSensoryAxis,
-  type BeverageType,
   type BrewfatherCompletionPolicy,
   type BrewfatherConfigRouteInput,
   type CreateCustomBeverageInput,
@@ -18,6 +12,14 @@ import {
   type UpdateBeverageSensoryOverridesInput,
   type UpdatePresentationOverridesInput,
 } from "./types.ts";
+import {
+  BEVERAGE_TYPES,
+  BEVERAGE_SENSORY_AXES,
+  BEVERAGE_SENSORY_CANONICAL_MAX,
+  BEVERAGE_SENSORY_CANONICAL_MIN,
+  type BeverageSensoryAxis,
+  type BeverageType,
+} from "../../shared/beverages/types.ts";
 
 const ALLOWED_COMPLETION_POLICIES = new Set(["never", "ask", "completed"]);
 const CANONICAL_SENSORY_RANGE = `between ${BEVERAGE_SENSORY_CANONICAL_MIN} and ${BEVERAGE_SENSORY_CANONICAL_MAX}`;

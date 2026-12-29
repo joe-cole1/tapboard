@@ -20,7 +20,7 @@ import type {
   UpdateDisplaySettingsInput,
   UpdateTapCardDisplaySettingsInput,
   EffectiveTapCardDisplaySettings,
-} from "../src/features/display/types.ts";
+} from "../src/shared/display/types.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 
 const request = (query = ""): IncomingMessage => ({ url: `/admin?${query}` }) as IncomingMessage;

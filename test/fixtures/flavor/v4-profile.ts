@@ -7,7 +7,7 @@ import type {
   SensoryPredictionMap,
   SensoryProfile,
   PublicFlavorGuidance,
-} from "../../../src/features/story/types.ts";
+} from "../../../src/shared/story/types.ts";
 import {
   resolveFlavorProfile as calculate,
   sensoryBand,
@@ -15,7 +15,7 @@ import {
   type FlavorCalculation,
   type SensoryProfileInput,
 } from "./v4-engine.ts";
-import { finite } from "../../../src/features/story/flavor/math.ts";
+import { finite } from "../../../src/shared/story/flavor/math.ts";
 export { sensoryBand } from "./v4-engine.ts";
 export function canonicalSensoryToPublic(value: number): number | null {
   return finite(value) && value >= 0 && value <= 10 ? value / 2 : null;

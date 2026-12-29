@@ -4,7 +4,7 @@ import {
   type RecipeFlavor,
   type RecipeEstimate,
   type TastingAxis,
-} from "../../story/flavor/recipe-flavor.ts";
+} from "../../../shared/story/flavor/recipe-flavor.ts";
 import { recipeMass, recipeNumber } from "../recipe-presentation.ts";
 import { measurementText, type UnitSystem } from "./units.ts";
 

@@ -1,6 +1,6 @@
 # ADR-0009: Vite 8, Preact 11 frontend, JSON APIs, and strict CSP
 
-- Status: Proposed (to be marked **Accepted** in PR 0 on `refactor/preact-admin`, targeting `v3.0.0`)
+- Status: Accepted
 - Date: 2026-12-29
 - Audited baseline: `main` @ `2f41aaee4f8e243c41935b5ea6e5463cd16d7d23` (`package.json` `1.1.0`, `CURRENT_SCHEMA_VERSION = 6`)
 - Supersedes (partially): [ADR-0003](0003-node-http-eta-ssr-and-sse.md) — **supersedes Eta SSR and zero-build progressive enhancement; explicitly retains `node:http` and Server-Sent Events (SSE)**
@@ -81,7 +81,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
     ```
   - Display Studio parent (`/admin/display*`): relaxes only `frame-src 'self'` (same-origin iframe).
   - Display Studio preview (`/admin/display/preview`): relaxes only `frame-ancestors 'self'` and sets `X-Frame-Options: SAMEORIGIN`.
-  - Development only (`NODE_ENV=development` + `TAPBOARD_VITE_DEV=1`): relaxes `script-src` / `connect-src` (`ws:`) solely for Vite HMR.
+  - Development only (`NODE_ENV=development` + `TAPBOARD_VITE_DEV=1`): adds `ws://127.0.0.1:5173` to `connect-src` for Vite HMR. Vite scripts load from the same origin.
 - **CSP-Safe Display Studio Previews (Zero Preview SSE):**
   - Multi-viewport previews (`/admin/display/preview`) open **zero** SSE connections (preserving the browser's ~6 HTTP/1.1 connection limit per origin on plain-HTTP LAN).
   - The parent Display Studio pushes live state and draft theme overrides via `postMessage`. Both parent and iframe validate `event.origin === window.location.origin` and exact `event.source` identity before accepting messages.
@@ -146,7 +146,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - Local HMR runs Node on `:3000` with `NODE_ENV=development TAPBOARD_VITE_DEV=1 TAPBOARD_EXTERNAL_ORIGIN=http://127.0.0.1:5173`, and Vite on `:5173` serving `/@vite/*`, `/client/*`, `/src/shared/*`, `/node_modules/*` while proxying **all other routes** (`/`, `/admin/*`, `/taps/*`, `/party/*`, `/t/*`, `/k/*`, `/api/*`, `/assets/*`, `/healthz`) to `http://127.0.0.1:3000` with `changeOrigin: false`. This preserves `Origin`, cookies, HTML shell bootstrap JSON, and HMR without importing `vite` into `src/`.
   - `Dockerfile.dev` builds the client bundle during image build so single-port `:3000` workflows (`tapboard-dev rebuild`) remain identical.
 - **3-Stage Distroless Production `Dockerfile` & Manifest Allowlist:**
-  1. `client-builder` (`node:24-trixie-slim`): `npm ci` + `npm run build:client` → emits `/assets/app/*` + `manifest.json`.
+  1. `client-builder` (`node:24-trixie-slim`): `npm ci --ignore-scripts` + `npm run build:client` → emits `/assets/app/*` + `manifest.json`.
   2. `server-deps` (`node:24-trixie-slim`): `npm ci --omit=dev --ignore-scripts` (zero Vite/Preact/build tools in runtime `node_modules`; verified against `better-sqlite3@13.2.0` which ships Node-API `prebuilds/linux-x64.node` and `prebuilds/linux-arm64.node` directly in its npm tarball—proven on every PR by CI's `production-container` and `production-container-arm64` jobs).
   3. `runtime` (`gcr.io/distroless/nodejs24-debian13:nonroot`): root-owned read-only `/app`, `USER 1000:1000`, writable `/app/data` only.
   - At startup, Node reads `manifest.json` and registers every emitted chunk into `src/infrastructure/http/static-assets.ts` with `Cache-Control: public, max-age=31536000, immutable`.

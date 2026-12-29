@@ -1,14 +1,15 @@
 import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Router } from "./router.ts";
 import { resolveContainedPath } from "./security/static.ts";
+import { readClientManifest } from "./vite-manifest.ts";
 
-export type StaticAssetKind = "js" | "css" | "svg" | "font";
+export type StaticAssetKind = keyof typeof MIME;
 export interface StaticAssetDescriptor {
   readonly kind: StaticAssetKind;
   readonly file: string;
@@ -24,11 +25,17 @@ export interface StaticAssetOptions {
 
 const compress = promisify(gzip);
 
-const MIME: Readonly<Record<StaticAssetKind, string>> = {
+const MIME = {
   js: "text/javascript; charset=utf-8",
   css: "text/css; charset=utf-8",
   svg: "image/svg+xml",
   font: "font/woff2",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
 };
 function safeToken(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(value) && !value.includes("..");
@@ -90,7 +97,7 @@ export function createStaticAssetHandler(
       const data = await readFile(file);
       const hash = createHash("sha256").update(data).digest("hex");
       // Fonts are compressed already. The two forms of a file need different tags.
-      const text = asset.kind !== "font";
+      const text = ["js", "css", "svg"].includes(asset.kind);
       const zipped = text && acceptsGzip(request);
       const etag = zipped ? `"${hash}-gzip"` : `"${hash}"`;
       const headers = {
@@ -124,4 +131,35 @@ export function registerStaticAssets(router: Router, options: StaticAssetOptions
     handler(request, response, { kind: "font", file: params.file ?? "" }),
   );
   router.get("/assets/:kind/:file", handler);
+}
+
+/** Register only files named by the client build, including lazy chunks and their assets. */
+export function registerViteAssets(router: Router, root: string, required: boolean): void {
+  let manifest: ReturnType<typeof readClientManifest>;
+  try {
+    manifest = readClientManifest(root);
+  } catch (error) {
+    if (!required && error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  const files = new Set(
+    [...manifest.values()].flatMap(({ file, css, assets }) => [file, ...css, ...assets]),
+  );
+  const assets = [...files].map((file): StaticAssetDescriptor => {
+    const extension = extname(file).slice(1);
+    const kind = extension === "woff2" ? "font" : extension;
+    if (!Object.hasOwn(MIME, kind) || extension === "font")
+      throw new Error(`Unsupported Vite asset: ${file}`);
+    return { kind: kind as StaticAssetKind, file, path: file };
+  });
+  const kinds = new Map(assets.map(({ file, kind }) => [file, kind]));
+  const handler = createStaticAssetHandler({
+    root,
+    assets,
+    cacheControl: "public, max-age=31536000, immutable",
+  });
+  router.get("/assets/app/:file", (request, response, params) => {
+    const file = params.file ?? "";
+    return handler(request, response, { kind: kinds.get(file) ?? "", file });
+  });
 }

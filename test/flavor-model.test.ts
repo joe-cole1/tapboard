@@ -5,14 +5,14 @@ import type {
   BrewingIngredient,
   BrewingIngredientRole,
   BrewingScalar,
-} from "../src/features/beverages/brewing-types.ts";
+} from "../src/shared/beverages/brewing-types.ts";
 import {
   resolveFlavorProfile,
   canonicalSensoryToPublic,
   publicFlavorGuidance,
   resolveSensoryAxis,
 } from "./fixtures/flavor/v4-profile.ts";
-import { interpolateCurve } from "../src/features/story/flavor/math.ts";
+import { interpolateCurve } from "../src/shared/story/flavor/math.ts";
 const unavailable: BrewingScalar = {
   value: null,
   unit: "sg",

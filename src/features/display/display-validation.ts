@@ -20,7 +20,7 @@ import {
   type DisplayUnitSystem,
   type UpdateDisplaySettingsInput,
   isDisplayAccent,
-} from "./types.ts";
+} from "../../shared/display/types.ts";
 import { isTimeZone } from "../../shared/time-zone.ts";
 
 function enumValue<T extends string>(value: unknown, field: string, allowed: readonly T[]): T {

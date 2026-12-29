@@ -10,7 +10,7 @@ import { validateUpdateDisplaySettingsInput } from "../src/features/display/disp
 import { readDisplaySettings } from "../src/features/display/repository.ts";
 import { createDisplaySettingsService } from "../src/features/display/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
-import { ML_PER_US_FL_OZ } from "../src/features/forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../src/shared/forecasting/forecast.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
@@ -19,7 +19,7 @@ import { timestampLabel } from "../src/features/web/admin/presentation.ts";
 import { timeZoneGroups } from "../src/features/web/admin/system.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { ADMIN_SESSION_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { isTimeZone } from "../src/shared/time-zone.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 

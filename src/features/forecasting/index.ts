@@ -10,5 +10,4 @@ export {
   validateUpdateBeveragePourSettingInput,
   type UpdateBeveragePourSettingInput,
 } from "./forecast-validation.ts";
-export type { BeveragePourSetting, EffectiveServingSize } from "./types.ts";
 export { registerForecastRoutes, type ForecastRouteDependencies } from "./routes.ts";

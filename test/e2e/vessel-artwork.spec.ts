@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { Eta } from "eta";
 import { getVesselDescriptor, VESSEL_IDS } from "../../src/features/story/vessels.ts";
-import type { VesselGeometryDescriptor, VesselId } from "../../src/features/story/types.ts";
+import type { VesselGeometryDescriptor, VesselId } from "../../src/shared/story/types.ts";
 
 interface SampleTap {
   readonly id: string;

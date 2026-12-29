@@ -5,9 +5,9 @@ import {
   DEFAULT_DETECTOR_CONFIG,
   typedDetectorFields,
   type DetectorConfig,
-} from "../src/features/telemetry/detector-config.ts";
+} from "../src/shared/telemetry/detector-config.ts";
 import { validateCompleteDetectorConfig } from "../src/features/telemetry/detector-validation.ts";
-import { measureScale, tuneDetectorConfig } from "../src/features/telemetry/detector-tuning.ts";
+import { measureScale, tuneDetectorConfig } from "../src/shared/telemetry/detector-tuning.ts";
 import { scaleDetectionPresentation } from "../src/features/web/admin/detector-presentation.ts";
 
 const none = new Set<never>();

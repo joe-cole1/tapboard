@@ -1,7 +1,10 @@
 import type { HealthService } from "../../health/service.ts";
-import { ML_PER_US_FL_OZ } from "../../forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../../../shared/forecasting/forecast.ts";
 import type { ScaleDetection } from "../../telemetry/detector-service.ts";
-import { canMergePours, SLOWEST_SUITABLE_INTERVAL_MS } from "../../telemetry/detector-tuning.ts";
+import {
+  canMergePours,
+  SLOWEST_SUITABLE_INTERVAL_MS,
+} from "../../../shared/telemetry/detector-tuning.ts";
 import { pourVolume } from "./presentation.ts";
 import {
   formUnitSystem,
@@ -14,7 +17,7 @@ import {
 import {
   DETECTOR_CONFIG_FIELDS,
   type DetectorConfigOverride,
-} from "../../telemetry/detector-config.ts";
+} from "../../../shared/telemetry/detector-config.ts";
 import {
   HEALTH_CHECK_IDS,
   type EquipmentCheckId,

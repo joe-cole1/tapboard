@@ -1,9 +1,10 @@
+import { predictRecipeFlavor, vocabulary } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { openDatabase, snapshotDatabase } from "../src/infrastructure/database/connection.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";
-import type { Tasting } from "../src/features/tasting/types.ts";
+import type { Tasting } from "../src/shared/tasting/types.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,8 +68,8 @@ void test("tasting order survives snapshot, fill deletion preserves answers and 
   assert.deepEqual(db.pragma("foreign_key_check"), []);
 });
 
-import { common, decide, vocabulary } from "../src/features/tasting/answers.ts";
-import { parseForm } from "../src/features/tasting/tasting-validation.ts";
+import { common, decide } from "../src/shared/tasting/answers.ts";
+import { parseForm } from "../src/shared/tasting/tasting-validation.ts";
 const form = {
   id: randomUUID(),
   fill: "",
@@ -81,7 +82,7 @@ const form = {
 };
 void test("visible agreement including None, typed zero, explicit pick, blind, reviewed empty and edit", () => {
   function answers(overrides: Record<string, string>) {
-    const p = parseForm({ ...form, ...overrides }, true);
+    const p = parseForm(vocabulary, { ...form, ...overrides }, true);
     return decide(p.opening, p.choices);
   }
   const left = answers({});
@@ -102,7 +103,7 @@ void test("visible agreement including None, typed zero, explicit pick, blind, r
     "pine",
     "citrus",
   ]);
-  const { opening, choices } = parseForm(form, true);
+  const { opening, choices } = parseForm(vocabulary, form, true);
   assert.deepEqual(decide(opening, choices, left), left);
   assert.equal(
     decide(opening, { ...choices, stops: { body: 2 } }, left).axes.body?.answer,
@@ -120,14 +121,14 @@ void test("bounded plain opening fields and complete vocabulary", () => {
     { top: "pine,pine" },
     { fill: "bad" },
   ])
-    assert.throws(() => parseForm({ ...form, ...bad }, true));
-  assert.throws(() => parseForm({ ...form, more: "finish" }, true));
+    assert.throws(() => parseForm(vocabulary, { ...form, ...bad }, true));
+  assert.throws(() => parseForm(vocabulary, { ...form, more: "finish" }, true));
   const post = {
     ...form,
     note: "a".repeat(2000),
     ...Object.fromEntries(vocabulary.map((w) => ["word_" + w, "1"])),
   };
-  const parsed = parseForm(post, true);
+  const parsed = parseForm(vocabulary, post, true);
   assert.equal(parsed.choices.words?.length, 148);
   assert.deepEqual(parsed.error, { field: "words", message: "Choose three at most." });
 });
@@ -187,13 +188,13 @@ void test("idempotency, stale edits, deleted fill, private activity and transact
   assert.equal(service.count(), 1);
 });
 
-import { effective } from "../src/features/story/profile.ts";
-import { recipeFlavor } from "../src/features/story/flavor/recipe-flavor.ts";
+import { effective } from "../src/shared/story/profile.ts";
+
 import { brewingInputsWithoutRecipe } from "../src/features/beverages/brewing-inputs.ts";
 void test("one projection keeps skipped estimates, reviewed-empty and suppressed None distinct", () => {
   const input = brewingInputsWithoutRecipe({ beverageType: "beer", ibu: 22, fg: 1.014 });
   const recipe = {
-    ...recipeFlavor(input),
+    ...predictRecipeFlavor(input),
     words: [{ word: "pine", role: "hops" as const, ingredients: ["Simcoe"] }],
   };
   const first = effective(recipe, input);
@@ -218,7 +219,7 @@ void test("one projection keeps skipped estimates, reviewed-empty and suppressed
 
 void test("public completeness is independent of private souring evidence", () => {
   const input = brewingInputsWithoutRecipe({ beverageType: "beer", ibu: 22, fg: 1.014 });
-  const recipe = recipeFlavor(input);
+  const recipe = predictRecipeFlavor(input);
   const axes = {
     ...recipe.axes,
     hopAroma: { ...recipe.axes.hopAroma, stop: 0 as const },

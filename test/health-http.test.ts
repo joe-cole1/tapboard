@@ -11,7 +11,7 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
 const NOW = Date.parse("2026-08-01T12:00:00.000Z");

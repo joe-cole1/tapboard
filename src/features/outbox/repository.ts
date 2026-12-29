@@ -5,7 +5,7 @@ import { appendActivity } from "../activity/operations.ts";
 import { createEventEnvelope, serializeEventEnvelope } from "../events/envelope.ts";
 import { getEventDefinition } from "../events/types.ts";
 import type { EventEnvelope, EventEnvelopeInput, EventType } from "../events/types.ts";
-import { canonicalizeJson } from "../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../infrastructure/canonical-json.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SAFE_TEXT = /^[^\u0000-\u001f\u007f]*$/u;

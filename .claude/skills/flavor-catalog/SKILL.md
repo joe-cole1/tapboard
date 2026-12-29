@@ -5,9 +5,9 @@ description: Add or update a Tapboard flavor-catalog ingredient (yeast, hop, mal
 
 # Add or update a flavor-catalog ingredient
 
-The catalog lives in `src/features/story/flavor/catalog-data.ts` (hand-reviewed facts and classes)
+The catalog lives in `src/shared/story/flavor/catalog-data.ts` (hand-reviewed facts and classes)
 and `src/features/story/flavor/sourced/<role>.json` (entries generated from makers' own pages), and
-is resolved by `src/features/story/flavor/catalog.ts`. Read `docs/flavor-catalog-sources.md`
+is resolved by `src/shared/story/flavor/catalog.ts`. Read `docs/flavor-catalog-sources.md`
 ("Maker-sourced datasets", "Generic classes" and "Adding or updating an ingredient") before editing.
 
 No guesses: an ingredient's words are only what its maker states, extracted by the same rules as

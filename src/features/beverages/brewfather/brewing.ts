@@ -7,7 +7,7 @@ import type {
   BrewingScalarKey,
   BrewingProvenance,
   BrewingStep,
-} from "../brewing-types.ts";
+} from "../../../shared/beverages/brewing-types.ts";
 import { extractProcessFacts } from "./process.ts";
 export const object = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};

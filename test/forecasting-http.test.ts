@@ -9,7 +9,7 @@ import { registerForecastRoutes } from "../src/features/forecasting/routes.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const origin = "http://127.0.0.1:3000";
 const logger = createLogger({ sink: () => undefined });

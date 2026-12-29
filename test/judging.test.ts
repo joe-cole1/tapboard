@@ -10,8 +10,8 @@ import {
   HISTORICAL_STYLES,
   STYLE_ALIASES,
   suggestedStyle,
-} from "../src/features/judging/catalog.ts";
-import { readEntry } from "../src/features/judging/entry.ts";
+} from "../src/shared/judging/catalog.ts";
+import { readEntry } from "../src/shared/judging/entry.ts";
 import { revealEligible } from "../src/features/judging/lifecycle.ts";
 import { PartyJudgingService } from "../src/features/judging/party-service.ts";
 import { JudgingRepository } from "../src/features/judging/repository.ts";
@@ -21,9 +21,9 @@ import {
   judgingStatistics,
   readJudge,
   readSheet,
-} from "../src/features/judging/scoring.ts";
+} from "../src/shared/judging/scoring.ts";
 import { JudgingService } from "../src/features/judging/service.ts";
-import type { JudgingSnapshot, Revision } from "../src/features/judging/types.ts";
+import type { JudgingSnapshot, Revision } from "../src/shared/judging/types.ts";
 import { PartyRepository } from "../src/features/tasting-parties/repository.ts";
 import { randomPartyToken, TastingPartyService } from "../src/features/tasting-parties/service.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";

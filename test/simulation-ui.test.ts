@@ -12,7 +12,7 @@ import type {
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const ORIGIN = "https://tapboard.example";
 const SENSOR_ID = "test-sensor";

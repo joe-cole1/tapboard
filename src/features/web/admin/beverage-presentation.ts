@@ -1,9 +1,9 @@
 import { BREWING_STAGE_LABELS } from "../../beverages/brewing-stage.ts";
 import type { AdminBrewingItem, BrewingStageSwitches } from "../../beverages/brewing-service.ts";
 import type { RecipeChoice } from "../../beverages/recipe-files/library.ts";
-import type { BottomLineSettings } from "../../display/types.ts";
+import type { BottomLineSettings } from "../../../shared/display/types.ts";
 import { deletionImpactSentence } from "./blockers.ts";
-import { VESSEL_IDS } from "../../story/index.ts";
+import { VESSEL_IDS } from "../../../shared/story/types.ts";
 import { OFFLINE_RECIPE_ACCOUNT_ID } from "../../beverages/recipe-files/import.ts";
 import {
   beverageDisplayColor,
@@ -12,15 +12,17 @@ import {
   SRM_COLOR_PALETTE,
 } from "../../story/vessels.ts";
 import {
+  type BeverageListRecord,
+  type BrewfatherCandidate,
+  type UpdateCustomBeverageInput,
+} from "../../beverages/types.ts";
+import {
   BEVERAGE_SENSORY_AXES,
   BEVERAGE_SENSORY_CANONICAL_MAX,
   BEVERAGE_SENSORY_CANONICAL_MIN,
   BEVERAGE_TYPES,
-  type BeverageListRecord,
   type BeverageType,
-  type BrewfatherCandidate,
-  type UpdateCustomBeverageInput,
-} from "../../beverages/types.ts";
+} from "../../../shared/beverages/types.ts";
 import type { BeverageDetailResult } from "../../beverages/service.ts";
 import { invalidForm } from "./forms.ts";
 import { catalogGapLabel, flavorNotes } from "./flavor-notes.ts";

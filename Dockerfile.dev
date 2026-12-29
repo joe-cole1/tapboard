@@ -14,6 +14,9 @@ RUN npm ci
 COPY src/ ./src/
 COPY views/ ./views/
 COPY public/ ./public/
+COPY tsconfig*.json vite.config.ts ./
+COPY client/ ./client/
+RUN npm run build:client && chmod -R u=rwX,go=rX /app/dist
 
 RUN mkdir -p /app/data \
     && chown node:node /app/data

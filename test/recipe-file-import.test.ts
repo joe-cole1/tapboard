@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { readBrewingInputs } from "../src/features/beverages/brewing-inputs.ts";
-import type { BrewingInputs } from "../src/features/beverages/brewing-types.ts";
+import type { BrewingInputs } from "../src/shared/beverages/brewing-types.ts";
 import {
   MAX_RECIPE_FILE_BYTES,
   parseRecipeFile,

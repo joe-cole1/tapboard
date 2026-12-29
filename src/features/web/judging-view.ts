@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WebRouteDependencies } from "./contracts.ts";
-import { CATALOGS, suggestedStyle, type JudgingFormat } from "../judging/catalog.ts";
-import { entryView, formatForBeverage } from "../judging/entry.ts";
+import { CATALOGS, suggestedStyle, type JudgingFormat } from "../../shared/judging/catalog.ts";
+import { entryView, formatForBeverage } from "../../shared/judging/entry.ts";
 import {
   INTENSITIES,
   JUDGE_STATUSES,
@@ -12,8 +12,13 @@ import {
   SCORESHEETS,
   SERVING_FORMATS,
   classification,
-} from "../judging/scoring.ts";
-import type { Evaluation, JudgingEntry, JudgingSnapshot, Revision } from "../judging/types.ts";
+} from "../../shared/judging/scoring.ts";
+import type {
+  Evaluation,
+  JudgingEntry,
+  JudgingSnapshot,
+  Revision,
+} from "../../shared/judging/types.ts";
 
 function elapsedDays(at: string, from: string | null | undefined) {
   const days = Math.floor((Date.parse(at) - Date.parse(from ?? "")) / 86_400_000);

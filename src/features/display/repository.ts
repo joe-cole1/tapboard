@@ -9,8 +9,8 @@ import type {
   UpdateDisplaySettingsInput,
   UpdateBottomLineSettingsInput,
   UpdateTapCardDisplaySettingsInput,
-} from "./types.ts";
-import { DISPLAY_THEMES, isDisplayAccent } from "./types.ts";
+} from "../../shared/display/types.ts";
+import { DISPLAY_THEMES, isDisplayAccent } from "../../shared/display/types.ts";
 import { isTimeZone } from "../../shared/time-zone.ts";
 
 interface Row {

@@ -99,3 +99,15 @@ void test("security headers contain browser hardening without CORS/HSTS", () => 
   assert.equal("access-control-allow-origin" in headers, false);
   assert.equal("strict-transport-security" in headers, false);
 });
+
+void test("only Display Studio can embed its same-origin preview", () => {
+  const header = (target: string, dev = false) =>
+    securityResponseHeaders(target, dev)["content-security-policy"];
+  assert.match(header("/admin/display/shared")!, /frame-src 'self'/u);
+  assert.match(header("/admin/display/shared")!, /frame-ancestors 'none'/u);
+  assert.match(header("/admin/display-similar")!, /frame-src 'none'/u);
+  assert.match(header("/admin/display/preview?theme=dark")!, /frame-ancestors 'self'/u);
+  assert.match(header("/admin/display/preview")!, /frame-src 'none'/u);
+  assert.equal(securityResponseHeaders("/admin/display/preview")["x-frame-options"], "SAMEORIGIN");
+  assert.match(header("/", true)!, /connect-src 'self' ws:\/\/127\.0\.0\.1:5173/u);
+});

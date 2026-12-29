@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { QuietHours } from "./quiet-hours.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { parseBrokerUrl } from "../../shared/network-address.ts";
+import { parseBrokerUrl } from "../../infrastructure/network-address.ts";
 import { EVENT_TYPES, type EventType } from "../events/types.ts";
 import { BLOCKED_FILTER, NO_FILTER, type DestinationFilter } from "./filter.ts";
 import { NO_TEMPLATES, parseTemplate, TemplateProblem, type MessageTemplates } from "./template.ts";

@@ -1,6 +1,7 @@
+import { resolveRecipeFeatures } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { adjunctDose, resolveFeatures } from "../src/features/story/flavor/features.ts";
+import { adjunctDose } from "../src/shared/story/flavor/features.ts";
 import { resolveFlavorProfile, publicFlavorGuidance } from "./fixtures/flavor/v4-profile.ts";
 import { evaluateFixture } from "./fixtures/flavor/corpus.ts";
 
@@ -177,7 +178,7 @@ void test("known grams survive a partial dose, but a missing threshold or dose c
     },
     "recipe",
   );
-  const row = resolveFeatures(inputs).rows.miscs[0]!;
+  const row = resolveRecipeFeatures(inputs).rows.miscs[0]!;
   assert.deepEqual(adjunctDose(row, 20), {
     state: "ingredient_present",
     salience: null,

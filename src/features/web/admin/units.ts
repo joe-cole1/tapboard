@@ -1,4 +1,4 @@
-import { ML_PER_US_FL_OZ } from "../../forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../../../shared/forecasting/forecast.ts";
 import { invalidForm } from "./forms.ts";
 
 /** The Units setting on System. Tapboard always stores metric values. */

@@ -13,7 +13,7 @@ import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { runApplication, type RuntimeProcess } from "../src/main.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const quietLogger = createLogger({ sink: () => undefined });
 

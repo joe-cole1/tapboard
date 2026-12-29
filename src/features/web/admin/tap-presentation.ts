@@ -1,5 +1,5 @@
-import { reportFailure } from "../../../shared/diagnostics.ts";
-import type { Logger } from "../../../shared/logging.ts";
+import { reportFailure } from "../../../infrastructure/diagnostics.ts";
+import type { Logger } from "../../../infrastructure/logging.ts";
 import type { DashboardService } from "../../dashboard/service.ts";
 import type { PublicTapCardView } from "../../dashboard/types.ts";
 import type { HealthService } from "../../health/service.ts";

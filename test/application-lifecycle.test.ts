@@ -9,7 +9,7 @@ import {
   openDatabase,
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { SystemService } from "../src/features/system/index.ts";
 import { LiveUpdateService } from "../src/features/live/index.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";

@@ -1,8 +1,9 @@
+import { resolveIngredient } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { batchFixture, evaluateFixture } from "./fixtures/flavor/corpus.ts";
-import { resolveIngredient } from "../src/features/story/flavor/catalog.ts";
+
 import { flavorInputFingerprint } from "./fixtures/flavor/v4-engine.ts";
 import { resolveFlavorProfile } from "./fixtures/flavor/v4-profile.ts";
 import { readBrewingInputs } from "../src/features/beverages/brewing-inputs.ts";

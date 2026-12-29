@@ -1,4 +1,4 @@
-import { validationError } from "../../shared/validation.ts";
+import { validationError } from "../validation.ts";
 import type { Stop, TastingAxis } from "../story/flavor/recipe-flavor.ts";
 import { axes } from "../tasting/answers.ts";
 import {
@@ -21,7 +21,12 @@ export type PartyTotals = {
 
 export const ANSWER_LIMIT = 100;
 
-export function readAnswer(form: Form, allowed = axes, draft = false): PartyAnswer {
+export function readAnswer(
+  vocabulary: readonly string[],
+  form: Form,
+  allowed = axes,
+  draft = false,
+): PartyAnswer {
   const stops: PartyAnswer["stops"] = {};
   const words: string[] = [];
   for (const [key, value] of Object.entries(form)) {
@@ -30,7 +35,7 @@ export function readAnswer(form: Form, allowed = axes, draft = false): PartyAnsw
     } else if (allowed.includes(key as TastingAxis)) {
       if (value !== "clear") stops[key as TastingAxis] = tastingStop(value);
     } else {
-      words.push(tastingWord(key, value));
+      words.push(tastingWord(key, value, vocabulary));
     }
   }
   const none = form.none === "1";

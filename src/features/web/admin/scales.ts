@@ -5,7 +5,7 @@ import {
   LIGHT_KNOWN_WEIGHT_G,
   steadyWithin,
   type ScaleReading,
-} from "../../scales/weighing.ts";
+} from "../../../shared/scales/weighing.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import type { RegisterScalePagesDependencies } from "../contracts.ts";
 import { actor, requestUrl } from "./context.ts";

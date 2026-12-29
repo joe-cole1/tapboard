@@ -9,10 +9,10 @@
     "denyWarnings": true,
     "reportUnusedDisableDirectives": "error"
   },
-  "ignorePatterns": ["data/", "backups/"],
+  "ignorePatterns": ["data/", "backups/", "dist/"],
   "overrides": [
     {
-      "files": ["**/*.ts"],
+      "files": ["**/*.{ts,tsx}"],
       "rules": {
         "no-unused-vars": [
           "error",

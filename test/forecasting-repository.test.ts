@@ -4,8 +4,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
-import { waitingDetectorState } from "../src/features/telemetry/detector.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
+import { waitingDetectorState } from "../src/shared/telemetry/detector.ts";
 import * as detector from "../src/features/telemetry/repositories/detector.ts";
 import { listAssignmentsByFillId } from "../src/features/taps/repository.ts";
 import * as settings from "../src/features/forecasting/repository.ts";

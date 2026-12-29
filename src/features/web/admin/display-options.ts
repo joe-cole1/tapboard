@@ -11,7 +11,7 @@ import {
   type DisplayAccent,
   type DisplayFont,
   type DisplayTheme,
-} from "../../display/types.ts";
+} from "../../../shared/display/types.ts";
 
 /** The colours one mini tap card in a theme card is drawn with (SVG fill attributes). */
 export interface ThemeCardScene {

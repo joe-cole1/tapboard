@@ -24,7 +24,7 @@ import {
   type HttpServerOptions,
 } from "./infrastructure/http/server.ts";
 import { Router } from "./infrastructure/http/router.ts";
-import { registerStaticAssets } from "./infrastructure/http/static-assets.ts";
+import { registerStaticAssets, registerViteAssets } from "./infrastructure/http/static-assets.ts";
 import {
   createRenderer,
   type CreateRendererOptions,
@@ -93,8 +93,8 @@ import { LiveUpdateService, observeCommittedCalls } from "./features/live/index.
 import { ConnectionService } from "./features/connectors/service.ts";
 import { startConnectivityMonitor } from "./features/dashboard/connectivity-monitor.ts";
 import { registerWebRoutes } from "./features/web/index.ts";
-import { createLogger, type Logger } from "./shared/logging.ts";
-import { reportFailure } from "./shared/diagnostics.ts";
+import { createLogger, type Logger } from "./infrastructure/logging.ts";
+import { reportFailure } from "./infrastructure/diagnostics.ts";
 import { ApplicationError } from "./shared/errors.ts";
 import { createEventEnvelope } from "./features/events/envelope.ts";
 import type { EventEnvelope, EventIdentifiers } from "./features/events/types.ts";
@@ -1396,6 +1396,11 @@ class FoundationApplication implements Application {
         response.writeHead(200, headers);
         response.end(generated.css);
       });
+      registerViteAssets(
+        router,
+        fileURLToPath(new URL("../dist/client/", import.meta.url)),
+        this.#config.requireClientBuild === true,
+      );
       registerStaticAssets(router, {
         root: fileURLToPath(new URL("../public/", import.meta.url)),
         cacheControl: "public, max-age=300",
@@ -1462,6 +1467,7 @@ class FoundationApplication implements Application {
         router,
         logger: this.#logger,
         shutdownGraceMs: this.#config.shutdownGraceMs,
+        viteDev: this.#config.viteDev === true,
       });
       const address = await this.#httpServer.start(this.#config.host, this.#config.port);
       if (this.#stopRequested) {

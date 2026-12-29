@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import type { RecipeFlavor, TastingAxis } from "../story/flavor/recipe-flavor.ts";
-import { axes, otherAxes } from "../tasting/answers.ts";
-import { matchStyle } from "../tasting/styles.ts";
-import type { Tasting } from "../tasting/types.ts";
+import type { RecipeFlavor, TastingAxis } from "../../shared/story/flavor/recipe-flavor.ts";
+import { axes, otherAxes } from "../../shared/tasting/answers.ts";
+import { matchStyle } from "../../shared/tasting/styles.ts";
+import type { Tasting } from "../../shared/tasting/types.ts";
 import {
   ANSWER_LIMIT,
   barAnswerCount,
@@ -13,9 +13,9 @@ import {
   resultWords,
   tally,
   type PartyAnswer,
-} from "./answers.ts";
+} from "../../shared/tasting-parties/answers.ts";
 import { PartyRepository, type Decision, type Party, type Serving } from "./repository.ts";
-import { groupComparison, type PartyGroup } from "./comparison.ts";
+import { groupComparison, type PartyGroup } from "../../shared/tasting-parties/comparison.ts";
 import { signReceipt, verifyReceipt } from "./receipt.ts";
 
 const ANSWER_RETENTION_MS = 30 * 86_400_000;

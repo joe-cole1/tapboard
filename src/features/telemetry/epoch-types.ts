@@ -2,9 +2,9 @@ import type {
   DetectorConfig,
   DetectorConfigField,
   DetectorConfigOverride,
-} from "./detector-config.ts";
-import type { DetectorRuntimeState } from "./detector.ts";
-import type { FlowDetectorState } from "./flow-detector.ts";
+} from "../../shared/telemetry/detector-config.ts";
+import type { DetectorRuntimeState } from "../../shared/telemetry/detector.ts";
+import type { FlowDetectorState } from "../../shared/telemetry/flow-detector.ts";
 import type { TelemetryPrimaryKind } from "./types.ts";
 
 export interface DetectorGlobalConfig {

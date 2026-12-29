@@ -1,4 +1,4 @@
-import { validationError } from "../../shared/validation.ts";
+import { validationError } from "../validation.ts";
 import { BEER_TAXONOMY, CIDER_TAXONOMY, MEAD_TAXONOMY } from "./catalog-data.ts";
 
 export type JudgingFormat = "beer" | "mead" | "cider";

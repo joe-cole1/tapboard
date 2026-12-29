@@ -6,7 +6,7 @@ import {
   type MqttOptions,
   type MqttSignIn,
 } from "../src/features/outbound/transports/mqtt-connection.ts";
-import { parseBrokerUrl } from "../src/shared/network-address.ts";
+import { parseBrokerUrl } from "../src/infrastructure/network-address.ts";
 import { startFakeBroker, toFakeBroker, type FakeBrokerOptions } from "./fixtures/fake-broker.ts";
 
 const NEVER = new AbortController().signal;

@@ -16,7 +16,7 @@ import { ClientKeyService } from "../src/features/read-api/service.ts";
 import { SignalService } from "../src/features/signals/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { equipmentFor } from "./fixtures/equipment.ts";
 
 const origin = "http://127.0.0.1:3000";

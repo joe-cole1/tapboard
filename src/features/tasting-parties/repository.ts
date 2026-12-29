@@ -1,5 +1,9 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import type { PartyAnswer, PartyPredictions, PartyTotals } from "./answers.ts";
+import type {
+  PartyAnswer,
+  PartyPredictions,
+  PartyTotals,
+} from "../../shared/tasting-parties/answers.ts";
 
 export type EndReason = "host" | "unavailable" | "mystery" | "timeout";
 export type Decision = "approved" | "rejected" | "expired";

@@ -1,5 +1,10 @@
 # Telemetry clients and bridges
 
+[ADR-0010](adr/0010-open-connectors.md) defines the Open Connectors migration for
+`v3.0.0`. Its Transport → Mapping → Binding model feeds canonical readings while preserving
+the existing device-facing contracts described here. The [roadmap](v3-preact-roadmap.md)
+schedules the backend changes in PR 1 and the unified Admin editor in PR 4.6.
+
 Any device that can make an HTTPS (or LAN HTTP) request can report to Tapboard: a keg scale, a
 temperature probe, an ESP32 sketch, Home Assistant, or a small script. Tapboard loads no device
 code. There are five ways in:

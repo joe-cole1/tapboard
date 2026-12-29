@@ -1,4 +1,4 @@
-import { validationError } from "../../shared/validation.ts";
+import { validationError } from "../validation.ts";
 import type { JudgingFormat } from "./catalog.ts";
 
 const aroma = {

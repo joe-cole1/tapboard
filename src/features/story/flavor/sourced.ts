@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
-import type { BrewingIngredientRole } from "../../beverages/brewing-types.ts";
+import type { BrewingIngredientRole } from "../../../shared/beverages/brewing-types.ts";
 import {
   FERMENTABLE_FAMILIES,
   INGREDIENT_FUNCTIONS,
   type IngredientFact,
   type IngredientResolution,
-} from "./catalog-types.ts";
+} from "../../../shared/story/flavor/catalog-types.ts";
 
 /** One maker-sourced catalog entry as stored in `sourced/<role>.json`. Every word carries the
  * maker's own phrase, and the source records where and when that text was read, so an entry can
