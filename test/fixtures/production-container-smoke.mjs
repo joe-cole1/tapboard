@@ -187,24 +187,6 @@ async function verifyPublic(origin = baseUrl) {
   check(health.status === 200, "get-health-status");
   const readiness = await health.json();
   check(readiness.status === "ok" && readiness.schemaVersion === 8, "schema-8-readiness");
-  const manifest = readJson("/app/dist/client/.vite/manifest.json");
-  for (const entry of ["client/public/main.tsx", "client/admin/main.tsx"]) {
-    const chunk = manifest[entry];
-    check(chunk?.isEntry === true, "built-client-entry");
-    const file = "/app/dist/client/" + chunk.file;
-    const stat = lstatSync(file);
-    check(stat.isFile() && stat.uid === 0 && (stat.mode & 0o022) === 0, "client-asset-mode");
-    const asset = await request("/assets/app/" + chunk.file, {}, origin);
-    check(
-      asset.status === 200 && asset.headers.get("content-type")?.startsWith("text/javascript"),
-      "client-asset-response",
-    );
-    check(
-      asset.headers.get("cache-control") === "public, max-age=31536000, immutable",
-      "client-asset-cache",
-    );
-    await asset.arrayBuffer();
-  }
   check(
     (await request("/assets/app/manifest.json", {}, origin)).status === 404,
     "manifest-private",
@@ -222,6 +204,27 @@ async function verifyPublic(origin = baseUrl) {
     if (path === "/admin/login") {
       check(/name="pin"/.test(html) && /type="password"/.test(html), "login-form");
     }
+  }
+}
+
+async function verifyClientAssets() {
+  const manifest = readJson("/app/dist/client/.vite/manifest.json");
+  for (const entry of ["client/public/main.tsx", "client/admin/main.tsx"]) {
+    const chunk = manifest[entry];
+    check(chunk?.isEntry === true, "built-client-entry");
+    const file = "/app/dist/client/" + chunk.file;
+    const stat = lstatSync(file);
+    check(stat.isFile() && stat.uid === 0 && (stat.mode & 0o022) === 0, "client-asset-mode");
+    const asset = await request("/assets/app/" + chunk.file);
+    check(
+      asset.status === 200 && asset.headers.get("content-type")?.startsWith("text/javascript"),
+      "client-asset-response",
+    );
+    check(
+      asset.headers.get("cache-control") === "public, max-age=31536000, immutable",
+      "client-asset-cache",
+    );
+    await asset.arrayBuffer();
   }
 }
 
@@ -458,6 +461,7 @@ async function main() {
     if (phase === "preflight") {
       verifyRuntime(credentials);
       await verifyPublic();
+      await verifyClientAssets();
       check((await request("/api/admin/kegs")).status === 401, "fresh-admin-auth-required");
     } else {
       await exercise(phase, credentials);

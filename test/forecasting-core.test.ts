@@ -449,7 +449,7 @@ void test("public projection excludes IDs, telemetry provenance, aggregates, and
 });
 
 void test("forecast output is stable across process restarts and host timezones", () => {
-  const moduleUrl = new URL("../src/features/forecasting/forecast.ts", import.meta.url).href;
+  const moduleUrl = new URL("../src/shared/forecasting/forecast.ts", import.meta.url).href;
   const script = `
     import { forecastFill, ML_PER_US_FL_OZ } from ${JSON.stringify(moduleUrl)};
     const fillId = "b3c2970c-10aa-4f2d-b677-e8f7cc830556";
