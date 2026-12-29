@@ -12,5 +12,6 @@ These records explain the decisions behind the v2 rebuild. They are background, 
 - [ADR-0008](0008-built-in-simulation-workspace.md) — built-in simulation, isolated saved data, real telemetry processing, and workspace transitions
 - [ADR-0009](0009-vite-preact-frontend-and-json-api.md) — Vite 8, Preact 11 frontend, JSON APIs, and strict CSP
 - [ADR-0010](0010-open-connectors.md) — Open Connectors: canonical readings, three-layer mapping, and unified connector UI
+- [ADR-0011](0011-guided-first-time-setup-auth-and-device-pairing.md) — _(proposed, targeting `v3.1.0` & `v3.4.0`)_ Guided first-time setup, password auth, managed key bootstrap, and device pairing
 
 The rebuild's original planning and acceptance documents are archived under [`docs/history/rebuild`](../history/rebuild/). The `v3.0.0` execution roadmap lives in [`docs/v3-preact-roadmap.md`](../v3-preact-roadmap.md).
