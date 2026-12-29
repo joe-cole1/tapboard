@@ -1,3 +1,6 @@
+import { readEntry } from "../../judging/entry.ts";
+import { wholePoint } from "../../judging/scoring.ts";
+import { captureSnapshot, setupView } from "../judging-view.ts";
 import { randomUUID } from "node:crypto";
 import qrcode from "qrcode-generator";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
@@ -29,6 +32,9 @@ type Dependencies = Pick<
   | "router"
   | "storyService"
   | "tastingPartyService"
+  | "partyJudgingService"
+  | "fillService"
+  | "tapService"
   | "tastingService"
 >;
 
@@ -36,7 +42,7 @@ const root = "/admin/tasting-parties";
 const setupPath = (id: string) => root + "?beverage=" + encodeURIComponent(id);
 const detailPath = (id: string) => root + "/" + encodeURIComponent(id);
 const flavorPath = (id: string) => "/admin/beverages/" + encodeURIComponent(id) + "/flavor";
-const navPath = "/admin/beverages";
+const navPath = "/admin/tastings";
 
 function guestLink(origin: string | undefined, code: string | null) {
   const canonical = parseCanonicalOrigin(origin);
@@ -75,9 +81,20 @@ function partyBadge(party: { decision: string | null; endedAt: string | null }) 
 export function registerAdminTastingPartyPages(d: Dependencies) {
   const partyService = d.tastingPartyService;
   registerAdminGet(d, root, (request, response, context) => {
-    const value = requestUrl(request).searchParams.get("beverage");
+    const query = requestUrl(request).searchParams;
+    const value = query.get("beverage");
     const id = value ? requireUuid(value, "beverage") : null;
     const beer = id ? d.beverageService.getBeverage(id).effectivePresentation : null;
+    const format = query.get("format");
+    const structured = query.get("structured") === "1";
+    const setup =
+      beer &&
+      setupView(
+        beer.beverageType,
+        beer.style,
+        format === "beer" || format === "mead" || format === "cider" ? format : undefined,
+        query.get("styleId"),
+      );
     const timeZone = d.displayService.getSettings().timeZone;
     const list = id ? partyService.list(id) : [];
     const servings = id ? partyService.servings(id) : [];
@@ -114,6 +131,10 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
         flavorHref: id ? flavorPath(id) : navPath,
         id,
         root,
+        structured,
+        setup,
+        retentionDays: d.partyJudgingService.defaults(),
+        insecure: d.canonicalOrigin?.startsWith("http://"),
         hasOrigin: !!parseCanonicalOrigin(d.canonicalOrigin),
         servings: options.map((serving) => ({
           ...serving,
@@ -131,6 +152,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
   });
   registerAdminGet(d, root + "/:partyId", (request, response, context, params) => {
     const id = requireUuid(params.partyId, "party");
+    const unified = d.partyJudgingService.isUnifiedId(id) ? d.partyJudgingService.host(id) : null;
     const { party, count, totals } = partyService.admin(id);
     const path = detailPath(id);
     const drink = d.beverageService.getBeverage(party.beverageId).effectivePresentation.name;
@@ -169,6 +191,12 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
       share,
       qr: guestQr(share),
       presentationHref: path + "/presentation",
+      unified: unified && {
+        version: unified.session.version,
+        activeDiscussion: !!unified.round,
+        judgingHref: path + "/judging",
+        noCasual: count === 0 && !!party.endedAt,
+      },
       closed: !!party.endedAt,
       closedMessage: closedMessage(party.endReason),
       decision: party.decision,
@@ -188,8 +216,32 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
     });
   });
   registerAdminGet(d, root + "/:partyId/presentation", (request, response, _context, params) => {
-    const view = partyService.presentation(requireUuid(params.partyId, "party"));
+    const id = requireUuid(params.partyId, "party");
     const { theme, accent, font } = d.displayService.getSettings();
+    if (d.partyJudgingService.isUnifiedId(id)) {
+      const view = d.partyJudgingService.presentation(id);
+      const share = guestLink(d.canonicalOrigin, view.code);
+      return sendHtml(
+        response,
+        200,
+        d.renderer.render("/admin/judging-presentation", {
+          ...view,
+          comparison: view.casual && {
+            bars: comparisonBars(view.axes, null, view.casual, undefined),
+            words: null,
+            group: view.casual,
+            approved: true,
+            personal: false,
+          },
+          share,
+          qr: guestQr(share),
+          refreshHref: requestUrl(request).pathname,
+          stylesheet: displayStylesheetHref(theme, accent, font),
+        }),
+        { "x-robots-tag": "noindex, nofollow" },
+      );
+    }
+    const view = partyService.presentation(id);
     const identity = view.identity && d.storyService.getPartyDrink(view.identity);
     const style = view.group
       ? partyStyle(d.storyService, view.identity, view.styleCode)
@@ -252,6 +304,17 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
         "identity",
         "group",
         "bjcp",
+        "structured",
+        "blind",
+        "hostOptOut",
+        "retention",
+        "retentionDays",
+        "format",
+        "styleId",
+        "entryNumber",
+        "specialIngredients",
+        "serving",
+        ...Object.keys(form).filter((key) => key.startsWith("declaration.")),
       ]);
       if (!parseCanonicalOrigin(d.canonicalOrigin))
         throw new ApplicationError({
@@ -259,19 +322,46 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
           code: "tasting_party.origin",
           clientMessage: "Configure Tapboard’s external origin before starting a party.",
         });
-      const id = partyService.start({
-        id: requireUuid(form.id, "party"),
-        beverageId: requireUuid(form.beverage, "beverage"),
-        fillId: form.fill === "" ? null : requireUuid(form.fill, "keg"),
-        showPredictions: flag(form.predictions ?? "0", "engine predictions"),
-        showBeer: flag(form.identity, "beer details"),
-        showGroupImmediately: flag(form.group ?? "0", "group results"),
-        showStyle: flag(form.bjcp ?? "0", "BJCP bands"),
-      });
+      const beverageId = requireUuid(form.beverage, "beverage");
+      const fillId = form.fill === "" ? null : requireUuid(form.fill, "keg");
+      const entry = form.structured === "1" ? readEntry(form) : null;
+      const retention =
+        form.retention === "timed"
+          ? wholePoint(form.retentionDays, 36500, "retentionDays")
+          : form.retention === "forever"
+            ? null
+            : d.partyJudgingService.defaults();
+      if (retention === 0)
+        throw validationError("retentionDays", "Enter a positive number of days.");
+      const snapshot = captureSnapshot(
+        d,
+        beverageId,
+        fillId,
+        entry,
+        new Date().toISOString(),
+        !!entry && form.blind !== "0",
+        d.tastingPartyService
+          .servings(beverageId)
+          .some((serving) => serving.fillId === fillId && serving.mystery === 1),
+      );
+      const id = d.partyJudgingService.start(
+        {
+          id: requireUuid(form.id, "party"),
+          beverageId,
+          fillId,
+          showPredictions: flag(form.predictions ?? "0", "engine predictions"),
+          showBeer: flag(form.identity ?? "0", "beer details"),
+          showGroupImmediately: flag(form.group ?? "0", "group results"),
+          showStyle: flag(form.bjcp ?? "0", "BJCP bands"),
+        },
+        snapshot,
+        form.hostOptOut !== "1",
+        retention,
+      );
       return detailPath(id);
     },
     "Tasting party started.",
-    { maxBytes: 2048, maxFields: 8 },
+    { maxBytes: 12000, maxFields: 35 },
   );
 
   registerAdminAction(
@@ -280,7 +370,9 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
     (params) => detailPath(params.partyId!),
     (form, _context, params) => {
       rejectUnknownKeys(form, ["_csrf"]);
-      partyService.end(requireUuid(params.partyId, "party"));
+      const id = requireUuid(params.partyId, "party");
+      if (d.partyJudgingService.isUnifiedId(id)) d.partyJudgingService.closeAll(id);
+      else partyService.end(id);
     },
     "Voting ended.",
     { maxBytes: 1024, maxFields: 1 },
@@ -295,13 +387,27 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
       (form, _context, params) => {
         rejectUnknownKeys(
           form,
-          decision === "approved" ? ["_csrf", "green", "newer", ...axes] : ["_csrf", "confirm"],
+          decision === "approved"
+            ? ["_csrf", "green", "newer", "expectedVersion", ...axes]
+            : ["_csrf", "confirm", "expectedVersion"],
         );
-        const { _csrf, green, newer, confirm, ...ties } = form;
+        const { _csrf, green, newer, confirm, expectedVersion, ...ties } = form;
+        const id = requireUuid(params.partyId, "party");
         if (decision === "rejected" && confirm !== "1")
           return { error: "Confirm that rejecting permanently deletes the individual answers." };
+        if (d.partyJudgingService.isUnifiedId(id)) {
+          d.partyJudgingService.decideCasual(
+            id,
+            decision,
+            ties,
+            flag(green ?? "0", "green beer"),
+            newer === undefined ? undefined : requireUuid(newer, "newer tasting"),
+            wholePoint(expectedVersion, Number.MAX_SAFE_INTEGER, "expectedVersion"),
+          );
+          return;
+        }
         partyService.decide(
-          requireUuid(params.partyId, "party"),
+          id,
           decision,
           ties,
           flag(green ?? "0", "green beer"),
@@ -309,7 +415,7 @@ export function registerAdminTastingPartyActions(d: Dependencies) {
         );
       },
       decision === "approved" ? "Tasting approved." : "Tasting result rejected.",
-      { maxBytes: 2048, maxFields: 9 },
+      { maxBytes: 2048, maxFields: 10 },
     );
   }
 }

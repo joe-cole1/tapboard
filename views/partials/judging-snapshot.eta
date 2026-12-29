@@ -1,0 +1,11 @@
+<details class="party-section">
+  <summary>Evaluation context</summary>
+  <dl>
+    <dt>Started</dt><dd><time datetime="<%= it.evaluatedAt %>"><%= it.evaluatedAt.slice(0,10) %></time></dd>
+    <% if(it.kegNumber!==null){ %><dt>Filled Keg</dt><dd>Keg <%= it.kegNumber %></dd><% } %>
+    <% if(it.tapNumber!==null){ %><dt>Tap</dt><dd>Tap <%= it.tapNumber %></dd><% } %>
+    <% for(const [label,value] of [["Days since brewing",it.daysSinceBrew],["Days since filling",it.daysSinceFill],["Days since tapping",it.daysSinceTap]]){ %>
+      <% if(value!==null){ %><dt><%= label %></dt><dd><%= value %></dd><% } %>
+    <% } %>
+  </dl>
+</details>

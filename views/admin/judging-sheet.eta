@@ -1,0 +1,29 @@
+<% layout("/layouts/admin",{page:it.page}) %>
+<%~ include("/partials/admin-nav",{page:it.page,nav:it.nav}) %>
+<main id="main-content" class="admin-page"><div class="taste-sheet">
+  <link rel="stylesheet" href="/assets/css/judging.css" />
+  <%~ include("/partials/page-header",{title:"BJCP Scoring",subtitle:it.beverage}) %>
+  <%~ include("/partials/admin-messages",{page:it.page}) %>
+  <% if(it.clearDraft){ %><span data-clear-draft="<%= it.clearDraft %>" hidden></span><% } %>
+  <nav class="tabs" aria-label="Evaluation sections"><ul class="tabs__list">
+    <li><span class="tabs__link" aria-current="page">BJCP Scoring<%= it.history?.length ? " · Saved" : "" %></span></li>
+    <li><a class="tabs__link" href="<%= it.casualHref %>">Tasting</a></li>
+  </ul></nav>
+  <%~ include("/partials/judging-entry",it.editor.entry) %>
+  <% if(it.snapshot){ %><%~ include("/partials/judging-snapshot",it.snapshot) %><% } %>
+  <% if(it.history?.length){ %>
+    <p role="status">Saved · <%= it.editor.total %> / 50 · <%= it.editor.rank %></p>
+    <div class="cluster">
+      <a class="button button--secondary" href="<%= it.startHref %>">Start new evaluation</a>
+      <a class="button button--secondary" href="<%= it.printHref %>">Print evaluation</a>
+    </div>
+    <details class="party-section"><summary>Revision history</summary>
+      <ul>
+        <% for(const r of it.history){ %><li><a class="text-link" href="<%= it.path %>?revision=<%= r.revision %>">Revision <%= r.revision %> · <%= r.total %> / 50</a></li><% } %>
+      </ul>
+    </details>
+  <% } %>
+  <% if(it.previous){ %><%~ include("/partials/judging-readout",{editor:it.editor}) %>
+  <% }else{ %><%~ include("/partials/judging-form",{...it,csrf:it.page.csrfToken}) %><% } %>
+  <script type="module" src="/assets/js/judging.js"></script>
+</div></main>

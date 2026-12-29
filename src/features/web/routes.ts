@@ -1,3 +1,7 @@
+import { registerPartyJudgingAdmin } from "./admin/party-judging.ts";
+import { registerUnifiedParties } from "./judging-party-routes.ts";
+import { registerAdminJudging } from "./admin/judging.ts";
+import { registerActivities } from "./admin/activities.ts";
 import { registerTastings } from "./admin/tastings.ts";
 import { registerAdminNotFound } from "./admin/not-found.ts";
 import { registerPublicRoutes } from "./public-routes.ts";
@@ -36,13 +40,16 @@ export type { WebRouteDependencies } from "./contracts.ts";
 export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerAdminNotFound(dependencies);
   registerPublicRoutes(dependencies);
-  registerPartyRoutes(dependencies);
+  registerPartyRoutes(dependencies, registerUnifiedParties(dependencies));
   registerAuthenticationRoutes(dependencies);
   // Preserve the original page and API registration pass.
   registerOverviewPages(dependencies);
   registerConnectionPages(dependencies);
   registerBeveragePages(dependencies);
   registerTastings(dependencies);
+  registerActivities(dependencies);
+  registerAdminJudging(dependencies);
+  registerPartyJudgingAdmin(dependencies);
   registerAdminTastingPartyPages(dependencies);
   registerKegRoomPages(dependencies);
   registerTapPages(dependencies);

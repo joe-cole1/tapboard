@@ -1,0 +1,12 @@
+<% layout("/layouts/admin",{page:it.page}) %>
+<%~ include("/partials/admin-nav",{page:it.page,nav:it.nav}) %>
+<main class="admin-page" id="main-content"><div class="taste-sheet">
+  <%~ include("/partials/page-header",{title:it.editor.judge.displayName,subtitle:it.name}) %>
+  <p><a class="text-link" href="<%= it.path %>">Back to judging review</a></p>
+  <% if(it.evaluation.provenance==="host_override"){ %><p class="notice">Host · Non-blind · Viewed scores before submission</p><% } %>
+  <%~ include("/partials/judging-entry",it.editor.entry) %>
+  <%~ include("/partials/judging-readout",{editor:it.editor}) %>
+  <p><a class="button button--secondary button--touch" href="<%= it.path %>/print?sheet=<%= it.evaluation.id %>&amp;revision=<%= it.selected %>">Print evaluation</a></p>
+  <h2>Revision history</h2>
+  <ul><% for(const revision of it.history){ %><li><a class="text-link" href="?revision=<%= revision.revision %>">Revision <%= revision.revision %> · <%= revision.total %> / 50 · <%= revision.kind %></a></li><% } %></ul>
+</div></main>

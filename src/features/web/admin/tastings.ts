@@ -289,9 +289,20 @@ export function registerTastings(d: WebRouteDependencies) {
   registerAdminGet(d, root + "/sensory", (_req, res, _ctx, p) =>
     redirect(res, base(p.id!) + "/flavor"),
   );
-  registerAdminGet(d, root + "/taste", (request, response, context, params) =>
-    draw({ request, response, context, params }),
-  );
+  registerAdminGet(d, root + "/taste", (request, response, context, params) => {
+    const query = requestUrl(request).searchParams;
+    if (query.get("structured") === "1") {
+      query.delete("structured");
+      const id = requireUuid(params.id, "beverage");
+      const tap = tapNumber(query.get("tap") ?? "");
+      const fill = assignedTaps(id).find((item) => item.tapNumber === tap)?.activeAssignment
+        ?.fillId;
+      const setup = new URLSearchParams({ beverage: id, casual: query.toString() });
+      if (fill) setup.set("fill", fill);
+      return redirect(response, "/admin/tastings/solo/start?" + setup.toString());
+    }
+    return draw({ request, response, context, params });
+  });
   registerAdminAction(
     d,
     root + "/tasting-style",

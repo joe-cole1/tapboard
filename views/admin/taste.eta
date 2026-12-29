@@ -27,6 +27,9 @@
 </label>
 <% /* URLSearchParams reads the first value when the checkbox is checked. */ %>
 <input type="hidden" name="public" value="0" />
+<label class="switch switch--touch">
+  <input class="switch__control" type="checkbox" role="switch" name="structured" value="1" /> BJCP Scoring
+</label>
 <button type="submit" class="button button--primary button--touch">Start tasting</button>
 </form>
 <% if(it.styleChoice){ %>

@@ -388,6 +388,7 @@
   <a class="button button--primary button--touch" href="<%= it.base %>/taste"><%=
     it.history.length ? "Taste it again" : it.beer ? "Taste this beer" : "Taste this" %></a>
   <a class="button button--secondary button--touch" href="<%= it.partyHref %>">Start tasting party</a>
+  <a class="button button--secondary button--touch" href="/admin/tastings/history?beverage=<%= bev.id %>">Evaluation history</a>
 </div>
 </section>
 <section aria-labelledby="past-tastings-heading">
@@ -477,7 +478,7 @@
       intro: "This removes the beverage and everything recorded with it.",
     }) %>
     <%~ include("/partials/permanent-action", { id: `beverage-delete-${bev.id}`, blockers: [],
-      impact: [bev.deletionImpact, it.deletedPartyCount ? `This also deletes ${it.deletedPartyCount} tasting ${it.deletedPartyCount === 1 ? "party" : "parties"} and their answers. Their links stop working.` : ""].filter(Boolean).join(" "), action: `/admin/beverages/${bev.id}/delete`, hiddenFields: revisionFields,
+      impact: [bev.deletionImpact, it.deletedPartyCount ? `This also deletes ${it.deletedPartyCount} tasting ${it.deletedPartyCount === 1 ? "party" : "parties"} and their answers, judge sheets, revisions, recovery links and published scores.` : "" , "Private evaluations for this beverage are also deleted."].filter(Boolean).join(" "), action: `/admin/beverages/${bev.id}/delete`, hiddenFields: revisionFields,
       confirmation: { field: "confirmationName", value: bev.name }, reason: true,
       buttonLabel: "Delete beverage" }) %>
   </section>

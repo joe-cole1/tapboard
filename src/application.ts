@@ -1,3 +1,5 @@
+import { PartyJudgingService } from "./features/judging/party-service.ts";
+import { JudgingService } from "./features/judging/service.ts";
 import { TastingService } from "./features/tasting/service.ts";
 import { PartyRepository } from "./features/tasting-parties/repository.ts";
 import { TastingPartyService } from "./features/tasting-parties/service.ts";
@@ -1117,6 +1119,7 @@ class FoundationApplication implements Application {
       });
       const tastingService = new TastingService(this.#database, publishFillUpdatesForBeverage);
       const storyService = createPublicStoryService({
+        publishedJudging: (id) => partyJudgingService.publication(id),
         latestTasting: (id) => tastingService.latestPublic(id),
         latestAdminTasting: (id) => tastingService.latest(id),
         tapService,
@@ -1143,6 +1146,7 @@ class FoundationApplication implements Application {
         writeTasting: (tasting) => tastingService.writePartyResult(tasting),
         publishTasting: publishFillUpdatesForBeverage,
       });
+      const partyJudgingService = new PartyJudgingService(this.#database, tastingPartyService);
       const ratingsService = new RatingsService({ database: this.#database, tapService });
       const publicTapWarsService: PublicTapWarsService = createPublicTapWarsService({
         tapWarsService: rawTapWarsService,
@@ -1277,6 +1281,8 @@ class FoundationApplication implements Application {
       });
       registerForecastRoutes({ router, forecastService, authService });
       registerWebRoutes({
+        judgingService: new JudgingService(this.#database),
+        partyJudgingService,
         tastingService,
         tastingPartyService,
         readCalibration: createCalibrationReader(this.#database, (id) => {
@@ -1332,6 +1338,7 @@ class FoundationApplication implements Application {
       this.#workspaceHooks.onComposed({
         database: this.#database,
         tastingPartyService,
+        partyJudgingService,
         authService,
         beverageService,
         kegService,
@@ -1395,6 +1402,7 @@ class FoundationApplication implements Application {
         assets: [
           { kind: "css", file: "tokens.css", path: "css/tokens.css" },
           { kind: "css", file: "components.css", path: "css/components.css" },
+          { kind: "css", file: "judging.css", path: "css/judging.css" },
           { kind: "css", file: "dashboard.css", path: "css/dashboard.css" },
           { kind: "css", file: "admin.css", path: "css/admin.css" },
           { kind: "svg", file: "favicon.svg", path: "img/favicon.svg" },
@@ -1414,6 +1422,9 @@ class FoundationApplication implements Application {
           { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },
           { kind: "js", file: "tasting.js", path: "js/tasting.js" },
           { kind: "js", file: "tasting-party.js", path: "js/tasting-party.js" },
+          { kind: "js", file: "judging.js", path: "js/judging.js" },
+          { kind: "js", file: "judging-party.js", path: "js/judging-party.js" },
+          { kind: "js", file: "judging-print.js", path: "js/judging-print.js" },
           { kind: "js", file: "admin-tap-wars.js", path: "js/admin-tap-wars.js" },
           { kind: "js", file: "simulator.js", path: "js/simulator.js" },
           { kind: "js", file: "weigh.js", path: "js/weigh.js" },

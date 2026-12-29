@@ -82,6 +82,17 @@
         aria-live="polite"></output></div>
     </form>
   </section>
+  <section aria-labelledby="system-guest-retention-heading">
+    <%~ include("/partials/section-heading",{id:"system-guest-retention-heading",title:"Tasting party guest access"}) %>
+    <form action="/admin/system/guest-retention" method="post" class="form">
+      <input type="hidden" name="_csrf" value="<%= it.page.csrfToken %>" />
+      <label class="field">Guest access duration for new parties (days)
+        <input name="days" type="number" min="1" max="36500" value="<%= it.system.guestRetentionDays ?? "" %>" aria-describedby="tasting-retention-help" />
+      </label>
+      <p class="muted" id="tasting-retention-help">Counted from voting closure. Leave empty to allow access until revoked. A party can override this default.</p>
+      <button class="button button--secondary button--touch" type="submit">Save guest access default</button>
+    </form>
+  </section>
   <section aria-labelledby="units-heading">
     <%~ include("/partials/section-heading", { id: "units-heading", title: "Units and time zone" }) %>
     <p>Admin and the displays use these units. A display can still choose its own on <a href="/admin/display/this-display">This display</a>.</p>

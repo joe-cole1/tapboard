@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Private recovery link · Tapboard</title>
+  <link rel="stylesheet" href="/assets/css/tokens.css" />
+  <link rel="stylesheet" href="/assets/css/components.css" />
+  <link rel="stylesheet" href="<%= it.stylesheet %>" />
+  <script type="module" src="/assets/js/judging-party.js"></script>
+</head>
+<body>
+<main class="party-page taste-sheet" data-private-party<% if(it.moveDrafts){ %> data-move-from="<%= it.moveDrafts.from %>" data-move-to="<%= it.moveDrafts.to %>"<% } %>>
+  <% if(it.clearDraft){ %><span data-clear-draft="<%= it.clearDraft %>" hidden></span><% } %>
+  <% if(it.landing){ %>
+    <h1>Recover your tasting</h1>
+    <form method="post" action="/party/recover" data-redeem>
+      <p role="status" data-redeem-status>Opening your private recovery link…</p>
+      <input type="hidden" name="recovery" disabled />
+      <noscript><p>Enable JavaScript to open your private recovery link.</p></noscript>
+    </form>
+  <% }else if(it.recoveryLink){ %>
+    <h1>Your evaluation is saved</h1>
+    <p>Receipt #<%= it.receipt %></p>
+    <p>Save this private link to return to the tasting or move your session to another device.</p>
+    <label class="field">Private recovery link<input data-recovery-link type="text" readonly value="<%= it.recoveryLink %>" /></label>
+    <div class="cluster">
+      <button type="button" class="button button--secondary button--touch" data-copy-recovery hidden>Copy recovery link</button>
+      <a class="button button--primary button--touch" href="<%= it.path %>">Return to tasting</a>
+    </div>
+    <p role="status" data-copy-status>You can select the link and copy it manually.</p>
+  <% }else{ %>
+    <h1>Recovery unavailable</h1>
+    <p role="alert"><%= it.error %></p>
+  <% } %>
+</main>
+</body>
+</html>

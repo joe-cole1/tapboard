@@ -1,0 +1,18 @@
+<p class="muted">Selected style · <%= it.selected.code %> <%= it.selected.name %></p>
+<label class="field">Entry number<input name="entryNumber" maxlength="40" placeholder="Unknown" /></label>
+<label class="field">Special ingredients<textarea name="specialIngredients" rows="2" maxlength="1000"></textarea></label>
+<label class="field">Serving format
+  <select name="serving"><% for(const option of it.setup.servings){ %><option<% if(option === "Draft"){ %> selected<% } %>><%= option %></option><% } %></select>
+</label>
+<% for(const field of it.selected.declarations){ %>
+  <label class="field"><%= field.label %><% if(!field.required){ %> (optional)<% } %>
+    <% if(field.options){ %>
+      <select name="declaration.<%= field.key %>">
+        <option value="<%= field.required ? "Unknown" : "" %>"><%= field.required ? "Unknown" : "Unspecified" %></option>
+        <% for(const option of field.options){ %><option><%= option %></option><% } %>
+      </select>
+    <% }else{ %>
+      <input name="declaration.<%= field.key %>" maxlength="500"<% if(field.required){ %> placeholder="Unknown"<% } %> />
+    <% } %>
+  </label>
+<% } %>

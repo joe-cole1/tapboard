@@ -1,0 +1,82 @@
+<% layout("/layouts/admin",{page:it.page}) %>
+<%~ include("/partials/admin-nav",{page:it.page,nav:it.nav}) %>
+<main id="main-content" class="admin-page">
+  <%~ include("/partials/page-header", { title: "Tastings" }) %>
+  <%~ include("/partials/tabs", {tabs:it.tabs}) %>
+  <%~ include("/partials/admin-messages",{page:it.page}) %>
+  <% if(it.mode !== "history"){ %>
+    <section class="party-section">
+      <% if(it.beverages.length){ %>
+        <form class="form taste-sheet" method="get" action="<%= it.root %>">
+          <label class="field">Beverage
+            <select name="beverage" required>
+              <option value="">Select a beverage</option>
+              <% for(const beverage of it.beverages){ %>
+                <option value="<%= beverage.id %>"><%= beverage.name %></option>
+              <% } %>
+            </select>
+          </label>
+          <div class="cluster">
+            <button type="submit" class="button button--primary button--touch" name="start" value="solo">Start tasting</button>
+            <% if(it.mode === "parties"){ %>
+              <button type="submit" class="button button--secondary button--touch" name="start" value="party">Start party</button>
+            <% } %>
+          </div>
+        </form>
+      <% }else{ %>
+        <p>Add a beverage before starting a tasting. <a class="text-link" href="/admin/beverages">Beverages</a></p>
+      <% } %>
+    </section>
+  <% } %>
+  <% if(it.mode === "history"){ %>
+    <form class="form" method="get" action="<%= it.root %>/history">
+      <label class="field">Beverage<select name="beverage"><option value="">All beverages</option>
+        <% for(const b of it.beverages){ %><option value="<%= b.id %>"<% if(it.filter.beverage===b.id){ %> selected<% } %>><%= b.name %></option><% } %>
+      </select></label>
+      <label class="field">Evaluation type<select name="type"><option value="">All types</option>
+        <option value="solo"<% if(it.filter.type==="solo"){ %> selected<% } %>>Solo</option>
+        <option value="party"<% if(it.filter.type==="party"){ %> selected<% } %>>Party</option>
+      </select></label>
+      <label class="field">Decision<select name="status"><option value="">All decisions</option>
+        <option value="approved"<% if(it.filter.status==="approved"){ %> selected<% } %>>Approved</option>
+        <option value="rejected"<% if(it.filter.status==="rejected"){ %> selected<% } %>>Rejected</option>
+      </select></label>
+      <label class="field">From<input type="date" name="from" value="<%= it.filter.from %>" /></label>
+      <label class="field">Through<input type="date" name="through" value="<%= it.filter.through %>" /></label>
+      <button class="button button--secondary button--touch" type="submit">Filter history</button>
+    </form>
+  <% } %>
+  <% if(it.solo.length){ %>
+    <section class="party-section"><h2>Solo evaluations</h2>
+      <% for(const item of it.solo){ %>
+        <article class="card party-section">
+          <h3><a class="text-link" href="<%= item.href %>"><%= item.snapshot.name %></a></h3>
+          <p><%= item.date %> · Individual score <%= item.total %> / 50<%= item.snapshot.daysSinceFill === null ? "" : " · " + item.snapshot.daysSinceFill + " days since filling" %></p>
+          <a class="text-link" href="<%= item.href %>/print">Print evaluation</a>
+        </article>
+      <% } %>
+    </section>
+  <% } %>
+  <% if(it.mode !== "solo"){ %>
+    <section class="party-section" aria-labelledby="activity-parties">
+      <%~ include("/partials/section-heading", { id: "activity-parties", title: it.mode === "history" ? "Party history" : "Live parties and reviews" }) %>
+      <% if(!it.parties.length){ %>
+        <p class="muted"><%= it.mode === "history" ? "No decided parties yet." : "No parties in progress or awaiting review." %></p>
+      <% } %>
+      <% for(const party of it.parties){ %>
+        <article class="card">
+          <h3><a class="text-link" href="<%= party.href %>"><%= party.name %></a></h3>
+          <p><%= party.state %> · <%= party.date %></p>
+          <% if(party.needsDiscussion){ %><p class="warning">Discussion recommended · <%= party.spread %>-point spread</p><% } %>
+          <% if(it.mode==="history" && party.score!==null){ %><p><%= party.scoreSource %> · <%= party.score %> / 50 · <%= party.accepted %> judges<%= party.daysSinceFill===null ? "" : " · " + party.daysSinceFill + " days since filling" %></p><% } %>
+          <p><%= party.participants %> participants · <%= party.casualCount %> casual tastings<% if(party.scoring && party.scoring !== "disabled"){ %> · <%= party.sheets %> submitted sheets<% } %></p>
+          <div class="cluster">
+            <a class="button button--secondary button--touch" href="<%= party.href %>">Manage</a>
+            <% if(party.needsDiscussion || (it.mode==="history" && party.scoring && party.scoring!=="disabled")){ %><a class="button button--secondary button--touch" href="<%= party.href %>/judging">Review scores</a><% } %>
+            <% if(!party.endedAt){ %><a class="button button--secondary button--touch" href="<%= party.href %>/presentation">Presentation and QR code</a><% } %>
+          </div>
+        </article>
+      <% } %>
+    </section>
+  <% } %>
+</main>

@@ -258,8 +258,15 @@ export interface PublicStoryRecipesView {
   readonly sources: readonly PublicRecipeProjection[];
 }
 
+export interface PublicJudgingScore {
+  readonly score: number;
+  readonly count: number;
+  readonly classification: string;
+}
+
 /** Small, explicit, JSON-safe Story response. */
 export interface PublicStoryView {
+  readonly judging?: PublicJudgingScore;
   readonly tapNumber: number;
   readonly title: string;
   readonly accessibleLabel: string;
