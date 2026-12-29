@@ -118,6 +118,7 @@ export class TastingPartyService {
   #updateDeadlines(now: Date) {
     const at = now.toISOString();
     this.#repo.endOverdue(at);
+    this.#repo.cleanupParticipantAnswers(at);
     const endedBy = new Date(now.getTime() - ANSWER_RETENTION_MS).toISOString();
     for (const { id } of this.#repo.pendingEndedBy(endedBy)) {
       this.#repo.decide(id, "expired", tally(this.#repo.answers(id)), null, at);
@@ -128,6 +129,13 @@ export class TastingPartyService {
     return this.#db.withTransaction(() => {
       this.#updateDeadlines(this.#now());
       return this.#repo.list(beverageId);
+    });
+  }
+
+  dashboard() {
+    return this.#db.withTransaction(() => {
+      this.#updateDeadlines(this.#now());
+      return this.#repo.dashboard();
     });
   }
 
@@ -147,6 +155,7 @@ export class TastingPartyService {
     showBeer: boolean;
     showGroupImmediately?: boolean;
     showStyle?: boolean;
+    participantVersion?: 1 | 2;
   }) {
     return this.#db.withTransaction(() => {
       const now = this.#now();
@@ -195,6 +204,7 @@ export class TastingPartyService {
       }
       this.#repo.insert({
         ...input,
+        participantVersion: input.participantVersion ?? 1,
         startedOffTap,
         code: randomPartyToken(),
         beer,
@@ -240,7 +250,7 @@ export class TastingPartyService {
       const now = this.#now();
       this.#updateDeadlines(now);
       const party = this.#repo.byCode(code);
-      if (!party) return { state: "unknown" } as const;
+      if (!party || party.participantVersion !== 1) return { state: "unknown" } as const;
       const open = this.#eligible(party, now);
       if (!open) return { state: "ended" } as const;
       return {
@@ -286,7 +296,12 @@ export class TastingPartyService {
       const now = this.#now();
       this.#updateDeadlines(now);
       let party = this.#repo.byCode(code);
-      if (!party || (party.decision && party.decision !== "approved")) return undefined;
+      if (
+        !party ||
+        party.participantVersion !== 1 ||
+        (party.decision && party.decision !== "approved")
+      )
+        return undefined;
       const digest = browserDigest(token);
       const open = this.#eligible(party, now);
       if (!open && !party.endedAt) party = this.#requireParty(party.id);
@@ -361,7 +376,8 @@ export class TastingPartyService {
       const now = this.#now();
       this.#updateDeadlines(now);
       const party = this.#repo.byCode(code);
-      if (!party || !this.#eligible(party, now)) return { state: "unavailable" } as const;
+      if (!party || party.participantVersion !== 1 || !this.#eligible(party, now))
+        return { state: "unavailable" } as const;
       const digest = browserDigest(token);
       const prior = this.#repo.answer(party.id, digest);
       if (!prior) {
@@ -382,6 +398,18 @@ export class TastingPartyService {
       const totals = party.totals ?? (party.endedAt ? tally(this.#repo.answers(id)) : null);
       return { party, count: totals?.responses ?? this.#repo.count(id), totals };
     });
+  }
+
+  syncParty(id: string) {
+    const now = this.#now();
+    this.#updateDeadlines(now);
+    const party = this.#requireParty(id);
+    if (!party.endedAt && !this.#eligible(party, now)) return this.#requireParty(id);
+    return party;
+  }
+
+  publishTasting(beverageId: string) {
+    this.#options.publishTasting(beverageId);
   }
 
   status(id: string) {
@@ -409,6 +437,7 @@ export class TastingPartyService {
     ties: Readonly<Record<string, string>>,
     stillGreen = false,
     acknowledgedTasting?: string,
+    publishNow = true,
   ) {
     const published = this.#db.withTransaction(() => {
       const now = this.#now();
@@ -418,7 +447,7 @@ export class TastingPartyService {
       if (party.decision === "expired") return false;
       if (party.decision) conflict("This tasting party already has a decision.");
       if (!party.endedAt) conflict("End the tasting party first.");
-      const totals = tally(this.#repo.answers(id));
+      const totals = party.totals ?? tally(this.#repo.answers(id));
       const at = now.toISOString();
       if (decision === "rejected") {
         this.#repo.decide(id, decision, totals, null, at);
@@ -458,7 +487,7 @@ export class TastingPartyService {
         updatedAt: at,
         note: null,
         stillGreen,
-        isPublic: true,
+        isPublic: publishNow,
         axes: bars,
         words: words.map(({ word }) => word),
         wordsAnswer: words.length || none ? answer : null,
@@ -468,6 +497,6 @@ export class TastingPartyService {
     });
     if (published === false)
       conflict("The individual answers for this tasting party have expired.");
-    if (published) this.#options.publishTasting(published);
+    if (published && publishNow) this.#options.publishTasting(published);
   }
 }
