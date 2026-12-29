@@ -15,6 +15,11 @@ const QUANTITIES = {
 type Metric = keyof typeof QUANTITIES;
 type ReadingContext = Omit<CanonicalReading, "quantity" | "unit" | "value">;
 
+/** The connector contract describes the quantities that detector diagnostics understand. */
+export function hasCanonicalQuantity(metric: string): metric is Metric {
+  return Object.hasOwn(QUANTITIES, metric);
+}
+
 /** Translate the stored telemetry units at the boundary. Percent stays percent on the v1 wire. */
 export function canonicalReading(
   metric: string,

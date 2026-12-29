@@ -1,4 +1,4 @@
-import { canonicalReading } from "./canonical-reading.ts";
+import { canonicalReading, hasCanonicalQuantity } from "./canonical-reading.ts";
 import { randomUUID } from "node:crypto";
 import {
   assertSynchronousCompletion,
@@ -1616,9 +1616,11 @@ export class TelemetryService {
       measuredAt: sample.measuredAt,
       receivedAt: receivedAtIso,
       normalizationVersion: TELEMETRY_NORMALIZATION_VERSION,
-      readings: sample.readings.map(
-        ({ metric, value, canonical }) =>
-          canonical ??
+      // The registry can store new metrics before they need a connector quantity.
+      readings: sample.readings.flatMap(({ metric, value, canonical }) => {
+        if (canonical !== undefined) return [canonical];
+        if (!hasCanonicalQuantity(metric)) return [];
+        return [
           canonicalReading(metric, value, {
             sourceId,
             channel: metric,
@@ -1627,7 +1629,8 @@ export class TelemetryService {
             measuredAtMs: sample.measuredAtEpochMs,
             receivedAtMs: Date.parse(receivedAtIso),
           }),
-      ),
+        ];
+      }),
       capturedAssignmentId,
       capturedFillId,
     } as const;
