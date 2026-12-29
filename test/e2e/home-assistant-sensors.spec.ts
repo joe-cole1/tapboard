@@ -3,6 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { addHomeAssistant, signIn } from "./helpers.ts";
+import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
 
 // A sensor that is already in Home Assistant, from picking it to a reading, as the operator does it.
 
@@ -82,3 +83,45 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       await expect(page.getByText(/retired tap/iu).first()).toBeVisible();
     });
   });
+
+test("ADR-0010 h: static and secret headers survive an Eta settings edit and reach Home Assistant", async ({
+  page,
+}) => {
+  const fake = await startFakeHomeAssistant();
+  try {
+    await signIn(page);
+    await page.goto("/admin/connections/new/home-assistant");
+    await page.getByLabel("Name", { exact: true }).fill("Proxy headers");
+    await page.getByLabel("Address", { exact: true }).fill(fake.baseUrl);
+    await page.getByLabel("Access token").fill("fixture-ha-token");
+    await page.getByText("Add header", { exact: true }).first().click();
+    await page.locator('[name="static_header_0_name"]').fill("X-Site");
+    await page.locator('[name="static_header_0_value"]').fill("cellar");
+    await page.getByText("Add secret header", { exact: true }).first().click();
+    await page.locator('[name="secret_header_0_name"]').fill("X-Proxy-Key");
+    await page.locator('[name="secret_header_0_value"]').fill("fixture-proxy-key");
+    await page.getByRole("button", { name: "Add Home Assistant" }).click();
+    await expect(page.getByText("Connection added.")).toBeVisible();
+    const settings = page.locator('form[action$="/settings"]');
+    await settings.getByRole("textbox", { name: "Name", exact: true }).fill("Proxy headers edited");
+    await settings.getByRole("textbox", { name: "Name", exact: true }).press("Tab");
+    await expect(settings.locator("[data-autosave-status]")).toContainText(/Saved/u);
+    await page.reload();
+    await expect(settings.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(
+      "Proxy headers edited",
+    );
+    expect(await page.content()).not.toContain("fixture-proxy-key");
+    const before = fake.upgrades.length;
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByText("Test worked.")).toBeVisible();
+    expect(fake.upgrades.slice(before)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ "x-site": "cellar", "x-proxy-key": "fixture-proxy-key" }),
+      ]),
+    );
+    await page.getByRole("switch", { name: "Turned on" }).click();
+    await expect(page.getByText("Turned off.").first()).toBeVisible();
+  } finally {
+    await fake.close();
+  }
+});

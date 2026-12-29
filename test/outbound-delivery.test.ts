@@ -439,6 +439,7 @@ void test("Home Assistant receives the headers saved for it, and one connection 
       token: "fake-ha-token",
       ...HEADERS,
     });
+    service.updateSettings(destinationId(1), { subscriptions: ["pour.completed"] });
     service.admit(database, pour(eventId(1), new Date().toISOString()));
     service.admit(database, pour(eventId(2), new Date().toISOString()));
   });

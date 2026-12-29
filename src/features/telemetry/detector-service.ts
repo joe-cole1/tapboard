@@ -1,3 +1,5 @@
+import { storedReading } from "./canonical-reading.ts";
+import type { TelemetryPrimaryKind } from "./types.ts";
 import { createHash, randomUUID } from "node:crypto";
 
 import {
@@ -430,11 +432,19 @@ export class DetectorService
 
   onAcceptedSample(database: DatabaseExecutor, event: AcceptedSampleEvent): void {
     if (event.capturedAssignmentId === null || event.capturedFillId === null) return;
-    if (event.dispensedVolumeMl !== null)
-      this.#acceptFlow(database, event, event.dispensedVolumeMl);
+    const flow = event.readings.find(({ quantity }) => quantity === "dispensed_volume");
+    if (flow !== undefined) this.#acceptFlow(database, event, flow.value);
+    const temperatureC =
+      event.readings.find(({ quantity }) => quantity === "temperature")?.value ?? null;
+    const level = event.readings.find(
+      ({ quantity }) =>
+        quantity === "mass" || quantity === "remaining_volume" || quantity === "fill_ratio",
+    );
     // A sample without a keg-level reading (temperature or flow alone) never touches the level
     // detector, and neither does a weight while the scale is being checked.
-    if (event.primaryMeasurement === null || this.#isLevelPaused(database, event.tapId)) return;
+    if (level === undefined || this.#isLevelPaused(database, event.tapId)) return;
+    const { metric, value } = storedReading(level);
+    const measurement = { kind: metric as TelemetryPrimaryKind, value };
     const epoch = readOpenTelemetryEpochForTap(database, event.tapId);
     const measuredAt = asEpochMs(event.measuredAt);
     if (
@@ -451,14 +461,14 @@ export class DetectorService
     this.#advanceEpoch(database, epoch, measuredAt);
     const state = readTelemetryEpochState(database, epoch.id);
     if (state === undefined) throw new Error("Telemetry epoch runtime state is missing");
-    const interpreted = interpretTelemetry(epoch, event.primaryMeasurement);
+    const interpreted = interpretTelemetry(epoch, measurement);
     const baseState: TelemetryEpochState = {
       ...state,
       lastMeasurementId: event.measurementId,
       lastMeasuredAtMs: measuredAt,
-      lastPrimaryKind: event.primaryMeasurement.kind,
-      lastPrimaryValue: event.primaryMeasurement.value,
-      lastTemperatureC: event.temperatureC,
+      lastPrimaryKind: measurement.kind,
+      lastPrimaryValue: measurement.value,
+      lastTemperatureC: temperatureC,
       lastInterpretedVolumeMl: interpreted.interpretedVolumeMl,
       lastPublicVolumeMl: interpreted.publicVolumeMl,
       lastDiagnosticCode: interpreted.diagnosticCode,
@@ -481,9 +491,9 @@ export class DetectorService
             ...invalidTransition.state,
             epochId: epoch.id,
             lastMeasurementId: event.measurementId,
-            lastPrimaryKind: event.primaryMeasurement.kind,
-            lastPrimaryValue: event.primaryMeasurement.value,
-            lastTemperatureC: event.temperatureC,
+            lastPrimaryKind: measurement.kind,
+            lastPrimaryValue: measurement.value,
+            lastTemperatureC: temperatureC,
             lastPublicVolumeMl: interpreted.publicVolumeMl,
             lastDiagnosticCode: interpreted.diagnosticCode,
             updatedAt: event.receivedAt,
@@ -523,9 +533,9 @@ export class DetectorService
         ...transition.state,
         epochId: epoch.id,
         lastMeasurementId: event.measurementId,
-        lastPrimaryKind: event.primaryMeasurement.kind,
-        lastPrimaryValue: event.primaryMeasurement.value,
-        lastTemperatureC: event.temperatureC,
+        lastPrimaryKind: measurement.kind,
+        lastPrimaryValue: measurement.value,
+        lastTemperatureC: temperatureC,
         lastPublicVolumeMl: interpreted.publicVolumeMl,
         lastDiagnosticCode:
           transition.state.phase === "warning" ? "implausible_jump" : interpreted.diagnosticCode,

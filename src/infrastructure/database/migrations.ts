@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 8;
+export const CURRENT_SCHEMA_VERSION = 9;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2537,6 +2537,40 @@ UPDATE judging_story_publications SET snapshot_version = 1;
 UPDATE judging_discussion_rounds SET
   ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), end_reason = 'host'
   WHERE ended_at IS NULL;
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 9,
+    name: "open-connector-signal-bindings",
+    apply(database): undefined {
+      database.execute(`
+CREATE TABLE signal_mappings_next (
+  connection_id TEXT NOT NULL REFERENCES signal_inputs(connection_id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 31),
+  field TEXT NOT NULL CHECK (length(CAST(field AS BLOB)) BETWEEN 1 AND 256),
+  metric TEXT NOT NULL CHECK (length(metric) BETWEEN 1 AND 64),
+  unit TEXT NOT NULL CHECK (length(unit) BETWEEN 1 AND 32),
+  scale REAL NOT NULL CHECK (scale <> 0),
+  value_offset REAL NOT NULL,
+  tap_id TEXT REFERENCES taps(id) ON DELETE CASCADE,
+  equipment_id TEXT REFERENCES equipment(id) ON DELETE RESTRICT,
+  line INTEGER NOT NULL DEFAULT 0 CHECK (line IN (0, 1)),
+  PRIMARY KEY (connection_id, position),
+  CHECK (tap_id IS NULL OR equipment_id IS NULL),
+  CHECK (line = 0 OR (tap_id IS NOT NULL AND metric IN ('temperature', 'pressure')))
+);
+
+INSERT INTO signal_mappings_next
+  (connection_id, position, field, metric, unit, scale, value_offset, tap_id, equipment_id)
+SELECT connection_id, position, field, metric, unit, scale, value_offset, tap_id, equipment_id
+FROM signal_mappings;
+
+DROP TABLE signal_mappings;
+ALTER TABLE signal_mappings_next RENAME TO signal_mappings;
+CREATE INDEX idx_signal_mappings_tap ON signal_mappings(tap_id);
+CREATE INDEX idx_signal_mappings_equipment ON signal_mappings(equipment_id);
 `);
       return undefined;
     },

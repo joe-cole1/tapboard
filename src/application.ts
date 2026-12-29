@@ -261,6 +261,12 @@ export function createDefaultOutboundRuntime(
     input: Omit<OutboundTransportSendInput, "envelope">,
   ): WebhookDestination => ({
     endpoint: input.endpoint ?? "",
+    ...(input.version.config.transport === "webhook"
+      ? {
+          method: input.version.config.webhookMethod,
+          pathTemplate: input.version.config.pathTemplate,
+        }
+      : {}),
     headers: input.headers,
     payloadFormat: input.payloadFormat ?? "standard",
     allowPrivateNetwork: input.allowPrivateNetwork === true,

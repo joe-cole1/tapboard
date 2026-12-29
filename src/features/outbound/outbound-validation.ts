@@ -8,6 +8,8 @@ import { BLOCKED_FILTER, NO_FILTER, type DestinationFilter } from "./filter.ts";
 import { NO_TEMPLATES, parseTemplate, TemplateProblem, type MessageTemplates } from "./template.ts";
 import {
   PAYLOAD_FORMATS,
+  WEBHOOK_METHODS,
+  type WebhookMethod,
   type CreateOutboundDestinationInput,
   type LiveStateSettings,
   type OutboundHeader,
@@ -17,6 +19,7 @@ import {
   type PayloadFormat,
   type SendingSettings,
 } from "./types.ts";
+import { parseWebhookUrl } from "./webhook-url.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
@@ -440,6 +443,30 @@ export function readSettings(
   };
 }
 
+export function validateWebhookMethod(value: unknown): WebhookMethod {
+  if (value === undefined) return "POST";
+  return (
+    WEBHOOK_METHODS.find((method) => method === value) ??
+    fail("webhookMethod", "must be POST, PUT or PATCH")
+  );
+}
+
+export function parseOutboundWebhookUrl(value: unknown) {
+  const text = bounded(value, "webhookUrl", 2_048);
+  try {
+    const { url, pathTemplate } = parseWebhookUrl(text);
+    const parsed = parseOutboundUrl(url.toString(), "webhookUrl");
+    return pathTemplate === undefined
+      ? { ...parsed, pathTemplate: false }
+      : { ...parsed, pathTemplate: true, url: `${url.origin}${pathTemplate}${url.search}` };
+  } catch {
+    return fail(
+      "webhookUrl",
+      "must be an HTTP or HTTPS URL with supported placeholders only in its path",
+    );
+  }
+}
+
 export function parseOutboundUrl(
   value: unknown,
   field: string,
@@ -500,6 +527,8 @@ function safeConfigJson(config: {
   readonly staticHeaders: readonly OutboundHeader[];
   readonly secretHeaders: readonly NormalizedSecretHeader[];
   readonly payloadFormat?: PayloadFormat;
+  readonly webhookMethod?: WebhookMethod;
+  readonly pathTemplate?: boolean;
   readonly allowPrivateNetwork?: boolean;
   readonly settings: Record<string, unknown>;
 }): string {
@@ -514,6 +543,9 @@ function safeConfigJson(config: {
   if (config.endpointSlot !== undefined) safe.endpointSlot = config.endpointSlot;
   if (config.authSlot !== undefined) safe.authSlot = config.authSlot;
   if (config.payloadFormat !== undefined) safe.payloadFormat = config.payloadFormat;
+  if (config.webhookMethod !== undefined && config.webhookMethod !== "POST")
+    safe.webhookMethod = config.webhookMethod;
+  if (config.pathTemplate === true) safe.pathTemplate = true;
   // Written only when on, so configurations saved before the option existed are unchanged.
   if (config.allowPrivateNetwork === true) safe.allowPrivateNetwork = true;
   const json = JSON.stringify({ ...safe, ...config.settings });
@@ -528,6 +560,7 @@ export type DestinationConfigInput = Pick<
   | "transport"
   | "baseUrl"
   | "webhookUrl"
+  | "webhookMethod"
   | "brokerUrl"
   | "username"
   | "topicWord"
@@ -576,10 +609,14 @@ function normalizeBroker({
 
 export function normalizeDestinationConfig(
   input: DestinationConfigInput,
+  { storedStaticAddress = false }: { readonly storedStaticAddress?: boolean } = {},
 ): NormalizedDestinationConfig {
   const transport = validateOutboundTransport(input.transport);
   const baseUrl = input.baseUrl;
   const webhookUrl = input.webhookUrl;
+  if (transport !== "webhook" && input.webhookMethod !== undefined)
+    fail("webhookMethod", "applies only to webhooks");
+  const webhookMethod = validateWebhookMethod(input.webhookMethod);
   const staticHeaders = validateStaticHeaders(input.staticHeaders);
   const secretHeaders = validateSecretHeaders(
     input.secretHeaders?.map((header) =>
@@ -675,11 +712,15 @@ export function normalizeDestinationConfig(
     };
   }
 
-  const parsed = parseOutboundUrl(webhookUrl, "webhookUrl");
+  const parsed = storedStaticAddress
+    ? { ...parseOutboundUrl(webhookUrl, "webhookUrl"), pathTemplate: false }
+    : parseOutboundWebhookUrl(webhookUrl);
   const configJson = safeConfigJson({
     transport: "webhook",
     summary: parsed.summary,
     endpointSlot: WEBHOOK_ENDPOINT_SLOT,
+    webhookMethod,
+    pathTemplate: parsed.pathTemplate,
     staticHeaders,
     secretHeaders,
     payloadFormat,
@@ -734,7 +775,7 @@ export function normalizeCreateInput(input: CreateOutboundDestinationInput): {
   }
   const secret =
     transport === "webhook"
-      ? parseOutboundUrl(input.webhookUrl, "webhookUrl").url
+      ? parseOutboundWebhookUrl(input.webhookUrl).url
       : transport === "mqtt"
         ? brokerSecret(input)
         : input.token === undefined

@@ -9,6 +9,7 @@ import type { OutboundService } from "../../outbound/service.ts";
 import {
   validateHeaderSecretValue,
   validateHomeAssistantToken,
+  validateWebhookMethod,
 } from "../../outbound/outbound-validation.ts";
 import type { MaintenanceKeyDetailDependencies } from "../contracts.ts";
 import type {
@@ -1260,6 +1261,7 @@ const SETTINGS_FIELDS = [
   "label",
   ...EVENT_FIELDS.map((field) => field.name),
   "allowPrivateNetwork",
+  "webhookMethod",
 ];
 
 /** A broker gets no events. */
@@ -1282,6 +1284,7 @@ function settingsResource(destination: OutboundDestination): Record<string, unkn
   const config = destination.currentVersion?.config;
   return {
     label: destination.label,
+    ...(config?.transport === "webhook" ? { webhookMethod: config.webhookMethod } : {}),
     ...Object.fromEntries(
       EVENT_FIELDS.map((field) => [
         field.name,
@@ -1395,6 +1398,7 @@ function configPresentation(destination: OutboundDestination): Record<string, un
             passwordSaved: config.passwordConfigured,
           }
         : null,
+    webhookMethod: config?.transport === "webhook" ? config.webhookMethod : undefined,
     staticHeaders: config?.staticHeaders ?? [],
     secretHeaders: (config?.secretHeaders ?? []).map((header) => ({
       name: header.name,
@@ -1505,6 +1509,7 @@ function destinationFromForm(
   return {
     ...common,
     webhookUrl,
+    ...(kind === "webhook" ? { webhookMethod: validateWebhookMethod(form.webhookMethod) } : {}),
     payloadFormat:
       kind === "discord" ? "discord" : form.payloadFormat === "names" ? "names" : "standard",
     allowPrivateNetwork: form.allowPrivateNetwork === "on",
@@ -1518,6 +1523,9 @@ function settingsFromForm(
 ): OutboundSettingsInput {
   return {
     label: form.label ?? "",
+    ...(transport === "webhook" && form.webhookMethod
+      ? { webhookMethod: validateWebhookMethod(form.webhookMethod) }
+      : {}),
     ...(transport === "mqtt" ? {} : { subscriptions: subscriptionsFromForm(form) }),
     ...(transport === "home_assistant"
       ? {}

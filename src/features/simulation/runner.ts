@@ -71,7 +71,13 @@ export const SAMPLE_POLLING_MAPPING: SignalMapping = {
     { field: "flow.total_ml", metric: "dispensed_volume", unit: "ml" },
     { field: "line.temp_c", metric: "temperature", unit: "c" },
     { field: "line.psi", metric: "pressure", unit: "psi" },
-  ].map((row) => ({ ...row, scale: 1, offset: 0, tapNumber: FLOW_ONLY_TAP })),
+  ].map((row) => ({
+    ...row,
+    scale: 1,
+    offset: 0,
+    tapNumber: FLOW_ONLY_TAP,
+    ...(row.field.startsWith("line.") ? { line: true as const } : {}),
+  })),
 };
 
 /** Sample Tap 2's second choice: it takes over while Tap 2's own scale is switched off. */
@@ -103,7 +109,11 @@ const TANK_EMPTY_G = 100;
 const TANK_USE_G = 2;
 
 export function sampleTankMessage(gasG: number = TANK_START_G): string {
-  return JSON.stringify({ device: "tank-scale", gross_kg: TANK_EMPTY_KG + gasG / 1_000 });
+  return JSON.stringify({
+    device: "tank-scale",
+    gross_kg: TANK_EMPTY_KG + gasG / 1_000,
+    battery_mv: 2980,
+  });
 }
 
 function samplePollingAnswer(dispensedMl: number, temperatureC: number, psi: number): string {

@@ -1,3 +1,6 @@
+import type { CanonicalReading, ReadingTarget } from "../../shared/telemetry/reading.ts";
+import { canonicalReading, storedReading } from "../telemetry/canonical-reading.ts";
+import { ChannelDiscovery, type ChannelSnapshot } from "./discovery.ts";
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { appendActivity } from "../activity/operations.ts";
@@ -7,6 +10,7 @@ import type { EquipmentService } from "../equipment/service.ts";
 import type { EquipmentMetric } from "../equipment/types.ts";
 import { findTapByNumber } from "../taps/repository.ts";
 import type { DetectorService } from "../telemetry/detector-service.ts";
+import { readSourceTapReading } from "../telemetry/repository.ts";
 import { InMemoryTelemetryRateLimiter } from "../telemetry/rate-limiter.ts";
 import type { TelemetryActorOptions, TelemetryService } from "../telemetry/service.ts";
 import {
@@ -17,7 +21,7 @@ import {
   type TelemetrySource,
 } from "../telemetry/types.ts";
 import { addFlowRate, type FlowRateCounter } from "./flow-rate.ts";
-import { evaluateRow, mappedRole, type MappingTarget, type SignalMapping } from "./mapping.ts";
+import { evaluateRow, mappedRole, type BoundMappingTarget, type SignalMapping } from "./mapping.ts";
 import { readMessage, type MessageFields, type MessageProblem } from "./message.ts";
 import {
   insertSignalInput,
@@ -37,7 +41,7 @@ const NOTE_EVERY_MS = 60_000;
 
 export type SignalProblem = MessageProblem | "signal.time_unreadable" | "signal.no_match";
 
-export type SkippedField = MappingTarget & {
+export type SkippedField = BoundMappingTarget & {
   readonly field: string;
   readonly reason: "missing" | "not_a_number" | "out_of_bounds";
 };
@@ -67,6 +71,7 @@ export interface LastValue {
   readonly input: number;
   readonly value: number;
   readonly at: string;
+  readonly reading: CanonicalReading;
 }
 
 export interface LastMessage {
@@ -91,6 +96,7 @@ interface RowState {
   notANumber: number;
   problem?: { readonly code: string; readonly since: string };
   rate?: FlowRateCounter;
+  delta?: { readonly atMs: number; readonly totalMl: number };
 }
 
 /**
@@ -99,7 +105,6 @@ interface RowState {
  */
 interface LiveState {
   arrivedAtMs?: number;
-  message?: LastMessage;
   problem?: { readonly code: string; readonly since: string };
   rows: Map<number, RowState>;
   readonly notedAt: Map<string, number>;
@@ -148,7 +153,7 @@ function remember(state: RowState, atMs: number, value: number): void {
 }
 
 /** Sorts Taps by number, and Equipment after them. */
-const tapFirst = (target: MappingTarget) =>
+const tapFirst = (target: BoundMappingTarget) =>
   "tapNumber" in target ? target.tapNumber : Number.MAX_SAFE_INTEGER;
 
 /** Two rows that give the detectors the same numbers. */
@@ -173,6 +178,7 @@ export class SignalService {
   readonly #clock: () => Date;
   readonly #limiter = new InMemoryTelemetryRateLimiter();
   readonly #live = new Map<string, LiveState>();
+  readonly #discovery = new ChannelDiscovery();
 
   constructor(dependencies: SignalServiceDependencies) {
     this.#database = dependencies.database;
@@ -434,6 +440,7 @@ export class SignalService {
           );
         return { ...row, equipment: equipment.name, equipmentId: equipment.id };
       }
+      if ("unbound" in row) return row;
       const tap = findTapByNumber(this.#database, row.tapNumber);
       if (tap === undefined || tap.retiredAt !== null)
         throw conflict("signals.tap_not_found", `There is no Tap ${row.tapNumber}.`);
@@ -497,42 +504,65 @@ export class SignalService {
     const { fields } = message;
     const now = this.#clock();
     const live = this.#liveState(id);
-    live.message = { at: now.toISOString(), fields };
-
     const input = this.getInput(id);
-    if (input.rows.length === 0) {
-      delete live.problem;
-      this.#note(id, "ok", "signal.message_arrived", now);
-      return { outcome: "unmapped" };
-    }
-    const results = input.rows.map((row) => evaluateRow(row, fields));
-    if (results.every((result) => result.state === "missing"))
-      return this.refuse(id, "signal.no_match");
+    const receivedAtMs = now.getTime();
     const time = input.timeField === null ? undefined : fields.get(input.timeField);
     const measuredAtMs =
       time === undefined || time.type === "empty"
-        ? this.#arrivalMs(live, now.getTime())
+        ? this.#arrivalMs(live, receivedAtMs)
         : time.timeMs;
-    if (measuredAtMs === null) return this.refuse(id, "signal.time_unreadable");
-    delete live.problem;
+    const hasBoundRows = input.rows.some((row) => !("unbound" in row));
+    if (measuredAtMs === null && hasBoundRows) {
+      const matches = input.rows.some((row) => !("unbound" in row) && fields.has(row.field));
+      return this.refuse(id, matches ? "signal.time_unreadable" : "signal.no_match");
+    }
 
+    const observedAtMs = measuredAtMs ?? receivedAtMs;
+    const unbound = new Map<string, CanonicalReading>();
     const skipped: SkippedField[] = [];
     interface Reading {
-      readonly metric: string;
-      readonly value: number;
+      readonly reading: CanonicalReading;
       readonly state: RowState;
       readonly rate?: FlowRateCounter;
+      readonly delta?: RowState["delta"];
+      readonly deltaMl?: number;
     }
     const samples = new Map<number, Reading[]>();
     const equipmentSamples = new Map<string, { readonly name: string; readings: Reading[] }>();
-    for (const [position, result] of results.entries()) {
-      const row = input.rows[position]!;
+    let matched = false;
+    delete live.problem;
+    for (const [position, row] of input.rows.entries()) {
       const { metric } = row;
-      const target = "tapId" in row ? { tapNumber: row.tapNumber } : { equipment: row.equipment };
+      const result = evaluateRow(row, fields);
+      const target: ReadingTarget =
+        "tapId" in row
+          ? { kind: row.line ? "line" : "tap", tapId: row.tapId }
+          : "equipmentId" in row
+            ? { kind: "equipment", equipmentId: row.equipmentId }
+            : { kind: "unbound" };
+      const normalize = (value: number) =>
+        canonicalReading(
+          metric === "pulses" || metric === "pulses_delta" ? "dispensed_volume" : metric,
+          metric === "flow_rate" ? value / 60 : value,
+          {
+            sourceId: id,
+            channel: row.field,
+            target,
+            measuredAtMs: observedAtMs,
+            receivedAtMs,
+            quality: "ok",
+          },
+        );
+      if ("unbound" in row) {
+        if (result.state === "ok") unbound.set(row.field, normalize(result.value));
+        continue;
+      }
+      matched ||= result.state !== "missing";
+      const belongs = "tapId" in row ? { tapNumber: row.tapNumber } : { equipment: row.equipment };
       const state = live.rows.get(position) ?? { recent: [], notANumber: 0 };
       live.rows.set(position, state);
       if (result.state !== "ok") {
-        skipped.push({ field: row.field, ...target, reason: result.state });
+        skipped.push({ field: row.field, ...belongs, reason: result.state });
         if (result.state === "missing") continue;
         state.notANumber = result.state === "not_a_number" ? state.notANumber + 1 : 0;
         // A scale whose zero is off can weigh less than nothing, which is when it needs a check.
@@ -545,15 +575,39 @@ export class SignalService {
       }
       state.notANumber = 0;
       delete state.problem;
-      state.last = { input: result.input, value: result.value, at: now.toISOString() };
-      remember(state, now.getTime(), result.input);
+      const canonical = normalize(result.value);
+      state.last = {
+        input: result.input,
+        value: result.value,
+        at: now.toISOString(),
+        reading: canonical,
+      };
+      remember(state, receivedAtMs, result.input);
       const rate =
-        metric === "flow_rate" ? addFlowRate(state.rate, result.value, measuredAtMs) : undefined;
+        metric === "flow_rate" ? addFlowRate(state.rate, result.value, observedAtMs) : undefined;
+      const delta =
+        metric === "pulses_delta" && "tapId" in row
+          ? this.#addDelta(id, row.tapId, state.delta, canonical.value, observedAtMs)
+          : undefined;
+      const totalMl = rate?.totalMl ?? delta?.totalMl;
+      if (totalMl !== undefined && !Number.isFinite(totalMl)) {
+        delete state.last;
+        skipped.push({ field: row.field, ...belongs, reason: "out_of_bounds" });
+        continue;
+      }
       const reading = {
-        metric: mappedRole(metric) === "flow" ? "dispensed_volume" : metric,
-        value: rate?.totalMl ?? result.value,
+        reading:
+          totalMl === undefined
+            ? canonical
+            : {
+                ...canonical,
+                quantity: "dispensed_volume" as const,
+                unit: "ml" as const,
+                value: totalMl,
+              },
         state,
         ...(rate === undefined ? {} : { rate }),
+        ...(delta === undefined ? {} : { delta, deltaMl: canonical.value }),
       };
       if ("tapId" in row)
         samples.set(row.tapNumber, [...(samples.get(row.tapNumber) ?? []), reading]);
@@ -567,43 +621,88 @@ export class SignalService {
       }
     }
 
+    this.#discovery.capture(id, fields, observedAtMs, receivedAtMs, unbound);
+    if (!hasBoundRows) {
+      this.#note(id, "ok", "signal.message_arrived", now);
+      return { outcome: "unmapped" };
+    }
+    if (!matched) return this.refuse(id, "signal.no_match");
+
+    const markStale = (readings: readonly Reading[], code: string) => {
+      if (code !== "telemetry.out_of_order" && code !== "telemetry.stale_timestamp") return;
+      for (const { state } of readings) {
+        const last = state.last!;
+        state.last = { ...last, reading: { ...last.reading, quality: "stale" } };
+      }
+    };
     const taps = [...samples].map(([tapNumber, readings]) => {
+      const normalized = readings.map(({ reading, deltaMl }) => ({
+        ...storedReading(reading),
+        canonical: reading,
+        ...(deltaMl === undefined ? {} : { deltaMl }),
+      }));
       const result = this.#telemetry.ingestSingle(source, tapNumber, {
-        measuredAt: new Date(measuredAtMs).toISOString(),
-        measuredAtEpochMs: measuredAtMs,
+        measuredAt: new Date(observedAtMs).toISOString(),
+        measuredAtEpochMs: observedAtMs,
         normalizationVersion: TELEMETRY_NORMALIZATION_VERSION,
-        readings: readings
-          .map(({ metric, value }) => ({ metric, value }))
-          .sort((left, right) => (left.metric < right.metric ? -1 : 1)),
+        readings: [...normalized].sort((left, right) => (left.metric < right.metric ? -1 : 1)),
       });
-      // A refused reading never happened, so its flow isn't counted either.
-      if (result.outcome === "accepted")
-        for (const { state, rate } of readings) if (rate !== undefined) state.rate = rate;
+      markStale(readings, result.code);
+      // A refused or repeated packet never adds to a counter.
+      if (result.outcome === "accepted" && !result.duplicate)
+        for (const { state, rate, delta } of readings) {
+          if (rate !== undefined) state.rate = rate;
+          if (delta !== undefined) state.delta = delta;
+        }
       return {
         tapNumber,
         outcome: result.outcome,
         code: result.code,
-        metrics: readings.map(({ metric }) => metric),
+        metrics: normalized.map(({ metric }) => metric),
       };
     });
-    const equipment = [...equipmentSamples].map(([equipmentId, { name, readings }]) => ({
-      name,
-      ...this.#equipment.ingest(id, {
+    const equipment = [...equipmentSamples].map(([equipmentId, { name, readings }]) => {
+      const normalized = readings.map(({ reading }) => storedReading(reading));
+      const result = this.#equipment.ingest(id, {
         equipmentId,
-        measuredAtMs,
-        readings: readings.map(({ metric, value }) => ({
+        measuredAtMs: observedAtMs,
+        readings: normalized.map(({ metric, value }) => ({
           metric: metric as EquipmentMetric,
           value,
         })),
-      }),
-      metrics: readings.map(({ metric }) => metric),
-    }));
+      });
+      markStale(readings, result.code);
+      return { name, ...result, metrics: normalized.map(({ metric }) => metric) };
+    });
     return { outcome: "read", taps, equipment, skipped };
+  }
+
+  #addDelta(id: string, tapId: string, previous: RowState["delta"], ml: number, atMs: number) {
+    if (previous === undefined) {
+      const stored = readSourceTapReading(this.#database, id, tapId, "dispensed_volume");
+      if (stored !== undefined)
+        previous = { atMs: stored.measured_at_epoch_ms, totalMl: stored.value };
+    }
+    return previous !== undefined && atMs <= previous.atMs
+      ? previous
+      : {
+          atMs,
+          totalMl: (previous?.totalMl ?? 0) + ml,
+        };
   }
 
   /** The last readable message: names, types and numbers, never text. */
   lastMessage(id: string): LastMessage | undefined {
-    return this.#live.get(id)?.message;
+    return this.#discovery.lastMessage(id);
+  }
+
+  /** Latest unbound channels for the inspector, including channels seen in earlier messages. */
+  discoverChannels(id: string): readonly ChannelSnapshot[] {
+    const { rows, timeField } = this.getInput(id);
+    const bound = new Set(rows.filter((row) => !("unbound" in row)).map(({ field }) => field));
+    return this.#discovery
+      .latest(id)
+      .filter(({ channel }) => channel !== timeField && !bound.has(channel));
   }
 
   /** What each row of the saved mapping last received, by its position. */
@@ -623,7 +722,7 @@ export class SignalService {
     const problems = rows
       .flatMap((row, position) => {
         const problem = live.rows.get(position)?.problem;
-        return problem === undefined
+        return problem === undefined || "unbound" in row
           ? []
           : [
               {
@@ -635,7 +734,9 @@ export class SignalService {
       .sort((left, right) => tapFirst(left) - tapFirst(right));
     const problem = live.problem ?? problems[0];
     if (problem !== undefined) return { problem };
-    return rows.length === 0 && live.message !== undefined ? { unmapped: true } : {};
+    return rows.every((row) => "unbound" in row) && this.lastMessage(id) !== undefined
+      ? { unmapped: true }
+      : {};
   }
 
   /**
@@ -670,7 +771,9 @@ export class SignalService {
         ? {}
         : "tapId" in row
           ? { tapNumber: row.tapNumber }
-          : { equipmentId: row.equipmentId };
+          : "equipmentId" in row
+            ? { equipmentId: row.equipmentId }
+            : {};
     const key = `${code} ${Object.values(target).join("")}`;
     if (now.getTime() - (notedAt.get(key) ?? -Infinity) < NOTE_EVERY_MS) return;
     notedAt.set(key, now.getTime());

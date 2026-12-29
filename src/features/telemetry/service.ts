@@ -1,3 +1,4 @@
+import { canonicalReading, hasCanonicalQuantity } from "./canonical-reading.ts";
 import { randomUUID } from "node:crypto";
 import {
   assertSynchronousCompletion,
@@ -1606,9 +1607,6 @@ export class TelemetryService {
     // a delayed measurement timestamp.
     registerTapFirstUse(db, tapId, receivedAtIso);
 
-    const primaryMeasurement =
-      level === undefined ? null : { kind: level.metric, value: level.value };
-
     // Invoke the accepted extension synchronously after all projections but
     // before the receipt is finalized. Hook failure rolls back every write.
     const acceptedEvent = {
@@ -1618,9 +1616,21 @@ export class TelemetryService {
       measuredAt: sample.measuredAt,
       receivedAt: receivedAtIso,
       normalizationVersion: TELEMETRY_NORMALIZATION_VERSION,
-      primaryMeasurement,
-      temperatureC: legacyValues.temperature_c,
-      dispensedVolumeMl: readingValue(sample, "dispensed_volume"),
+      // The registry can store new metrics before they need a connector quantity.
+      readings: sample.readings.flatMap(({ metric, value, canonical }) => {
+        if (canonical !== undefined) return [canonical];
+        if (!hasCanonicalQuantity(metric)) return [];
+        return [
+          canonicalReading(metric, value, {
+            sourceId,
+            channel: metric,
+            target: { kind: "tap", tapId },
+            quality: "ok",
+            measuredAtMs: sample.measuredAtEpochMs,
+            receivedAtMs: Date.parse(receivedAtIso),
+          }),
+        ];
+      }),
       capturedAssignmentId,
       capturedFillId,
     } as const;

@@ -100,10 +100,17 @@ loaded into the form, where you check and save it:
 }
 ```
 
-Every row has either `tap`, a number, or `equipment`, a name that exists in Admin. `time_field`, `scale`
-and `offset` are optional. The two extra metrics are `pulses`, with the units of
-`dispensed_volume`, and `flow_rate`, with `l_min`, `ml_min`, `ml_s`, `us_gal_min` or `us_fl_oz_s`. Any
-other setting is refused, and a mapping never holds a key, a formula or a condition.
+Choose one target per row. Use `tap` for a Tap number, `line` for temperature or pressure at that
+Tap's serving line, `equipment` for a name that exists in Admin, or `unbound: true` to keep the
+converted reading available for discovery. Unmapped and unbound channels retain only their
+latest in-memory snapshots within a per-source and total limit. They don't write telemetry
+history or affect pours.
+
+`time_field`, `scale` and `offset` are optional. Use `pulses` for a cumulative count or
+`pulses_delta` for pulses since the previous packet. Set `scale` to the volume per pulse and
+choose the volume unit. Give delta packets a device timestamp so retries can be recognized,
+and start the stream with a zero baseline. `flow_rate` accepts `l_min`, `ml_min`, `ml_s`,
+`us_gal_min` or `us_fl_oz_s`. A mapping file never holds keys, formulas or conditions.
 
 ## JSON addresses
 

@@ -11,6 +11,7 @@ import type { OutboundWorker } from "../../src/features/outbound/worker.ts";
 export interface ReceivedMessage {
   /** Host and path. */
   readonly to: string;
+  readonly method: string | undefined;
   readonly headers: Readonly<Record<string, unknown>>;
   readonly body: string;
 }
@@ -33,6 +34,7 @@ export function fakeReceivers() {
         end(body = "") {
           const message = {
             to: `${options.hostname ?? options.host}${options.path}`,
+            method: options.method,
             headers: options.headers as Record<string, unknown>,
             body,
           };

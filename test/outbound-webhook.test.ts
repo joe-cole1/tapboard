@@ -1,3 +1,4 @@
+import { renderWebhookUrl } from "../src/features/outbound/webhook-url.ts";
 import assert from "node:assert/strict";
 import { Agent, createServer, request as nativeHttpRequest } from "node:http";
 import { connect as netConnect } from "node:net";
@@ -685,4 +686,59 @@ void test("an opted-in webhook still rejects a DNS answer that mixes a private a
     { outcome: "permanent_failure", errorCode: "webhook_dns_unsafe" },
   );
   assert.equal(h.requests.length, 0);
+});
+
+void test("path substitutions reject unavailable fields and invalid locations before dialing", async () => {
+  const h = harness();
+  for (const url of [
+    "https://{{tap.number}}.example.test/a",
+    "https://example.test:{{tap.number}}/a",
+    "{{tap.number}}://example.test/a",
+    "https://example.test/a?tap={{tap.number}}",
+    "https://example.test/a#{{tap.number}}",
+    "https://example.test\\a/{{tap.number}}",
+    "https://example.test/a/{{beverage.name}}",
+    "https://example.test/a/{{tap.number}}/..",
+    "https://example.test/a/{{equipment.id}}",
+  ]) {
+    const result = await h.transport.sendEvent({ url }, EVENT);
+    assert.deepEqual(
+      result,
+      { outcome: "permanent_failure", errorCode: "webhook_invalid_configuration" },
+      url,
+    );
+  }
+  assert.deepEqual(h.requests, []);
+});
+
+void test("a standard event uses its resolved Tap number in the path without changing the envelope", async () => {
+  const h = harness();
+  const result = h.transport.sendEvent(
+    {
+      method: "PATCH",
+      url: "https://receiver.test/taps/{{ tap.number }}/level",
+      namesResolver: () => ({
+        tap: { number: 7, name: null },
+        equipment: null,
+        beverage: null,
+        hideIds: true,
+      }),
+    },
+    EVENT,
+  );
+  await flushMicrotasks();
+  const [sent] = h.requests;
+  assert.equal(sent?.options.path, "/taps/7/level");
+  assert.equal(sent?.options.method, "PATCH");
+  assert.deepEqual(parseObject(sent.request.body!), EVENT);
+  sent?.response.emit("end");
+  assert.equal((await result).outcome, "success");
+});
+
+void test("webhook path values are encoded as data in the original origin", () => {
+  const address = "https://receiver.test:444/a/{{equipment.id}}?api=v2";
+  const url = renderWebhookUrl(address, () => ({ "equipment.id": "cold room?#" }));
+  assert.equal(url.href, "https://receiver.test:444/a/cold%20room%3F%23?api=v2");
+  for (const value of ["/remote", "..", ".", "a\\b", "%2f"])
+    assert.throws(() => renderWebhookUrl(address, () => ({ "equipment.id": value })));
 });

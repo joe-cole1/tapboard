@@ -13,6 +13,7 @@ import {
 } from "../outbox/repository.ts";
 import {
   PAYLOAD_FORMATS,
+  WEBHOOK_METHODS,
   type OutboundConfig,
   type OutboundDestination,
   type OutboundDestinationVersion,
@@ -276,6 +277,8 @@ function parseConfig(
   }
   return {
     transport: "webhook",
+    webhookMethod: WEBHOOK_METHODS.find((method) => method === parsed.webhookMethod) ?? "POST",
+    pathTemplate: parsed.pathTemplate === true,
     payloadFormat,
     allowPrivateNetwork: parsed.allowPrivateNetwork === true,
     urlSummary: summary,
