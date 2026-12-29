@@ -4,8 +4,9 @@ import type { MappingRow } from "./mapping.ts";
 
 export type StoredMappingRow = Pick<MappingRow, "field" | "metric" | "unit" | "scale" | "offset"> &
   (
-    | { readonly tapNumber: number; readonly tapId: string }
+    | { readonly tapNumber: number; readonly tapId: string; readonly line?: true }
     | { readonly equipment: string; readonly equipmentId: string }
+    | { readonly unbound: true }
   );
 
 export type TapMappingRow = Extract<StoredMappingRow, { readonly tapId: string }>;
@@ -62,21 +63,26 @@ export function readSignalInput(
         Pick<StoredMappingRow, "field" | "metric" | "unit" | "scale" | "offset"> & {
           readonly tapId: string | null;
           readonly tapNumber: number;
-          readonly equipmentId: string;
+          readonly equipmentId: string | null;
+          readonly line: number;
           readonly equipment: string;
         }
       >(
         `SELECT m.field, m.metric, m.unit, m.scale, m.value_offset AS "offset",
                 m.tap_id AS tapId, t.tap_number AS tapNumber,
-                m.equipment_id AS equipmentId, e.name AS equipment
+                m.equipment_id AS equipmentId, e.name AS equipment, m.line
          FROM signal_mappings m
          LEFT JOIN taps t ON t.id = m.tap_id
          LEFT JOIN equipment e ON e.id = m.equipment_id
          WHERE m.connection_id = ? ORDER BY m.position`,
       )
       .all(connectionId)
-      .map(({ tapId, tapNumber, equipmentId, equipment, ...row }) =>
-        tapId === null ? { ...row, equipmentId, equipment } : { ...row, tapId, tapNumber },
+      .map(({ tapId, tapNumber, equipmentId, equipment, line, ...row }) =>
+        tapId !== null
+          ? { ...row, tapId, tapNumber, ...(line === 1 ? { line: true } : {}) }
+          : equipmentId !== null
+            ? { ...row, equipmentId, equipment }
+            : { ...row, unbound: true },
       ),
   };
 }
@@ -109,11 +115,11 @@ export function replaceMapping(
     .prepare<[string]>("DELETE FROM signal_mappings WHERE connection_id = ?")
     .run(connectionId);
   const insert = database.prepare<
-    [string, number, string, string, string, number, number, string | null, string | null]
+    [string, number, string, string, string, number, number, string | null, string | null, number]
   >(
     `INSERT INTO signal_mappings
-       (connection_id, position, field, metric, unit, scale, value_offset, tap_id, equipment_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (connection_id, position, field, metric, unit, scale, value_offset, tap_id, equipment_id, line)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   for (const [position, row] of rows.entries())
     insert.run(
@@ -125,7 +131,8 @@ export function replaceMapping(
       row.scale,
       row.offset,
       "tapId" in row ? row.tapId : null,
-      "tapId" in row ? null : row.equipmentId,
+      "equipmentId" in row ? row.equipmentId : null,
+      "tapId" in row && row.line ? 1 : 0,
     );
 }
 

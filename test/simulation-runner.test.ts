@@ -352,6 +352,14 @@ void test("Tap 4's flow meter answers with its own JSON, read like a real addres
       [...h.signalService.lastMessage(sourceId)!.fields.keys()],
       ["device", "flow.total_ml", "line.temp_c", "line.psi"],
     );
+    assert.deepEqual(h.signalService.lastValues(sourceId).get(1)?.reading.target, {
+      kind: "line",
+      tapId,
+    });
+    assert.deepEqual(
+      h.signalService.discoverChannels(sourceId).map(({ channel }) => channel),
+      ["device"],
+    );
     const read = count(h.database, "telemetry_measurements", tapId);
     h.advance(30_000);
     assert.equal(count(h.database, "telemetry_measurements", tapId), read + 3);
@@ -424,6 +432,11 @@ void test("the sample CO₂ tank keeps reporting after its mapping is changed", 
   const tank = () => h.equipmentService.list()[0]!.readings[0]?.value;
   const source = h.telemetryService.listSources().find(({ name }) => name === TANK_SCALE_NAME)!;
   const before = tank()!;
+  const battery = signalService
+    .discoverChannels(source.id)
+    .find(({ channel }) => channel === "battery_mv");
+  assert.equal(battery?.field.number, 2980);
+  assert.equal(battery?.reading, null);
   const [row] = SAMPLE_TANK_MAPPING.rows;
   signalService.saveMapping(
     source.id,

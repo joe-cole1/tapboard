@@ -53,7 +53,8 @@ const METRIC_LABELS: Readonly<Record<string, string>> = {
   temperature: "Temperature",
   pressure: "Pressure",
   dispensed_volume: "Volume poured so far",
-  pulses: "Pulses counted so far",
+  pulses: "Pulses so far",
+  pulses_delta: "Pulses per packet",
   flow_rate: "Flow rate",
 };
 
@@ -115,8 +116,8 @@ const METRIC_CHOICES = Object.entries(MAPPED_METRICS).map(([metric, { units }]) 
   options: Object.keys(units).map((unit) => ({
     value: `${metric}:${unit}`,
     label:
-      metric === "pulses"
-        ? `Pulses so far, scale is ${UNIT_LABELS[unit]!} per pulse`
+      metric === "pulses" || metric === "pulses_delta"
+        ? `${METRIC_LABELS[metric]!}, scale is ${UNIT_LABELS[unit]!} per pulse`
         : `${METRIC_LABELS[metric]!}, ${UNIT_LABELS[unit]!}`,
   })),
 }));
@@ -304,7 +305,11 @@ const draftRow = ({ is, belongs, ...row }: FormRow) => {
     ...row,
     metric,
     unit,
-    tap: belongs.startsWith(TAP) ? belongs.slice(TAP.length) : "",
+    tap: belongs.startsWith(TAP)
+      ? belongs.slice(TAP.length)
+      : belongs.startsWith("line:") || belongs === "unbound"
+        ? belongs
+        : "",
     equipment: belongs.startsWith(EQUIPMENT) ? belongs.slice(EQUIPMENT.length) : "",
   };
 };
@@ -318,7 +323,12 @@ const formRow = ({
 }: MappingDraft["rows"][number]): FormRow => ({
   ...row,
   is: `${metric}:${unit}`,
-  belongs: equipment === "" ? `${TAP}${tap}` : `${EQUIPMENT}${equipment}`,
+  belongs:
+    equipment !== ""
+      ? `${EQUIPMENT}${equipment}`
+      : tap.startsWith("line:") || tap === "unbound"
+        ? tap
+        : `${TAP}${tap}`,
 });
 
 interface MappingForm {
@@ -457,7 +467,12 @@ export function registerConnectionMapping(
         is: `${row.metric}:${row.unit}`,
         scale: String(row.scale),
         offset: String(row.offset),
-        belongs: "equipment" in row ? `${EQUIPMENT}${row.equipment}` : `${TAP}${row.tapNumber}`,
+        belongs:
+          "equipment" in row
+            ? `${EQUIPMENT}${row.equipment}`
+            : "unbound" in row
+              ? "unbound"
+              : `${row.line ? "line:" : TAP}${row.tapNumber}`,
       })),
       revision,
     };
@@ -608,12 +623,20 @@ export function registerConnectionMapping(
             })),
           },
           {
+            label: "Lines",
+            options: [...targets.tapNumbers].map((tap) => ({
+              value: `line:${tap}`,
+              label: `Tap ${tap} line`,
+            })),
+          },
+          {
             label: "Equipment",
             options: [...targets.equipmentNames].map((name) => ({
               value: `${EQUIPMENT}${name}`,
               label: name,
             })),
           },
+          { label: "Discovery", options: [{ value: "unbound", label: "Unbound" }] },
         ].filter(({ options }) => options.length > 0),
         homeAssistant: entities !== undefined,
         words,

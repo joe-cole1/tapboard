@@ -436,3 +436,51 @@ void test("a receiver that refuses states needs attention, though its events arr
   assert.equal(b.outbound.list().find((destination) => destination.id === id)!.state, "healthy");
   assert.equal(b.outbound.countWaiting(id), 0, "and nobody is told its status changed");
 });
+
+void test("ADR-0010 g: versioned PUT and PATCH send templated live state to the Tap's path", async (context) => {
+  const h = await bar(context);
+  const route = "https://hooks.example.test/taps/{{tap.number}}/current-keg?api=v2";
+  const destination = h.outbound.create({
+    label: "REST tap list",
+    transport: "webhook",
+    webhookUrl: route,
+    webhookMethod: "PUT",
+    secretHeaders: [{ name: "X-Api-Key", slot: "taplist_key", value: "fixture-key" }],
+  });
+  h.outbound.updateSettings(destination.id, {
+    filter: { tapIds: [h.taps[0]!.id], equipmentIds: null, minSeverity: null },
+    payloadFormat: "template",
+    liveState: DEFAULT_LIVE_STATE,
+    templates: {
+      event: null,
+      state: '{"tap":"{{tap.number}}","remaining_ml":"{{level.volume_ml}}"}',
+      omitEmpty: false,
+    },
+  });
+  const delivered = await h.run(5);
+  const put = delivered.find(({ method }) => method === "PUT");
+  assert.ok(put);
+  assert.equal(put.to, "hooks.example.test/taps/1/current-keg?api=v2");
+  assert.deepEqual(JSON.parse(put.body), { tap: 1, remaining_ml: 12_000 });
+  assert.equal(put.headers["x-api-key"], "fixture-key");
+  assert.doesNotMatch(JSON.stringify(h.outbound.get(destination.id)), /fixture-key|current-keg/u);
+
+  h.outbound.updateSettings(destination.id, { webhookMethod: "PATCH" });
+  const tested = await h.receivers.worker.testDestination(destination.id);
+  assert.equal(tested.outcome, "ok");
+  const patch = h.receivers.received.at(-1)!;
+  assert.equal(patch.method, "PATCH");
+  assert.equal(patch.to, "hooks.example.test/taps/99/current-keg?api=v2");
+  assert.equal(patch.headers["x-api-key"], "fixture-key");
+  assert.equal(
+    h.outbound.changeEndpoint(destination.id, { url: route.replace("hooks.", "elsewhere.") })
+      .enabled,
+    false,
+  );
+  assert.equal((await h.receivers.worker.testDestination(destination.id)).outcome, "problem");
+  assert.equal(
+    h.receivers.received.at(-1),
+    patch,
+    "credentials must never reach a different origin",
+  );
+});

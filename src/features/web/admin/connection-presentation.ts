@@ -34,6 +34,7 @@ export const SIGNAL_NOUNS: Readonly<Record<string, string>> = {
   pressure: "pressure",
   dispensed_volume: "volume poured",
   pulses: "pulse count",
+  pulses_delta: "pulse count per packet",
   flow_rate: "flow rate",
 };
 

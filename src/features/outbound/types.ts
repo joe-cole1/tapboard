@@ -36,6 +36,9 @@ export interface OutboundUrlSummary {
   readonly port: number | null;
 }
 
+export const WEBHOOK_METHODS = ["POST", "PUT", "PATCH"] as const;
+export type WebhookMethod = (typeof WEBHOOK_METHODS)[number];
+
 /** The body of a webhook message. `template` uses the operator's own JSON. */
 export const PAYLOAD_FORMATS = ["standard", "names", "discord", "template"] as const;
 export type PayloadFormat = (typeof PAYLOAD_FORMATS)[number];
@@ -76,6 +79,8 @@ export interface HomeAssistantConfig extends SendingSettings {
 
 export interface WebhookConfig extends SendingSettings {
   readonly transport: "webhook";
+  readonly webhookMethod: WebhookMethod;
+  readonly pathTemplate: boolean;
   readonly payloadFormat: PayloadFormat;
   readonly templates: MessageTemplates;
   /** Opt-in: also deliver to RFC 1918, 100.64.0.0/10, and fc00::/7 addresses. */
@@ -178,6 +183,7 @@ export interface CreateOutboundDestinationInput {
   readonly subscriptions?: readonly EventType[];
   readonly baseUrl?: string;
   readonly webhookUrl?: string;
+  readonly webhookMethod?: WebhookMethod;
   readonly brokerUrl?: string;
   /** MQTT only: null or empty for a broker that lets everyone in. */
   readonly username?: string | null;
@@ -197,6 +203,8 @@ export interface CreateOutboundDestinationInput {
 
 /** What a destination sends. None of these change where it sends. */
 export interface OutboundSettingsInput {
+  /** Webhook only. */
+  readonly webhookMethod?: WebhookMethod;
   readonly label?: string;
   readonly subscriptions?: readonly EventType[];
   /** Webhook only. */

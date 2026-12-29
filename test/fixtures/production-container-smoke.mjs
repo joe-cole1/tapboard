@@ -186,7 +186,7 @@ async function verifyPublic(origin = baseUrl) {
   const health = await request("/healthz", {}, origin);
   check(health.status === 200, "get-health-status");
   const readiness = await health.json();
-  check(readiness.status === "ok" && readiness.schemaVersion === 8, "schema-8-readiness");
+  check(readiness.status === "ok" && readiness.schemaVersion === 9, "schema-9-readiness");
   check(
     (await request("/assets/app/manifest.json", {}, origin)).status === 404,
     "manifest-private",

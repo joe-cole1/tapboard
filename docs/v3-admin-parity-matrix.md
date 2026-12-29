@@ -42,6 +42,10 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.6 · Hardware & Settings and Sandbox
 
+PR 1 adds HTTP method selection and path-only webhook URL placeholders to the existing Eta
+connector flow, plus unbound and line mapping targets and per-packet pulse calibration. Carry
+those controls and the bounded discovery snapshots into the unified Connector UI.
+
 - `GET /admin/connections`, `/new`, `/new/:kind`, `/:id` under that prefix. `POST /admin/connections/new/{home-assistant,mqtt,webhook,discord,json-polling,scale,json-webhook,read-key,maintenance-key}`. Preserve saved connector filters and kind chooser, inbound/outbound direction and setup, disabled/required states, credential create handoff and unavailable connector kinds. Cover no connections/no filter matches, missing connector, duplicate/invalid configuration, and degraded security.
 - `POST /admin/connections/:id/{test,polling,scope,settings,endpoint,headers,enabled,required,token,token/remove,header-secret,header-secret/remove,remove,rotate}`, `POST /admin/connections/:id/deliveries/:deliveryId/{retry,dismiss}`. Preserve Test output, intervals, selected events/taps, endpoints and origin-scoped secrets, static and secret headers, rotation/revocation, retry/dismiss, status and history. Cover never tried, disabled, not connected, blocked/pending/failed/delivered, redaction, invalid header, no history, unavailable or changed endpoint and removal blockers.
 - `GET /admin/connections/:id/{mapping,mapping.json,filter,format,live-state}`. `POST /admin/connections/:id/{mapping,mapping/preview,mapping/find,mapping/load,filter,format,format/preview,live-state}`. Preserve raw payload preview, bounded discovery/listen, JSON/HA/MQTT channel bindings, per-field scale/offset/units, tap/equipment targets, portable mapping JSON, filters/templates, live-state cadence and target selection. Cover empty payload/mapping/preview, field not found, unsupported mapping, invalid filter/template, conflicts and SSRF/credential feedback.

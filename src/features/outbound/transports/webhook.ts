@@ -13,8 +13,21 @@ import {
 import type { MessageNamesResolver, StateMessage } from "../messages.ts";
 import { DEFAULT_SENTENCE_SETTINGS, type SentenceSettings } from "../sentences.ts";
 import { NO_TEMPLATES, type MessageTemplates } from "../template.ts";
-import { PAYLOAD_FORMATS, type PayloadFormat } from "../types.ts";
-import { formatEvent, formatState, formatTestEvent } from "./formatters.ts";
+import {
+  PAYLOAD_FORMATS,
+  WEBHOOK_METHODS,
+  type PayloadFormat,
+  type WebhookMethod,
+} from "../types.ts";
+import { renderWebhookUrl, type WebhookPathValues } from "../webhook-url.ts";
+import { SAMPLES } from "../samples.ts";
+import {
+  eventNames,
+  formatEvent,
+  formatState,
+  formatTestEvent,
+  parseEnvelope,
+} from "./formatters.ts";
 import {
   boundedErrorCode,
   failureResult,
@@ -64,6 +77,8 @@ type WebhookRequestOptions = HttpRequestOptions & {
 export interface WebhookDestination {
   readonly url?: string;
   readonly endpoint?: string;
+  readonly method?: WebhookMethod;
+  readonly pathTemplate?: boolean;
   readonly headers?: Readonly<Record<string, string>>;
   readonly payloadFormat?: PayloadFormat;
   readonly templates?: MessageTemplates;
@@ -192,14 +207,26 @@ export class WebhookTransport {
     destination: WebhookDestination,
     envelope: EventEnvelopeInput,
   ): Promise<TransportAttemptResult> {
-    return this.#post(destination, (payloadFormat, templates) =>
-      formatEvent(envelope, {
-        payloadFormat,
-        templates,
-        showMystery: destination.showMysteryNames === true,
-        namesResolver: destination.namesResolver,
-        sentence: destination.sentence ?? DEFAULT_SENTENCE_SETTINGS(),
-      }),
+    return this.#send(
+      destination,
+      () => {
+        const event = parseEnvelope(envelope);
+        const { tap } = eventNames(event, destination.namesResolver, false);
+        return {
+          ...(tap === null ? {} : { "tap.number": tap.number }),
+          ...(event.identifiers.equipment_id == null
+            ? {}
+            : { "equipment.id": event.identifiers.equipment_id }),
+        };
+      },
+      (payloadFormat, templates) =>
+        formatEvent(envelope, {
+          payloadFormat,
+          templates,
+          showMystery: destination.showMysteryNames === true,
+          namesResolver: destination.namesResolver,
+          sentence: destination.sentence ?? DEFAULT_SENTENCE_SETTINGS(),
+        }),
     );
   }
 
@@ -208,10 +235,15 @@ export class WebhookTransport {
     destination: WebhookDestination,
     state: StateMessage,
   ): Promise<TransportAttemptResult> {
-    return this.#post(destination, (payloadFormat, templates) => {
-      if (payloadFormat === "discord") throw new TypeError("Discord has no live state");
-      return formatState(state, payloadFormat === "template" ? templates : undefined);
-    });
+    return this.#send(
+      destination,
+      () =>
+        state.target === "tap" ? { "tap.number": state.tap.number } : { "equipment.id": state.id },
+      (payloadFormat, templates) => {
+        if (payloadFormat === "discord") throw new TypeError("Discord has no live state");
+        return formatState(state, payloadFormat === "template" ? templates : undefined);
+      },
+    );
   }
 
   /** The Test button: one message through the same checks and limits as an event. */
@@ -220,13 +252,19 @@ export class WebhookTransport {
     eventId: string,
     occurredAt: string,
   ): Promise<TransportAttemptResult> {
-    return this.#post(destination, (payloadFormat, templates) =>
-      formatTestEvent(payloadFormat, eventId, occurredAt, templates),
+    return this.#send(
+      destination,
+      () => ({
+        "tap.number": SAMPLES.tap.state.tap.number,
+        "equipment.id": SAMPLES.equipment.state.id,
+      }),
+      (payloadFormat, templates) => formatTestEvent(payloadFormat, eventId, occurredAt, templates),
     );
   }
 
-  async #post(
+  async #send(
     destination: WebhookDestination,
+    pathValues: () => WebhookPathValues,
     format: (payloadFormat: PayloadFormat, templates: MessageTemplates) => string,
   ): Promise<TransportAttemptResult> {
     if (this.#stopped) return failureResult("permanent_failure", "webhook_stopped");
@@ -234,8 +272,14 @@ export class WebhookTransport {
     let url: URL;
     let body: string;
     let headers: Record<string, string>;
+    const method = destination.method ?? "POST";
     try {
-      url = parseNetworkUrl(endpoint(destination));
+      if (!WEBHOOK_METHODS.includes(method)) throw new TypeError("Invalid webhook method");
+      const address = endpoint(destination);
+      url =
+        destination.pathTemplate === false
+          ? parseNetworkUrl(address)
+          : renderWebhookUrl(address, pathValues);
       const payloadFormat = destination.payloadFormat ?? "standard";
       if (!PAYLOAD_FORMATS.includes(payloadFormat)) {
         throw new TypeError("Webhook payload format is invalid");
@@ -273,7 +317,7 @@ export class WebhookTransport {
       hostname: networkHostname(url),
       ...(url.port.length === 0 ? {} : { port: Number(url.port) }),
       path: `${url.pathname}${url.search}`,
-      method: "POST",
+      method,
       family: approved.family,
       // Node 24 enables network-family autoselection by default.  The lookup
       // closure below is deliberately pinned to one already-approved address;

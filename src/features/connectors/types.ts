@@ -1,5 +1,5 @@
 import type { EventType } from "../events/types.ts";
-import type { MappingTarget } from "../signals/mapping.ts";
+import type { BoundMappingTarget } from "../signals/mapping.ts";
 import type { TelemetryAuthorityRole } from "../telemetry/types.ts";
 
 /** The connection kinds compiled into Tapboard, as stored in `connections.adapter_id`. */
@@ -47,7 +47,7 @@ export interface ConnectionLogEntry {
 
 export type ConnectionStatusWord = "working" | "waiting" | "attention" | "off";
 
-export type ConnectionReading = MappingTarget & {
+export type ConnectionReading = BoundMappingTarget & {
   readonly metric: string;
   readonly value: number;
   readonly receivedAt: string;

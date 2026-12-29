@@ -50,6 +50,13 @@
       <% if (!broker) { %>
         <%~ include("/partials/outbound-subscriptions", { eventFields: it.eventFields, subscriptions: d.subscriptions }) %>
       <% } %>
+      <% if (!homeAssistant && !broker) { %>
+        <label class="field">HTTP method <select name="webhookMethod">
+          <% for (const method of ["POST", "PUT", "PATCH"]) { %>
+            <option<% if (d.config.webhookMethod === method) { %> selected<% } %>><%= method %></option>
+          <% } %>
+        </select></label>
+      <% } %>
       <% if (!homeAssistant) { %>
         <%~ include("/partials/outbound-private-network", { allowPrivateNetwork: d.config.allowPrivateNetwork,
           ...(broker ? { use: "Needed for a broker on your home network or VPN." } : {}) }) %>
