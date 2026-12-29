@@ -1,0 +1,173 @@
+# Tapboard v3.0.0 — Preact Frontend & Open Connectors Implementation Guide
+
+This is the approved execution roadmap and agent handoff guide for `v3.0.0` ([ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md) and [ADR-0010](adr/0010-open-connectors.md)).
+
+- **Audited baseline:** `main` @ `2f41aaee4f8e243c41935b5ea6e5463cd16d7d23` (`package.json` `1.1.0`, `CURRENT_SCHEMA_VERSION = 6`)
+- **Target integration branch:** `refactor/preact-admin` (cut from `main` **only after** the Start Gate below is complete)
+- **Target release:** `v3.0.0` (followed by `v3.1.0`–`v3.4.0` minor releases from `main`)
+
+---
+
+## 1. Start here (Agent Kickoff Playbook)
+
+If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
+
+1. **Read [`CLAUDE.md`](../CLAUDE.md), [`ADR-0009`](adr/0009-vite-preact-frontend-and-json-api.md), and [`ADR-0010`](adr/0010-open-connectors.md) first.** `CLAUDE.md` rules apply to every coding agent until PR 0 updates them on `refactor/preact-admin`.
+2. **Verify the Start Gate (Section 3) before cutting `refactor/preact-admin`:**
+   - Do **not** start PR 0 if the current BJCP judging / `flavor-vN` release has not yet been tagged and confirmed running in production (unless the operator explicitly confirms the Start Gate is cleared and supplies the production tag/SHA/schema version).
+3. **Check the PR tracker table below** and open PRs on GitHub (`gh pr list`) to find the next unfinished PR.
+4. **Target `refactor/preact-admin` for PR 0 through PR 5** (never merge `v3.0.0` work into `main` until the Cutover Plan in Section 5 is complete). Update the `State` column in the tracker table in every PR.
+5. **Run the full quality gate before opening every PR:** `npm run check`, `npm run test:e2e`, and (when Docker is available) `bash scripts/check-production-container.sh`. Keep `src/features/simulation/` current in the same PR whenever domain/UI state changes.
+
+### PR Tracker (`v3.0.0` on `refactor/preact-admin`)
+
+| Step       | PR / Milestone                          | Target Branch           | Deliverable                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | State       |
+| :--------- | :-------------------------------------- | :---------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------- |
+| **Gate**   | Production Release Gate                 | `main`                  | BJCP judging & finalized `flavor-vN` released and running in production; prod tag/SHA/schema recorded; prod DB copy captured; 4-default BJCP audit complete                                                                                                                                                                                                                                                                                                                                                                                                                        | Pending     |
+| **PR 0**   | Build Pipeline, Guardrails, Docs & ADRs | `refactor/preact-admin` | Accept `ADR-0009` & `ADR-0010`; partially supersede `ADR-0003`; update `CLAUDE.md` & docs; Vite 8 + Preact 11 exact pins; 3-way `tsconfig`; physical move to `src/shared/` + transitive purity; `/assets/app/` manifest allowlist; Origin-safe dev proxy; 3-stage distroless `Dockerfile`; `@layer` order + `check-css.ts` TSX/style rules; bundle-size CI check; Playwright CSP smoke test; `docs/v3-admin-parity-matrix.md`                                                                                                                                                      | Not started |
+| **PR 1**   | Open Connectors Core (Backend)          | `refactor/preact-admin` | `CanonicalReading` (`src/shared/telemetry/reading.ts`), unbound channel discovery buffer, webhook `PUT`/`PATCH` + path-only URL templates (`{{tap.number}}`), auto SQLite migration, Simulation parity, tests for scenarios `a`–`h` (existing Eta screens keep working)                                                                                                                                                                                                                                                                                                            | Not started |
+| **PR 2**   | Public & Guest Pages (`client/public`)  | `refactor/preact-admin` | Tested HTML shell renderer (`src/features/web/shell.ts`), `buildId` + `livePosition` bootstrap JSON (`no-store`), `?since=<livePosition>` SSE resync, stale-client reload, single-source `TapCard`/`VesselSvg`/`TapWarsBanner`/`FlavorProfile`, `/`, `/taps/:id/story` (`likes` added; `history` stripped), `/party/:code` (incl. merged BJCP UI), `/admin/login`, guest `/t/:number` 302, A11y, privacy leak tests, Public E2E                                                                                                                                                    | Not started |
+| **PR 3**   | Admin Foundation (`client/admin` Core)  | `refactor/preact-admin` | `<LocationProvider scope="/admin">`, 7-section landscape rail (`Home`, `Taps`, `Beers & Pipeline`, `Events`, `Insights`, `Display Studio`, `Hardware & Settings` + `Sandbox`), `GET /api/admin/session`, canonical error contract (`400/401/403/404/409/413/422/429/500`), `Idempotency-Key`, `X-Tapboard-Workspace` mismatch (`409`) + switch abort/reset, single `/api/admin/events` store + server close on expiry/PIN change, `EventSource` error session probe, single opaque `401` PIN curtain, `403` CSRF refresh, A11y baseline, Admin `/t/:number` & `/k/:number` routing | Not started |
+| **PR 4.1** | Admin Section: `Home`                   | `refactor/preact-admin` | `/api/admin/overview` + Concierge Home UI + Playwright E2E + Parity Matrix check-off                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Not started |
+| **PR 4.2** | Admin Section: `Taps` & Scale Check     | `refactor/preact-admin` | `/api/admin/taps/*`, mounted-only `/api/admin/scales/events` SSE tick stream, Tap Detail, Swap, Scale Check, Maintenance + E2E                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Not started |
+| **PR 4.3** | Admin Section: `Beers & Pipeline`       | `refactor/preact-admin` | `/api/admin/beverages/*`, `/api/admin/kegs/*`, `/api/admin/fills/*`, Brewfather sync, recipe file import, Weighing + E2E                                                                                                                                                                                                                                                                                                                                                                                                                                                           | Not started |
+| **PR 4.4** | Admin Section: `Events`                 | `refactor/preact-admin` | `/api/admin/tap-wars/*`, `/api/admin/tasting-parties/*` + merged BJCP host controls under unified `Events` rail + E2E                                                                                                                                                                                                                                                                                                                                                                                                                                                              | Not started |
+| **PR 4.5** | Admin Section: `Display Studio`         | `refactor/preact-admin` | `/api/admin/display/*`, CSP-safe `/admin/display/preview` iframe (0 SSE; `postMessage` origin+source verified; CSSOM `setProperty`), Move Up/Down tap ordering + E2E                                                                                                                                                                                                                                                                                                                                                                                                               | Not started |
+| **PR 4.6** | Admin Section: `Hardware & Settings`    | `refactor/preact-admin` | Unified single Connector UI (Transport → Mapping → Binding, Live Payload Inspector, Test button, HA custom headers + Taplist.io E2E tests), Equipment, System/Security/Activity Log, Simulation controls + E2E                                                                                                                                                                                                                                                                                                                                                                     | Not started |
+| **PR 5**   | Deletion Only                           | `refactor/preact-admin` | Remove `eta`, `views/` (113 files), legacy `src/features/web/admin/*` SSR handlers, and legacy `public/js/`. Deletion only—zero behavior changes                                                                                                                                                                                                                                                                                                                                                                                                                                   | Not started |
+| **Ship**   | RC Soak, Cutover & Release `v3.0.0`     | `main`                  | Execute Section 5 Cutover Plan (prod DB upgrade rehearsal, 48–72h real tablet+TV soak, off-server backup, Go/No-Go, merge `refactor/preact-admin` → `main`, tag `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                                                                          | Not started |
+
+### Post-`v3.0.0` Minor Releases (`3.x` from `main`)
+
+| Release                | Scope                                                         | Key Guardrails                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| :--------------------- | :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v3.1.0`**           | **Daily Guided Wizards, Keezer Fast-Paths & Safe Undo**       | Split-pane Tap/Swap Wizards, 1-Tap Quick Kick, persisted **Line Cleaning Mode** (hard auto-expiry timeout 45m–2h, alert suppression, automatic epoch close + detector re-baseline on exit), **Reversible Swap/Kick Undo** (blocks Undo if replacement fill has logged pours or active Tap War votes / Tasting Party link; persists 30s outbound grace delay in SQLite outbox via `deliver_after`), First-Run bulk N-Tap checklist, and optional live BJCP judge discussion rounds (if not shipped in Codex's PR).                                                                                                          |
+| **`v3.2.0`**           | **Hands-Free Weighing & 3-Tier Live Diagnostics Studio**      | Hands-free weighing lock using **sample count + sensor `measuredAt` span/age + spread tolerance** (not naive 3s wall clock; flags upstream smoothing lag); 0 ms client-side Pour-Replay "What-If" over `src/shared/telemetry/detector.ts`; Symptom Troubleshooting Playbooks; lazy-loaded chunk.                                                                                                                                                                                                                                                                                                                           |
+| **`v3.3.0`**           | **Smart Cellar Pipeline & Draft Line Calculator**             | 4-column Brew-to-Tap pipeline using accessible **"Move to…"** stage controls (zero DnD library), Conditioning Countdowns, Packaging Checklist, Draft Line Balancing & Carbonation PSI Calculator fed by bundled BJCP 2021 style ranges (`src/shared/tasting/styles.ts`, showing BJCP copyright/permission credit) + a **separate named static CO₂ volume reference table** (BJCP 2021 guidelines omit numeric CO₂ volumes), plus Guided Events touch UX polish.                                                                                                                                                            |
+| **`v3.4.0`**           | **Rich Display Studio, Insights & Offline Taproom Utilities** | Display Studio Scene Presets & Live Connected Screens Manager; pure-Preact SVG Insights dashboards (`src/shared/forecasting/forecast.ts`, cleaning calendar, pour heatmap, keg yield; lazy-loaded); **Offline PNG Taplist Export**, **Offline Printable QR/NFC Label Studio** (using already-installed `qrcode-generator@2.0.4`), **Config Snapshots & 1-click rollback**, and **Safe Staged-Boot Backup/Restore** (fresh PIN required; verify & stage `/app/data/restore.pending.sqlite3` → clean exit → pre-open boot hook takes `VACUUM INTO` safety backup, swaps DB, deletes `-wal`/`-shm`, runs forward migrations). |
+| **Backlog (Deferred)** | **External Commercial Beer APIs**                             | Untappd BYO key, Open Food Facts barcode scan, Open Brewery DB lookup — kept out of `3.x` roadmap unless explicitly requested by the owner.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+
+---
+
+## 2. Settled Owner Decisions & Versioning Hygiene
+
+### Settled Owner Decisions (Do Not Re-Litigate)
+
+1. **Current BJCP / `flavor-v5` work releases from `main` into production first.** The refactor starts after.
+2. **Open Connectors are part of `v3.0.0`** (PR 1 backend gaps + PR 4.6 unified Connector UI), not a later project.
+3. **JavaScript is required on every page**, including guest tasting / BJCP party. Do **not** build no-JS fallbacks.
+4. **Assume BJCP permission is granted.** Do **not** add a permission gate; display the BJCP 2021 copyright and permission credit in the app.
+5. **Taplist.io scope (`ADR-0010` #4g):** Generic webhook `PUT`/`PATCH` + path-only URL templates (`{{tap.number}}`) for keg-level updates; stateful multi-step catalog sync stays out of scope (Home Assistant / n8n / Node-RED).
+6. **Public Story `history` (`ADR-0009` #17):** Strip `history` completely from `GET /api/public/taps/:tapId/story`; serve pour history exclusively under `/api/admin/taps/:id/*`.
+7. **`v3.0.0` cutover bar:** Ship `v3.0.0` at 1:1 parity + 7-section IA + Open Connectors, then land Wizards/Studios in `v3.1.0`–`v3.4.0` from `main`.
+8. **Offline utilities kept in `v3.4.0`:** Keep Offline PNG Taplist Export, Offline QR/NFC Label Studio, and Config Snapshots on the `3.x` roadmap (`v3.4.0`); external commercial APIs stay in backlog.
+
+### Decoupled Versioning Hygiene
+
+| Concern                     | Canonical Identifier                                                                                                                             | Rule                                                                                        |
+| :-------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| **App Release**             | SemVer (`v3.0.0`, `v3.1.0`, …) on `refactor/preact-admin`                                                                                        | Never use a bare `v3` branch name.                                                          |
+| **Sensory / Flavor Engine** | Explicit `flavor-vN` (active at `2f41aaee`: **`flavor-v5`** — `modelVersion: "recipe-flavor-5"`, `CATALOG_VERSION: "tapboard-flavor-catalog-5"`) | Never refer to bare `v4`/`v5`; always prefix `flavor-vN`.                                   |
+| **Feature Specs & ADRs**    | Topic-prefixed (`bjcp-judging-r4`, `ADR-0009`, `ADR-0010`)                                                                                       | Match `docs/adr/00XX-<slug>.md`.                                                            |
+| **SQLite Schema**           | Monotonic integer `CURRENT_SCHEMA_VERSION`                                                                                                       | Currently `6` in `src/infrastructure/database/migrations.ts`. Append-only forever; one-way. |
+
+---
+
+## 3. Pre-Refactor Start Gate (Before Cutting `refactor/preact-admin`)
+
+Record all items below before starting PR 0:
+
+- [ ] **BJCP Judging & finalized `flavor-vN` work is tagged, released, and running cleanly in production.**
+- [ ] **Production Baseline Recorded:**
+  - Production app version / git tag: `________`
+  - Production commit SHA: `________` _(pre-BJCP audit baseline: `2f41aaee4f8e243c41935b5ea6e5463cd16d7d23`)_
+  - Production `CURRENT_SCHEMA_VERSION`: `____` _(pre-BJCP baseline: `6`)_
+  - Final `modelVersion` & `CATALOG_VERSION`: `________`
+- [ ] **Production DB Copy Captured:** Verified `VACUUM INTO` copy of the live production database stored off-server for `v3.0.0` upgrade rehearsals.
+- [ ] **Post-BJCP Merge Parity Audit (4 Locked Defaults):**
+  1. Atomic Host Publish only (zero pre-reveal aggregate/median leaks in guest JSON or SSE).
+  2. Soft-exclude with 1-tap pre-decision Restore back to `pending_review`.
+  3. Per-beer / per-round two-judge consent with zero cross-beer carry-over.
+  4. Live judge discussion rounds remain deferred to `v3.1.0` unless already shipped in the production release.
+- [ ] **Public Contract Closure Before Freeze:**
+  - PR 2 adds `likes` to `GET /api/public/taps/:tapId/story` (currently injected only into Eta at `src/features/web/public-routes.ts:133`).
+  - `PublicStoryView.sensory` is frozen as a deprecated read-only compatibility field through `v3.0.0` (eligible for removal in `v3.1.0`; `flavorProfile` + `flavor` are canonical `flavor-v5` fields).
+  - `PublicStoryView.history` is stripped from `GET /api/public/taps/:tapId/story` in PR 2; pour history moves strictly under `/api/admin/taps/:id/*`.
+
+---
+
+## 4. Branch Sync Policy, Migration Ownership & CI
+
+- **CI on `refactor/preact-admin` (Verified):** `.github/workflows/rebuild-guardrails.yml` triggers on `pull_request:` with no `branches:` filter; `check`, `e2e`, `production-container`, and `production-container-arm64` run automatically on every PR targeting `refactor/preact-admin`.
+- **Sync Cadence:** Merge `main → refactor/preact-admin` **weekly** and **immediately after any `main` hotfix or release**.
+- **Migration Number Ownership:** **`main` exclusively owns sequential `CURRENT_SCHEMA_VERSION` integers until `v3.0.0` RC freeze.**
+  - Any schema migration introduced on `refactor/preact-admin` (e.g., PR 1 connector metadata, PR 3 idempotency keys) is renumbered monotonically above `main`'s latest `CURRENT_SCHEMA_VERSION` whenever `main` merges in, updating `test/fixtures/production-container-smoke.mjs` in the same sync commit.
+  - During the `v3.0.0` RC soak window, `main` freezes schema migrations.
+
+---
+
+## 5. `v3.0.0` Cutover, Hardware Soak & Rollback Plan
+
+1. **Release Candidate (`v3.0.0-rc.1`):**
+   - After PR 5 merges into `refactor/preact-admin`, boot the `v3.0.0-rc.1` distroless image against a **copy of the live production SQLite database**.
+   - Verify clean schema upgrade, intact encrypted secrets/credentials, intact kegs/fills/pours/BJCP history, and green `npm run check`, `npm run test:e2e`, and `bash scripts/check-production-container.sh` (amd64 + arm64).
+2. **Real Hardware Soak (48–72 Hours Minimum):**
+   - Run `v3.0.0-rc.1` on the real **wall-mounted landscape tablet**, **TV display**, and a phone scanning `/t/:number` and `/k/:number` NFC tags.
+   - Verify live scale/flow telemetry, pour detection, >24h SSE stability, stale-client `buildId` reload on a test redeploy, Display Studio iframe previews under strict CSP, and zero `securitypolicyviolation` or console errors.
+3. **Pre-Cutover Off-Server Backup (Mandatory):**
+   - Run `npm run operator:backup`, copy the verified `VACUUM INTO` `.sqlite3` file **off the VPS**, and record its SHA-256 checksum.
+4. **Go / No-Go Checklist:**
+   - [ ] Production DB upgrade rehearsal passed on real DB copy.
+   - [ ] 48–72h real tablet + TV soak passed with zero unhandled errors or SSE drops.
+   - [ ] Off-server pre-upgrade backup verified (`quick_check` + `foreign_key_check`) and stored off-host.
+   - [ ] 100% of `docs/v3-admin-parity-matrix.md` rows ported or explicitly marked `dropped — owner approved`.
+   - [ ] Mystery + unpublished-BJCP leak test suite green across bootstrap, JSON, SSE, and outbound connectors.
+   - [ ] CI JS bundle budgets green (`client/public` ≤ 50 KB gz, `client/admin` core ≤ 100 KB gz).
+5. **Rollback Procedure (Migrations Are One-Way):**
+   1. Stop the `v3.0.0` container (`docker compose stop tapboard`).
+   2. Pin the previous `v1.x.y` image digest in `compose.yaml`.
+   3. Restore the off-server pre-upgrade backup: `docker compose run --rm --no-TTY tapboard node src/operator/restore.ts < pre-v3-backup.sqlite3`.
+   4. Start the previous `v1.x.y` container and confirm `GET /healthz` returns `200`.
+
+---
+
+## 6. PR 0 Detailed Execution Checklist (Copy-Paste Ready for First Agent)
+
+When executing **PR 0** on `refactor/preact-admin` (after the Start Gate is green):
+
+1. **Accept ADRs & update agent docs first:**
+   - Set `Status: Accepted` in `docs/adr/0009-vite-preact-frontend-and-json-api.md` and `docs/adr/0010-open-connectors.md`.
+   - Set `Status: Partially superseded by [ADR-0009](0009-vite-preact-frontend-and-json-api.md) (node:http and SSE retained; Eta SSR and zero-build client JS superseded)` in `docs/adr/0003-node-http-eta-ssr-and-sse.md`.
+   - Update `docs/adr/README.md` (remove `*(proposed, targeting v3.0.0)*`).
+   - Update `CLAUDE.md`, `docs/architecture.md`, `docs/development.md`, and `docs/telemetry-clients.md` so coding agents follow `ADR-0009` and `ADR-0010` throughout PRs 1–5.
+2. **Install exact-pinned frontend dependencies & verify peers (`npm ls`):**
+   - Add exact versions (no `^`/`>=`): `vite: "8.4.6"`, `preact: "11.1.1"`, `@preact/signals: "2.12.0"`, `preact-iso: "2.12.2"`, `@preact/preset-vite: "2.10.6"`.
+   - If any peer conflict surfaces against Preact 11, fall back cleanly to `preact: "10.29.8"` + `@preact/signals: "2.10.0"`.
+   - Do **not** install `preact/compat` or any drag-and-drop library.
+3. **Three-way TypeScript 7 split:**
+   - Create `tsconfig.server.json` (`NodeNext`, `types: ["node"]`, `erasableSyntaxOnly: true`), `tsconfig.shared.json` (`ES2024` only — zero `node`, zero `DOM`), and `tsconfig.client.json` (`Bundler`, `ES2024` + `DOM` + `DOM.Iterable`, `jsx: "react-jsx"`, `jsxImportSource: "preact"`).
+   - Wire all three into `npm run typecheck` and `oxlint`.
+4. **Physical move to `src/shared/` + transitive purity guardrail:**
+   - Physically move pure modules (no barrel re-exports from `src/features/`):
+     - `src/shared/telemetry/{detector,detector-config,detector-tuning,flow-detector}.ts`
+     - `src/shared/forecasting/{forecast,projections}.ts`
+     - `src/shared/scales/weighing.ts`
+     - `src/shared/story/{profile,drink-numbers}.ts` and `src/shared/story/flavor/{math,catalog-types,features,engine,recipe-flavor}.ts`
+     - `src/shared/tasting/{types,answers,styles,tasting-validation}.ts`, `src/shared/tasting-parties/{answers,comparison}.ts`, plus pure BJCP rubric/scoring calculators
+     - `src/shared/display/types.ts`
+   - Keep `src/features/story/flavor/sourced.ts` (`node:fs`) and `src/features/display/palette.ts` (`node:crypto`) strictly server-only.
+   - Update `scripts/check-architecture.sh` to enforce transitively that `src/shared/**` imports only `src/shared/**` and `client/**` imports only `client/**` and `src/shared/**`.
+5. **Vite 8 config, `/assets/app/` prefix, Origin-safe dev proxy & manifest allowlist:**
+   - Configure `vite.config.ts` with `base: "/assets/app/"`, dual entries (`client/public`, `client/admin`), `manifest: true`, and dev server on `:5173` proxying all non-Vite routes (`/`, `/admin/*`, `/taps/*`, `/party/*`, `/t/*`, `/k/*`, `/api/*`, `/assets/*`, `/healthz`) to `http://127.0.0.1:3000` with `changeOrigin: false` (paired with `TAPBOARD_EXTERNAL_ORIGIN=http://127.0.0.1:5173` + `TAPBOARD_VITE_DEV=1`).
+   - Update `src/infrastructure/http/static-assets.ts` to read Vite's `manifest.json` at startup and register hashed `/assets/app/*` chunks with `Cache-Control: public, max-age=31536000, immutable`.
+6. **3-Stage Distroless `Dockerfile` & `Dockerfile.dev`:**
+   - `Dockerfile`: `client-builder` (`npm ci` + `npm run build:client`) → `server-deps` (`npm ci --omit=dev --ignore-scripts`, preserving `better-sqlite3@13.2.0` bundled Node-API prebuilds) → `gcr.io/distroless/nodejs24-debian13:nonroot` (`USER 1000:1000`, root-owned read-only `/app`, writable `/app/data`).
+   - `Dockerfile.dev`: run `npm run build:client` during image build so `:3000` works standalone.
+7. **CSS `@layer` order, strict CSP, bundle budget & Playwright CSP gate:**
+   - Ensure `public/css/tokens.css` begins with `@layer tokens, base, components, features;` before any rules.
+   - Extend `scripts/check-css.ts` to scan `client/**/*.tsx` and ban string `style="..."` props in TSX (CSSOM object `style={{ ... }}` only).
+   - Update `src/infrastructure/http/security/headers.ts` with complete production CSP (`default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; form-action 'self'`, relaxing only `frame-src 'self'` on `/admin/display*` and `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN` on `/admin/display/preview`).
+   - Add `scripts/check-bundle-size.ts` to `npm run check` (`client/public` ≤ 50 KB gz hard cap, `client/admin` core ≤ 100 KB gz hard cap).
+   - Update `npm run test:e2e` to run `npm run build:client` first and add a Playwright `securitypolicyviolation` smoke test.
+8. **Commit `docs/v3-admin-parity-matrix.md`:**
+   - Inventory 100% of current Admin routes, forms, settings, empty states, and error states across `src/features/web/admin/` (42 files) and `views/admin/` (58 files), mapping every row to PR 4.1–4.6 or marking `dropped — owner approved`.
