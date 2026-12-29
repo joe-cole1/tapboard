@@ -120,7 +120,8 @@ test("ADR-0010 b: a pulse delta input is configured with the existing mapping fo
   page,
 }) => {
   await signIn(page);
-  await addTap(page, 64);
+  const tapNumber = 92;
+  await addTap(page, tapNumber);
   const webhook = await addWebhook(page, "Pulse delta meter");
   expect(await webhook.send({ pulses: 0 })).toBe(202);
   await page.getByRole("link", { name: "Edit mapping" }).click();
@@ -128,15 +129,17 @@ test("ADR-0010 b: a pulse delta input is configured with the existing mapping fo
   await pulse.getByLabel("Field", { exact: true }).fill("pulses");
   await pulse.getByLabel("What it is").selectOption("pulses_delta:ml");
   await pulse.getByRole("textbox", { name: "Scale", exact: true }).fill("10");
-  await pulse.getByLabel("Belongs to").selectOption("tap:64");
+  await pulse.getByLabel("Belongs to").selectOption(`tap:${tapNumber}`);
   await page.getByRole("button", { name: "Save mapping" }).click();
   await expect(page.getByText("Mapping saved.")).toBeVisible();
   expect(await webhook.send({ pulses: 0 })).toBe(200);
   expect(await webhook.send({ pulses: 12 })).toBe(200);
   await page.reload();
-  await expect(page.getByRole("row", { name: /pulses 12/u })).toContainText("Tap 64 flow");
+  await expect(page.getByRole("row", { name: /pulses 12/u })).toContainText(
+    `Tap ${tapNumber} flow`,
+  );
   await page.goto("/admin/taps");
-  await page.getByRole("link", { name: "Open Tap 64", exact: true }).click();
+  await page.getByRole("link", { name: `Open Tap ${tapNumber}`, exact: true }).click();
   await page.getByRole("link", { name: "Identity", exact: true }).click();
   await page.locator("summary", { hasText: "Retire Tap" }).click();
   await page.getByRole("button", { name: "Retire Tap" }).click();
