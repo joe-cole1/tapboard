@@ -44,21 +44,21 @@ The server, shared and client configs use NodeNext, ES2024-only and Bundler with
 
 ## Checks and tests
 
-| Command                                      | What it does                                                                                                                                            |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bash scripts/agent-check.sh`                | Quiet iteration check: parallel static gates, client bundle check, and git-diff targeted unit tests (falls back to all unit tests on shared changes).   |
-| `bash scripts/agent-check.sh --e2e <spec>`   | Quiet UI/route iteration check: static gates, bundle check, unit tests, and specified Playwright spec(s) with `--max-failures=3`.                       |
-| `bash scripts/agent-check.sh --preflight`    | Quiet pre-PR gate: static gates, bundle check, whitespace, full unit suite, and relevant E2E specs (auto-escalates on shared changes, with 1 retry).    |
-| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, client bundle budgets and unit tests. CI runs the same gate.     |
-| `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                                                     |
-| `node --test test/<name>.test.ts`            | One test file.                                                                                                                                          |
-| `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                                          |
-| `npm run check:bundle-size`                  | Builds the client and checks the gzip totals of both entries and their static dependencies.                                                             |
-| `npm run check:css`                          | The stylesheet rules only (`scripts/check-css.ts`).                                                                                                     |
-| `npm run format`                             | Rewrites files with Prettier.                                                                                                                           |
-| `npm run test:e2e`                           | Builds the production client and runs Playwright against a fixture server on port 4176 (`TAPBOARD_E2E_PORT` changes it).                                |
-| `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                    |
-| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                          |
+| Command                                      | What it does                                                                                                                                          |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bash scripts/agent-check.sh`                | Quiet iteration check: parallel static gates, client bundle check, and git-diff targeted unit tests (falls back to all unit tests on shared changes). |
+| `bash scripts/agent-check.sh --e2e <spec>`   | Quiet UI/route iteration check: static gates, bundle check, unit tests, and specified Playwright spec(s) with `--max-failures=3`.                     |
+| `bash scripts/agent-check.sh --preflight`    | Quiet pre-PR gate: static gates, bundle check, whitespace, full unit suite, and relevant E2E specs (auto-escalates on shared changes, with 1 retry).  |
+| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, client bundle budgets and unit tests. CI runs the same gate.   |
+| `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                                                   |
+| `node --test test/<name>.test.ts`            | One test file.                                                                                                                                        |
+| `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                                        |
+| `npm run check:bundle-size`                  | Builds the client and checks the gzip totals of both entries and their static dependencies.                                                           |
+| `npm run check:css`                          | The stylesheet rules only (`scripts/check-css.ts`).                                                                                                   |
+| `npm run format`                             | Rewrites files with Prettier.                                                                                                                         |
+| `npm run test:e2e`                           | Builds the production client and runs Playwright against a fixture server on port 4176 (`TAPBOARD_E2E_PORT` changes it).                              |
+| `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                  |
+| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                        |
 
 `npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--fix` to run `npm run format` (Prettier `--write`) before checking, and `--full-e2e` with `--preflight` to force all Playwright specs.
 
