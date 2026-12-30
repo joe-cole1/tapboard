@@ -2,7 +2,7 @@
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { saveLive } from "./helpers.ts";
+import { refreshMeasuredTap, saveLive } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
@@ -10,7 +10,7 @@ async function login(page: Page, options: { readonly manualSubmit?: boolean } = 
   await page.goto("/admin/login");
   await expect(page).toHaveURL(/\/admin\/login$/u);
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
 async function openTapNameForm(page: Page, waitForAutosave = true): Promise<Locator> {
@@ -111,7 +111,6 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   const page = await context.newPage();
   await login(page, { manualSubmit: true });
   for (const [route, activeHref] of [
-    ["overview", "/admin/overview"],
     ["integrations", "/admin/connections"],
     ["beverages", "/admin/beverages"],
     ["kegs", "/admin/keg-room"],
@@ -141,7 +140,7 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   await expect(page.getByRole("heading", { name: /Normal form Tap/u })).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
-  await page.goto("/admin/overview");
+  await page.goto("/admin");
   await expect(page).toHaveURL(/\/admin\/login$/u);
   await context.close();
 });
@@ -154,6 +153,7 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
   await login(page);
 
   // What needs attention comes first, and only when something does.
+  await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
   const attention = page.locator("#attention-heading");
   if (await attention.count()) {
     const taps = (await page.locator("#tap-summary-heading").boundingBox())!;
@@ -227,6 +227,7 @@ test("mobile Admin navigation is modal while open and Beverage rows have a safe 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await login(page);
+  await page.goto("/admin/taps");
 
   const sidebar = page.locator("[data-admin-sidebar]");
   await expect(sidebar).toHaveJSProperty("inert", true);
@@ -262,6 +263,7 @@ test("mobile Admin navigation is modal while open and Beverage rows have a safe 
 test("targeted updates preserve the graphic node and On Deck updates do not rebuild the grid", async ({
   browser,
 }) => {
+  await refreshMeasuredTap();
   const context = await browser.newContext();
   const publicPage = await context.newPage();
   await publicPage.goto("/");
@@ -632,6 +634,7 @@ test("an unavailable replay is reconciled from the authoritative dashboard on re
 test("local display preferences are prepaint, strict, persistent, resettable, and cross-tab", async ({
   browser,
 }) => {
+  await refreshMeasuredTap();
   const context = await browser.newContext();
   await context.addInitScript(() => {
     if (location.hostname === "127.0.0.1") {

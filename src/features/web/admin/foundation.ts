@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { clientAddress } from "../../../infrastructure/http/security/client-address.ts";
@@ -12,32 +12,11 @@ import { ApplicationError } from "../../../shared/errors.ts";
 import type { AdminSession } from "../../../shared/web/admin.ts";
 import { requireAdminOrigin, requireWorkspace } from "../../admin-api/guards.ts";
 import type { AuthenticatedSession } from "../../auth/service.ts";
-import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../../display/palette.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import { createPublicShell } from "../shell.ts";
 import { cookieValue } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
-
-export type AdminShellDependencies = Pick<
-  WebRouteDependencies,
-  "publicShell" | "displayService" | "liveUpdates"
->;
-
-export function sendAdminShell(
-  dependencies: AdminShellDependencies,
-  response: ServerResponse,
-): void {
-  const shell = dependencies.publicShell ?? createPublicShell(undefined, false, false);
-  const livePosition = dependencies.liveUpdates.position();
-  const display = dependencies.displayService.getSettings();
-  shell.sendAdmin(response, 200, {
-    title: `Admin · ${display.tapboardName}`,
-    themeColors: ADMIN_THEME_COLORS,
-    stylesheet: displayStylesheetHref(display.theme, display.accent, display.font),
-    livePosition,
-    data: { page: "admin", siteName: display.tapboardName },
-  });
-}
+import { sendAdminShell } from "./shell.ts";
 
 export const ADMIN_SECTIONS = [
   "taps",

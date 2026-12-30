@@ -80,6 +80,7 @@ export class AdminClient {
   readonly offline = signal(false);
   readonly generation = signal(0);
   readonly changes = signal(0);
+  readonly overviewChanges = signal(0);
   readonly #buildId: string;
   #position: string;
   #session: AdminSession | undefined;
@@ -120,6 +121,7 @@ export class AdminClient {
     this.#session = undefined;
     this.#closeStream();
     this.changes.value = 0;
+    this.overviewChanges.value = 0;
     this.generation.value += 1;
   }
 
@@ -204,8 +206,8 @@ export class AdminClient {
     }
   }
 
-  async get<T>(path: string): Promise<T> {
-    return this.#request<T>(path, "GET", undefined, undefined);
+  async get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.#request<T>(path, "GET", undefined, undefined, signal);
   }
 
   async mutate<T>(
@@ -221,25 +223,28 @@ export class AdminClient {
     method: "GET" | MutationMethod,
     body: string | undefined,
     key: string | undefined,
+    callerSignal?: AbortSignal,
   ): Promise<T> {
     const session = this.#session;
     if (session === undefined) throw new DOMException("Admin session changed", "AbortError");
-    const signal = this.#pending.signal;
+    const signal = callerSignal
+      ? AbortSignal.any([this.#pending.signal, callerSignal])
+      : this.#pending.signal;
     const attempt = (csrfToken: string) =>
       json<T>(path, {
         method,
         signal,
-        ...(method === "GET"
-          ? {}
-          : {
-              ...(body === undefined ? {} : { body }),
-              headers: {
+        ...(body === undefined ? {} : { body }),
+        headers: {
+          "x-tapboard-workspace": session.workspace,
+          ...(method === "GET"
+            ? {}
+            : {
                 "content-type": "application/json",
                 "x-csrf-token": csrfToken,
-                "x-tapboard-workspace": session.workspace,
                 ...(key === undefined ? {} : { "idempotency-key": key }),
-              },
-            }),
+              }),
+        },
       });
 
     try {
@@ -321,7 +326,12 @@ export class AdminClient {
     };
     heard();
     stream.addEventListener("error", lost);
-    stream.addEventListener("heartbeat", () => heard());
+    stream.addEventListener("heartbeat", () => {
+      if (this.#source !== stream) return;
+      heard();
+      // Counts and equipment status can change without an existing targeted event.
+      this.overviewChanges.value += 1;
+    });
     stream.addEventListener("hello", (event: MessageEvent<string>) => {
       if (this.#source !== stream) return;
       heard(event);
@@ -330,6 +340,7 @@ export class AdminClient {
         lost();
         return;
       }
+      if (this.offline.peek()) this.overviewChanges.value += 1;
       this.offline.value = false;
     });
     for (const name of eventNames) {
@@ -343,6 +354,8 @@ export class AdminClient {
           name === "resync"
         )
           this.changes.value += 1;
+        if (name !== "display.updated" && name !== "tap_wars.updated")
+          this.overviewChanges.value += 1;
       });
     }
   }

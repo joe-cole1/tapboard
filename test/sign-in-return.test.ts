@@ -14,6 +14,10 @@ const app = (context: TestContext) => adminApp(context, openDatabase(":memory:")
 
 void test("only a page of this Tapboard is a place to return to", () => {
   for (const path of [
+    "/admin",
+    "/admin/?tab=home",
+    "/admin?view=all&view=two&search=a%20b",
+    "/admin/overview?q=old",
     "/admin/keg-room",
     "/admin/taps/1?tab=sensors",
     "/k/3",
@@ -59,7 +63,9 @@ void test("an old message is not repeated after signing in", () => {
     signInLocation("/admin/taps/1?tab=sensors&error=Not+saved&notice=x"),
     `/admin/login?next=${encodeURIComponent("/admin/taps/1?tab=sensors")}`,
   );
-  assert.equal(signInLocation("/admin/overview"), "/admin/login");
+  assert.equal(signInLocation("/admin"), "/admin/login");
+  const bookmark = "/admin/overview?view=all&view=two&q=a%20b";
+  assert.equal(signInLocation(bookmark), `/admin/login?next=${encodeURIComponent(bookmark)}`);
 });
 
 void test("signing in returns to the page that asked for it, also after a wrong PIN", async (context) => {
@@ -86,12 +92,12 @@ void test("signing in returns to the page that asked for it, also after a wrong 
   assert.equal(location.searchParams.get("next"), wanted);
   assert.equal(location.searchParams.get("error"), "Sign-in failed.");
   assert.equal((await signIn("1234", wanted)).location, wanted);
-  assert.equal((await signIn("1234", "//evil.test/admin/")).location, "/admin/overview");
+  assert.equal((await signIn("1234", "//evil.test/admin/")).location, "/admin");
 });
 
 void test("someone who is already signed in goes straight to the page", async (context) => {
   const admin = await app(context);
   const redirect = (path: string) => admin.redirect(path);
   assert.equal(await redirect("/admin/login?next=%2Fadmin%2Ftaps"), "/admin/taps");
-  assert.equal(await redirect("/admin/login?next=https%3A%2F%2Fevil.test"), "/admin/overview");
+  assert.equal(await redirect("/admin/login?next=https%3A%2F%2Fevil.test"), "/admin");
 });

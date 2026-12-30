@@ -112,21 +112,19 @@ export type RegisterAuthenticationRoutesDependencies = Pick<
   | "router"
   | "trustedProxies"
 >;
-export type RegisterOverviewPagesDependencies = Pick<
+export type AdminOverviewDependencies = Pick<
   WebRouteDependencies,
   | "authService"
   | "connectionService"
   | "dashboardService"
-  | "displayService"
   | "equipmentService"
   | "fillService"
   | "healthService"
   | "kegService"
   | "logger"
-  | "renderer"
+  | "publicShell"
   | "router"
   | "tapService"
-  | "telemetryService"
 >;
 export type RegisterConnectionPagesDependencies = Pick<
   WebRouteDependencies,
@@ -437,12 +435,9 @@ export type RegisterAdminFormPageDependencies = Pick<
 >;
 export type RegisterAdminGetDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "displayService" | "logger" | "renderer" | "router"
->;
-export type RenderAdminNotFoundDependencies = Pick<
-  WebRouteDependencies,
-  "displayService" | "renderer"
->;
+  "authService" | "displayService" | "logger" | "router" | "publicShell"
+> &
+  Partial<Pick<WebRouteDependencies, "liveUpdates">>;
 export type RunAdminAutosaveDependencies = Pick<
   WebRouteDependencies,
   "authService" | "canonicalOrigin" | "logger"

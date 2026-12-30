@@ -49,6 +49,7 @@ test("on a phone the menu button opens the drawer below the header and turns int
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);
+  await page.goto("/admin/taps");
   const menu = page.getByRole("button", { name: "Admin menu", exact: true });
   const sidebar = page.locator("[data-admin-sidebar]");
   const openIcon = menu.locator('[data-menu-icon="open"]');
@@ -123,7 +124,6 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
     .getAttribute("href");
 
   const cases: readonly [string, readonly (readonly [string, string])[]][] = [
-    ["/admin/overview", []],
     ["/admin/taps", []],
     [tapHref!, [["Taps", "/admin/taps"]]],
     ["/admin/taps/new", [["Taps", "/admin/taps"]]],

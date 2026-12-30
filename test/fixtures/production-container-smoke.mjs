@@ -327,7 +327,7 @@ async function login(credentials) {
     body: new URLSearchParams({ pin: credentials.pin }),
   });
   check(
-    response.status === 303 && response.headers.get("location") === "/admin/overview",
+    response.status === 303 && response.headers.get("location") === "/admin",
     "stdin-pin-login",
   );
   const setCookies = response.headers.getSetCookie();
@@ -379,6 +379,16 @@ async function verifyAdminShell(headers) {
     authenticated === true && csrfToken === headers["x-csrf-token"] && workspace === "live",
     "admin-session",
   );
+  const overview = await api("/api/admin/overview", headers);
+  check(
+    overview.health === "empty" &&
+      overview.taps.length === 0 &&
+      overview.kegRoom.length === 4 &&
+      overview.connections.length === 2,
+    "admin-home-overview",
+  );
+  const bookmark = await request("/admin/overview?view=home", { headers });
+  check(bookmark.status === 200 && (await bookmark.text()).includes(entry), "admin-home-bookmark");
 }
 
 async function verifySavedKeg(headers) {

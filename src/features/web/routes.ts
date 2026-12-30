@@ -14,7 +14,7 @@ import {
   registerAdminTastingPartyPages,
 } from "./admin/tasting-parties.ts";
 import { registerAuthenticationRoutes } from "./authentication-routes.ts";
-import { registerOverviewPages, registerAdminEventRoutes } from "./admin/overview.ts";
+import { registerAdminOverview, registerAdminEventRoutes } from "./admin/overview.ts";
 import { registerConnectionMapping } from "./admin/connection-mapping.ts";
 import { registerConnectionOutputs } from "./admin/connection-outputs.ts";
 import { registerConnectionPages, registerConnectionMutations } from "./admin/connections.ts";
@@ -59,7 +59,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerAuthenticationRoutes(dependencies);
   registerAdminFoundation(dependencies);
   // Preserve the original page and API registration pass.
-  registerOverviewPages(dependencies);
+  registerAdminOverview(dependencies);
   registerConnectionPages(dependencies);
   registerBeveragePages(dependencies);
   registerTastings(dependencies);

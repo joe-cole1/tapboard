@@ -196,7 +196,7 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   );
   await f.admin.post(`${page}/start`, {});
   assert.equal((await card()).health, "degraded");
-  assert.match(await f.admin.get("/admin/overview"), /Scale is being checked/u);
+  assert.match(await f.admin.get("/api/admin/overview"), /Scale is being checked/u);
   assert.match(await f.admin.get(`/admin/taps/${tap}/sensors`), /Finish the check/u);
 
   // Empty, this scale says −0.8 kg, and 20 lb weighs 8 kg on it.

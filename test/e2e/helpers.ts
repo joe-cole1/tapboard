@@ -1,12 +1,62 @@
 /// <reference lib="dom" />
 
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, request, type Locator, type Page } from "@playwright/test";
+import type { AdminSession } from "../../src/shared/web/admin.ts";
 
 /** Signs in through the JavaScript keypad, which submits once four digits are typed. */
 export async function signIn(page: Page): Promise<void> {
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
+}
+
+/** Gives the measured fixture a current reading before specs that require fresh telemetry. */
+export async function refreshMeasuredTap(): Promise<void> {
+  const origin = `http://127.0.0.1:${process.env.TAPBOARD_E2E_PORT ?? "4176"}`;
+  const client = await request.newContext({ baseURL: origin });
+  try {
+    const login = await client.post("/admin/login", {
+      headers: { origin },
+      form: { pin: "1234" },
+      maxRedirects: 0,
+    });
+    expect(login.status()).toBe(303);
+    const sessionResponse = await client.get("/api/admin/session");
+    expect(sessionResponse.ok()).toBe(true);
+    const session = (await sessionResponse.json()) as AdminSession;
+    expect(session.workspace).toBe("live");
+    const sourcesResponse = await client.get("/api/admin/telemetry/sources");
+    expect(sourcesResponse.ok()).toBe(true);
+    const { sources } = (await sourcesResponse.json()) as {
+      sources: readonly { id: string; name: string }[];
+    };
+    const source = sources.find(({ name }) => name === "Private fixture source");
+    if (!source) throw new Error("Expected the measured fixture telemetry source.");
+    const rotate = await client.post(`/api/admin/telemetry/sources/${source.id}/rotate`, {
+      headers: {
+        origin,
+        "x-csrf-token": session.csrfToken,
+        "x-tapboard-workspace": session.workspace,
+      },
+      data: {},
+    });
+    expect(rotate.ok()).toBe(true);
+    const { replacementToken } = (await rotate.json()) as { replacementToken: string };
+    const now = new Date().toISOString();
+    const reading = await client.post("/api/v1/telemetry/taps/1", {
+      headers: { authorization: `Bearer ${replacementToken}` },
+      data: {
+        client_sample_id: `fresh-fixture-${now}`,
+        measured_at: now,
+        measurement: { kind: "remaining_volume", value: 12_000, unit: "ml" },
+        temperature: { value: 4, unit: "c" },
+      },
+    });
+    expect(reading.ok()).toBe(true);
+    await expect(reading.json()).resolves.toMatchObject({ outcome: "accepted", duplicate: false });
+  } finally {
+    await client.dispose();
+  }
 }
 
 /** The element's computed colours, and what each named role resolves to in its scope. */
@@ -221,6 +271,6 @@ export async function signInForEta(page: Page): Promise<void> {
     maxRedirects: 0,
   });
   expect(response.status()).toBe(303);
-  expect(response.headers().location).toBe("/admin/overview");
-  await page.goto("/admin/overview");
+  expect(response.headers().location).toBe("/admin");
+  await page.goto("/admin/taps");
 }

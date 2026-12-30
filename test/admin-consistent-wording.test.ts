@@ -11,6 +11,7 @@ import {
 import { beverageTypeLabel } from "../src/features/web/admin/beverage-presentation.ts";
 import { filterForm, timestampLabel } from "../src/features/web/admin/presentation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
@@ -34,12 +35,12 @@ void test("Overview, the Connections list and a connection's page use the same s
     configure();
     const list = await admin.get("/admin/connections");
     const page = await admin.get("/admin/connections/default");
-    const card = await admin.get("/admin/overview");
+    const home = JSON.parse(await admin.get("/api/admin/overview")) as AdminOverview;
     assert.equal(/<td><span[^>]*class="badge[^"]*">([^<]+)</u.exec(list)?.[1], label);
     assert.match(page, new RegExp(`data-autosave-text="statusLabel"[^>]*>${label}</span>`, "u"));
-    assert.match(
-      card,
-      new RegExp(`Needs attention</span><strong class="card__value">${overview}<`, "u"),
+    assert.equal(
+      home.connections.find(({ label }) => label === "Needs attention")?.value,
+      overview,
     );
   }
 });
@@ -146,7 +147,7 @@ void test("Admin and public pages carry the favicon and theme-color, and the ico
 void test("sidebar group labels are not headings, so each page's <h1> comes first", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const html = await admin.get("/admin/overview");
+  const html = await admin.get("/admin/taps");
   const headings = [...html.matchAll(/<h([1-6])\b/gu)].map((match) => match[1]);
   assert.equal(headings[0], "1");
   assert.equal(headings.filter((level) => level === "1").length, 1);

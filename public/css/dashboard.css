@@ -1,10 +1,11 @@
 @layer features {
   main[data-dashboard] {
+    --bottom-line-height: 3rem;
     display: flex;
     min-height: calc(100dvh - 3.25rem);
     flex-direction: column;
     padding: var(--space-4) clamp(0.75rem, 3vw, 3rem)
-      calc(2.625rem + var(--space-4) + max(0.5rem, env(safe-area-inset-bottom)));
+      calc(var(--bottom-line-height) + var(--space-4) + max(0.5rem, env(safe-area-inset-bottom)));
   }
   /* Nothing on the bottom line: the cards take its space. */
   main[data-dashboard]:has(> .on-deck[hidden]) {
@@ -540,8 +541,8 @@
     bottom: max(0.5rem, env(safe-area-inset-bottom));
     left: clamp(0.75rem, 3vw, 3rem);
     display: flex;
-    /* The same with and without the Pause button of a long line. */
-    min-height: 2.625rem;
+    /* Reserve space for the Pause button and a horizontal scrollbar. */
+    min-height: var(--bottom-line-height);
     min-width: 0;
     align-items: center;
     gap: var(--space-3);

@@ -11,7 +11,7 @@ async function login(page: Page, options: { readonly manualSubmit?: boolean } = 
   if (options.manualSubmit) return signInForEta(page);
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
 async function startWar(page: Page, firstTap: number, secondTap: number): Promise<void> {

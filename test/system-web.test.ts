@@ -105,7 +105,7 @@ async function login(f: Fixture, pin = "1234"): Promise<AdminBrowser> {
     body: new URLSearchParams({ pin }),
   });
   assert.equal(response.status, 303);
-  assert.equal(response.headers.get("location"), "/admin/overview");
+  assert.equal(response.headers.get("location"), "/admin");
   return browserFromResponse(f, response);
 }
 

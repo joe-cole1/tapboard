@@ -9,7 +9,7 @@ test("integration status refreshes stay out of the public header while Admin and
   browser,
   page,
 }) => {
-  const adminContext = await browser.newContext({ javaScriptEnabled: false });
+  const adminContext = await browser.newContext();
   const admin = await adminContext.newPage();
   let restoreTap: (() => Promise<void>) | undefined;
   try {

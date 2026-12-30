@@ -1,5 +1,5 @@
 // Every Admin page names what it shows, in a brewer's words, with one main action.
-import type { AdminTag } from "../src/shared/web/admin.ts";
+import type { AdminOverview, AdminTag } from "../src/shared/web/admin.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
@@ -158,7 +158,6 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
   const tap = `/admin/taps/${room.tap.id}`;
   const porter = `/admin/beverages/${room.porter.beverage.id}`;
   return [
-    ["/admin/overview", "Overview", "Overview"],
     ["/admin/keg-room", "Keg Room", "Keg Room"],
     ["/admin/keg-room?state=ended", "History · Keg Room", "Keg Room"],
     ["/admin/keg-room/kegs", "Kegs · Keg Room", "Kegs"],
@@ -370,11 +369,11 @@ void test("Overview lists exactly the Taps that need attention, in the words of 
   const database = openDatabase(":memory:");
   const room = await taproom(context, database);
   database.execute("DELETE FROM health_check_state");
-  // The Connections part of the page always has a "Needs attention" count.
-  const tapsPart = (html: string) => html.slice(0, html.indexOf(">Connections</h2>"));
-  const none = tapsPart(await room.admin.get("/admin/overview"));
-  assert.doesNotMatch(none, />Needs attention</u);
-  assert.match(none, /No Tap reports its health yet\./u);
+  const overview = async () =>
+    JSON.parse(await room.admin.get("/api/admin/overview")) as AdminOverview;
+  const none = await overview();
+  assert.deepEqual(none.attention, []);
+  assert.equal(none.health, "unreported");
 
   const badge = (html: string, start: string, end: string) => {
     const from = html.indexOf(start);
@@ -390,16 +389,14 @@ void test("Overview lists exactly the Taps that need attention, in the words of 
 
   setHealth(database, room.tap.id, "healthy", "none");
   setHealth(database, room.spare.id, "healthy", "none");
-  const healthy = tapsPart(await room.admin.get("/admin/overview"));
-  assert.doesNotMatch(healthy, />Needs attention</u);
-  assert.match(healthy, /All Taps are healthy\./u);
+  const healthy = await overview();
+  assert.deepEqual(healthy.attention, []);
+  assert.equal(healthy.health, "healthy");
   assert.deepEqual([await tapsList(), await tapPage()], ["Healthy", "Healthy"]);
 
   // One healthy Tap says nothing about the others.
   database.prepare<[string]>("DELETE FROM health_check_state WHERE tap_id = ?").run(room.spare.id);
-  const partly = await room.admin.get("/admin/overview");
-  assert.match(partly, /No Tap needs attention\./u);
-  assert.doesNotMatch(partly, /All Taps are healthy/u);
+  assert.equal((await overview()).health, "partial");
 
   for (const [state, severity, word] of [
     ["degraded", "info", "Needs attention"],
@@ -407,15 +404,12 @@ void test("Overview lists exactly the Taps that need attention, in the words of 
     ["active", "critical", "Critical"],
   ] as const) {
     setHealth(database, room.tap.id, state, severity);
-    const html = await room.admin.get("/admin/overview");
-    const heading = html.indexOf('id="attention-heading"');
-    assert.ok(heading > 0 && heading < html.indexOf('id="tap-summary-heading"'), "listed first");
-    const section = html.slice(heading, html.indexOf("</section>", heading));
-    assert.match(section, /Tap 1/u);
-    assert.doesNotMatch(section, /Tap 2/u);
-    assert.match(section, /Low keg level/u);
-    assert.doesNotMatch(html, /All Taps are healthy/u);
-    assert.equal(badge(html, '<ul class="attention-list">', "</ul>"), word);
+    const view = await overview();
+    assert.equal(view.health, "attention");
+    assert.deepEqual(
+      view.attention.map(({ title, checksLabel, badge }) => [title, checksLabel, badge.label]),
+      [["Tap 1 — Left", "Low keg level", word]],
+    );
     assert.deepEqual([await tapsList(), await tapPage()], [word, word]);
   }
 });
@@ -516,11 +510,11 @@ void test("Overview says a reading is old instead of claiming the keg is low", a
   const room = await taproom(context, database);
   setHealth(database, room.tap.id, "degraded", "info");
   database.execute("UPDATE health_check_state SET reason_code = 'stale_measurement'");
-  const attention = /<section[^>]*attention-heading[\s\S]*?<\/section>/u.exec(
-    await room.admin.get("/admin/overview"),
-  )?.[0];
-  assert.match(attention ?? "", /The last reading is old/u);
-  assert.doesNotMatch(attention ?? "", /Low keg level/u);
+  const view = JSON.parse(await room.admin.get("/api/admin/overview")) as AdminOverview;
+  assert.deepEqual(
+    view.attention.map(({ checksLabel }) => checksLabel),
+    ["The last reading is old"],
+  );
 });
 
 void test("Flavor selects legacy values on the five-stop scale without changing storage", async (context) => {

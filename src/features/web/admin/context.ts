@@ -60,7 +60,7 @@ export function messageLocation(path: string, kind: "notice" | "error", message:
 }
 
 const SIGN_IN_PATH = "/admin/login";
-const AFTER_SIGN_IN = "/admin/overview";
+const AFTER_SIGN_IN = "/admin";
 const MAX_RETURN_PATH = 512;
 const THIS_TAPBOARD = "http://tapboard.local";
 
@@ -70,8 +70,7 @@ const THIS_TAPBOARD = "http://tapboard.local";
  */
 export function safeReturnPath(value: string | null | undefined): string | undefined {
   if (!value || value.length > MAX_RETURN_PATH || /[\\\s\p{Cc}]/u.test(value)) return undefined;
-  if (value === "/admin") return value;
-  if (!/^\/(?:admin|t|k)\//u.test(value)) return undefined;
+  if (!/^\/(?:admin(?:[/?#]|$)|[tk]\/)/u.test(value)) return undefined;
   let url: URL;
   let path: string;
   try {
@@ -81,7 +80,9 @@ export function safeReturnPath(value: string | null | undefined): string | undef
     return undefined;
   }
   // As a browser reads it, with every ".." followed: still there, and no second host.
-  if (!/^\/(?:admin|t|k)\/[^/]/u.test(path) || path.includes("//")) return undefined;
+  if (path !== "/admin" && path !== "/admin/" && !/^\/(?:admin|t|k)\/[^/]/u.test(path))
+    return undefined;
+  if (path.includes("//")) return undefined;
   if (path.includes("..") || path.includes("\\")) return undefined;
   if (path.startsWith(SIGN_IN_PATH) || path.startsWith("/admin/logout")) return undefined;
   // As the parser writes it: a header takes no other letters than these.
@@ -93,13 +94,14 @@ export function signInLocation(requested: string | undefined): string {
   const safe = safeReturnPath(requested);
   if (safe === undefined) return SIGN_IN_PATH;
   const url = new URL(safe, THIS_TAPBOARD);
-  url.searchParams.delete("notice");
-  url.searchParams.delete("error");
+  for (const name of ["notice", "error"]) {
+    if (url.searchParams.has(name)) url.searchParams.delete(name);
+  }
   const next = `${url.pathname}${url.search}`;
   return next === AFTER_SIGN_IN ? SIGN_IN_PATH : `${SIGN_IN_PATH}?next=${encodeURIComponent(next)}`;
 }
 
-/** The page after signing in: the one asked for, or Overview. */
+/** The page after signing in: the one asked for, or Home. */
 export const afterSignIn = (next: string | null | undefined): string =>
   safeReturnPath(next) ?? AFTER_SIGN_IN;
 

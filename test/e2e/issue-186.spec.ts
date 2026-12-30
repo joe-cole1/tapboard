@@ -9,7 +9,7 @@ const LONG_NAME = "Weihenstephaner Hefeweissbier Dunkel";
 async function login(page: Page): Promise<void> {
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
 async function closeCurrentWar(page: Page): Promise<void> {

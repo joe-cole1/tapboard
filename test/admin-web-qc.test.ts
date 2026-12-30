@@ -1,3 +1,4 @@
+import type { AdminOverview } from "../src/shared/web/admin.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -190,6 +191,7 @@ const tap = {
   lineDiameterMm: 4,
   notes: "Line note & <tag>",
   activeAssignment: null,
+  levelPausedAt: null,
   createdAt: "2026-08-01T00:00:00.000Z",
   updatedAt: "2026-08-01T00:00:00.000Z",
 };
@@ -400,6 +402,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
 
   const authService = {
     authenticateSession(token: string) {
+      return token === SESSION_TOKEN ? session : undefined;
+    },
+    validateSession(token: string) {
       return token === SESSION_TOKEN ? session : undefined;
     },
     authorizeCookieMutation(input: {
@@ -795,7 +800,6 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   }
 
   for (const [path, heading] of [
-    ["/admin/overview", "Overview"],
     ["/admin/beverages", "Beverages"],
     ["/admin/kegs", "Kegs"],
     ["/admin/taps", "Taps"],
@@ -806,27 +810,20 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     assert.match(html, new RegExp(`<h1>${heading}</h1>`));
   }
 
-  const overviewResponse = await fetch(`${base}/admin/overview`, { headers: getHeaders });
+  const overviewResponse = await fetch(`${base}/api/admin/overview`, { headers: getHeaders });
   assert.equal(overviewResponse.status, 200);
-  const overviewHtml = await overviewResponse.text();
-  // What needs attention comes first.
-  assert.ok(
-    overviewHtml.indexOf('id="attention-heading"') <
-      overviewHtml.indexOf('id="tap-summary-heading"'),
+  const overview = (await overviewResponse.json()) as AdminOverview;
+  assert.deepEqual(
+    overview.attention.map(({ title, badge, checksLabel }) => [title, badge.label, checksLabel]),
+    [
+      ["Tap 3 — QC Tap", "Warning", "Low keg level"],
+      ["Tap 5 — Informational QC Tap", "Needs attention", "Low keg level"],
+    ],
   );
-  assert.match(overviewHtml, /Low keg level/);
-  const attentionHtml = overviewHtml.slice(
-    overviewHtml.indexOf('id="attention-heading"'),
-    overviewHtml.indexOf('id="tap-summary-heading"'),
+  assert.equal(
+    overview.taps.find(({ title }) => title.endsWith("Retired QC Tap"))?.badge.label,
+    "Retired",
   );
-  assert.match(attentionHtml, /Low keg level/);
-  // Overview lists the same Taps, with the same words, as the Taps list: a degraded Tap needs
-  // attention there too, whatever severity its check has.
-  assert.match(attentionHtml, /badge--warning">Warning<[\s\S]*?QC Tap/u);
-  assert.match(attentionHtml, />Needs attention<\/span>[\s\S]*?Informational QC Tap/u);
-  assert.doesNotMatch(attentionHtml, /Retired QC Tap/);
-  assert.doesNotMatch(overviewHtml, />low_keg</u);
-  assert.match(overviewHtml, /Retired QC Tap[\s\S]*?badge badge--muted">Retired</u);
 
   const connectionsResponse = await fetch(`${base}/admin/connections`, { headers: getHeaders });
   assert.equal(connectionsResponse.status, 200);

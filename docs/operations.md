@@ -339,7 +339,7 @@ Retention runs one bounded pass per minute. Reading history (hourly and daily mi
 
 Guests see only whether the display itself works: the public header says **Offline** while a page has lost its connection to Tapboard, and clears it when the connection returns. A card says how old its last reading is once the reading reaches the Tap's **scale availability** "degraded after" limit (five minutes by default).
 
-**Admin → Overview** lists the Taps that need attention, each with its reason, and shows connectivity, which summarizes enabled Tap input checks, every enabled Brewfather account, and outbound destinations marked **Required** (off by default):
+**Admin → Home** lists the Taps and Equipment that need attention, each with its reason and a link to its details. It also shows connectivity, which summarizes enabled Tap input checks, every enabled Brewfather account, and outbound destinations marked **Required** (off by default):
 
 | Indicator                      | Meaning                                                                                                                                                |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |

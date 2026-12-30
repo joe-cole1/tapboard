@@ -8,7 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function signIn(page: Page): Promise<void> {
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
 test("accent circles keep their own colour on hover and theme cards drive the preview", async ({
@@ -60,6 +60,7 @@ test("accent circles keep their own colour on hover and theme cards drive the pr
 test("the menu button collapses the sidebar on desktop and brings it back", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page);
+  await page.goto("/admin/taps");
   const sidebar = page.locator("[data-admin-sidebar]");
   const menu = page.getByRole("button", { name: "Admin menu", exact: true });
   await expect(menu).toHaveAttribute("aria-expanded", "true");
