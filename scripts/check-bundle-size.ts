@@ -14,23 +14,35 @@ for (const area of ["public", "admin"] as const) {
   const visited = new Set<string>();
   const scripts = new Set<string>();
 
-  // Initial load follows static imports. Lazy chunks have their own load boundary.
+  // The Public budget covers all guest routes. The Admin budget follows static imports.
   while (pending.length > 0) {
     const key = pending.pop()!;
     if (visited.has(key)) continue;
     visited.add(key);
     const chunk = manifest.get(key);
     if (!chunk) throw new Error(`Missing initial Vite chunk: ${key}`);
-    if (chunk.file.endsWith(".js")) scripts.add(chunk.file);
+    if (chunk.file.endsWith(".js")) scripts.add(resolve(root, chunk.file));
     pending.push(...chunk.imports);
+    if (area === "public") pending.push(...chunk.dynamicImports);
+  }
+
+  if (area === "public") {
+    for (const name of [
+      "public-reload",
+      "preference-bootstrap",
+      "judging-party",
+      "judging",
+      "tasting-party",
+    ])
+      scripts.add(fileURLToPath(new URL(`../public/js/${name}.js`, import.meta.url)));
   }
 
   const bytes = [...scripts].reduce(
-    (size, file) => size + gzipSync(readFileSync(resolve(root, file))).byteLength,
+    (size, file) => size + gzipSync(readFileSync(file)).byteLength,
     0,
   );
   const cap = hardCaps[area];
-  const result = `client/${area} initial JavaScript: ${bytes} / ${cap} bytes gzipped (${scripts.size} files)`;
+  const result = `client/${area} ${area === "admin" ? "initial " : ""}JavaScript: ${bytes} / ${cap} bytes gzipped (${scripts.size} files)`;
   if (bytes > cap) {
     process.stderr.write(`${result}. Bundle size limit exceeded.\n`);
     process.exitCode = 1;

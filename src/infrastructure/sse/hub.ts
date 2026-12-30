@@ -23,6 +23,7 @@ export interface SseHubOptions<C extends SseClientContext = SseClientContext> {
 }
 export interface SsePublishOptions {
   readonly dirtyKey?: string;
+  readonly id?: string;
 }
 export interface SseEvent extends SsePublishOptions {
   readonly name: string;
@@ -65,7 +66,7 @@ interface Client<C> {
 const HEARTBEAT_FRAME = "event: heartbeat\ndata: {}\n\n";
 const EVENT_NAME = /^[A-Za-z][A-Za-z0-9_.-]*$/u;
 
-function eventFrame(name: string, value: unknown): string {
+function eventFrame(name: string, value: unknown, id?: string): string {
   if (!EVENT_NAME.test(name)) throw new TypeError("Invalid SSE event name");
   let json: string | undefined;
   try {
@@ -74,7 +75,8 @@ function eventFrame(name: string, value: unknown): string {
     json = undefined;
   }
   if (json === undefined) throw new TypeError("SSE event value must be JSON serializable");
-  return `event: ${name}\ndata: ${json}\n\n`;
+  if (id !== undefined && !/^[\w.-]+$/u.test(id)) throw new TypeError("Invalid SSE event id");
+  return `${id === undefined ? "" : `id: ${id}\n`}event: ${name}\ndata: ${json}\n\n`;
 }
 
 export class SseHub<C extends SseClientContext = SseClientContext> {
@@ -148,13 +150,13 @@ export class SseHub<C extends SseClientContext = SseClientContext> {
       this.#remove(client);
       return false;
     }
-    for (const { name, value, dirtyKey } of missed)
-      if (this.#clients.has(client)) this.#send(client, eventFrame(name, value), dirtyKey);
+    for (const { name, value, dirtyKey, id } of missed)
+      if (this.#clients.has(client)) this.#send(client, eventFrame(name, value, id), dirtyKey);
     return true;
   }
 
   publish(name: string, value: unknown, options: SsePublishOptions = {}): void {
-    const frame = eventFrame(name, value);
+    const frame = eventFrame(name, value, options.id);
     for (const client of [...this.#clients]) this.#send(client, frame, options.dirtyKey);
   }
   stats(): SseHubStats {
@@ -205,7 +207,13 @@ export class SseHub<C extends SseClientContext = SseClientContext> {
       if (index >= 0) {
         const old = client.queue[index]!;
         client.bytes -= old.bytes;
-        client.queue[index] = { frame, bytes, dirtyKey };
+        // Sequenced events must stay ordered for Last-Event-ID replay.
+        if (frame.startsWith("id: ")) {
+          client.queue.splice(index, 1);
+          client.queue.push({ frame, bytes, dirtyKey });
+        } else {
+          client.queue[index] = { frame, bytes, dirtyKey };
+        }
         client.bytes += bytes;
         this.#overflow(client);
         return;

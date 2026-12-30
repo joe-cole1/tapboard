@@ -5,7 +5,7 @@ import {
   type RecipeEstimate,
   type TastingAxis,
 } from "../../../shared/story/flavor/recipe-flavor.ts";
-import { recipeMass, recipeNumber } from "../recipe-presentation.ts";
+import { recipeMass, recipeNumber } from "../../../shared/web/recipe-presentation.ts";
 import { measurementText, type UnitSystem } from "./units.ts";
 
 const missing = {

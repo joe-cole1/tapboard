@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 
 import { signInLocation, safeReturnPath } from "../src/features/web/admin/context.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
 const FORM = {
@@ -70,7 +71,9 @@ void test("signing in returns to the page that asked for it, also after a wrong 
   assert.equal(asked.location, `/admin/login?next=${encodeURIComponent(wanted)}`);
 
   const page = await request("GET", asked.location ?? "");
-  assert.match(page.body, /name="next" value="\/admin\/keg-room\/kegs\?status=active&amp;page=1"/u);
+  const login = publicBootstrap(page.body).data;
+  assert.equal(login.page, "login");
+  if (login.page === "login") assert.equal(login.next, wanted);
 
   const signIn = (pin: string, next: string) =>
     request("POST", "/admin/login", {

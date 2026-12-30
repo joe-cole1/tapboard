@@ -3,6 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { addBroker, addReadKey, signIn } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 // A broker from adding it to a reading and live state, and a program that asks with a read key.
 
@@ -30,9 +31,7 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       };
       if (javaScriptEnabled) await signIn(page);
       else {
-        await page.goto("/admin/login");
-        await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-        await page.getByRole("button", { name: "Sign in" }).click();
+        await signInForEta(page);
       }
       await page.goto("/admin/taps/new");
       await page.getByLabel("Tap number").fill(String(tapNumber));

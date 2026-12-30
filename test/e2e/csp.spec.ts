@@ -37,7 +37,7 @@ test("production CSP permits compiled Preact entries on the public and Admin sur
 
   for (const [area, path, title] of [
     ["public", "/", "Tapboard"],
-    ["admin", "/admin/login", "Tapboard Admin"],
+    ["public", "/admin/login", "Admin sign in"],
   ] as const) {
     const response = await page.goto(path);
     expect(response?.status()).toBe(200);
@@ -48,27 +48,18 @@ test("production CSP permits compiled Preact entries on the public and Admin sur
     expect(asset.status()).toBe(200);
     expect(asset.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
 
-    // PR 0 adds the entries. The actual shells arrive in PRs 2 and 3.
-    await page.evaluate(
-      ({ area, assetUrl }) => {
-        const root = document.createElement("div");
-        root.id = "tapboard-root";
-        root.dataset.area = area;
-        document.body.append(root);
-        const entry = document.createElement("script");
-        entry.type = "module";
-        entry.src = assetUrl;
-        document.head.append(entry);
-      },
-      { area, assetUrl },
-    );
+    await expect(page.locator('script[data-public-entry][src="' + assetUrl + '"]')).toHaveCount(1);
     await expect(page.locator("#tapboard-root h1")).toHaveText(title);
+    expect(response?.headers()["cache-control"]).toBe("no-store");
     const violations = await page.evaluate((): unknown =>
       Reflect.get(window, "tapboardTestCspViolations"),
     );
     expect(violations).toEqual([]);
   }
 
+  const admin = await request.get("/assets/app/" + manifest.get(CLIENT_ENTRIES.admin)!.file);
+  expect(admin.status()).toBe(200);
+  expect(admin.headers()["cache-control"]).toBe("public, max-age=31536000, immutable");
   expect(pageErrors).toEqual([]);
   expect((await request.get("/assets/app/manifest.json")).status()).toBe(404);
   expect((await request.get("/assets/app/not-an-entry-aaaaaaaa.js")).status()).toBe(404);

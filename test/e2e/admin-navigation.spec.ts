@@ -5,12 +5,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { signIn } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 async function signInWithoutJavaScript(page: Page): Promise<void> {
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await signInForEta(page);
 }
 
 /** The wide-screen breadcrumb as [label, href]; the current page has no href. */

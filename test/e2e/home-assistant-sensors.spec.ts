@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { addHomeAssistant, signIn } from "./helpers.ts";
 import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
+import { signInForEta } from "./helpers.ts";
 
 // A sensor that is already in Home Assistant, from picking it to a reading, as the operator does it.
 
@@ -25,9 +26,7 @@ for (const [width, tapNumber, javaScriptEnabled] of [
     test("a sensor is picked, mapped and gives a reading", async ({ page }, info) => {
       if (javaScriptEnabled) await signIn(page);
       else {
-        await page.goto("/admin/login");
-        await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-        await page.getByRole("button", { name: "Sign in" }).click();
+        await signInForEta(page);
       }
       await page.goto("/admin/taps/new");
       await page.getByLabel("Tap number").fill(String(tapNumber));

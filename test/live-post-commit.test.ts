@@ -130,10 +130,13 @@ void test("public live events contain only the named dirty-target contract", () 
   });
   assert.equal(
     writes.at(-1),
-    'event: telemetry.updated\ndata: {"tapId":"00000000-0000-4000-8000-000000000001"}\n\n',
+    `id: ${live.position()}\nevent: telemetry.updated\ndata: {"tapId":"00000000-0000-4000-8000-000000000001"}\n\n`,
   );
   live.publish({ name: "tap_wars.updated", target: "tap-wars" });
-  assert.equal(writes.at(-1), 'event: tap_wars.updated\ndata: {"target":"tap-wars"}\n\n');
+  assert.equal(
+    writes.at(-1),
+    `id: ${live.position()}\nevent: tap_wars.updated\ndata: {"target":"tap-wars"}\n\n`,
+  );
   const serialized = writes.join("");
   for (const forbidden of [
     "sourceId",
@@ -238,11 +241,16 @@ void test("tap live-event coalescing retains distinct header-affecting semantics
   const tapId = "00000000-0000-4000-8000-000000000001";
   assert.equal(live.connectPublic(response as never), true);
   live.publish({ name: "health.updated", tapId });
+  const healthPosition = live.position();
   live.publish({ name: "fill.updated", tapId });
   writable = true;
   for (const listener of listeners.get("drain") ?? []) listener();
-  assert.ok(writes.includes(`event: health.updated\ndata: {"tapId":"${tapId}"}\n\n`));
-  assert.ok(writes.includes(`event: fill.updated\ndata: {"tapId":"${tapId}"}\n\n`));
+  assert.ok(
+    writes.includes(`id: ${healthPosition}\nevent: health.updated\ndata: {"tapId":"${tapId}"}\n\n`),
+  );
+  assert.ok(
+    writes.includes(`id: ${live.position()}\nevent: fill.updated\ndata: {"tapId":"${tapId}"}\n\n`),
+  );
   live.stop();
 });
 
@@ -275,14 +283,15 @@ void test("a page that connects late gets only what changed since it was rendere
   // Many changes of one kind are one event, in the order of the latest.
   live.publish({ name: "ondeck.updated", target: "ondeck" });
   live.publish({ name: "tap.updated", tapId: second });
+  const secondTapPosition = live.position();
   live.publish({ name: "ondeck.updated", target: "ondeck" });
   const events = [
-    `event: tap.updated\ndata: {"tapId":"${second}"}\n\n`,
-    'event: ondeck.updated\ndata: {"target":"ondeck"}\n\n',
+    `id: ${secondTapPosition}\nevent: tap.updated\ndata: {"tapId":"${second}"}\n\n`,
+    `id: ${live.position()}\nevent: ondeck.updated\ndata: {"target":"ondeck"}\n\n`,
   ];
   assert.deepEqual(missed(live, rendered), events);
   assert.deepEqual(missed(live, start), [
-    `event: tap.updated\ndata: {"tapId":"${first}"}\n\n`,
+    `id: ${rendered}\nevent: tap.updated\ndata: {"tapId":"${first}"}\n\n`,
     ...events,
   ]);
 
@@ -310,7 +319,11 @@ void test("a page from another run, or with an unreadable position, is told to r
     `${run}.99`,
     "x".repeat(10_000),
   ])
-    assert.deepEqual(missed(live, since), ["event: resync\ndata: {}\n\n"], since.slice(0, 60));
+    assert.deepEqual(
+      missed(live, since),
+      [`id: ${live.position()}\nevent: resync\ndata: {}\n\n`],
+      since.slice(0, 60),
+    );
   before.stop();
   live.stop();
 });

@@ -1,8 +1,9 @@
 import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { readFormBody } from "../../infrastructure/http/form.ts";
-import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
+import { redirect } from "../../infrastructure/http/html.ts";
 import { parseCookieHeader } from "../../infrastructure/http/security/cookie.ts";
 import { validateMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { isApplicationError } from "../../shared/errors.ts";
@@ -17,6 +18,8 @@ import {
   type TastingPartyService,
 } from "../tasting-parties/service.ts";
 import { common } from "../../shared/tasting/answers.ts";
+import type { CasualPage } from "../../shared/web/party.ts";
+import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
 import { requestUrl } from "./admin/context.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
@@ -24,7 +27,8 @@ import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-vie
 type Dependencies = Pick<
   WebRouteDependencies,
   | "router"
-  | "renderer"
+  | "liveUpdates"
+  | "publicShell"
   | "canonicalOrigin"
   | "displayService"
   | "storyService"
@@ -63,23 +67,21 @@ function setPartyHeaders(response: ServerResponse) {
 }
 
 export function showPartyPage(
-  d: Pick<Dependencies, "displayService" | "renderer">,
+  d: Pick<Dependencies, "displayService" | "publicShell" | "liveUpdates">,
   response: ServerResponse,
   status: number,
   title: string,
-  data: Readonly<Record<string, unknown>> = {},
+  data: Omit<CasualPage, "title"> = {},
+  livePosition = d.liveUpdates.position(),
 ) {
   const { theme, accent, font } = d.displayService.getSettings();
-  sendHtml(
-    response,
-    status,
-    d.renderer.render("/public/party", {
-      title,
-      stylesheet: displayStylesheetHref(theme, accent, font),
-      ...data,
-    }),
-    { "x-robots-tag": "noindex, nofollow" },
-  );
+  const shell = d.publicShell ?? createPublicShell(undefined, false, false);
+  shell.send(response, status, {
+    title: title + " · Tapboard",
+    stylesheet: displayStylesheetHref(theme, accent, font),
+    data: { page: "party", party: { title, ...data } },
+    livePosition,
+  });
 }
 
 export function registerPartyRoutes(
@@ -112,6 +114,7 @@ export function registerPartyRoutes(
     error: string | null,
     draft?: { id: string; choices: PartyAnswer; none: boolean },
     draftStatus = 409,
+    livePosition = d.liveUpdates.position(),
   ) {
     const identity = view.identity && d.storyService.getPartyDrink(view.identity);
     if (view.identity && !identity)
@@ -134,26 +137,29 @@ export function registerPartyRoutes(
       draft ? draftStatus : 200,
       identity?.beverageName || "Tasting party",
       {
-        path,
-        facts,
         error,
-        answered: !!view.answer,
-        answerId: shown?.id ?? randomUUID(),
         predictions: view.predictions !== null,
-        style,
-        bars: view.axes.map((key) => ({
-          key,
-          ...TASTING_AXES[key],
-          selected: shown?.choices.stops[key],
-          shown: view.predictions?.stops[key],
-          style: partyStyleRange(style, key),
-        })),
-        suggestions,
-        picks: shown?.choices.words ?? [],
-        tinted,
-        extra: vocabulary.filter((word) => !suggestions.includes(word)),
-        none: draft?.none ?? shown?.choices.words?.length === 0,
+        style: style && { name: style.name, source: style.source },
+        form: {
+          path,
+          facts,
+          answered: !!view.answer,
+          answerId: shown?.id ?? randomUUID(),
+          bars: view.axes.map((key) => ({
+            key,
+            ...TASTING_AXES[key],
+            selected: shown?.choices.stops[key],
+            shown: view.predictions?.stops[key],
+            style: partyStyleRange(style, key),
+          })),
+          suggestions,
+          picks: shown?.choices.words ?? [],
+          tinted,
+          extra: vocabulary.filter((word) => !suggestions.includes(word)),
+          none: draft?.none ?? shown?.choices.words?.length === 0,
+        },
       },
+      livePosition,
     );
   }
 
@@ -166,11 +172,19 @@ export function registerPartyRoutes(
   });
   d.router.get("/party/:code", (request, response, { code }) => {
     setPartyHeaders(response);
+    const livePosition = d.liveUpdates.position();
+    const wantsJson =
+      requestUrl(request).searchParams.get("view") === "results" &&
+      request.headers.accept === "application/json";
+    const present = (status: number, title: string, data: Omit<CasualPage, "title"> = {}) => {
+      if (wantsJson) sendJson(response, status, { title, ...data });
+      else showPartyPage(d, response, status, title, data, livePosition);
+    };
     try {
       if (d.partyJudgingService.isUnified(code!)) return unified(request, response, code!);
       const { token, receipt } = partyCookies(request);
       const view = d.tastingPartyService.guest(code!, token);
-      if (view.state === "unknown") return showPartyPage(d, response, 404, "Party link not found");
+      if (view.state === "unknown") return present(404, "Party link not found");
       const path = "/party/" + code;
       const query = requestUrl(request).searchParams;
       const notice = query.get("feedback") ?? "";
@@ -181,31 +195,31 @@ export function registerPartyRoutes(
       if (view.state !== "open" || (view.answer && !editing)) {
         const result = d.tastingPartyService.comparison(code!, token, receipt);
         if (!result) {
-          return showPartyPage(d, response, 200, "This tasting party has ended");
+          return present(200, "This tasting party has ended");
         }
         if (result.receipt !== receipt)
           setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
         const style = partyStyle(d.storyService, result.identity, result.styleCode);
-        return showPartyPage(d, response, 200, "Answer saved", {
+        return present(200, "Answer saved", {
           editHref: result.phase === "voting" ? path + "?edit=1" : null,
           refreshHref: path,
           phase: result.phase,
           immediate: result.immediate,
-          style,
+          style: style && { name: style.name, source: style.source },
           comparison: {
             bars: comparisonBars(result.axes, result.answer, result.group, style),
             words: result.answer.words,
             group: result.group,
             approved: result.phase === "approved",
-            personal: true,
           },
         });
       }
+      if (wantsJson) return present(200, "Tasting party");
       if (!token) offerCookie(response, path);
-      showForm(response, path, view, error);
+      showForm(response, path, view, error, undefined, 409, livePosition);
     } catch {
       if (response.headersSent) response.destroy();
-      else showPartyPage(d, response, 500, "Tasting party unavailable");
+      else present(500, "Tasting party unavailable");
     }
   });
   d.router.post("/party/:code", async (request, response, { code }) => {

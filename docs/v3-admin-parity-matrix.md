@@ -4,6 +4,13 @@ Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae156
 
 Routes below use literal prefixes and colon-prefixed parameters. A list of suffixes in braces enumerates routes under the preceding prefix. Authentication, session recovery, workspace switching, redirects and common form errors also depend on PRs 2 and 3. Cover these in the owning section's E2E flow against both Live and Simulation when the operation is available in both.
 
+## PR 2 · Public and guest pages
+
+- The Preact login serves `GET /admin/login` and retains the existing PIN POST, throttling, safe return path and session cookies. Browser coverage includes keypad, keyboard, settings return and CSP.
+- Guest `GET /t/:number` redirects to Story or the dashboard. Signed-in Tap and Keg tag actions stay in Eta pending their owning phases below.
+- Public Story carries a numeric like count. The existing Admin Tap History and Keg Room fill pages retain authorized pour history and household-local dates.
+- Casual and BJCP guest tabs, submissions, fragment recovery and participant switches run through the public client. Host moderation, publication, and print continue using their existing handlers. The public shell privacy tests verify guest projections with and without an Admin session.
+
 ## Route and action inventory
 
 ### PR 4.1 · Home and shared navigation

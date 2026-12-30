@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 
 async function signIn(page: Page) {
   await page.goto("/admin/login");
@@ -135,10 +136,11 @@ test("blind scoring, independent publication, lost first response and shared-dev
     const replacementLinks = new Set<string>();
     for (const response of replays) {
       expect(response.status).toBe(200);
-      const page = await response.text();
-      expect(page).toContain("Receipt #003");
-      const link = page.match(/\/party\/recover#[A-Za-z0-9_-]{43}/u)?.[0];
-      if (link) replacementLinks.add(link);
+      const page = publicBootstrap(await response.text()).data;
+      expect(page.page).toBe("recovery");
+      if (page.page !== "recovery") throw new Error("Expected an authorized recovery response.");
+      expect(page.party.receipt).toBe("003");
+      if (page.party.recoveryLink) replacementLinks.add(page.party.recoveryLink);
     }
     expect(replacementLinks.size).toBe(1);
     const denied = await send("A".repeat(43));

@@ -3,6 +3,7 @@
 import { expect, test as base } from "@playwright/test";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
 import { colours } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 interface TapVisibility {
   readonly tapIds: readonly string[];
@@ -14,10 +15,7 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
     const context = await browser.newContext({ javaScriptEnabled: false });
     const admin = await context.newPage();
     try {
-      await admin.goto("/admin/login");
-      await admin.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-      await admin.getByRole("button", { name: "Sign in" }).click();
-      await expect(admin).toHaveURL(/\/admin\/overview$/u);
+      await signInForEta(admin);
       const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
       const response = await admin.request.get("/api/public/dashboard");
       expect(response.ok()).toBe(true);
@@ -60,12 +58,11 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
   },
 });
 
-test("mobile Settings reaches PIN, System and simulation controls from an empty dashboard without JavaScript", async ({
+test("mobile Settings reaches PIN, System and simulation controls from an empty dashboard", async ({
   browser,
   tapVisibility,
 }) => {
   const context = await browser.newContext({
-    javaScriptEnabled: false,
     viewport: { width: 390, height: 844 },
   });
   const page = await context.newPage();
@@ -108,7 +105,6 @@ test("mobile Settings reaches PIN, System and simulation controls from an empty 
     // Settings opens System, so signing in leads there.
     await expect(page).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Fsystem$/u);
     await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/admin\/system$/u);
     await page
       .getByRole("navigation", { name: "Admin", exact: true })

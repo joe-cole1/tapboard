@@ -9,7 +9,7 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { readFormBody } from "../../infrastructure/http/form.ts";
-import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
+import { redirect } from "../../infrastructure/http/html.ts";
 import { clientAddress } from "../../infrastructure/http/security/client-address.ts";
 import { parseCookieHeader } from "../../infrastructure/http/security/cookie.ts";
 import { validateMutationOrigin } from "../../infrastructure/http/security/origin.ts";
@@ -23,12 +23,17 @@ import { TASTING_AXES } from "../../shared/story/flavor/recipe-flavor.ts";
 import { common } from "../../shared/tasting/answers.ts";
 import { judgingFormLimits, revisionRequest } from "./admin/judging.ts";
 import { requestUrl } from "./admin/context.ts";
+import type { JudgingPage, RecoveryPage } from "../../shared/web/party.ts";
+import { DISCUSSION_SPREAD } from "../../shared/judging/scoring.ts";
+import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
 import { evaluationView } from "./judging-view.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
 
 type Dependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
+  | "liveUpdates"
   | "canonicalOrigin"
   | "trustedProxies"
   | "router"
@@ -77,6 +82,7 @@ class PartyLimits {
 
 export function registerUnifiedParties(d: Dependencies) {
   const service = d.partyJudgingService;
+  const shell = d.publicShell ?? createPublicShell(undefined, false, false);
   const limits = new PartyLimits();
   const secure = d.canonicalOrigin?.startsWith("https://") ? "; Secure" : "";
 
@@ -104,25 +110,32 @@ export function registerUnifiedParties(d: Dependencies) {
   function view(
     response: ServerResponse,
     status: number,
-    data: Readonly<Record<string, unknown>>,
-    template = "/public/judging-party",
+    data:
+      | { readonly page: "judging"; readonly party: JudgingPage }
+      | { readonly page: "recovery"; readonly party: RecoveryPage },
+    livePosition = d.liveUpdates.position(),
   ) {
     const { theme, accent, font } = d.displayService.getSettings();
-    sendHtml(
-      response,
-      status,
-      d.renderer.render(template, {
-        stylesheet: displayStylesheetHref(theme, accent, font),
-        ...data,
-      }),
-      { "x-robots-tag": "noindex, nofollow" },
-    );
+    response.setHeader("x-robots-tag", "noindex, nofollow");
+    shell.send(response, status, {
+      title:
+        data.page === "judging"
+          ? (data.party.title ?? "Tasting party") + " · Tapboard"
+          : "Private recovery link · Tapboard",
+      stylesheet: displayStylesheetHref(theme, accent, font),
+      data,
+      livePosition,
+    });
+  }
+
+  function errorPage(response: ServerResponse, status: number, error: string) {
+    view(response, status, { page: "judging", party: { error } });
   }
 
   function rate(response: ServerResponse, key: string, maximum: number, period: number) {
     if (limits.consume(key, maximum, period)) return true;
     response.setHeader("retry-after", String(Math.ceil(period / 1000)));
-    view(response, 429, { error: "Too many requests. Wait a moment and try again." });
+    errorPage(response, 429, "Too many requests. Wait a moment and try again.");
     return false;
   }
 
@@ -143,19 +156,16 @@ export function registerUnifiedParties(d: Dependencies) {
     clearDraft?: string,
     moveDrafts?: { from: string; to: string },
   ) {
-    view(
-      response,
-      200,
-      {
-        code,
+    view(response, 200, {
+      page: "recovery",
+      party: {
         path: rootPath(code),
         receipt: String(receipt).padStart(3, "0"),
         recoveryLink: d.canonicalOrigin + "/party/recover#" + recovery,
         clearDraft,
         moveDrafts,
       },
-      "/public/party-recovery",
-    );
+    });
   }
 
   function guestPage(
@@ -168,8 +178,17 @@ export function registerUnifiedParties(d: Dependencies) {
       status?: number;
       draft?: Readonly<Record<string, string>>;
       clearDraft?: string;
+      livePosition?: string;
     } = {},
   ) {
+    // Return before preparing any personal page data for a revoked credential.
+    if (guest.blocked)
+      return view(
+        response,
+        options.status ?? 200,
+        { page: "judging", party: { blocked: true, error: options.error } },
+        options.livePosition,
+      );
     const discussion = LIVE_JUDGING_DISCUSSION ? guest.discussion : null;
     const q = requestUrl(request).searchParams;
     const draft = options.draft ?? {};
@@ -230,78 +249,110 @@ export function registerUnifiedParties(d: Dependencies) {
         : guest.answer?.choices;
     const tinted = guest.predictions?.words ?? [];
     const suggestions = [...new Set([...tinted, ...common])];
-    view(response, options.status ?? 200, {
-      path,
-      section,
-      error: options.error,
-      clearDraft:
-        options.clearDraft ??
-        (q.get("saved") === "1"
-          ? q.get("section") === "casual"
-            ? casualDraftKey
-            : discussion?.status !== "pending"
-              ? scoreDraftKey
-              : null
-          : null),
-      title: guest.identity ?? "Tasting party",
-      partyScope: "party:" + code + ":",
-      blocked: guest.blocked,
-      anonymous: guest.participant === null,
-      hasEntry: !!guest.entry,
-      receipt: guest.participant && String(guest.participant.receipt).padStart(3, "0"),
-      entry: guest.entry && entryView(guest.entry, guest.mystery),
-      editor:
-        guest.entry &&
-        evaluationView(guest.entry, guest.evaluation, guest.revision, draft, guest.mystery),
-      hasSheet: !!guest.evaluation,
-      showScoreForm,
-      scoring: guest.scoring,
-      casualOpen: guest.casualOpen,
-      canScore: guest.canScore,
-      editingCasual,
-      scoreDraftKey,
-      discussion,
-      withdrawal: LIVE_JUDGING_DISCUSSION ? guest.withdrawal : null,
-      allowGuess: guest.mystery,
-      setupFields: [
-        { key: "operation", value: discussion ? "discussion" : "structured" },
-        ...(discussion ? [{ key: "round", value: discussion.roundId }] : []),
-      ],
-      casual: {
-        facts,
-        path: path + "/casual",
-        draftKey: casualDraftKey,
-        answerId: draft.id ?? randomUUID(),
-        answered: !!guest.answer,
-        style,
-        bars: guest.axes.map((key) => ({
-          key,
-          ...TASTING_AXES[key],
-          selected: picks?.stops[key],
-          shown: guest.predictions?.stops[key],
-          style: partyStyleRange(style, key),
-        })),
-        suggestions,
-        picks: picks?.words ?? [],
-        tinted,
-        extra: vocabulary.filter((word) => !suggestions.includes(word)),
-        none: picks?.words?.length === 0,
+    const editor =
+      guest.entry &&
+      evaluationView(
+        guest.entry,
+        guest.evaluation,
+        guest.revision,
+        Object.fromEntries(
+          Object.entries(draft).filter(([key]) =>
+            /^(?:displayName|realName|email|bjcpId|judgeStatus|otherCredentials|remember|submissionId|inspection|styleGuess|(?:score|observation|descriptor|fault|scale|qualification)\.[A-Za-z -]+)$/u.test(
+              key,
+            ),
+          ),
+        ),
+        guest.mystery,
+      );
+    const result = guest.result;
+    view(
+      response,
+      options.status ?? 200,
+      {
+        page: "judging",
+        party: {
+          path,
+          section,
+          error: options.error,
+          clearDraft:
+            options.clearDraft ??
+            (q.get("saved") === "1"
+              ? q.get("section") === "casual"
+                ? casualDraftKey
+                : discussion?.status !== "pending"
+                  ? scoreDraftKey
+                  : null
+              : null),
+          title: guest.identity ?? "Tasting party",
+          partyScope: "party:" + code + ":",
+          blocked: guest.blocked,
+          receipt: guest.participant && String(guest.participant.receipt).padStart(3, "0"),
+          entry: guest.entry && entryView(guest.entry, guest.mystery),
+          editor: editor && {
+            ...editor,
+            judge: editor.judge && {
+              displayName: editor.judge.displayName,
+              status: editor.judge.status,
+            },
+          },
+          hasSheet: !!guest.evaluation,
+          showScoreForm,
+          scoring: guest.scoring,
+          casualOpen: guest.casualOpen,
+          canScore: guest.canScore,
+          editingCasual,
+          scoreDraftKey,
+          allowGuess: guest.mystery,
+          setupFields: [
+            { key: "operation", value: discussion ? "discussion" : "structured" },
+            ...(discussion ? [{ key: "round", value: discussion.roundId }] : []),
+          ],
+          casual: {
+            facts,
+            path: path + "/casual",
+            draftKey: casualDraftKey,
+            answerId: draft.id ?? randomUUID(),
+            answered: !!guest.answer,
+            bars: guest.axes.map((key) => ({
+              key,
+              ...TASTING_AXES[key],
+              selected: picks?.stops[key],
+              shown: guest.predictions?.stops[key],
+              style: partyStyleRange(style, key),
+            })),
+            suggestions,
+            picks: picks?.words ?? [],
+            tinted,
+            extra: vocabulary.filter((word) => !suggestions.includes(word)),
+            none: picks?.words?.length === 0,
+          },
+          comparison: guest.answer
+            ? {
+                bars: comparisonBars(guest.axes, guest.answer.choices, guest.group, style),
+                words: guest.answer.choices.words,
+                group: guest.group,
+                approved: guest.phase === "approved",
+              }
+            : null,
+          result: result && {
+            headline: result.headline,
+            classification: result.classification,
+            count: result.count,
+            consensus: result.consensus,
+            average: result.average,
+            categories: result.categories,
+            wideSpread: result.maximum - result.minimum > DISCUSSION_SPREAD,
+          },
+          publicationVersion: guest.publicationVersion,
+          notice: q.get("saved") === "1" ? "Your evaluation is saved." : null,
+        },
       },
-      comparison: guest.answer && {
-        bars: comparisonBars(guest.axes, guest.answer.choices, guest.group, style),
-        words: guest.answer.choices.words,
-        group: guest.group,
-        approved: guest.phase === "approved",
-        personal: true,
-      },
-      result: guest.result,
-      publicationVersion: guest.publicationVersion,
-      notice: q.get("saved") === "1" ? "Your evaluation is saved." : null,
-    });
+      options.livePosition,
+    );
   }
 
   d.router.get("/party/recover", (_request, response) =>
-    view(response, 200, { landing: true }, "/public/party-recovery"),
+    view(response, 200, { page: "recovery", party: { landing: true } }),
   );
   d.router.post("/party/recover", async (request, response) => {
     try {
@@ -313,18 +364,19 @@ export function registerUnifiedParties(d: Dependencies) {
       cookies(response, redeemed.code, [[sessionCookie, redeemed.token, year]]);
       redirect(response, rootPath(redeemed.code));
     } catch {
-      view(
-        response,
-        404,
-        { error: "This recovery link is unavailable. It may have expired or been revoked." },
-        "/public/party-recovery",
-      );
+      view(response, 404, {
+        page: "recovery",
+        party: { error: "This recovery link is unavailable. It may have expired or been revoked." },
+      });
     }
   });
 
   // The legacy routes remain responsible for v1 parties. Specific paths above must win over :code.
   function handle(request: IncomingMessage, response: ServerResponse, code: string) {
-    guestPage(request, response, code, service.guest(code, cookieValues(request).credential));
+    const livePosition = d.liveUpdates.position();
+    guestPage(request, response, code, service.guest(code, cookieValues(request).credential), {
+      livePosition,
+    });
   }
 
   d.router.post("/party/:code/casual", async (request, response, { code }) => {
@@ -423,9 +475,11 @@ export function registerUnifiedParties(d: Dependencies) {
       error.code.startsWith("SQLITE_BUSY")
     ) {
       response.setHeader("retry-after", "2");
-      return view(response, 503, {
-        error: "The database is busy. Your local draft was kept. Return to the party and retry.",
-      });
+      return errorPage(
+        response,
+        503,
+        "The database is busy. Your local draft was kept. Return to the party and retry.",
+      );
     }
     const failure = reportFailure(error, { operation: "tasting_party.guest" });
     let guest: Guest | undefined;
@@ -439,7 +493,7 @@ export function registerUnifiedParties(d: Dependencies) {
       : error instanceof ApplicationError
         ? error.clientMessage
         : "The evaluation could not be saved. Try again.";
-    if (!guest) return view(response, failure.status, { error: message });
+    if (!guest) return errorPage(response, failure.status, message);
     let safe = draft;
     if (draft.operation === "casual") {
       try {
@@ -507,9 +561,7 @@ export function registerUnifiedParties(d: Dependencies) {
           !rate(response, "consent:" + tokenDigest("rate", credential), 35, 60_000)
         ) {
           if (!response.headersSent)
-            view(response, 403, {
-              error: "Return with your private recovery link to change consent.",
-            });
+            errorPage(response, 403, "Return with your private recovery link to change consent.");
           return;
         }
         const form = await readFormBody(request, { maxBytes: 512, maxFields: 2 });

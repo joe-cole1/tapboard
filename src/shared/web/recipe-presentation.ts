@@ -1,4 +1,4 @@
-/** Pure server-side formatting for the public recipe sheet. */
+/** Pure formatting for the public recipe sheet. */
 interface RecipeAmount {
   readonly amount: number | null;
   readonly unit: string | null;

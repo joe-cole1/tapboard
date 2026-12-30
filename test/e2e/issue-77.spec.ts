@@ -3,21 +3,21 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { saveLive } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 const LIVE_MYSTERY_SECRET = "LIVE_MYSTERY_SECRET_77";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
+  if (options.manualSubmit) return signInForEta(page);
   await page.goto("/admin");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (options.manualSubmit === true) await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/admin\/overview$/u);
 }
 
-test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", async ({
-  browser,
-}) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
+test("Brew Story and JSON redact an active Mystery Tap", async ({ browser }) => {
+  const context = await browser.newContext();
   const page = await context.newPage();
   const dashboard = (await (await page.request.get("/api/public/dashboard")).json()) as {
     readonly taps: readonly {
@@ -62,9 +62,10 @@ test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", 
   expect(storyHtml).toContain("Mystery Tap");
   expect(storyHtml).not.toContain("Measured fixture beer");
   expect(storyHtml).not.toContain("Pale Ale");
-  expect(storyHtml).toContain("← Back");
   expect(storyHtml).not.toContain("Flavor profile");
-  expect(storyHtml).toContain("Recipe");
+  const mysteryPage = publicBootstrap(storyHtml).data;
+  expect(mysteryPage.page).toBe("story");
+  if (mysteryPage.page === "story") expect(mysteryPage.story?.recipes).toBeNull();
   expect(storyHtml).not.toContain('id="story-fill"');
   expect(storyHtml).not.toContain('id="story-history"');
   expect(storyHtml).not.toContain('data-field="volume"');
@@ -103,13 +104,12 @@ test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", 
   await expect(page.getByText("safe & measured", { exact: false })).toBeVisible();
   await expect(page.getByText("step <note>", { exact: false })).toBeVisible();
   const normalStoryHtml = await (await page.request.get(normalStoryPath)).text();
-  expect(normalStoryHtml).toContain("Bounded fixture recipe &lt;safe-note&gt;");
-  expect(normalStoryHtml).toContain("Pale &lt;malt&gt;");
-  expect(normalStoryHtml).toContain("safe &amp; measured");
-  expect(normalStoryHtml).toContain("Mash &amp; hold");
-  expect(normalStoryHtml).toContain("step &lt;note&gt;");
+  expect(normalStoryHtml).toContain("Pale \\u003cmalt\\u003e");
+  expect(normalStoryHtml).toContain("safe \\u0026 measured");
   if (typeof normal.title !== "string") throw new Error("Expected the normal Tap title.");
-  expect(normalStoryHtml).toContain(`Tap ${normal.tapNumber} · ${normal.title}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    `Tap ${normal.tapNumber} · ${normal.title}`,
+  );
   expect(normalStoryHtml).not.toContain("Fixture Tap 1");
   expect(normalStoryHtml).not.toContain('id="story-fill"');
   expect(normalStoryHtml).not.toContain('id="story-history"');
@@ -128,23 +128,13 @@ test("Brew Story follows shared and local display preferences", async ({ browser
   await normalCard.click();
   await expect(page).toHaveURL(/\/taps\/[^/]+\/story$/u);
   await expect(page.getByRole("heading", { name: "Current fill" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Fill history" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Fill history" })).toHaveCount(0);
 
   const volume = page.locator('[data-field="volume"]');
-  const historyVolume = page.locator('[data-field="history-volume"]');
   const temperature = page.locator('[data-field="temperature"]');
   await expect(page.locator("html")).toHaveAttribute("data-unit-system", "us");
   await expect(volume.locator('[data-unit="us"]')).toBeVisible();
   await expect(volume.locator('[data-unit="metric"]')).toBeHidden();
-  await expect(historyVolume).toHaveCount(1);
-  await expect(historyVolume.locator('[data-unit="us"]')).toBeVisible();
-  await expect(historyVolume.locator('[data-unit="us"]')).toContainText("16.9 fl oz");
-  await expect(historyVolume.locator("time")).toHaveAttribute(
-    "datetime",
-    "2026-08-15T11:59:30.000Z",
-  );
-  await expect(historyVolume.locator("time")).toHaveText("Aug 15, 2026, 11:59 AM UTC");
-  await expect(historyVolume.locator('[data-unit="metric"]')).toBeHidden();
   await expect(temperature).toBeHidden();
 
   await page.evaluate(() => {
@@ -157,9 +147,6 @@ test("Brew Story follows shared and local display preferences", async ({ browser
   await expect(page.locator("html")).toHaveAttribute("data-unit-system", "metric");
   await expect(volume.locator('[data-unit="metric"]')).toBeVisible();
   await expect(volume.locator('[data-unit="us"]')).toBeHidden();
-  await expect(historyVolume.locator('[data-unit="metric"]')).toBeVisible();
-  await expect(historyVolume.locator('[data-unit="metric"]')).toContainText("500 mL");
-  await expect(historyVolume.locator('[data-unit="us"]')).toBeHidden();
   await expect(temperature).toBeHidden();
 
   // Serving temperature is a System setting (stored with the display settings).
@@ -378,19 +365,18 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   await admin.goto("/admin/taps");
   const normalAdminRow = admin.locator(`tr[data-tap-id="${normalTapId}"]`);
   await normalAdminRow.getByRole("link", { name: /^Open Tap /u }).click();
-  await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).check();
-  await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
-
-  await expect(storyPage.getByRole("heading", { name: "Mystery Tap" })).toBeVisible();
-  expect(navigations).toBeGreaterThan(0);
-  const redactedStory = await storyPage.locator("main").textContent();
-  expect(redactedStory).not.toContain(LIVE_MYSTERY_SECRET);
-
-  await admin.goto("/admin/taps");
-  const cleanupRow = admin.locator(`tr[data-tap-id="${normalTapId}"]`);
-  await cleanupRow.getByRole("link", { name: /^Open Tap /u }).click();
-  await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).uncheck();
-  await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
+  const mystery = admin.getByRole("switch", { name: "Mystery Tap", exact: true });
+  const form = admin.locator('form[action$="/mystery"]');
+  try {
+    await mystery.check();
+    await saveLive(form, "Save Mystery settings");
+    await expect(storyPage.getByRole("heading", { name: "Mystery Tap" })).toBeVisible();
+    expect(navigations).toBe(0);
+    await expect(storyPage.locator("main")).not.toContainText(LIVE_MYSTERY_SECRET);
+  } finally {
+    await mystery.uncheck();
+    await saveLive(form, "Save Mystery settings");
+  }
   await context.close();
 });
 

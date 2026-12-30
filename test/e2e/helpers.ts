@@ -212,3 +212,15 @@ export async function belongsTo(page: Page, connection: string, equipment: strin
   await page.getByRole("button", { name: "Save mapping" }).click();
   await expect(page.getByText("Mapping saved.")).toBeVisible();
 }
+
+/** Establish a session for tests of the remaining Eta routes with scripting disabled. */
+export async function signInForEta(page: Page): Promise<void> {
+  const response = await page.request.post("/admin/login", {
+    headers: { origin: new URL((await page.request.get("/healthz")).url()).origin },
+    form: { pin: "1234" },
+    maxRedirects: 0,
+  });
+  expect(response.status()).toBe(303);
+  expect(response.headers().location).toBe("/admin/overview");
+  await page.goto("/admin/overview");
+}

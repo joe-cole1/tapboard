@@ -30,6 +30,10 @@
    */
   :root {
     --background: #0b0f19;
+    --glass-outline: #8ba3af;
+    --glass-bubbles: #fff4d7;
+    --glass-reflection: #ffffff;
+    --glass-rim: #c4dae4;
     --surface: #111827;
     --surface-raised: #192231;
     --surface-accent: #2d3031;

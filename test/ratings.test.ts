@@ -1,3 +1,4 @@
+import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
@@ -101,13 +102,11 @@ void test("each tap on a button counts once, and blind ones are counted apart", 
   ]);
 });
 
-void test("ratings work without JavaScript", async (context) => {
-  const { rate, admin, tap } = await taproom(context);
+void test("the legacy form submission still redirects to the rating acknowledgement", async (context) => {
+  const { rate, tap } = await taproom(context);
   const response = await rate(tap.id, "rating=good", { accept: "text/html" });
   assert.equal(response.status, 303);
   assert.equal(response.location, `/taps/${tap.id}/story?rated=yes#story-rating`);
-  assert.match((await admin.request("GET", `/taps/${tap.id}/story?rated=yes`)).body, /Thanks!/u);
-  assert.doesNotMatch((await admin.request("GET", `/taps/${tap.id}/story`)).body, /Thanks!/u);
   const refused = await rate(tap.id, "rating=awful", { accept: "text/html" });
   assert.equal(refused.location, `/taps/${tap.id}/story?rated=no#story-rating`);
 });
@@ -142,35 +141,31 @@ void test("another site, another value and a Tap without a public keg are refuse
 
 void test("guests see the likes, never the dislikes, and a mystery starts at zero", async (context) => {
   const { rate, admin, taps, tap, fill } = await taproom(context);
-  const likes = async () =>
-    /data-rating-likes-text>([^<]*)</u.exec(
-      (await admin.request("GET", `/taps/${tap.id}/story`)).body,
-    )?.[1];
+  const likes = async () => {
+    const page = publicBootstrap((await admin.request("GET", `/taps/${tap.id}/story`)).body).data;
+    assert.equal(page.page, "story");
+    return page.story?.likes;
+  };
   const press = async (rating: string) =>
     (JSON.parse((await rate(tap.id, `rating=${rating}`)).body) as { likes: string }).likes;
   assert.equal(await press("not_for_me"), "");
-  assert.equal(await likes(), "");
+  assert.equal(await likes(), 0);
   assert.equal(await press("good"), "1 like");
   assert.equal(await press("love_it"), "2 likes");
   assert.equal(await press("not_for_me"), "2 likes");
-  assert.equal(await likes(), "2 likes");
+  assert.equal(await likes(), 2);
 
   // The number seen beside the name must not tell which beer the mystery is.
   taps.setFillMystery(fill.id, { mystery: true });
-  assert.equal(await likes(), "");
+  assert.equal(await likes(), 0);
   assert.equal(await press("good"), "1 like");
   taps.setFillMystery(fill.id, { mystery: false });
-  assert.equal(await likes(), "3 likes");
+  assert.equal(await likes(), 3);
 });
 
-void test("no public JSON or dashboard has a count, and Story shows no dislikes", async (context) => {
+void test("only Story projects likes and dislikes never appear publicly", async (context) => {
   const { rate, admin, tap } = await taproom(context);
-  const paths = [
-    "/",
-    "/api/public/dashboard",
-    `/api/public/dashboard/taps/${tap.id}`,
-    `/api/public/taps/${tap.id}/story`,
-  ];
+  const paths = ["/", "/api/public/dashboard", `/api/public/dashboard/taps/${tap.id}`];
   const read = async () =>
     Promise.all(
       paths.map(async (path) =>
@@ -185,7 +180,12 @@ void test("no public JSON or dashboard has a count, and Story shows no dislikes"
   for (let index = 0; index < 3; index += 1) await rate(tap.id, "rating=love_it");
   assert.deepEqual(await read(), before);
   for (let index = 0; index < 41; index += 1) await rate(tap.id, "rating=not_for_me");
-  assert.doesNotMatch(await story(), /\b4[14]\b (?:like|rating|guest)/u);
+  const page = publicBootstrap(await story()).data;
+  assert.equal(page.page, "story");
+  assert.equal(page.story?.likes, 3);
+  const api = (await admin.request("GET", `/api/public/taps/${tap.id}/story`)).body;
+  assert.deepEqual(JSON.parse(api), page.story);
+  assert.doesNotMatch(api, /not_for_me|dislike|guestRatings|history/u);
 });
 
 void test("the operator sees and clears the ratings of a keg", async (context) => {

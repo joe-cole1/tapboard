@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 // Admin list pages once printed a table's first column over the next one, scrolled the whole
 // page sideways at phone width, and let the Keg Room's Apply button cover its Sort select.
@@ -20,11 +21,8 @@ const listPages = [
 async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
   const context = await browser.newContext({ javaScriptEnabled });
   const page = await context.newPage();
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  // With JavaScript the form submits itself once the PIN is complete.
-  if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  if (javaScriptEnabled) await signInPage(page);
+  else await signInForEta(page);
   return page;
 }
 

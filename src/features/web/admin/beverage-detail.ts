@@ -18,7 +18,7 @@ import {
   fillGlassOptions,
   safeColorForDisplay,
 } from "./beverage-presentation.ts";
-import { recipeAmount } from "../recipe-presentation.ts";
+import { recipeAmount } from "../../../shared/web/recipe-presentation.ts";
 import { unitSystemOf } from "./units.ts";
 import {
   dateLabel,

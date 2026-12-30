@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import type { AdminTapView } from "../../src/features/taps/types.ts";
 import { closeCurrentWar, startWar } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 /** Opens a page whose live connection waits until `release`, and counts what it fetches after. */
 async function openHeld(page: Page, path: string, eventsPath = "/api/public/events") {
@@ -37,10 +38,7 @@ async function openHeld(page: Page, path: string, eventsPath = "/api/public/even
 }
 
 async function admin(page: Page) {
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await signInForEta(page);
   const csrf = await page.locator('input[name="_csrf"]').first().inputValue();
   const { taps } = (await (await page.request.get("/api/admin/taps")).json()) as {
     readonly taps: readonly AdminTapView[];

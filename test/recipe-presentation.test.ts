@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recipeAmount, recipeMass, recipeNumber } from "../src/features/web/recipe-presentation.ts";
+import { recipeAmount, recipeMass, recipeNumber } from "../src/shared/web/recipe-presentation.ts";
 
 const amount = (value: number | null, unit: string | null, grams: number | null = null) => ({
   amount: value,

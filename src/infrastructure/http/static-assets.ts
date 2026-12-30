@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Router } from "./router.ts";
 import { resolveContainedPath } from "./security/static.ts";
-import { readClientManifest } from "./vite-manifest.ts";
+import { readClientBuild, type ClientBuild } from "./vite-manifest.ts";
 
 export type StaticAssetKind = keyof typeof MIME;
 export interface StaticAssetDescriptor {
@@ -134,16 +134,20 @@ export function registerStaticAssets(router: Router, options: StaticAssetOptions
 }
 
 /** Register only files named by the client build, including lazy chunks and their assets. */
-export function registerViteAssets(router: Router, root: string, required: boolean): void {
-  let manifest: ReturnType<typeof readClientManifest>;
+export function registerViteAssets(
+  router: Router,
+  root: string,
+  required: boolean,
+): ClientBuild | undefined {
+  let build: ClientBuild;
   try {
-    manifest = readClientManifest(root);
+    build = readClientBuild(root);
   } catch (error) {
     if (!required && error instanceof Error && "code" in error && error.code === "ENOENT") return;
     throw error;
   }
   const files = new Set(
-    [...manifest.values()].flatMap(({ file, css, assets }) => [file, ...css, ...assets]),
+    [...build.chunks.values()].flatMap(({ file, css, assets }) => [file, ...css, ...assets]),
   );
   const assets = [...files].map((file): StaticAssetDescriptor => {
     const extension = extname(file).slice(1);
@@ -162,4 +166,5 @@ export function registerViteAssets(router: Router, root: string, required: boole
     const file = params.file ?? "";
     return handler(request, response, { kind: kinds.get(file) ?? "", file });
   });
+  return build;
 }

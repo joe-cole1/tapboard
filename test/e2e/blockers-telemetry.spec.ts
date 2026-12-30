@@ -3,15 +3,14 @@
 // #253 PR 4: blockers that link to their fix, inline copy-then-type confirmation, and adding a
 // scale on its own page, each with and without JavaScript.
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
   const context = await browser.newContext({ javaScriptEnabled });
   if (javaScriptEnabled) await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const page = await context.newPage();
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  if (javaScriptEnabled) await signInPage(page);
+  else await signInForEta(page);
   return page;
 }
 

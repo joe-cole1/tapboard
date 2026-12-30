@@ -438,7 +438,13 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
   assert.equal(featured.status, 303);
   assert.match(featured.headers.location ?? "", /notice=/u);
   assert.equal(fills.getFill(fill.id).featured, true);
-  assert.deepEqual(events.chunks, [`event: fill.updated\ndata: {"tapId":"${tap.id}"}\n\n`]);
+  assert.equal(events.chunks.length, 1);
+  const [frame] = events.chunks;
+  assert.match(frame ?? "", /^id: [a-f0-9-]+\.\d+\n/u);
+  assert.equal(
+    frame?.split("\n").slice(1).join("\n"),
+    `event: fill.updated\ndata: {"tapId":"${tap.id}"}\n\n`,
+  );
 
   events.chunks.length = 0;
   const activityCount = database.prepare<[], { count: number }>(

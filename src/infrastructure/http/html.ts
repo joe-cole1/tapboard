@@ -24,7 +24,11 @@ export function sendHtml(
 }
 
 /** Redirect only to a local absolute path; callers cannot inject a Location header. */
-export function redirect(response: ServerResponse, location: string): void {
+export function redirect(
+  response: ServerResponse,
+  location: string,
+  status: 302 | 303 = 303,
+): void {
   if (
     typeof location !== "string" ||
     !location.startsWith("/") ||
@@ -33,7 +37,7 @@ export function redirect(response: ServerResponse, location: string): void {
   ) {
     throw new TypeError("Redirect location must be a safe local absolute path");
   }
-  response.writeHead(303, { location, "cache-control": "no-store" });
+  response.writeHead(status, { location, "cache-control": "no-store" });
   response.end();
 }
 

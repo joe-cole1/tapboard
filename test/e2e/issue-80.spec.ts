@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import { expect, test, type Page } from "@playwright/test";
+import { signInForEta } from "./helpers.ts";
 
 const CALCULATION_FIELDS = ["fallbackFg", "servingSizeMl"] as const;
 const RETENTION_FIELDS = [
@@ -16,10 +17,7 @@ type SavedSettings = Record<
 >;
 
 async function login(page: Page): Promise<void> {
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await signInForEta(page);
 }
 
 async function readFields(page: Page, fields: readonly string[]): Promise<Record<string, string>> {

@@ -120,12 +120,11 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
     await expect(page.locator(".story-navigation")).toBeHidden();
     await expect(page.locator(".workspace-banner")).toBeHidden();
     await page.emulateMedia({ media: "screen" });
-    const noJs = await browser.newContext({
-      javaScriptEnabled: false,
+    const fresh = await browser.newContext({
       viewport: { width: 390, height: 1000 },
     });
     try {
-      const staticPage = await noJs.newPage();
+      const staticPage = await fresh.newPage();
       await staticPage.goto(tap.storyPath!);
       await expect(staticPage.locator("[data-recipe-sheet]")).toHaveCount(1);
       await expect(
@@ -133,7 +132,7 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
       ).toBeVisible();
       await noOverflow(staticPage);
     } finally {
-      await noJs.close();
+      await fresh.close();
     }
 
     await admin.goto(`/admin/taps/${tap.id}`);

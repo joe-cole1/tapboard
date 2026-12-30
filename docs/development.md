@@ -85,6 +85,12 @@ CI (`.github/workflows/rebuild-guardrails.yml`) runs these jobs on every pull re
 
 Flavor tools: `node scripts/flavor-resolve.ts <fermentables|hops|yeasts|miscs> "<name>" [--maker M] [--code C] [--type T] [--form F] [--color SRM]` shows how one ingredient resolves, and `node scripts/report-flavor-corpus.ts [output-path]` regenerates the offline corpus report (default `docs/reports/flavor-corpus.json`). The file remains the flavor-v4 report, using the archived engine in `test/fixtures/flavor`. Run the tasting web tests for restart, duplicate submissions and full form limits. Use a disposable database for migration checks. Standard output also compares flavor-v5, with counts in stop order 0–4 then null and each changed word list by fixture ID. [The catalog sources](flavor-catalog-sources.md#adding-or-updating-an-ingredient) explain how to add an ingredient.
 
+## Public frontend
+
+Run `npm run build:client` before starting Node from a checkout. The Tapboard, Brew Story, guest tasting and Admin PIN pages require JavaScript. The remaining Admin pages use Eta. For hot reload, run the Vite proxy as described in [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md#7-local-dev-proxy-distroless-docker-accessibility-testing-and-bundle-budgets).
+
+The public Story API returns `likes` as a count and retains the deprecated `sensory` compatibility field through `v3.0.0`. Use Admin Tap History or the Keg Room fill page to see pour history.
+
 ## Development container
 
 ### Operator workstation: native WSL launcher

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -15,8 +16,18 @@ export interface ClientChunk {
   readonly assets: readonly string[];
 }
 
+export interface ClientBuild {
+  readonly buildId: string;
+  readonly chunks: ReadonlyMap<string, ClientChunk>;
+}
+
 export function readClientManifest(root: string): ReadonlyMap<string, ClientChunk> {
-  const json: unknown = JSON.parse(readFileSync(resolve(root, ".vite/manifest.json"), "utf8"));
+  return readClientBuild(root).chunks;
+}
+
+export function readClientBuild(root: string): ClientBuild {
+  const bytes = readFileSync(resolve(root, ".vite/manifest.json"));
+  const json: unknown = JSON.parse(bytes.toString("utf8"));
   if (typeof json !== "object" || json === null || Array.isArray(json))
     throw new Error("Invalid Vite client manifest");
 
@@ -55,5 +66,5 @@ export function readClientManifest(root: string): ReadonlyMap<string, ClientChun
       if (!chunks.has(key)) throw new Error(`Missing Vite manifest dependency: ${key}`);
     }
   }
-  return chunks;
+  return { buildId: createHash("sha256").update(bytes).digest("hex"), chunks };
 }

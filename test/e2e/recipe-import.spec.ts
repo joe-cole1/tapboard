@@ -1,15 +1,14 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 const BEERXML_PATH = new URL("../fixtures/recipe-files/pale-ale.beerxml.xml", import.meta.url);
 
 async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
   const context = await browser.newContext({ javaScriptEnabled });
   const page = await context.newPage();
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  if (javaScriptEnabled) await signInPage(page);
+  else await signInForEta(page);
   return page;
 }
 

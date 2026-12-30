@@ -1,41 +1,23 @@
-import { hasFlavorProfileContent } from "../../shared/story/profile.ts";
 import type { ServerResponse } from "node:http";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { readFormBody } from "../../infrastructure/http/form.ts";
-import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
+import { redirect } from "../../infrastructure/http/html.ts";
 import { requireMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { ApplicationError, isApplicationError } from "../../shared/errors.ts";
 import { errorStatus, reportFailure } from "../../infrastructure/diagnostics.ts";
 import { displayStylesheetHref, displayThemeColors } from "../display/palette.ts";
-import { TASTING_AXES } from "../../shared/story/flavor/recipe-flavor.ts";
-import { adminContext, messageLocation, requestUrl } from "./admin/context.ts";
-import {
-  dateLabel,
-  pourHistoryEntry,
-  temperature,
-  timestampLabel,
-  volume,
-  type PourHistoryEntry,
-} from "./admin/presentation.ts";
+import { messageLocation, requestUrl } from "./admin/context.ts";
+import { dateLabel, timestampLabel } from "./admin/presentation.ts";
 import { beverageTypeLabel } from "./admin/beverage-presentation.ts";
-import type { PublicStoryHistoryItem, PublicStoryView } from "../../shared/story/types.ts";
-import { likesLabel, RATING_BUTTONS } from "./rating-presentation.ts";
-import { recipeAmount, recipeMass, recipeNumber } from "./recipe-presentation.ts";
+import type { PublicStoryView } from "../../shared/story/types.ts";
+import type { StoryResponse } from "../../shared/web/bootstrap.ts";
+import { likesLabel } from "./rating-presentation.ts";
+import { createPublicShell } from "./shell.ts";
 import { acceptsJson, oneRequestHeader } from "./admin/http.ts";
 import type {
   RegisterPublicRoutesDependencies,
   SendTapWarsVoteErrorDependencies,
 } from "./contracts.ts";
-
-/** Formats only the fields the story projection already selected. */
-function storyPourHistory(
-  history: readonly PublicStoryHistoryItem[] | null,
-  timeZone: string,
-): readonly PourHistoryEntry[] | null {
-  if (history === null) return null;
-  const now = new Date().toISOString();
-  return history.map((item) => pourHistoryEntry(item, now, timeZone));
-}
 
 /**
  * Readable forms of the story values the page shows as text. The dates appear only in the
@@ -61,84 +43,42 @@ export function storyLabels(story: PublicStoryView, timeZone: string) {
 }
 
 export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependencies): void {
-  dependencies.router.get("/", (request, response) => {
-    const isAdmin = adminContext(request, dependencies.authService) !== undefined;
-    // Read before the data, so a change in between is sent once too often rather than missed.
+  const shell = dependencies.publicShell ?? createPublicShell(undefined, false, false);
+  function storyResponse(tapId: string): StoryResponse | undefined {
+    const story = dependencies.storyService.getStory(tapId);
+    if (story === undefined) return undefined;
+    const { history: _history, ...projection } = story;
+    return { ...projection, likes: dependencies.ratingsService.publicLikes(tapId) };
+  }
+  dependencies.router.get("/", (_request, response) => {
     const livePosition = dependencies.liveUpdates.position();
     const dashboard = dependencies.dashboardService.getDashboard();
     const { theme, accent, font } = dashboard.sharedDisplay;
-    sendHtml(
-      response,
-      200,
-      dependencies.renderer.render("/public/dashboard", {
-        ...dashboard,
-        themeColors: displayThemeColors(theme),
-        displayStylesheetHref: displayStylesheetHref(theme, accent, font),
-        adminPourPreview: isAdmin,
-        livePosition,
-      }),
-      { vary: "Cookie" },
-    );
+    shell.send(response, 200, {
+      title: dashboard.header.tapboardName,
+      themeColors: displayThemeColors(theme),
+      stylesheet: displayStylesheetHref(theme, accent, font),
+      data: { page: "dashboard", dashboard },
+      livePosition,
+    });
   });
-  dependencies.router.get("/taps/:tapId/story", (request, response, params) => {
-    const isAdmin = adminContext(request, dependencies.authService) !== undefined;
+  dependencies.router.get("/taps/:tapId/story", (_request, response, params) => {
     const livePosition = dependencies.liveUpdates.position();
-    const story = dependencies.storyService.getStory(params.tapId!);
+    const tapId = params.tapId!;
+    const story = storyResponse(tapId) ?? null;
     const sharedDisplay = dependencies.dashboardService.getDisplayDefaults();
-    const themeColors = displayThemeColors(sharedDisplay.theme);
-    const stylesheetHref = displayStylesheetHref(
-      sharedDisplay.theme,
-      sharedDisplay.accent,
-      sharedDisplay.font,
-    );
-    if (story === undefined) {
-      sendHtml(
-        response,
-        404,
-        dependencies.renderer.render("/public/story", {
-          sharedDisplay,
-          themeColors,
-          displayStylesheetHref: stylesheetHref,
-          header: dependencies.dashboardService.getHeader(),
-          story: undefined,
-          isAdmin,
-        }),
-        { vary: "Cookie" },
-      );
-      return;
-    }
-    // The zone reveals where the household is, so visitors' pages never use it.
-    const timeZone = isAdmin ? dependencies.displayService.getSettings().timeZone : "UTC";
-    sendHtml(
-      response,
-      200,
-      dependencies.renderer.render("/public/story", {
-        sharedDisplay,
-        themeColors,
-        displayStylesheetHref: stylesheetHref,
-        header: dependencies.dashboardService.getHeader(),
-        ssePath: isAdmin ? "/api/admin/events" : "/api/public/events",
-        livePosition,
-        tapId: params.tapId,
-        isAdmin,
-        registry: TASTING_AXES,
-        temperature,
-        volume,
-        recipeAmount,
-        recipeMass,
-        recipeNumber,
-        story,
-        showFlavorProfile: hasFlavorProfileContent(story.flavorProfile),
-        ratingButtons: RATING_BUTTONS,
-        likes: likesLabel(dependencies.ratingsService.publicLikes(params.tapId!)),
-        rated: requestUrl(request).searchParams.get("rated"),
-        // Only after scanning a tag, so a guest who browses sees no door to Admin here.
-        fromTag: requestUrl(request).searchParams.has("tag"),
-        labels: storyLabels(story, timeZone),
-        pourHistory: isAdmin ? storyPourHistory(story.history, timeZone) : null,
-      }),
-      { vary: "Cookie" },
-    );
+    const header = dependencies.dashboardService.getHeader();
+    shell.send(response, story ? 200 : 404, {
+      title: `${story?.title ?? "Story unavailable"} · ${header.tapboardName}`,
+      themeColors: displayThemeColors(sharedDisplay.theme),
+      stylesheet: displayStylesheetHref(
+        sharedDisplay.theme,
+        sharedDisplay.accent,
+        sharedDisplay.font,
+      ),
+      data: { page: "story", tapId, story, sharedDisplay, header },
+      livePosition,
+    });
   });
   dependencies.router.get("/api/public/dashboard", (_request, response) => {
     sendJson(response, 200, { ...dependencies.dashboardService.getDashboard() });
@@ -210,7 +150,7 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
     sendJson(response, 200, { ...tap });
   });
   dependencies.router.get("/api/public/taps/:tapId/story", (_request, response, params) => {
-    const story = dependencies.storyService.getStory(params.tapId!);
+    const story = storyResponse(params.tapId!);
     if (story === undefined) {
       sendJson(response, 404, {
         error: { code: "tap.story_not_public", message: "Story not found." },
@@ -254,7 +194,12 @@ export function registerPublicRoutes(dependencies: RegisterPublicRoutesDependenc
     }
   });
   dependencies.router.get("/api/public/events", (request, response) => {
-    dependencies.liveUpdates.connectPublic(response, requestUrl(request).searchParams.get("since"));
+    dependencies.liveUpdates.connectPublic(
+      response,
+      oneRequestHeader(request.headers["last-event-id"]) ??
+        requestUrl(request).searchParams.get("since"),
+      { buildId: shell.buildId, workspace: shell.workspace },
+    );
   });
 }
 

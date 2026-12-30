@@ -22,7 +22,7 @@ import { hasFlavorProfileContent } from "../src/shared/story/profile.ts";
 import type { BeverageDetailResult } from "../src/features/beverages/service.ts";
 import type { PublicStoryView } from "../src/shared/story/types.ts";
 import { temperature, volume } from "../src/features/web/admin/presentation.ts";
-import { recipeAmount, recipeMass, recipeNumber } from "../src/features/web/recipe-presentation.ts";
+import { recipeAmount, recipeMass, recipeNumber } from "../src/shared/web/recipe-presentation.ts";
 
 const TAP_ID = "00000000-0000-4000-8000-000000000077";
 const BEVERAGE_ID = "00000000-0000-4000-8000-000000000078";

@@ -92,6 +92,7 @@ import {
 import { LiveUpdateService, observeCommittedCalls } from "./features/live/index.ts";
 import { ConnectionService } from "./features/connectors/service.ts";
 import { startConnectivityMonitor } from "./features/dashboard/connectivity-monitor.ts";
+import { createPublicShell } from "./features/web/shell.ts";
 import { registerWebRoutes } from "./features/web/index.ts";
 import { createLogger, type Logger } from "./infrastructure/logging.ts";
 import { reportFailure } from "./infrastructure/diagnostics.ts";
@@ -1286,7 +1287,18 @@ class FoundationApplication implements Application {
         kegService,
       });
       registerForecastRoutes({ router, forecastService, authService });
+      const clientBuild = registerViteAssets(
+        router,
+        fileURLToPath(new URL("../dist/client/", import.meta.url)),
+        this.#config.requireClientBuild === true,
+      );
+      const publicShell = createPublicShell(
+        clientBuild,
+        this.#config.viteDev === true,
+        this.#workspaceHooks.simulation === true,
+      );
       registerWebRoutes({
+        publicShell,
         judgingService: new JudgingService(this.#database),
         partyJudgingService,
         tastingService,
@@ -1402,11 +1414,6 @@ class FoundationApplication implements Application {
         response.writeHead(200, headers);
         response.end(generated.css);
       });
-      registerViteAssets(
-        router,
-        fileURLToPath(new URL("../dist/client/", import.meta.url)),
-        this.#config.requireClientBuild === true,
-      );
       registerStaticAssets(router, {
         root: fileURLToPath(new URL("../public/", import.meta.url)),
         cacheControl: "public, max-age=300",
@@ -1440,6 +1447,7 @@ class FoundationApplication implements Application {
           { kind: "js", file: "simulator.js", path: "js/simulator.js" },
           { kind: "js", file: "weigh.js", path: "js/weigh.js" },
           { kind: "js", file: "workspace.js", path: "js/workspace.js" },
+          { kind: "js", file: "public-reload.js", path: "js/public-reload.js" },
           { kind: "font", file: "outfit-6c18d579.woff2", path: "fonts/outfit-6c18d579.woff2" },
           { kind: "font", file: "inter-3100e775.woff2", path: "fonts/inter-3100e775.woff2" },
           { kind: "font", file: "roboto-1404ca34.woff2", path: "fonts/roboto-1404ca34.woff2" },
