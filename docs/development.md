@@ -44,7 +44,7 @@ For tasting guidance, the existing Simulation data covers an in-range match (Por
 | `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                    |
 | `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                          |
 
-`npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--full-e2e` with `--preflight` to force all Playwright specs.
+`npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--fix` to run `npm run format` (Prettier `--write`) before checking, and `--full-e2e` with `--preflight` to force all Playwright specs.
 
 The browser suite needs Chromium. Install Playwright's build once:
 

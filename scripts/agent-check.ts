@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 export interface ParsedArgs {
   readonly help: boolean;
   readonly preflight: boolean;
+  readonly fix: boolean;
   readonly fullUnit: boolean;
   readonly fullE2e: boolean;
   readonly skipStatic: boolean;
@@ -110,6 +111,7 @@ function normalizeE2eSpecPath(rawPath: string): string {
 export function parseCliArgs(argv: readonly string[]): ParsedArgs {
   let help = false;
   let preflight = false;
+  let fix = false;
   let fullUnit = false;
   let fullE2e = false;
   let skipStatic = false;
@@ -127,6 +129,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
       help = true;
     } else if (arg === "--preflight") {
       preflight = true;
+    } else if (arg === "--fix") {
+      fix = true;
     } else if (arg === "--full") {
       fullUnit = true;
     } else if (arg === "--full-e2e") {
@@ -184,6 +188,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedArgs {
   return {
     help,
     preflight,
+    fix,
     fullUnit,
     fullE2e,
     skipStatic,
@@ -900,6 +905,7 @@ function printUsage(): void {
       "  --preflight --full-e2e  Same as --preflight, forcing all Playwright specs.",
       "",
       "Options:",
+      "  --fix                 Run `npm run format` (Prettier --write) before checking.",
       "  --full                Run all unit tests under test/*.test.ts.",
       "  --unit <file...>      Run specific unit test file(s).",
       "  --skip-static         Skip format/lint/typecheck/architecture/css gates (marked SKIP).",
@@ -910,6 +916,36 @@ function printUsage(): void {
       "",
     ].join("\n"),
   );
+}
+
+async function runFormatFix(
+  repoRoot: string,
+  logDir: string,
+  timeoutMs: number,
+): Promise<StepReport> {
+  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+  const logPath = join(logDir, "format-fix.log");
+  const result = await runCommand(npmBin, ["run", "format"], { cwd: repoRoot, timeoutMs });
+  writeFileSync(logPath, result.output, "utf8");
+  if (result.exitCode === 0) {
+    return {
+      name: "format:fix",
+      status: "PASS",
+      detail: formatSeconds(result.durationMs),
+      exitCode: 0,
+      logPath,
+    };
+  }
+  return {
+    name: "format:fix",
+    status: "FAIL",
+    detail: result.timedOut
+      ? `TIMEOUT (${formatSeconds(result.durationMs)})`
+      : `exit ${result.exitCode}, ${formatSeconds(result.durationMs)}`,
+    exitCode: result.exitCode,
+    logPath,
+    diagnostics: formatStaticFailure(result.output, result.timedOut, logPath),
+  };
 }
 
 async function runWhitespaceCheck(
@@ -1301,6 +1337,10 @@ export async function main(argv: readonly string[]): Promise<number> {
   });
 
   const reports: StepReport[] = [];
+
+  if (args.fix) {
+    reports.push(await runFormatFix(repoRoot, logDir, args.staticTimeoutMs));
+  }
 
   if (args.skipStatic) {
     reports.push({

@@ -39,6 +39,7 @@ void test("shell wrapper and cloud setup scripts pass bash syntax validation", (
 void test("parseCliArgs handles 3-tier flags and rejects malformed inputs", () => {
   const defaults = parseCliArgs([]);
   assert.equal(defaults.preflight, false);
+  assert.equal(defaults.fix, false);
   assert.equal(defaults.fullUnit, false);
   assert.equal(defaults.fullE2e, false);
   assert.deepEqual(defaults.explicitUnitFiles, []);
@@ -56,8 +57,9 @@ void test("parseCliArgs handles 3-tier flags and rejects malformed inputs", () =
     "test/e2e/kegs-and-tags.spec.ts",
   ]);
 
-  const preflightArgs = parseCliArgs(["--preflight", "--full-e2e", "--no-retry"]);
+  const preflightArgs = parseCliArgs(["--preflight", "--fix", "--full-e2e", "--no-retry"]);
   assert.equal(preflightArgs.preflight, true);
+  assert.equal(preflightArgs.fix, true);
   assert.equal(preflightArgs.fullE2e, true);
   assert.equal(preflightArgs.noRetry, true);
 
