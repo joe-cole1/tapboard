@@ -520,3 +520,13 @@ export function pruneSessions(database: DatabaseExecutor, now: string, limit = 1
     )
     .run(now, now, limit).changes;
 }
+
+export function replaceSessionCsrf(
+  database: DatabaseExecutor,
+  id: string,
+  digest: Uint8Array,
+): void {
+  database
+    .prepare<[Buffer, string]>("UPDATE admin_sessions SET csrf_digest = ? WHERE id = ?")
+    .run(Buffer.from(digest), id);
+}

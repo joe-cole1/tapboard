@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
@@ -139,17 +140,20 @@ export async function adminApp(
       };
     },
     /** An Admin JSON API call, signed in. */
-    async api(method: string, path: string, body?: unknown) {
+    async api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
       const input = Object.assign(
         Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]),
         {
           method,
           url: path,
           headers: {
-            cookie: `tapboard_admin_session=${login.session!}`,
+            cookie: `tapboard_admin_session=${login.session!}; tapboard_admin_csrf=${login.csrfToken!}`,
             origin: ORIGIN,
             "content-type": "application/json",
             "x-csrf-token": login.csrfToken!,
+            "x-tapboard-workspace": "live",
+            "idempotency-key": randomUUID(),
+            ...headers,
           },
         },
       );

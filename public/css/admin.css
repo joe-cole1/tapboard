@@ -172,6 +172,11 @@
     font-weight: var(--weight-semibold);
     white-space: nowrap;
   }
+  a.admin-header__context {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 48px;
+  }
   /* A long site name wraps instead of pushing the header actions off a phone screen. */
   .admin-brand {
     display: inline-flex;

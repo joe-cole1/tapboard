@@ -33,6 +33,7 @@ import type { OutboundService } from "../outbound/service.ts";
 import type { SystemService } from "../system/index.ts";
 
 export interface WebRouteDependencies {
+  readonly idempotency?: import("../admin-api/idempotency.ts").AdminIdempotency;
   readonly publicShell?: import("./shell.ts").PublicShell;
   readonly partyJudgingService: import("../judging/party-service.ts").PartyJudgingService;
   readonly judgingService: import("../judging/service.ts").JudgingService;
@@ -228,6 +229,9 @@ export type RegisterTagPagesDependencies = Pick<
   WebRouteDependencies,
   | "tastingService"
   | "authService"
+  | "publicShell"
+  | "idempotency"
+  | "liveUpdates"
   | "canonicalOrigin"
   | "database"
   | "displayService"
@@ -275,7 +279,7 @@ export type RegisterSystemPagesDependencies = Pick<
 >;
 export type RegisterAdminEventRoutesDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "liveUpdates" | "router"
+  "authService" | "liveUpdates" | "router" | "publicShell"
 >;
 export type RegisterAdminTapWarsApiDependencies = Pick<
   WebRouteDependencies,

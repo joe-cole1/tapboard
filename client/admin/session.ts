@@ -1,0 +1,349 @@
+import { signal } from "@preact/signals";
+import type { AdminSession, ApiError, Workspace } from "../../src/shared/web/admin.ts";
+
+export class AdminRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly error: ApiError,
+  ) {
+    super(error.message);
+  }
+}
+
+type MutationMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+type SessionState = "loading" | "ready" | "switching" | "locked" | "unavailable";
+
+const eventNames = [
+  "tap.updated",
+  "fill.updated",
+  "telemetry.updated",
+  "health.updated",
+  "ondeck.updated",
+  "integration_status.updated",
+  "display.updated",
+  "tap_wars.updated",
+  "resync",
+] as const;
+
+export function actionKey(): string {
+  // getRandomValues also works on plain HTTP tablet installations.
+  const bytes = Array.from(crypto.getRandomValues(new Uint8Array(16)));
+  bytes[6] = (bytes[6]! & 15) | 64;
+  bytes[8] = (bytes[8]! & 63) | 128;
+  const hex = bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20),
+  ].join("-");
+}
+
+async function json<T>(path: string, options: RequestInit): Promise<T> {
+  if (!path.startsWith("/api/admin/"))
+    throw new TypeError("Expected a same-origin Admin API path.");
+  const response = await fetch(path, {
+    ...options,
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+  });
+  const payload: unknown = await response.json().catch(() => undefined);
+  if (!response.ok) {
+    const error = (payload as { error?: ApiError } | undefined)?.error;
+    throw new AdminRequestError(
+      response.status,
+      error ?? {
+        code: "http.unexpected_response",
+        message: "Tapboard could not complete the request.",
+      },
+    );
+  }
+  if (options.signal?.aborted) throw options.signal.reason;
+  return payload as T;
+}
+
+export function requestMessage(error: unknown): string {
+  return error instanceof AdminRequestError
+    ? error.message
+    : "Tapboard could not be reached. Try again.";
+}
+
+export function interrupted(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+export class AdminClient {
+  readonly state = signal<SessionState>("loading");
+  readonly workspace = signal<Workspace>("live");
+  readonly offline = signal(false);
+  readonly generation = signal(0);
+  readonly changes = signal(0);
+  readonly #buildId: string;
+  #position: string;
+  #session: AdminSession | undefined;
+  #pending = new AbortController();
+  #probe: Promise<AdminSession> | undefined;
+  #source: EventSource | undefined;
+  #reconnect = 0;
+  #silence = 0;
+
+  constructor(bootstrap: { workspace: Workspace; buildId: string; livePosition: string }) {
+    this.workspace.value = bootstrap.workspace;
+    this.#buildId = bootstrap.buildId;
+    this.#position = bootstrap.livePosition;
+  }
+
+  async start(): Promise<void> {
+    this.state.value = "loading";
+    try {
+      await this.#refresh();
+    } catch (error) {
+      if (!interrupted(error) && this.state.peek() === "loading") this.state.value = "unavailable";
+    }
+  }
+
+  csrfToken(): string | undefined {
+    return this.#session?.csrfToken;
+  }
+
+  stop(): void {
+    this.state.value = "loading";
+    this.#clear();
+  }
+
+  #clear(): void {
+    this.#pending.abort();
+    this.#pending = new AbortController();
+    this.#probe = undefined;
+    this.#session = undefined;
+    this.#closeStream();
+    this.changes.value = 0;
+    this.generation.value += 1;
+  }
+
+  #lock(): void {
+    if (this.state.peek() === "locked") return;
+    this.state.value = "locked";
+    this.#clear();
+  }
+
+  #closeStream(): void {
+    window.clearTimeout(this.#reconnect);
+    window.clearTimeout(this.#silence);
+    this.#reconnect = 0;
+    this.#source?.close();
+    this.#source = undefined;
+  }
+
+  #accept(session: AdminSession): void {
+    if (session.workspace !== this.workspace.peek()) {
+      this.#clear();
+      this.#position = "";
+      this.workspace.value = session.workspace;
+    }
+    this.#session = session;
+    this.state.value = "ready";
+    if (session.buildId !== this.#buildId) {
+      window.dispatchEvent(new Event("tapboard:reload"));
+      return;
+    }
+    this.#openStream();
+  }
+
+  #refresh(): Promise<AdminSession> {
+    if (this.#probe !== undefined) return this.#probe;
+    const signal = this.#pending.signal;
+    const probe = json<AdminSession>("/api/admin/session", { signal })
+      .then((session) => {
+        if (this.state.peek() === "switching" && this.#session?.workspace === session.workspace) {
+          this.#session = session;
+        } else {
+          this.#accept(session);
+        }
+        return session;
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted && error instanceof AdminRequestError && error.status === 401)
+          this.#lock();
+        throw error;
+      })
+      .finally(() => {
+        if (this.#probe === probe) this.#probe = undefined;
+      });
+    this.#probe = probe;
+    return probe;
+  }
+
+  async unlock(pin: string): Promise<void> {
+    const signal = this.#pending.signal;
+    const attempt = () =>
+      json<AdminSession>("/api/admin/unlock", {
+        method: "POST",
+        signal,
+        headers: {
+          "content-type": "application/json",
+          "x-tapboard-workspace": this.workspace.peek(),
+        },
+        body: JSON.stringify({ pin }),
+      });
+    try {
+      this.#accept(await attempt());
+    } catch (error) {
+      if (error instanceof AdminRequestError && error.error.code === "workspace.mismatch") {
+        const current = error.error.current as { workspace?: Workspace } | undefined;
+        if (current?.workspace === "live" || current?.workspace === "simulation") {
+          this.workspace.value = current.workspace;
+          this.#position = "";
+          this.#accept(await attempt());
+          return;
+        }
+      }
+      throw error;
+    }
+  }
+
+  async get<T>(path: string): Promise<T> {
+    return this.#request<T>(path, "GET", undefined, undefined);
+  }
+
+  async mutate<T>(
+    path: string,
+    input: unknown,
+    { key, method = "POST" }: { key?: string; method?: MutationMethod } = {},
+  ): Promise<T> {
+    return this.#request<T>(path, method, JSON.stringify(input), key);
+  }
+
+  async #request<T>(
+    path: string,
+    method: "GET" | MutationMethod,
+    body: string | undefined,
+    key: string | undefined,
+  ): Promise<T> {
+    const session = this.#session;
+    if (session === undefined) throw new DOMException("Admin session changed", "AbortError");
+    const signal = this.#pending.signal;
+    const attempt = (csrfToken: string) =>
+      json<T>(path, {
+        method,
+        signal,
+        ...(method === "GET"
+          ? {}
+          : {
+              ...(body === undefined ? {} : { body }),
+              headers: {
+                "content-type": "application/json",
+                "x-csrf-token": csrfToken,
+                "x-tapboard-workspace": session.workspace,
+                ...(key === undefined ? {} : { "idempotency-key": key }),
+              },
+            }),
+      });
+
+    try {
+      try {
+        return await attempt(session.csrfToken);
+      } catch (error) {
+        if (
+          !(error instanceof AdminRequestError) ||
+          error.status !== 403 ||
+          error.error.code !== "csrf.invalid"
+        )
+          throw error;
+        const refreshed =
+          this.#session?.csrfToken !== session.csrfToken ? this.#session : await this.#refresh();
+        if (signal.aborted || refreshed?.workspace !== session.workspace)
+          throw new DOMException("Admin workspace changed", "AbortError");
+        return await attempt(refreshed.csrfToken);
+      }
+    } catch (error) {
+      if (signal.aborted) throw signal.reason;
+      if (error instanceof AdminRequestError && error.status === 401) this.#lock();
+      if (error instanceof AdminRequestError && error.error.code === "workspace.mismatch") {
+        this.state.value = "switching";
+        this.#clear();
+        this.#position = "";
+        await this.start();
+      }
+      throw error;
+    }
+  }
+
+  async switchWorkspace(workspace: Workspace): Promise<void> {
+    const session = this.#session;
+    if (session === undefined || this.state.peek() !== "ready" || session.workspace === workspace)
+      return;
+    this.state.value = "switching";
+    this.#clear();
+    this.#session = session;
+    try {
+      await this.mutate("/api/admin/workspace", { workspace });
+    } catch (error) {
+      if (this.state.peek() === "switching") await this.start();
+      throw error;
+    }
+    this.#clear();
+    this.#position = "";
+    await this.start();
+  }
+
+  #openStream(): void {
+    if (this.#source !== undefined || this.#reconnect !== 0 || this.state.peek() !== "ready")
+      return;
+    const since = this.#position ? "?since=" + encodeURIComponent(this.#position) : "";
+    const stream = new EventSource("/api/admin/events" + since);
+    this.#source = stream;
+
+    const lost = () => {
+      if (this.#source !== stream) return;
+      this.#closeStream();
+      this.offline.value = true;
+      const signal = this.#pending.signal;
+      // Keep the reconnect gate occupied until the session probe settles.
+      this.#reconnect = -1;
+      void this.#refresh()
+        .catch(() => undefined)
+        .finally(() => {
+          if (signal.aborted || this.state.peek() !== "ready") return;
+          this.#reconnect = window.setTimeout(() => {
+            this.#reconnect = 0;
+            this.#openStream();
+          }, 1_500);
+        });
+    };
+    const heard = (event?: MessageEvent<string>) => {
+      if (this.#source !== stream) return;
+      if (event?.lastEventId) this.#position = event.lastEventId;
+      window.clearTimeout(this.#silence);
+      this.#silence = window.setTimeout(lost, 40_000);
+    };
+    heard();
+    stream.addEventListener("error", lost);
+    stream.addEventListener("heartbeat", () => heard());
+    stream.addEventListener("hello", (event: MessageEvent<string>) => {
+      if (this.#source !== stream) return;
+      heard(event);
+      const hello = JSON.parse(event.data) as Pick<AdminSession, "buildId" | "workspace">;
+      if (hello.workspace !== this.workspace.peek() || hello.buildId !== this.#buildId) {
+        lost();
+        return;
+      }
+      this.offline.value = false;
+    });
+    for (const name of eventNames) {
+      stream.addEventListener(name, (event: MessageEvent<string>) => {
+        if (this.#source !== stream) return;
+        heard(event);
+        if (
+          name === "tap.updated" ||
+          name === "fill.updated" ||
+          name === "health.updated" ||
+          name === "resync"
+        )
+          this.changes.value += 1;
+      });
+    }
+  }
+}

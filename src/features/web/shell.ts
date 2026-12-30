@@ -2,6 +2,7 @@ import type { ThemeColor } from "../display/palette.ts";
 import type { ServerResponse } from "node:http";
 import { sendHtml } from "../../infrastructure/http/html.ts";
 import { CLIENT_ENTRIES, type ClientBuild } from "../../infrastructure/http/vite-manifest.ts";
+import type { AdminPage } from "../../shared/web/admin.ts";
 import type { Bootstrap, PublicPage } from "../../shared/web/bootstrap.ts";
 
 export interface ShellAssets {
@@ -9,8 +10,12 @@ export interface ShellAssets {
   readonly styles: readonly string[];
 }
 
-export function shellAssets(build: ClientBuild | undefined, dev: boolean): ShellAssets {
-  if (dev) return { scripts: ["/@vite/client", "/client/public/main.tsx"], styles: [] };
+export function shellAssets(
+  build: ClientBuild | undefined,
+  dev: boolean,
+  area: keyof typeof CLIENT_ENTRIES = "public",
+): ShellAssets {
+  if (dev) return { scripts: ["/@vite/client", "/" + CLIENT_ENTRIES[area]], styles: [] };
   if (!build) return { scripts: [], styles: [] };
 
   const styles = new Set<string>();
@@ -22,9 +27,9 @@ export function shellAssets(build: ClientBuild | undefined, dev: boolean): Shell
     for (const dependency of chunk.imports) visit(dependency);
     for (const stylesheet of chunk.css) styles.add("/assets/app/" + stylesheet);
   }
-  visit(CLIENT_ENTRIES.public);
+  visit(CLIENT_ENTRIES[area]);
   return {
-    scripts: ["/assets/app/" + build.chunks.get(CLIENT_ENTRIES.public)!.file],
+    scripts: ["/assets/app/" + build.chunks.get(CLIENT_ENTRIES[area])!.file],
     styles: [...styles],
   };
 }
@@ -36,7 +41,7 @@ const jsonEscapes: Readonly<Record<string, string>> = {
   "\u2028": "\\u2028",
   "\u2029": "\\u2029",
 };
-export function bootstrapJson(value: Bootstrap<PublicPage>): string {
+export function bootstrapJson(value: Bootstrap<PublicPage | AdminPage>): string {
   return JSON.stringify(value).replace(
     /[<>&\u2028\u2029]/gu,
     (character) => jsonEscapes[character]!,
@@ -55,7 +60,7 @@ interface PageOptions {
   readonly title: string;
   readonly stylesheet: string;
   readonly themeColors?: readonly ThemeColor[];
-  readonly bootstrap: Bootstrap<PublicPage>;
+  readonly bootstrap: Bootstrap<PublicPage | AdminPage>;
 }
 
 export function renderShell(
@@ -63,13 +68,16 @@ export function renderShell(
   { title, stylesheet, bootstrap, themeColors }: PageOptions,
 ): string {
   const { page } = bootstrap.data;
+  const admin = page === "admin";
+  const area = admin ? "admin" : "public";
   const party = page === "party" || page === "judging" || page === "recovery";
   const prefs = page === "dashboard" || page === "story";
   const styles = [
     "/assets/css/tokens.css",
     "/assets/css/components.css",
     ...(prefs ? ["/assets/css/dashboard.css"] : []),
-    ...(page === "login" ? ["/assets/css/admin.css"] : []),
+    ...(admin || page === "login" ? ["/assets/css/admin.css"] : []),
+    ...(admin ? ["/assets/css/admin-console.css"] : []),
     ...(page === "judging" ? ["/assets/css/judging.css"] : []),
     ...assets.styles,
   ];
@@ -110,12 +118,11 @@ export function renderShell(
   <link rel="stylesheet" data-display-stylesheet id="display-stylesheet" href="${html(stylesheet)}">
   ${prefs ? '<script src="/assets/js/preference-bootstrap.js"></script>' : ""}
   <script src="/assets/js/public-reload.js"></script>
-  ${assets.scripts.map((src) => `<script type="module" data-public-entry src="${html(src)}"></script>`).join("\n  ")}
+  ${assets.scripts.map((src) => `<script type="module" data-${area}-entry src="${html(src)}"></script>`).join("\n  ")}
 </head>
 <body${page === "login" ? ' class="admin-shell"' : ""} data-workspace-enabled="${simulation}">
   <a class="skip-link" href="#main-content">Skip to content</a>
-  <div id="tapboard-root" data-area="public"></div>
-  <noscript><p>Enable JavaScript to use Tapboard.</p></noscript>
+  <div id="tapboard-root" data-area="${area}"><main id="main-content" tabindex="-1"><p>Enable JavaScript to use Tapboard.</p></main></div>
   <script type="application/json" id="tapboard-bootstrap">${bootstrapJson(bootstrap)}</script>
 </body>
 </html>`;
@@ -123,12 +130,20 @@ export function renderShell(
 
 export interface PublicShell {
   readonly buildId: string;
-  readonly workspace: Bootstrap<PublicPage>["workspace"];
+  readonly workspace: Bootstrap<PublicPage | AdminPage>["workspace"];
   send(
     response: ServerResponse,
     status: number,
     options: Omit<PageOptions, "bootstrap"> & {
       readonly data: PublicPage;
+      readonly livePosition: string;
+    },
+  ): void;
+  sendAdmin(
+    response: ServerResponse,
+    status: number,
+    options: Omit<PageOptions, "bootstrap"> & {
+      readonly data: AdminPage;
       readonly livePosition: string;
     },
   ): void;
@@ -140,6 +155,7 @@ export function createPublicShell(
   simulation: boolean,
 ): PublicShell {
   const assets = shellAssets(build, dev);
+  const adminAssets = shellAssets(build, dev, "admin");
   const buildId = dev ? "development" : (build?.buildId ?? "unbuilt");
   const workspace = simulation ? "simulation" : "live";
   return {
@@ -150,6 +166,16 @@ export function createPublicShell(
         response,
         status,
         renderShell(assets, { ...options, bootstrap: { buildId, livePosition, workspace, data } }),
+      );
+    },
+    sendAdmin(response, status, { data, livePosition, ...options }) {
+      sendHtml(
+        response,
+        status,
+        renderShell(adminAssets, {
+          ...options,
+          bootstrap: { buildId, livePosition, workspace, data },
+        }),
       );
     },
   };

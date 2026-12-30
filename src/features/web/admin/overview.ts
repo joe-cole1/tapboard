@@ -1,9 +1,12 @@
+import { createPublicShell } from "../shell.ts";
+import { cookieValue } from "./context.ts";
+import { parseSessionCookie } from "../../../infrastructure/http/security/cookie.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { registerAdminGet } from "./http.ts";
 import type { StatTile } from "./presentation.ts";
 import { tapHealth, tapStatusBadge } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
-import { adminContext, requestUrl } from "./context.ts";
+import { requestUrl } from "./context.ts";
 import { connectionsBadge } from "./connection-presentation.ts";
 import { equipmentAttention } from "./equipment.ts";
 import type {
@@ -116,17 +119,26 @@ export function registerOverviewPages(dependencies: RegisterOverviewPagesDepende
 
 export function registerAdminEventRoutes(dependencies: RegisterAdminEventRoutesDependencies): void {
   dependencies.router.get("/api/admin/events", (request, response) => {
-    const context = adminContext(request, dependencies.authService);
-    if (context === undefined) {
+    const shell = dependencies.publicShell ?? createPublicShell(undefined, false, false);
+    const token = cookieValue(request, parseSessionCookie);
+    if (token === undefined || dependencies.authService.validateSession(token) === undefined) {
       sendJson(response, 401, {
         error: { code: "auth.unauthorized", message: "Authentication is required." },
       });
       return;
     }
-    dependencies.liveUpdates.connectAdmin(
+    const connected = dependencies.liveUpdates.connectAdmin(
       response,
-      context.sessionToken,
-      requestUrl(request).searchParams.get("since"),
+      token,
+      (typeof request.headers["last-event-id"] === "string"
+        ? request.headers["last-event-id"]
+        : undefined) ?? requestUrl(request).searchParams.get("since"),
+      { buildId: shell.buildId, workspace: shell.workspace },
     );
+    if (!connected && !response.headersSent) {
+      sendJson(response, 401, {
+        error: { code: "auth.unauthorized", message: "Sign in to continue." },
+      });
+    }
   });
 }

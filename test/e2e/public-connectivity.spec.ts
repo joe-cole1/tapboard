@@ -22,7 +22,11 @@ test("integration status refreshes stay out of the public header while Admin and
     if (tap === undefined) throw new Error("Expected an enabled fixture tap.");
     const updateTapName = async (name: string | null): Promise<void> => {
       const response = await admin.request.patch(`/api/admin/taps/${tap.id}`, {
-        headers: { origin: new URL(admin.url()).origin, "x-csrf-token": csrfToken },
+        headers: {
+          origin: new URL(admin.url()).origin,
+          "x-csrf-token": csrfToken,
+          "x-tapboard-workspace": "live",
+        },
         data: { name },
       });
       expect(response.status()).toBe(200);

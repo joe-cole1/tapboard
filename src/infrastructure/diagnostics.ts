@@ -6,6 +6,8 @@ import type { Logger } from "./logging.ts";
 const STATUS_BY_CATEGORY: Readonly<Record<ApplicationErrorCategory, number>> = {
   validation: 400,
   too_large: 413,
+  unprocessable: 422,
+  rate_limited: 429,
   unauthorized: 401,
   forbidden: 403,
   not_found: 404,

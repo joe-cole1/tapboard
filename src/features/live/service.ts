@@ -22,6 +22,7 @@ export type PublicLiveEvent =
 interface AdminSseContext extends SseClientContext {
   readonly isAdmin: true;
   readonly sessionToken: string;
+  readonly sessionId: string;
 }
 
 export interface LiveUpdateServiceOptions {
@@ -48,10 +49,13 @@ export class LiveUpdateService {
   #replayFloor = 0;
   readonly #onPublished: LiveUpdateServiceOptions["onPublished"];
   readonly #publicHub: SseHub;
+  readonly #unsubscribeSession: () => void;
+  readonly #auth: AuthService;
   readonly #adminHub: SseHub<AdminSseContext>;
 
   constructor(authService: AuthService, options: LiveUpdateServiceOptions = {}) {
     this.#onPublished = options.onPublished;
+    this.#auth = authService;
     this.#replayLimit = options.replayLimit ?? 256;
     const shared = {
       heartbeatMs: options.heartbeatMs ?? 15_000,
@@ -66,8 +70,11 @@ export class LiveUpdateService {
     this.#adminHub = new SseHub<AdminSseContext>({
       ...shared,
       maxClients: options.adminMaxClients ?? 16,
-      authRevalidateMs: options.adminRevalidateMs ?? 60_000,
+      authRevalidateMs: options.adminRevalidateMs ?? 1_000,
       authRevalidate: (context) => authService.validateSession(context.sessionToken) !== undefined,
+    });
+    this.#unsubscribeSession = authService.onSessionInvalidated((id) => {
+      this.#adminHub.disconnect((client) => id === undefined || client.sessionId === id);
     });
   }
 
@@ -92,11 +99,25 @@ export class LiveUpdateService {
     ]);
   }
 
-  connectAdmin(response: ServerResponse, sessionToken: string, since?: string | null): boolean {
+  connectAdmin(
+    response: ServerResponse,
+    sessionToken: string,
+    since?: string | null,
+    hello?: { readonly buildId: string; readonly workspace: "live" | "simulation" },
+  ): boolean {
+    const session = this.#auth.validateSession(sessionToken);
+    if (session === undefined) return false;
+    const missed = this.#missedSince(since);
+    const current = this.position();
     return this.#adminHub.connect(
       response,
-      { isAdmin: true, sessionToken },
-      this.#missedSince(since),
+      { isAdmin: true, sessionToken, sessionId: session.id },
+      [
+        ...(hello
+          ? [{ name: "hello", value: hello, ...(missed.length === 0 ? { id: current } : {}) }]
+          : []),
+        ...missed.map((event) => (event.name === "resync" ? { ...event, id: current } : event)),
+      ],
     );
   }
 
@@ -133,7 +154,7 @@ export class LiveUpdateService {
       this.#replayFloor = oldest[1].number;
     }
     this.#publicHub.publish(event.name, payload, { dirtyKey, id: this.position() });
-    this.#adminHub.publish(event.name, payload, { dirtyKey });
+    this.#adminHub.publish(event.name, payload, { dirtyKey, id: this.position() });
   }
 
   stats(): { readonly public: SseHubStats; readonly admin: SseHubStats } {
@@ -141,6 +162,7 @@ export class LiveUpdateService {
   }
 
   stop(): void {
+    this.#unsubscribeSession();
     this.#publicHub.stop();
     this.#adminHub.stop();
   }

@@ -7,15 +7,23 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 ## PR 2 · Public and guest pages
 
 - The Preact login serves `GET /admin/login` and retains the existing PIN POST, throttling, safe return path and session cookies. Browser coverage includes keypad, keyboard, settings return and CSP.
-- Guest `GET /t/:number` redirects to Story or the dashboard. Signed-in Tap and Keg tag actions stay in Eta pending their owning phases below.
+- Guest `GET /t/:number` redirects to Story or the dashboard. PR 3 adds the signed-in Tap and Keg tag shell and keeps the linked Eta settings, scale, tasting, and swap pages in service.
 - Public Story carries a numeric like count. The existing Admin Tap History and Keg Room fill pages retain authorized pour history and household-local dates.
 - Casual and BJCP guest tabs, submissions, fragment recovery and participant switches run through the public client. Host moderation, publication, and print continue using their existing handlers. The public shell privacy tests verify guest projections with and without an Admin session.
+
+## PR 3 · Admin foundation
+
+- `/admin` opens the Preact console. The seven rail sections and Sandbox support browser history and keyboard focus. Each section links to its current Eta pages. The existing default login return remains Overview, which links back to the console.
+- Signed-in `/t/:number` and `/k/:number` open the Preact tag views. Existing guest redirects, action priorities, localized measurements, notices, legacy form routes and detail links carry forward. Line and keg cleaning use idempotent JSON actions.
+- The JSON session endpoint, request client and one Admin SSE store cover PIN re-entry, CSRF refresh and workspace changes. A locked tab removes Admin data before rendering the PIN curtain. Sandbox can switch between Live and Simulation. The current Simulator continues to own sample sensors, pours and reset.
+- Migration 10 stores completed action replies for ten minutes in the active workspace. It covers existing JSON create and kick actions and the tag cleaning actions. The owning PR 4 sections adopt the same mechanism when they move their remaining Eta actions to JSON.
+- Coverage lives in `test/admin-foundation.test.ts`, `test/live-post-commit.test.ts` and `test/e2e/admin-foundation.spec.ts`. The existing public shell, tag and Simulation suites cover the transitions between the two frontends.
 
 ## Route and action inventory
 
 ### PR 4.1 · Home and shared navigation
 
-- `GET /admin` redirects through sign-in or to `/admin/overview`. `GET/POST /admin/login`, `POST /admin/logout` and `GET /api/admin/events` are foundation dependencies. Preserve safe return URLs, sign-in and rate-limit errors, current-session sign-out, navigation and breadcrumbs, Live/Simulation context, expired-session handling and live refresh behavior.
+- `GET /admin` opens the foundation console after sign-in. `GET/POST /admin/login`, `POST /admin/logout` and `GET /api/admin/events` are foundation dependencies. Preserve safe return URLs, sign-in and rate-limit errors, current-session sign-out, navigation and breadcrumbs, Live/Simulation context, expired-session handling and live refresh behavior.
 - `GET /admin/overview` shows tap, inventory, and connection counts and linked attention rows. Cover zero taps, no health reports, healthy operation, warnings with reasons and drill-down links, and degraded or unavailable status.
 - Unmatched `/admin/*` uses the authenticated 404. Preserve shared notice/error banners, missing-record and unavailable states, invalid/stale form values, field feedback, CSRF rejection, access errors, inline save retries and full-page navigation equivalents. Use the common error contract from PR 3.
 

@@ -23,7 +23,11 @@ window.addEventListener(
   "error",
   (event) => {
     const script = event.target;
-    if (script?.tagName === "SCRIPT" && script.dataset.publicEntry !== undefined) reload();
+    if (
+      script?.tagName === "SCRIPT" &&
+      (script.dataset.publicEntry !== undefined || script.dataset.adminEntry !== undefined)
+    )
+      reload();
   },
   true,
 );

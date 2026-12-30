@@ -11,7 +11,7 @@ const LIVE_MYSTERY_SECRET = "LIVE_MYSTERY_SECRET_77";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
   if (options.manualSubmit) return signInForEta(page);
-  await page.goto("/admin");
+  await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin\/overview$/u);
 }
@@ -316,7 +316,11 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   const rotateResponse = await admin.request.post(
     `/api/admin/telemetry/sources/${source!.id}/rotate`,
     {
-      headers: { origin: new URL(admin.url()).origin, "x-csrf-token": csrfToken },
+      headers: {
+        origin: new URL(admin.url()).origin,
+        "x-csrf-token": csrfToken,
+        "x-tapboard-workspace": "live",
+      },
       // Rotation takes no fields; the key is labelled with the source name (#253).
       data: {},
     },

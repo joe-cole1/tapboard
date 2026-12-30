@@ -42,6 +42,14 @@ Use the same disposable database as above. Open `http://127.0.0.1:5173` for brow
 
 The server, shared and client configs use NodeNext, ES2024-only and Bundler with DOM/Preact JSX respectively. `npm run typecheck` and oxlint cover all three. Keep network and filesystem adapters on the Node side.
 
+## Admin console and JSON requests
+
+Open `/admin` after signing in. The console links to the current Eta section pages. Signed-in phone tags use the console directly. The Sandbox links to the current Simulator and can switch the active workspace.
+
+Use `GET /api/admin/session` to obtain the current workspace and CSRF token. Admin JSON mutations send the session cookie, canonical Origin, `X-CSRF-Token`, and `X-Tapboard-Workspace`. The inline PIN unlock uses Origin and workspace validation with the same throttled authentication as the sign-in form. An expired session returns `401`, an invalid token returns `403 csrf.invalid`, and a stale workspace returns `409 workspace.mismatch`. JSON errors use `{ error: { code, message, ... } }`, with field errors, current state, a revision, or a retry delay where applicable.
+
+Use one UUID version 4 `Idempotency-Key` per create, kick, or tag-cleaning action. Keep the key and request body when retrying the action. The same request replays its stored response for ten minutes. A different request with the same key returns `409 idempotency.request_conflict`. The workspace database keeps up to 512 unexpired replies. After a kick commits, a retry can recover the committed local result even if Brewfather completion was interrupted.
+
 ## Checks and tests
 
 | Command                                      | What it does                                                                                                                                          |

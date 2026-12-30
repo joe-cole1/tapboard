@@ -1,6 +1,8 @@
 export type ApplicationErrorCategory =
   | "validation"
   | "too_large"
+  | "unprocessable"
+  | "rate_limited"
   | "unauthorized"
   | "forbidden"
   | "not_found"

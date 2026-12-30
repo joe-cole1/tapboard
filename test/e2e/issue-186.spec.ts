@@ -7,7 +7,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 const LONG_NAME = "Weihenstephaner Hefeweissbier Dunkel";
 
 async function login(page: Page): Promise<void> {
-  await page.goto("/admin");
+  await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin\/overview$/u);
 }

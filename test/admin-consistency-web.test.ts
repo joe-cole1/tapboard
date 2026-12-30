@@ -1,4 +1,5 @@
 // Every Admin page names what it shows, in a brewer's words, with one main action.
+import type { AdminTag } from "../src/shared/web/admin.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
@@ -285,9 +286,19 @@ void test("each page's title names the record, the section and the site", async 
   const room = await taproom(context, openDatabase(":memory:"));
   const seen = new Set<string>();
   for (const [path, title, h1] of pages(room)) {
-    const html = await room.admin.get(path);
-    assert.equal(titleOf(html), `${title} · Tapboard`, path);
-    assert.equal(h1Of(html), h1, path);
+    const tagPath = /^\/(t|k)\/(\d+)$/u.exec(path);
+    if (tagPath) {
+      const kind = tagPath[1] === "t" ? "tap" : "keg";
+      const tag = JSON.parse(
+        await room.admin.get(`/api/admin/tags/${kind}/${tagPath[2]!}`),
+      ) as AdminTag;
+      assert.equal(tag.documentTitle, title, path);
+      assert.equal(tag.header.title, h1, path);
+    } else {
+      const html = await room.admin.get(path);
+      assert.equal(titleOf(html), `${title} · Tapboard`, path);
+      assert.equal(h1Of(html), h1, path);
+    }
     assert.ok(!seen.has(title), `${title} names one page`);
     seen.add(title);
   }
@@ -312,6 +323,8 @@ void test("no page shows internal words, British spelling or metric field labels
 void test("each page has at most one main button, and Log out is never it", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   for (const [path] of pages(room)) {
+    // The Preact tag buttons are checked in admin-foundation.spec.ts.
+    if (/^\/(t|k)\//u.test(path)) continue;
     const html = await room.admin.get(path);
     // The Tap Wars page previews the public banner, whose results dialog opens over the page.
     const page = html.replace(/<dialog[\s\S]*?<\/dialog>/gu, "");

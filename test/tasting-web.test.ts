@@ -662,8 +662,8 @@ void test("two lines share answers and keep their keg context, reminder and priv
     none: "1",
   });
   assert.match(await admin.get(saved), /Guests see it on the Story now/u);
-  assert.match(await admin.get("/t/1"), /Taste it again/u);
-  assert.match(await admin.get("/t/2"), /Not tasted yet/u);
+  assert.match(await admin.get("/api/admin/tags/tap/1"), /Taste it again/u);
+  assert.match(await admin.get("/api/admin/tags/tap/2"), /Not tasted yet/u);
   for (const { tap } of lines) {
     const url = "/taps/" + tap.id + "/story";
     for (const path of [url, "/api/public" + url]) {

@@ -11,6 +11,7 @@ import { sendHttpError, sendJson } from "../../infrastructure/http/error-mapper.
 import { redirect, wantsPage } from "../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { createLogger, type Logger } from "../../infrastructure/logging.ts";
+import { requireAdminMutation } from "../admin-api/guards.ts";
 import type { SessionMaterial } from "../auth/service.ts";
 import { displayStylesheetHref } from "../display/palette.ts";
 import { readSettings, setEnabled, bumpRevision } from "./repository.ts";
@@ -207,9 +208,20 @@ export class WorkspaceApplication implements Application, SimulationController {
           response.setHeader("x-robots-tag", "noindex, nofollow");
           response.setHeader("referrer-policy", "same-origin");
         }
+        const adminMutation =
+          path.startsWith("/api/admin/") && request.method !== "GET" && request.method !== "HEAD";
+        if (adminMutation && path !== "/api/admin/unlock") {
+          requireAdminMutation(
+            request,
+            this.#requireLive().authService,
+            this.#config.canonicalExternalOrigin,
+            this.#enabled ? "simulation" : "live",
+          );
+        }
         if (
           path === "/api/public/workspace" ||
           path === "/api/admin/simulation" ||
+          path === "/api/admin/workspace" ||
           path === "/admin/simulator" ||
           path.startsWith("/admin/simulation/")
         ) {
@@ -247,14 +259,19 @@ export class WorkspaceApplication implements Application, SimulationController {
         const router = simulation ? this.#simulationRouter : this.#liveRouter;
         if (!router) throw unavailable("The workspace is unavailable.");
         const work = router.handle(request, response);
-        if (simulation) this.#requests.add(work);
+        if (simulation || adminMutation) this.#requests.add(work);
         try {
           await work;
         } finally {
           this.#requests.delete(work);
         }
       } catch (error) {
-        sendHttpError(error, response, this.#logger);
+        sendHttpError(
+          error,
+          response,
+          this.#logger,
+          /\/api\/(?:public|admin)(?:[/?]|$)/u.test(request.url ?? ""),
+        );
       }
     });
   }
@@ -262,10 +279,8 @@ export class WorkspaceApplication implements Application, SimulationController {
   async setEnabled(enabled: boolean, sessionToken: string): Promise<SessionMaterial> {
     return this.#transition(sessionToken, async () => {
       if (enabled && !this.#simulationApp) await this.#openSimulation();
-      if (!enabled) {
-        this.#runner?.stop();
-        await this.#drain();
-      }
+      if (!enabled) this.#runner?.stop();
+      await this.#drain();
       const live = this.#requireLive();
       const material = live.database.withTransaction(() => {
         if (this.#stopping) throw unavailable("Tapboard is stopping.");

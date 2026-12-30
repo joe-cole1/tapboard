@@ -201,6 +201,7 @@ void test("a new database holds the whole current schema", (context) => {
         .all(),
       [
         { type: "index", name: "idx_activity_log_occurred_at" },
+        { type: "index", name: "idx_admin_idempotency_expiry" },
         { type: "index", name: "idx_beverage_source_recipe_snapshots_beverage" },
         { type: "index", name: "idx_beverage_source_recipe_snapshots_linked" },
         { type: "index", name: "idx_beverage_tastings_fill" },
@@ -278,6 +279,7 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "activity_log" },
         { type: "table", name: "activity_retention" },
         { type: "table", name: "admin_credentials" },
+        { type: "table", name: "admin_idempotency" },
         { type: "table", name: "admin_sessions" },
         { type: "table", name: "auth_session_settings" },
         { type: "table", name: "beverage_brewing" },
@@ -452,6 +454,7 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 7, name: "activities-and-judging" },
         { version: 8, name: "independent-judging-publications" },
         { version: 9, name: "open-connector-signal-bindings" },
+        { version: 10, name: "admin-idempotency" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -476,7 +479,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      233,
+      235,
     );
     assert.equal(
       database

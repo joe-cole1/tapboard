@@ -656,6 +656,7 @@ export class FillService {
       readonly origin?: string;
       /** What else must happen with the kick, or undo it by throwing. */
       readonly inTransaction?: () => void;
+      readonly recordReply?: (result: KickFillResult) => void;
     } = {},
   ): Promise<KickFillResult> {
     const fillId = validateUuid(id, "id");
@@ -731,7 +732,32 @@ export class FillService {
       });
       options.inTransaction?.();
 
-      return findFillById(this.#database, fill.id)!;
+      const ended = findFillById(this.#database, fill.id)!;
+      if (options.recordReply !== undefined) {
+        const linked =
+          wasLastActiveFill && readBeverageLink(this.#database, beverageId) !== undefined;
+        const policy = linked
+          ? readBeverageSettings(this.#database).brewfatherCompletionPolicy
+          : undefined;
+        options.recordReply({
+          fill: this.#mapToAdminFillView(ended),
+          brewfatherOutcome:
+            policy === undefined
+              ? "not_applicable"
+              : policy === "never"
+                ? "not_requested"
+                : policy === "ask"
+                  ? "confirmation_required"
+                  : "failed",
+          ...(policy === "completed"
+            ? {
+                brewfatherMessage:
+                  "The fill ended, but Brewfather completion could not be confirmed.",
+              }
+            : {}),
+        });
+      }
+      return ended;
     });
 
     // Post-commit: Brewfather completion policy coordination (strictly outside SQLite transaction)

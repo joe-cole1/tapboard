@@ -35,6 +35,7 @@ import { createActivityService } from "./features/activity/index.ts";
 import { SystemService } from "./features/system/index.ts";
 import { createSecretsService } from "./features/secrets/service.ts";
 import { createKegService } from "./features/kegs/service.ts";
+import { AdminIdempotency } from "./features/admin-api/idempotency.ts";
 import { registerKegRoutes } from "./features/kegs/routes.ts";
 import { createBeverageService, type BeverageService } from "./features/beverages/service.ts";
 import { BrewingService } from "./features/beverages/brewing-service.ts";
@@ -679,13 +680,18 @@ class FoundationApplication implements Application {
           liveUpdates.publish({ name: "fill.updated", tapId: tap.id });
         }
       };
+      const afterCommit = this.#database.afterCommit.bind(this.#database);
+      const observeDatabaseWrites = <T extends object>(
+        service: T,
+        observers: Parameters<typeof observeCommittedCalls<T>>[1],
+      ): T => observeCommittedCalls(service, observers, afterCommit);
       const rawKegService = createKegService(this.#database, {
         onKegCorrection: (database, event) => {
           rawDetectorService.onKegCorrection(database, event);
           healthService.onKegCorrection(database, event);
         },
       });
-      const kegService = observeCommittedCalls(rawKegService, {
+      const kegService = observeDatabaseWrites(rawKegService, {
         createKeg: () => publishAllTaps("fill.updated"),
         updateKeg: () => publishAllTaps("fill.updated"),
         deleteKeg: () => {
@@ -720,7 +726,7 @@ class FoundationApplication implements Application {
         },
       });
       this.#beverageService = rawBeverageService;
-      const beverageService = observeCommittedCalls(rawBeverageService, {
+      const beverageService = observeDatabaseWrites(rawBeverageService, {
         createCustomBeverage: () => publishAllTaps("fill.updated"),
         linkBrewfatherCandidate: () => {
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
@@ -810,7 +816,7 @@ class FoundationApplication implements Application {
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
         },
       });
-      const tapService = observeCommittedCalls(rawTapService, {
+      const tapService = observeDatabaseWrites(rawTapService, {
         createTap: () => publishAllTaps("tap.updated"),
         updateTap: () => {
           publishAllTaps("tap.updated");
@@ -917,7 +923,7 @@ class FoundationApplication implements Application {
           outboundService.admit(database, event);
         },
       });
-      const fillService = observeCommittedCalls(rawFillService, {
+      const fillService = observeDatabaseWrites(rawFillService, {
         setFeatured: (_result, args) => {
           const fillId = args[0];
           if (typeof fillId !== "string") return;
@@ -1266,15 +1272,26 @@ class FoundationApplication implements Application {
       router.get("/healthz", readinessHandler);
       router.register("HEAD", "/healthz", readinessHandler);
 
-      registerKegRoutes({ router, kegService, authService });
-      registerBeverageRoutes({ router, beverageService, authService, logger: this.#logger });
+      const idempotency = new AdminIdempotency(
+        this.#database,
+        this.#workspaceHooks.simulation ? "simulation" : "live",
+      );
+      registerKegRoutes({ router, kegService, authService, idempotency });
+      registerBeverageRoutes({
+        router,
+        beverageService,
+        authService,
+        idempotency,
+        logger: this.#logger,
+      });
       registerFillRoutes({
         router,
         fillService,
         authService,
+        idempotency,
         showOnDeck: () => displayService.getBottomLineSettings().showOnDeck,
       });
-      registerTapRoutes({ router, tapService, authService, storyService });
+      registerTapRoutes({ router, tapService, authService, storyService, idempotency });
       registerHealthRoutes({ router, healthService, authService });
       registerTelemetryRoutes({ router, telemetryService, detectorService, authService });
       registerSignalRoutes({ router, signalService });
@@ -1299,6 +1316,7 @@ class FoundationApplication implements Application {
       );
       registerWebRoutes({
         publicShell,
+        idempotency,
         judgingService: new JudgingService(this.#database),
         partyJudgingService,
         tastingService,
@@ -1423,6 +1441,7 @@ class FoundationApplication implements Application {
           { kind: "css", file: "judging.css", path: "css/judging.css" },
           { kind: "css", file: "dashboard.css", path: "css/dashboard.css" },
           { kind: "css", file: "admin.css", path: "css/admin.css" },
+          { kind: "css", file: "admin-console.css", path: "css/admin-console.css" },
           { kind: "svg", file: "favicon.svg", path: "img/favicon.svg" },
           { kind: "js", file: "preference-bootstrap.js", path: "js/preference-bootstrap.js" },
           { kind: "js", file: "display-preferences.js", path: "js/display-preferences.js" },

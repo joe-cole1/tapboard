@@ -10,7 +10,7 @@
   </button>
   <div class="admin-header__identity">
     <a class="admin-brand" href="/"><%= it.page.siteName || "Tapboard" %></a>
-    <span class="admin-header__context">Admin</span>
+    <a class="admin-header__context" href="/admin">Admin Console</a>
   </div>
 </header>
 <aside id="admin-sidebar" class="admin-sidebar" data-admin-sidebar>

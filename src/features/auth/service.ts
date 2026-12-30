@@ -23,6 +23,7 @@ import {
   readSessionPolicy,
   rememberBrowser,
   replaceCredential,
+  replaceSessionCsrf,
   revokeAllSessions,
   revokeSession,
   conditionalTouchSession,
@@ -40,6 +41,7 @@ import {
 import {
   authorizeCookieMutation as authorizeCookieMutationGuard,
   type CookieMutationInput,
+  validateCsrfToken,
 } from "../../infrastructure/http/security/csrf.ts";
 import { parseCanonicalOrigin } from "../../infrastructure/http/security/origin.ts";
 
@@ -364,6 +366,7 @@ export class AuthService {
   readonly #database: DatabaseExecutor;
   readonly #options: AuthServiceOptions;
   readonly #settings: SessionSettings;
+  readonly #sessionListeners = new Set<(id?: string) => void>();
 
   constructor(database: DatabaseExecutor, options: AuthServiceOptions = {}) {
     if (
@@ -375,6 +378,26 @@ export class AuthService {
     this.#database = database;
     this.#options = options;
     this.#settings = defaults(options);
+  }
+
+  onSessionInvalidated(listener: (id?: string) => void): () => void {
+    this.#sessionListeners.add(listener);
+    return () => {
+      this.#sessionListeners.delete(listener);
+    };
+  }
+
+  #invalidateSessions(id?: string): void {
+    for (const listener of this.#sessionListeners) listener(id);
+  }
+
+  csrfForSession(sessionId: string, cookie: string | undefined): string {
+    const row = readSessionById(this.#database, sessionId);
+    if (row === undefined) throw new Error("Active session is missing");
+    if (cookie !== undefined && validateCsrfToken(cookie, row.csrfDigest)) return cookie;
+    const token = tokenFromBytes(randomBytes(32));
+    replaceSessionCsrf(this.#database, sessionId, digest(token));
+    return token;
   }
 
   getCredentialStatus(): CredentialStatus {
@@ -460,7 +483,7 @@ export class AuthService {
   revokeSessionById(id: unknown, options: AuthManagementOptions = {}): boolean {
     const sessionId = sessionIdentifier(id);
     const now = timestamp(options.now ?? this.#options.now);
-    return this.#database.withTransaction(() => {
+    const revoked = this.#database.withTransaction(() => {
       const row = activeSession(
         readSessionById(this.#database, sessionId),
         readCredential(this.#database)?.revision,
@@ -480,6 +503,8 @@ export class AuthService {
       });
       return true;
     });
+    if (revoked) this.#invalidateSessions(sessionId);
+    return revoked;
   }
 
   async setPin(pin: unknown, options: CredentialChangeOptions = {}): Promise<CredentialStatus> {
@@ -498,6 +523,7 @@ export class AuthService {
       revokeAllSessions(this.#database, now);
       this.#activity("credential_changed", options, now);
     });
+    this.#invalidateSessions();
     return this.getCredentialStatus();
   }
 
@@ -519,7 +545,7 @@ export class AuthService {
       options.randomBytes === undefined ? {} : { randomBytes: options.randomBytes },
     );
     const now = timestamp(options.now ?? this.#options.now);
-    return this.#database.withTransaction(() => {
+    const result = this.#database.withTransaction(() => {
       const latest = readCredential(this.#database);
       if (latest === undefined || latest.revision !== current.revision) {
         throw new Error("Credential change was rejected");
@@ -541,6 +567,8 @@ export class AuthService {
       forgetBrowsers(this.#database);
       return { browserCookie: this.#rememberBrowser(undefined, now) };
     });
+    this.#invalidateSessions();
+    return result;
   }
 
   async resetPin(pin: unknown, options: CredentialChangeOptions = {}): Promise<CredentialStatus> {
@@ -580,6 +608,7 @@ export class AuthService {
       forgetBrowsers(this.#database);
       this.#activity("operator_pin_reset", options, now, actorType);
     });
+    this.#invalidateSessions();
     return this.getCredentialStatus();
   }
 
@@ -617,6 +646,7 @@ export class AuthService {
       return genericResult(false);
     }
 
+    let replacedSessionId: string | undefined;
     const signedIn = this.#database.withTransaction(() => {
       if (readCredential(this.#database)?.revision !== credential.revision) return undefined;
       deleteSignInFailure(this.#database, attempt.id);
@@ -624,7 +654,8 @@ export class AuthService {
       const previous = parseSessionToken(from.session);
       if (previous !== undefined) {
         const old = readSessionByDigest(this.#database, digest(tokenFromBytes(previous)));
-        if (old !== undefined) revokeSession(this.#database, old.id, now);
+        if (old !== undefined && revokeSession(this.#database, old.id, now))
+          replacedSessionId = old.id;
       }
       const created = this.#makeSession(credential.revision, now);
       insertSession(this.#database, created.record);
@@ -638,6 +669,7 @@ export class AuthService {
       this.#recordLoginActivity("auth_login_failed", now);
       return genericResult(false);
     }
+    if (replacedSessionId !== undefined) this.#invalidateSessions(replacedSessionId);
     return { authenticated: true, throttled: false, ...signedIn };
   }
 
@@ -726,9 +758,9 @@ export class AuthService {
     const parsed = parseSessionToken(token);
     if (parsed === undefined) return false;
     const now = timestamp(options.now ?? this.#options.now);
-    return this.#database.withTransaction(() => {
+    const revokedId = this.#database.withTransaction(() => {
       const row = readSessionByDigest(this.#database, digest(token));
-      if (row === undefined || !revokeSession(this.#database, row.id, now)) return false;
+      if (row === undefined || !revokeSession(this.#database, row.id, now)) return undefined;
       appendActivity(this.#database, {
         category: "security",
         action: "session_revoked",
@@ -736,13 +768,15 @@ export class AuthService {
         sessionId: row.id,
         occurredAt: now,
       });
-      return true;
+      return row.id;
     });
+    if (revokedId !== undefined) this.#invalidateSessions(revokedId);
+    return revokedId !== undefined;
   }
 
   revokeAll(options: AuthClockOptions = {}): number {
     const now = timestamp(options.now ?? this.#options.now);
-    return this.#database.withTransaction(() => {
+    const revoked = this.#database.withTransaction(() => {
       const count = revokeAllSessions(this.#database, now);
       if (count > 0) {
         appendActivity(this.#database, {
@@ -755,6 +789,8 @@ export class AuthService {
       }
       return count;
     });
+    if (revoked > 0) this.#invalidateSessions();
+    return revoked;
   }
 
   /** Rotate the active Admin session and invalidate stale forms in every workspace. */

@@ -1,6 +1,13 @@
 /// <reference lib="dom" />
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { signInForEta, signIn as signInPage } from "./helpers.ts";
+
+async function tapDetailTasting(page: Page, tap: number) {
+  // NFC tags require JavaScript. Tap Detail still hosts a native link to the Eta tasting form.
+  await page.goto("/admin/taps");
+  await page.getByRole("link", { name: new RegExp(`^Tap ${tap}\\b`) }).click();
+  return page.getByRole("link", { name: /^Taste this(?: beer)?$/u });
+}
 
 test("blind tasting with no script conceals both recipes and retains a full invalid form", async ({
   browser,
@@ -18,8 +25,7 @@ test("blind tasting with no script conceals both recipes and retains a full inva
   if (!wasEnabled) await simulation.click();
   let contents: string | undefined;
   for (const tap of [1, 3, 7]) {
-    await page.goto("/t/" + tap);
-    await page.locator('a[href*="/taste?"]').first().click();
+    await (await tapDetailTasting(page, tap)).click();
     await page.getByRole("switch", { name: "Show engine predictions" }).uncheck();
     await page.getByRole("button", { name: "Start tasting" }).click();
     await expect(page.locator(".taste-axis")).toHaveCount(6);
@@ -84,8 +90,11 @@ for (const javaScriptEnabled of [false, true]) {
       const wasEnabled = (await simulation.getAttribute("aria-checked")) === "true";
       if (!wasEnabled) await simulation.click();
       try {
-        await page.goto("/t/3");
-        const link = await page.locator('a[href*="/taste?"]').first().getAttribute("href");
+        if (javaScriptEnabled) await page.goto("/t/3");
+        const tasting = javaScriptEnabled
+          ? page.locator('a[href*="/taste?"]').first()
+          : await tapDetailTasting(page, 3);
+        const link = await tasting.getAttribute("href");
         await page.goto(link + "&recipe=0&style=1");
         const recipe = page.getByRole("switch", { name: "Show engine predictions" });
         const style = page.getByRole("switch", { name: "Show BJCP style" });

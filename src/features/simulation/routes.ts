@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ML_PER_US_FL_OZ } from "../../shared/forecasting/forecast.ts";
+import { readJsonBody } from "../../infrastructure/http/security/body.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { readFormBody } from "../../infrastructure/http/form.ts";
 import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
@@ -362,6 +363,36 @@ export function registerSimulationRoutes(dependencies: SimulationRouteDependenci
         }),
       );
     }
+  });
+
+  router.post("/api/admin/workspace", async (request, response) => {
+    const input = await readJsonBody(request, { maxBytes: 128 });
+    const workspace =
+      input !== null && typeof input === "object" && "workspace" in input
+        ? input.workspace
+        : undefined;
+    if (workspace !== "live" && workspace !== "simulation") {
+      throw new ApplicationError({
+        category: "unprocessable",
+        code: "workspace.invalid",
+        clientMessage: "Choose Live or Simulation.",
+        details: { field: "workspace" },
+      });
+    }
+    const context = adminContext(request, dependencies.authService);
+    if (context === undefined) {
+      throw new ApplicationError({
+        category: "unauthorized",
+        code: "auth.unauthorized",
+        clientMessage: "Sign in to continue.",
+      });
+    }
+    replaceSession(
+      dependencies,
+      response,
+      await controller.setEnabled(workspace === "simulation", context.sessionToken),
+    );
+    sendJson(response, 200, { workspace });
   });
 
   router.get("/api/admin/simulation", (request, response) => {

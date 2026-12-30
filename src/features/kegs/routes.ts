@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import type { Router } from "../../infrastructure/http/router.ts";
 import { readJsonBody, readRequestBody } from "../../infrastructure/http/security/body.ts";
+import { type AdminIdempotency, sendMutation } from "../admin-api/idempotency.ts";
 import { requireMutationAuth, requireSession } from "../auth/http.ts";
 import type { AuthService } from "../auth/service.ts";
 import { ApplicationError } from "../../shared/errors.ts";
@@ -22,6 +23,7 @@ import type {
 export interface KegRouteDependencies {
   readonly router: Router;
   readonly kegService: KegService;
+  readonly idempotency?: AdminIdempotency;
   readonly authService: AuthService;
 }
 
@@ -96,16 +98,21 @@ export function registerKegRoutes(dependencies: KegRouteDependencies): void {
 
   // POST /api/admin/kegs
   router.post("/api/admin/kegs", async (request: IncomingMessage, response: ServerResponse) => {
-    const session = requireMutationAuth(request, authService);
+    requireMutationAuth(request, authService);
     const body = await readJsonBody(request);
+    const session = requireMutationAuth(request, authService);
+    sendMutation(response, dependencies.idempotency, request, body, () => {
+      const created = kegService.createKeg(body, {
+        actorType: "admin",
+        sessionId: session.id,
+      });
 
-    const created = kegService.createKeg(body, {
-      actorType: "admin",
-      sessionId: session.id,
-    });
-
-    sendJson(response, 201, {
-      keg: toKegSummaryView(created),
+      return {
+        status: 201,
+        body: {
+          keg: toKegSummaryView(created),
+        },
+      };
     });
   });
 

@@ -137,10 +137,15 @@ export class Router {
   }
 
   async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    let canonical = /^\/api\/(admin|public)(?:[/?]|$)/u.test(request.url ?? "");
     try {
       const method = request.method?.toUpperCase() ?? "";
       const path = this.#pathname(request.url);
       const requestSegments = path.split("/").filter((segment) => segment.length > 0);
+
+      canonical ||=
+        requestSegments[0] === "api" &&
+        (requestSegments[1] === "admin" || requestSegments[1] === "public");
 
       let matchedHandler: RouteHandler | undefined;
       let matchedParams: Record<string, string> = {};
@@ -185,7 +190,7 @@ export class Router {
         clientMessage: "Resource not found.",
       });
     } catch (error) {
-      sendHttpError(error, response, this.#logger);
+      sendHttpError(error, response, this.#logger, canonical);
     }
   }
 

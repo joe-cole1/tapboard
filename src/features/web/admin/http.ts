@@ -39,6 +39,13 @@ export function registerAdminGet(
     const context = adminContext(request, dependencies.authService);
     if (context === undefined) {
       if (guest !== undefined) return guest(request, response, params);
+      if (path.startsWith("/api/admin/")) {
+        throw new ApplicationError({
+          category: "unauthorized",
+          code: "auth.unauthorized",
+          clientMessage: "Sign in to continue.",
+        });
+      }
       redirect(response, signInLocation(request.url));
       return;
     }
