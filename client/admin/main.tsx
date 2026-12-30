@@ -275,9 +275,9 @@ function AdminShell({ api, siteName }: { api: AdminClient; siteName: string }) {
                 {state === "switching" ? "Switching workspace…" : "Checking Admin session…"}
               </p>
             )}
-            <p>
-              <a href="/">Return to Tapboard</a>
-            </p>
+            <a class="button button--secondary button--touch" href="/">
+              Return to Tapboard
+            </a>
           </main>
         ) : null}
       </div>
