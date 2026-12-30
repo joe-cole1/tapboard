@@ -12,7 +12,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   test.setTimeout(65_000);
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview/u);
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/u);
   await page.evaluate(() => {
     localStorage.setItem(
       "tapboard.v2.display-preferences.v1",
@@ -127,6 +127,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     .getByRole("switch", { name: /^Online for Tap/u });
   await expect(onlineSwitch).toHaveAttribute("aria-checked", "true");
   await page.evaluate(() => window.scrollTo(0, 200));
+  await onlineSwitch.scrollIntoViewIfNeeded();
   const scrolled = await page.evaluate(() => window.scrollY);
   await onlineSwitch.click();
   await expect(onlineSwitch).toHaveAttribute("aria-checked", "false");
@@ -244,7 +245,7 @@ test("a failure inside a no-JavaScript Simulation spec still exits Simulation", 
   ).rejects.toThrow("deliberate failure");
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview/u);
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/u);
   expect(await simulationEnabled(page)).toBe(false);
 });
 
@@ -255,7 +256,7 @@ for (const javaScriptEnabled of [true, false]) {
   }) => {
     await page.goto("/admin/login");
     await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await expect(page).toHaveURL(/\/admin\/overview/u);
+    await expect(page).toHaveURL(/\/admin(?:\?|$)/u);
     await page.goto("/admin/simulator");
     await page.getByRole("switch", { name: "Enable simulation" }).click();
     await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6, { timeout: 20_000 });

@@ -9,6 +9,7 @@ import { NO_NAMES } from "../src/features/outbound/messages.ts";
 import { NO_TEMPLATES } from "../src/features/outbound/template.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
 const text = (html: string) =>
@@ -94,10 +95,16 @@ void test("a tank is added, mapped, limited and warned about without JavaScript"
   assert.match(page, /Needs attention/u);
   assert.match(page, /Weight outside its limits \(0\.88 lb\)/u);
   assert.match(page, /Mark as seen/u);
-  assert.match(
-    text(await admin.get("/admin/overview")),
-    new RegExp(`Needs attention ${NAME} · Weight outside its limits`, "u"),
-  );
+  const attention = async () =>
+    (JSON.parse(await admin.get("/api/admin/overview")) as AdminOverview).attention;
+  assert.deepEqual(await attention(), [
+    {
+      title: NAME,
+      href: tank,
+      badge: { label: "Needs attention", tone: "degraded" },
+      checksLabel: "Weight outside its limits",
+    },
+  ]);
   assert.match(
     text(await admin.get("/admin/logs")),
     new RegExp(`${NAME}: weight warning started`, "u"),
@@ -109,7 +116,7 @@ void test("a tank is added, mapped, limited and warned about without JavaScript"
 
   await room.send(12.6);
   assert.match(text(await admin.get(tank)), /17\.64 lb/u);
-  assert.doesNotMatch(text(await admin.get("/admin/overview")), new RegExp(NAME, "u"));
+  assert.deepEqual(await attention(), []);
 });
 
 void test("an Equipment event carries its ID and never its name, and Discord text names it", async (context) => {

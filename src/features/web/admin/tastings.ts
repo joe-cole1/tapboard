@@ -409,8 +409,7 @@ export function registerTastings(d: WebRouteDependencies) {
   });
   for (const suffix of ["", "/:tastingId", "/:tastingId/delete"]) {
     registerAdminFormPage(d, root + "/tastings" + suffix, {
-      notFound: ({ request, response, context }) =>
-        renderAdminNotFound(d, response, request, context, requestUrl(request).pathname),
+      notFound: ({ response }) => renderAdminNotFound(d, response),
       readFormOptions: { maxFields: 256, maxBytes: 24576 },
       returnPath: (p) => base(p.id!) + "/flavor",
       failure: "The tasting could not be saved.",

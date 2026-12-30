@@ -18,7 +18,7 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
   test.setTimeout(90000);
   await admin.goto("/admin/login");
   await admin.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(admin).toHaveURL(/\/admin\/overview/u);
+  await expect(admin).toHaveURL(/\/admin(?:\?|$)/u);
   await admin.goto("/admin/simulator");
   const toggle = admin.getByRole("switch", { name: "Enable simulation" });
   const wasSimulation = (await toggle.getAttribute("aria-checked")) === "true";

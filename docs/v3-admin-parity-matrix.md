@@ -13,7 +13,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ## PR 3 · Admin foundation
 
-- `/admin` opens the Preact console. The seven rail sections and Sandbox support browser history and keyboard focus. Each section links to its current Eta pages. The existing default login return remains Overview, which links back to the console.
+- `/admin` opens the Preact console. The seven rail sections and Sandbox support browser history and keyboard focus. Each section links to its current Eta pages. PR 4.1 makes the console Home the default login return.
 - Signed-in `/t/:number` and `/k/:number` open the Preact tag views. Existing guest redirects, action priorities, localized measurements, notices, legacy form routes and detail links carry forward. Line and keg cleaning use idempotent JSON actions.
 - The JSON session endpoint, request client and one Admin SSE store cover PIN re-entry, CSRF refresh and workspace changes. A locked tab removes Admin data before rendering the PIN curtain. Sandbox can switch between Live and Simulation. The current Simulator continues to own sample sensors, pours and reset.
 - Migration 10 stores completed action replies for ten minutes in the active workspace. It covers existing JSON create and kick actions and the tag cleaning actions. The owning PR 4 sections adopt the same mechanism when they move their remaining Eta actions to JSON.
@@ -23,9 +23,10 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.1 · Home and shared navigation
 
-- `GET /admin` opens the foundation console after sign-in. `GET/POST /admin/login`, `POST /admin/logout` and `GET /api/admin/events` are foundation dependencies. Preserve safe return URLs, sign-in and rate-limit errors, current-session sign-out, navigation and breadcrumbs, Live/Simulation context, expired-session handling and live refresh behavior.
-- `GET /admin/overview` shows tap, inventory, and connection counts and linked attention rows. Cover zero taps, no health reports, healthy operation, warnings with reasons and drill-down links, and degraded or unavailable status.
-- Unmatched `/admin/*` uses the authenticated 404. Preserve shared notice/error banners, missing-record and unavailable states, invalid/stale form values, field feedback, CSRF rejection, access errors, inline save retries and full-page navigation equivalents. Use the common error contract from PR 3.
+- Implemented Home at `GET /admin`, the default after sign-in, with `GET /admin/overview` serving the same page for bookmarks. Safe return paths retain existing query parameters. The rail, session and PIN recovery, signed-in tag routes and Live and Simulation switch use the Foundation.
+- `GET /api/admin/overview` projects the Tap list, inventory and connection counts, and linked Tap and Equipment attention rows. Home shows empty and unreported states, healthy operation, warnings, old readings and degraded connectivity. Links go to the current Tap, Equipment, Keg Room and filtered Connections pages. Home refreshes on relevant Admin SSE invalidations, with the existing heartbeat covering changes that have no targeted event.
+- The authenticated Admin shell renders missing-page and missing-record 404s and safe page errors with a retry or Home link. API errors use the common error contract. Remaining Eta forms continue to own field errors, stale edits, inline save retries and CSRF feedback until their sections migrate.
+- Coverage lives in [Home HTTP tests](../test/admin-home.test.ts), [Admin health parity tests](../test/admin-consistency-web.test.ts), [Home Playwright coverage](../test/e2e/admin-home.spec.ts), and the existing Foundation, Equipment and public connectivity suites. The existing Simulation seed supplies a stale Tap and separate inventory for Home coverage.
 
 ### PR 4.2 · Taps, Scale Check and current Insights links
 

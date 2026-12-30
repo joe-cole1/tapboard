@@ -30,7 +30,7 @@ let crawled: string[] | undefined;
  */
 async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promise<string[]> {
   const origin = new URL(page.url()).origin;
-  const queue = ["/admin/overview", "/"];
+  const queue = ["/admin/taps", "/"];
   const templates = new Set<string>();
   const paths: string[] = [];
   while (queue.length > 0) {
@@ -39,6 +39,8 @@ async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promi
     templates.add(template(path));
     const response = await page.goto(path);
     if (!(response?.headers()["content-type"] ?? "").includes("text/html")) continue;
+    if (/^\/admin(?:\/overview)?$/u.test(path))
+      await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
     paths.push(path);
     await visit?.(path);
     const links = await page.evaluate(() =>
@@ -329,6 +331,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       for (const path of await templatePaths(page)) {
         await page.setViewportSize({ width: WIDTHS[0], height: 900 });
         await page.goto(path);
+        if (/^\/admin(?:\/overview)?$/u.test(path))
+          await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: 900 });
           const audit = await page.evaluate(auditPage, width === WIDTHS[0]);

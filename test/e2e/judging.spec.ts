@@ -6,7 +6,7 @@ import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 async function signIn(page: Page) {
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
 test("blind scoring, independent publication, lost first response and shared-device recovery", async ({

@@ -56,6 +56,21 @@
     padding: clamp(1rem, 3vw, 2.5rem);
   }
 
+  .admin-home-section {
+    margin-block: var(--space-6);
+    overflow-wrap: anywhere;
+  }
+
+  .admin-home-section h2 {
+    font-size: var(--text-title);
+  }
+
+  .admin-home-row-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 48px;
+  }
+
   .admin-console-links {
     display: flex;
     flex-wrap: wrap;

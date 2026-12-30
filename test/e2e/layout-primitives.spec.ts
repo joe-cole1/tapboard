@@ -126,6 +126,8 @@ for (const colorScheme of ["dark", "light"] as const) {
       ];
       for (const path of pages) {
         await page.goto(path);
+        if (path === "/admin/overview")
+          await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of [1280, 768, 375]) {
           await page.setViewportSize({ width, height: 900 });
           const report = await layoutReport(page);

@@ -160,7 +160,7 @@ for (const javaScriptEnabled of [true, false]) {
     const page = await signIn(browser, javaScriptEnabled);
     await page.setViewportSize({ width: 375, height: 812 });
     // Visit one page of every route shape reachable from Admin links (ids collapse to :id).
-    const queue = ["/admin/overview"];
+    const queue = [javaScriptEnabled ? "/admin" : "/admin/taps"];
     const seen = new Set<string>(queue);
     const overflowing: string[] = [];
     while (queue.length > 0) {
@@ -168,6 +168,10 @@ for (const javaScriptEnabled of [true, false]) {
       const response = await page.goto(href);
       // Broken links are not a layout defect (the System page's health link is tracked in #178).
       if (response?.status() !== 200) continue;
+      if (href === "/admin" || href === "/admin/overview") {
+        if (javaScriptEnabled)
+          await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+      }
       const overflow = await horizontalOverflow(page);
       if (overflow > 0) overflowing.push(`${href} (+${overflow}px)`);
       // A download, such as an exported mapping, has no page to measure.

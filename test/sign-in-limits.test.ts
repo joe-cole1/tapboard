@@ -309,16 +309,16 @@ void test("a forged X-Forwarded-For does not get more tries", async (context) =>
 void test("behind a trusted proxy each visitor counts alone, and the owner keeps a way in", async (context) => {
   const { base, database, signIn, post } = await site(context, ["127.0.0.1"]);
   const owner = await signIn(PIN, "203.0.113.1");
-  assert.equal(owner.says, "/admin/overview");
+  assert.equal(owner.says, "/admin");
   const recognized = owner.cookies.find((cookie) => cookie.startsWith("tapboard_admin_browser="))!;
   for (const attribute of ["HttpOnly", "SameSite=Strict", "Path=/admin/login", "Max-Age=31536000"])
     assert.ok(recognized.split("; ").includes(attribute), attribute);
 
   for (let attempt = 0; attempt < 5; attempt += 1) await signIn(WRONG, "203.0.113.1");
   assert.equal((await signIn(PIN, "203.0.113.1")).says, BLOCKED);
-  assert.equal((await signIn(PIN, "203.0.113.2")).says, "/admin/overview");
+  assert.equal((await signIn(PIN, "203.0.113.2")).says, "/admin");
   const browser = pair(owner.cookies, "tapboard_admin_browser");
-  assert.equal((await signIn(PIN, "203.0.113.1", browser)).says, "/admin/overview");
+  assert.equal((await signIn(PIN, "203.0.113.1", browser)).says, "/admin");
 
   const session = [
     pair(owner.cookies, "tapboard_admin_session"),
@@ -339,6 +339,6 @@ void test("behind a trusted proxy each visitor counts alone, and the owner keeps
   assert.match(changed.headers.get("location")!, /^\/admin\/login\?notice=/u);
   const renewed = pair(changed.headers.getSetCookie(), "tapboard_admin_browser");
   assert.equal((await signIn("5678", "203.0.113.1", browser)).says, BLOCKED);
-  assert.equal((await signIn("5678", "203.0.113.1", renewed)).says, "/admin/overview");
+  assert.equal((await signIn("5678", "203.0.113.1", renewed)).says, "/admin");
   assert.equal(count(database, "known_browsers"), 1);
 });

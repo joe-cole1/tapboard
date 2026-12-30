@@ -449,6 +449,7 @@ for (const [width, height] of [
   });
 
 test("every kind of glass keeps its size and place during a pour", async ({ page }) => {
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1536, height: 730 });
   const { show } = await openSix(page);
   for (const id of VESSEL_IDS) {

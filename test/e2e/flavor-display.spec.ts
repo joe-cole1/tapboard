@@ -145,7 +145,7 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   });
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
   await page.goto(`/admin/beverages/${manifest.taps[0]!.beverageId}/flavor`);
   await expect(page.getByRole("heading", { name: "What the estimate uses" })).toBeVisible();
   await page.getByRole("link", { name: "Taste this beer" }).click();

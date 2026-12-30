@@ -4,7 +4,7 @@ import { ApplicationError } from "../../../shared/errors.ts";
 import type { AdminTag, TagAction } from "../../../shared/web/admin.ts";
 import { AdminIdempotency, sendMutation } from "../../admin-api/idempotency.ts";
 import { requireMutationAuth, requireSession } from "../../auth/http.ts";
-import { sendAdminShell } from "./foundation.ts";
+import { sendAdminShell } from "./shell.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import type { AdminFillView } from "../../fills/types.ts";
 import { swapKeg } from "../../fills/swap.ts";

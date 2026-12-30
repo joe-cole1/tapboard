@@ -5,9 +5,11 @@ import type { AdminPage } from "../../src/shared/web/admin.ts";
 import type { Bootstrap } from "../../src/shared/web/bootstrap.ts";
 import { AdminClient, interrupted, requestMessage } from "./session.ts";
 import { PhoneTag } from "./PhoneTag.tsx";
+import { Home } from "./Home.tsx";
+import { AdminProblem } from "./AdminProblem.tsx";
 
 const sections = [
-  { path: "/admin", label: "Home", links: [["Overview", "/admin/overview"]] },
+  { path: "/admin", label: "Home", links: [] },
   { path: "/admin/sections/taps", label: "Taps", links: [["Manage taps", "/admin/taps"]] },
   {
     path: "/admin/sections/beers",
@@ -121,17 +123,34 @@ function PinCurtain({ api }: { api: AdminClient }) {
   );
 }
 
-function AdminShell({ api, siteName }: { api: AdminClient; siteName: string }) {
-  const { path } = useLocation();
+function AdminShell({
+  api,
+  page,
+  initialPath,
+}: {
+  api: AdminClient;
+  page: AdminPage;
+  initialPath: string;
+}) {
+  const { path, url } = useLocation();
+  const { siteName } = page;
   const main = useRef<HTMLElement>(null);
   const state = api.state.value;
   const workspace = api.workspace.value;
   const generation = api.generation.value;
   const [error, setError] = useState("");
   const section = sections.find((item) => item.path === path);
+  const home = path === "/admin" || path === "/admin/overview";
   const tag = /^\/(t|k)\/([^/]+)$/u.exec(path);
+  const issue = path === initialPath ? page.issue : undefined;
   const title =
-    section?.label ?? (tag?.[1] === "t" ? "Tap tag" : tag ? "Keg tag" : "Page not found");
+    issue?.kind === "unavailable"
+      ? "Admin page unavailable"
+      : issue
+        ? "Page not found"
+        : home
+          ? "Home"
+          : (section?.label ?? (tag?.[1] === "t" ? "Tap tag" : tag ? "Keg tag" : "Page not found"));
 
   useEffect(() => {
     void api.start();
@@ -150,7 +169,7 @@ function AdminShell({ api, siteName }: { api: AdminClient; siteName: string }) {
   useLayoutEffect(() => {
     document.title = `${state === "locked" ? "Admin session locked" : title} · ${siteName}`;
     if (state === "ready") main.current?.focus();
-  }, [path, state, siteName, title]);
+  }, [url, state, siteName, title]);
   useEffect(() => {
     setError("");
   }, [generation, path]);
@@ -189,7 +208,12 @@ function AdminShell({ api, siteName }: { api: AdminClient; siteName: string }) {
               <ul>
                 {sections.map(({ path: href, label }) => (
                   <li key={href}>
-                    <a href={href} aria-current={path === href ? "page" : undefined}>
+                    <a
+                      href={href}
+                      aria-current={
+                        !issue && (href === "/admin" ? home : path === href) ? "page" : undefined
+                      }
+                    >
                       {label}
                     </a>
                   </li>
@@ -202,7 +226,17 @@ function AdminShell({ api, siteName }: { api: AdminClient; siteName: string }) {
                   Reconnecting to live updates…
                 </p>
               )}
-              {tag ? (
+              {issue || (!home && !section && !tag) ? (
+                <>
+                  <h1>{title}</h1>
+                  <AdminProblem
+                    issue={issue ?? { kind: "not-found" }}
+                    retry={issue?.kind === "unavailable" ? () => location.reload() : undefined}
+                  />
+                </>
+              ) : home ? (
+                <Home key={generation} api={api} url={url} />
+              ) : tag ? (
                 <PhoneTag
                   key={`${generation}:${path}`}
                   api={api}
@@ -295,7 +329,11 @@ if (root?.dataset.area === "admin" && initial?.textContent) {
   const api = new AdminClient(bootstrap);
   render(
     <LocationProvider scope="/admin">
-      <AdminShell api={api} siteName={bootstrap.data.siteName} />
+      <AdminShell
+        api={api}
+        page={bootstrap.data}
+        initialPath={location.pathname.replace(/\/+$/u, "")}
+      />
     </LocationProvider>,
     root,
   );

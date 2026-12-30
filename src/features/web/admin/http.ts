@@ -3,19 +3,12 @@ import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readFormBody, type ReadFormOptions } from "../../../infrastructure/http/form.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import type { RouteHandler } from "../../../infrastructure/http/router.ts";
-import { redirect, sendHtml } from "../../../infrastructure/http/html.ts";
+import { redirect } from "../../../infrastructure/http/html.ts";
 import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import { adminFailureMessage, reportFailure } from "../../../infrastructure/diagnostics.ts";
-import {
-  type AdminContext,
-  adminContext,
-  messageLocation,
-  requestUrl,
-  signInLocation,
-} from "./context.ts";
+import { type AdminContext, adminContext, messageLocation, signInLocation } from "./context.ts";
 import { renderAdminNotFound } from "./not-found.ts";
-import { adminBreadcrumbs, adminNav } from "./layout.ts";
-import { ADMIN_THEME_COLORS } from "../../display/palette.ts";
+import { sendAdminShell } from "./shell.ts";
 import type {
   RegisterAdminFormPageDependencies,
   RegisterAdminGetDependencies,
@@ -54,29 +47,17 @@ export function registerAdminGet(
     } catch (error) {
       if (response.headersSent) throw error;
       if (isApplicationError(error) && error.category === "not_found") {
-        renderAdminNotFound(dependencies, response, request, context, requestUrl(request).pathname);
+        renderAdminNotFound(dependencies, response);
         return;
       }
       const failure = reportFailure(error, {
         operation: `admin.get:${path}`,
         ...(dependencies.logger ? { logger: dependencies.logger } : {}),
       });
-      const breadcrumbs = adminBreadcrumbs(path, path, "Admin page unavailable");
-      sendHtml(
-        response,
-        failure.status,
-        dependencies.renderer.render("/admin/error", {
-          page: {
-            title: "Admin page unavailable",
-            path,
-            breadcrumbs,
-            csrfToken: context.csrfToken,
-            themeColors: ADMIN_THEME_COLORS,
-            error: adminFailureMessage(failure, "The Admin page could not be loaded."),
-          },
-          nav: adminNav(path, breadcrumbs),
-        }),
-      );
+      sendAdminShell(dependencies, response, failure.status, {
+        kind: "unavailable",
+        message: adminFailureMessage(failure, "The Admin page could not be loaded."),
+      });
     }
   });
 }

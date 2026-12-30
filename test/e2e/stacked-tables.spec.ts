@@ -206,6 +206,8 @@ for (const colorScheme of ["dark", "light"] as const) {
       const openLinkPages = new Set<string>();
       for (const path of pages) {
         await page.goto(path);
+        if (path === "/admin/overview")
+          await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of WIDTHS) {
           await page.setViewportSize({ width, height: 900 });
           const where = `${path} at ${width}px`;

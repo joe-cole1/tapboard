@@ -40,4 +40,34 @@ export interface AdminTag {
 export interface AdminPage {
   readonly page: "admin";
   readonly siteName: string;
+  readonly issue?: AdminPageIssue;
+}
+
+export type AdminPageIssue =
+  { readonly kind: "not-found" } | { readonly kind: "unavailable"; readonly message: string };
+
+export interface AdminOverviewBadge {
+  readonly label: string;
+  readonly tone?: string;
+}
+
+export interface AdminOverviewLink {
+  readonly title: string;
+  readonly href: string;
+  readonly badge: AdminOverviewBadge;
+}
+
+export interface AdminOverviewCount {
+  readonly label: string;
+  readonly value: number;
+  readonly href: string;
+}
+
+export interface AdminOverview {
+  readonly taps: readonly (AdminOverviewLink & { readonly assignmentLabel: string })[];
+  readonly attention: readonly (AdminOverviewLink & { readonly checksLabel: string })[];
+  readonly health: "empty" | "unreported" | "healthy" | "partial" | "attention" | "unavailable";
+  readonly kegRoom: readonly AdminOverviewCount[];
+  readonly connectivity: AdminOverviewBadge;
+  readonly connections: readonly AdminOverviewCount[];
 }

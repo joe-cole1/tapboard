@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { saveLive } from "./helpers.ts";
+import { refreshMeasuredTap, saveLive } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 
@@ -13,7 +13,7 @@ async function login(page: Page, options: { readonly manualSubmit?: boolean } = 
   if (options.manualSubmit) return signInForEta(page);
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
 test("Brew Story and JSON redact an active Mystery Tap", async ({ browser }) => {
@@ -119,6 +119,7 @@ test("Brew Story and JSON redact an active Mystery Tap", async ({ browser }) => 
 });
 
 test("Brew Story follows shared and local display preferences", async ({ browser }) => {
+  await refreshMeasuredTap();
   const context = await browser.newContext();
   const admin = await context.newPage();
   await login(admin);
