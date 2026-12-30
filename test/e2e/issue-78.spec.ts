@@ -9,7 +9,7 @@ const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
   if (options.manualSubmit) return signInForEta(page);
-  await page.goto("/admin");
+  await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin\/overview$/u);
 }

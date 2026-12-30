@@ -7,7 +7,7 @@ import { signInForEta } from "./helpers.ts";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
   if (options.manualSubmit) return signInForEta(page);
-  await page.goto("/admin");
+  await page.goto("/admin/login");
   await expect(page).toHaveURL(/\/admin\/login$/u);
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin\/overview$/u);
