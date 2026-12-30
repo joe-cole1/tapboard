@@ -308,18 +308,15 @@ void test("scripts/agent-check.sh runs quietly, prints errors, and enforces time
   const failLogDir = join(sandbox, "fail-logs");
   const timeoutLogDir = join(sandbox, "timeout-logs");
   try {
-    const passRun = spawnSync(
-      "bash",
-      [
-        agentCheckScript,
-        "--skip-static",
-        "--unit",
-        "test/architecture.test.ts",
-        "--log-dir",
-        passLogDir,
-      ],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
+    const passArgs = [
+      agentCheckScript,
+      "--skip-static",
+      "--unit",
+      "test/architecture.test.ts",
+      "--log-dir",
+      passLogDir,
+    ];
+    const passRun = spawnSync("bash", passArgs, { cwd: repoRoot, encoding: "utf8" });
     assert.equal(passRun.status, 0, passRun.stdout + passRun.stderr);
     const outputLines = passRun.stdout.trim().split("\n");
     assert.ok(outputLines.length <= 15, `expected concise output, got ${outputLines.length} lines`);
@@ -331,20 +328,23 @@ void test("scripts/agent-check.sh runs quietly, prints errors, and enforces time
 
     // Failing unit test must exit non-zero and surface test name + diff directly to stdout
     const failingTestFile = join(sandbox, "failing.test.mjs");
-    writeFileSync(
+    const failingSource = [
+      'import assert from "node:assert/strict";',
+      'import test from "node:test";',
+      'test("passes cleanly", () => { assert.equal(1, 1); });',
+      'test("reports broken invariant", () => { assert.equal(2 + 2, 5); });',
+      "",
+    ].join("\n");
+    writeFileSync(failingTestFile, failingSource);
+    const failArgs = [
+      agentCheckScript,
+      "--skip-static",
+      "--unit",
       failingTestFile,
-      [
-        'import assert from "node:assert/strict";',
-        'import test from "node:test";',
-        'test("passes cleanly", () => { assert.equal(1, 1); });',
-        'test("reports broken invariant", () => { assert.equal(2 + 2, 5); });',
-      ].join("\n") + "\n",
-    );
-    const failRun = spawnSync(
-      "bash",
-      [agentCheckScript, "--skip-static", "--unit", failingTestFile, "--log-dir", failLogDir],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
+      "--log-dir",
+      failLogDir,
+    ];
+    const failRun = spawnSync("bash", failArgs, { cwd: repoRoot, encoding: "utf8" });
     assert.equal(failRun.status, 1, failRun.stdout + failRun.stderr);
     assert.match(failRun.stdout, /1\/2 passed, 1 failed/);
     assert.match(failRun.stdout, /reports broken invariant/);
@@ -353,38 +353,36 @@ void test("scripts/agent-check.sh runs quietly, prints errors, and enforces time
 
     // Timed-out unit test must exit with standard timeout code 124
     const slowTestFile = join(sandbox, "slow.test.mjs");
-    writeFileSync(
+    const slowSource = [
+      'import test from "node:test";',
+      'test("hangs past timeout", async () => {',
+      "  await new Promise((r) => setTimeout(r, 10_000));",
+      "});",
+      "",
+    ].join("\n");
+    writeFileSync(slowTestFile, slowSource);
+    const timeoutArgs = [
+      agentCheckScript,
+      "--skip-static",
+      "--timeout-ms",
+      "1000",
+      "--unit",
       slowTestFile,
-      [
-        'import test from "node:test";',
-        'test("hangs past timeout", async () => {',
-        "  await new Promise((r) => setTimeout(r, 10_000));",
-        "});",
-      ].join("\n") + "\n",
-    );
-    const timeoutRun = spawnSync(
-      "bash",
-      [
-        agentCheckScript,
-        "--skip-static",
-        "--timeout-ms",
-        "1000",
-        "--unit",
-        slowTestFile,
-        "--log-dir",
-        timeoutLogDir,
-      ],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
+      "--log-dir",
+      timeoutLogDir,
+    ];
+    const timeoutRun = spawnSync("bash", timeoutArgs, { cwd: repoRoot, encoding: "utf8" });
     assert.equal(timeoutRun.status, 124, timeoutRun.stdout + timeoutRun.stderr);
     assert.match(timeoutRun.stdout, /timed out/i);
 
     // Nonexistent unit test must fail fast with exit code 2 (never silently pass 0 tests)
-    const missingRun = spawnSync(
-      "bash",
-      [agentCheckScript, "--skip-static", "--unit", "test/does-not-exist-9999.test.ts"],
-      { cwd: repoRoot, encoding: "utf8" },
-    );
+    const missingArgs = [
+      agentCheckScript,
+      "--skip-static",
+      "--unit",
+      "test/does-not-exist-9999.test.ts",
+    ];
+    const missingRun = spawnSync("bash", missingArgs, { cwd: repoRoot, encoding: "utf8" });
     assert.equal(missingRun.status, 2);
     assert.match(missingRun.stderr, /unit test file not found/);
   } finally {
@@ -410,26 +408,24 @@ void test("scripts/setup-cloud-env.sh persists env idempotently and stamps npm c
     chmodSync(fakeChromium, 0o755);
 
     // Stub node (reporting v24.1.0) and npm (recording invocations) so the test stays offline
-    writeFileSync(
-      join(fakeBin, "node"),
-      [
-        "#!/bin/sh",
-        'if [ "$1" = "-v" ]; then echo "v24.1.0"; exit 0; fi',
-        'if [ "$1" = "-p" ]; then echo "24"; exit 0; fi',
-        "exit 0",
-      ].join("\n") + "\n",
-    );
+    const fakeNodeScript = [
+      "#!/bin/sh",
+      'if [ "$1" = "-v" ]; then echo "v24.1.0"; exit 0; fi',
+      'if [ "$1" = "-p" ]; then echo "24"; exit 0; fi',
+      "exit 0",
+      "",
+    ].join("\n");
+    writeFileSync(join(fakeBin, "node"), fakeNodeScript);
     chmodSync(join(fakeBin, "node"), 0o755);
 
-    writeFileSync(
-      join(fakeBin, "npm"),
-      [
-        "#!/bin/sh",
-        `echo "$@" >> "${npmInvocations}"`,
-        "mkdir -p node_modules",
-        "exit 0",
-      ].join("\n") + "\n",
-    );
+    const fakeNpmScript = [
+      "#!/bin/sh",
+      `echo "$@" >> "${npmInvocations}"`,
+      "mkdir -p node_modules",
+      "exit 0",
+      "",
+    ].join("\n");
+    writeFileSync(join(fakeBin, "npm"), fakeNpmScript);
     chmodSync(join(fakeBin, "npm"), 0o755);
 
     const env = {
