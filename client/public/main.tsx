@@ -89,6 +89,7 @@ function BoardApp({
   useEffect(() => {
     stopped.current = false;
     let timer = 0;
+    let operator = false;
     const queue = new Map<string, LiveEventName>();
     const refresh = async () => {
       if (stopped.current || loading.current || navigation.current || !queue.size) return;
@@ -102,17 +103,18 @@ function BoardApp({
         const screen = active.screen;
         if (screen.page === "story") {
           const resync = changes.has("resync");
+          const displayChanged = resync || changes.has("display.updated");
           const [projection, sharedDisplay, header] = await Promise.all([
             resync || changes.has("tap:" + screen.tapId)
               ? story(screen.tapId, controller.signal)
               : screen.story,
-            resync || changes.has("display.updated")
+            displayChanged
               ? requestJson<PublicDisplayDefaultsView>(
                   "/api/public/dashboard/display",
                   controller.signal,
                 )
               : screen.sharedDisplay,
-            resync || changes.has("integration_status.updated")
+            displayChanged || changes.has("integration_status.updated")
               ? requestJson<PublicHeaderView>("/api/public/dashboard/header", controller.signal)
               : screen.header,
           ]);
@@ -163,7 +165,10 @@ function BoardApp({
         name === "resync" ||
         name === "display.updated" ||
         name === "integration_status.updated" ||
-        (tapId === currentScreen.tapId && (name === "tap.updated" || name === "fill.updated"))
+        (tapId === currentScreen.tapId &&
+          (name === "tap.updated" ||
+            name === "fill.updated" ||
+            (operator && name === "health.updated")))
       ) {
         queue.set(tapId ? "tap:" + tapId : name, name);
         if (tapId && currentScreen.page === "dashboard")
@@ -180,7 +185,9 @@ function BoardApp({
       signal: capability.signal,
     })
       .then((response) => {
-        if (!capability.signal.aborted) setPreviewEnabled(response.status === 204);
+        if (capability.signal.aborted) return;
+        operator = response.status === 204;
+        setPreviewEnabled(operator);
       })
       .catch(() => undefined);
     const disconnect = connectPublic(bootstrap, receive, setOffline, (workspaceChanged) => {
@@ -246,7 +253,11 @@ function BoardApp({
       void navigate(url, false);
     };
     const periodic = window.setInterval(() => {
-      if (!document.hidden && current.current.screen.page === "dashboard") receive("resync");
+      if (document.hidden) return;
+      const active = current.current.screen;
+      if (active.page === "dashboard") receive("resync");
+      // A reading can age without another server event.
+      else if (operator && active.story) receive("health.updated", active.tapId);
     }, 60_000);
     const pouring = window.setInterval(() => {
       const active = current.current.screen;

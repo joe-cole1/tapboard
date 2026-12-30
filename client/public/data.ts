@@ -43,6 +43,7 @@ export async function refreshDashboard(
 ): Promise<Partial<PublicDashboardView>> {
   const path = "/api/public/dashboard";
   if (changes.has("resync")) return requestJson(path, signal);
+  const displayChanged = changes.has("display.updated");
   const tapIds = [...changes.keys()]
     .filter((key) => key.startsWith("tap:"))
     .map((key) => key.slice(4));
@@ -57,10 +58,10 @@ export async function refreshDashboard(
     changes.has("ondeck.updated")
       ? requestJson<PublicDashboardView["onDeck"]>(path + "/on-deck", signal)
       : null,
-    changes.has("display.updated")
+    displayChanged
       ? requestJson<PublicDashboardView["sharedDisplay"]>(path + "/display", signal)
       : null,
-    changes.has("integration_status.updated")
+    displayChanged || changes.has("integration_status.updated")
       ? requestJson<PublicDashboardView["header"]>(path + "/header", signal)
       : null,
     changes.has("tap_wars.updated")
