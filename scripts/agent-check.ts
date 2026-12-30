@@ -1007,7 +1007,7 @@ function runStaticGates(
     },
   ];
 
-  const tasks: Promise<StepReport>[] = gates.map(async (gate) => {
+  const tasks: Promise<StepReport>[] = gates.map(async (gate): Promise<StepReport> => {
     const logPath = join(logDir, gate.logFile);
     const result = await runCommand(gate.cmd, gate.args, { cwd: repoRoot, timeoutMs });
     writeFileSync(logPath, result.output, "utf8");
