@@ -433,12 +433,13 @@ export function planE2eRun(options: {
   }
 
   if (explicitSpecs.length > 0) {
+    const suffix = explicitSpecs.length === 1 ? "" : "s";
     return {
       mode: "targeted",
       specs: explicitSpecs,
       ...(preflight ? {} : { maxFailures: 3 }),
       retryOnFailure: preflight,
-      reason: `explicit --e2e (${explicitSpecs.length} spec${explicitSpecs.length === 1 ? "" : "s"})`,
+      reason: `explicit --e2e (${explicitSpecs.length} spec${suffix})`,
     };
   }
 
@@ -598,12 +599,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 function readString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
 function readOutputEntries(value: unknown): string {
-  if (!Array.isArray(value)) return "";
+  if (!isUnknownArray(value)) return "";
   const parts: string[] = [];
   for (const item of value) {
     if (typeof item === "string") {
@@ -622,7 +627,7 @@ export function parsePlaywrightJsonReport(jsonText: string): PlaywrightSummary |
   } catch {
     return null;
   }
-  if (!isRecord(parsed) || !Array.isArray(parsed.suites)) {
+  if (!isRecord(parsed) || !isUnknownArray(parsed.suites)) {
     return null;
   }
 
@@ -638,7 +643,7 @@ export function parsePlaywrightJsonReport(jsonText: string): PlaywrightSummary |
     const suiteTitle = readString(suite.title).trim();
     const nextTitles = suiteTitle.length > 0 ? [...titles, suiteTitle] : titles;
 
-    if (Array.isArray(suite.specs)) {
+    if (isUnknownArray(suite.specs)) {
       for (const spec of suite.specs) {
         if (!isRecord(spec)) continue;
         const specTitle = readString(spec.title).trim();
@@ -652,7 +657,7 @@ export function parsePlaywrightJsonReport(jsonText: string): PlaywrightSummary |
               : `${specFile}:${specLine}`
             : "(unknown location)";
 
-        if (!Array.isArray(spec.tests)) continue;
+        if (!isUnknownArray(spec.tests)) continue;
         for (const testEntry of spec.tests) {
           if (!isRecord(testEntry)) continue;
           total += 1;
@@ -665,7 +670,7 @@ export function parsePlaywrightJsonReport(jsonText: string): PlaywrightSummary |
             skipped += 1;
           } else {
             failed += 1;
-            const results = Array.isArray(testEntry.results) ? testEntry.results : [];
+            const results = isUnknownArray(testEntry.results) ? testEntry.results : [];
             const lastResult = results.length > 0 ? results[results.length - 1] : undefined;
             let errorMessage = "";
             let consoleOutput = "";
@@ -690,7 +695,7 @@ export function parsePlaywrightJsonReport(jsonText: string): PlaywrightSummary |
       }
     }
 
-    if (Array.isArray(suite.suites)) {
+    if (isUnknownArray(suite.suites)) {
       for (const child of suite.suites) {
         visitSuite(child, nextTitles);
       }
@@ -1196,10 +1201,11 @@ async function runE2eStep(
         ? formatPlaywrightFailures(pass2.summary.failures, 80, retryJsonPath)
         : formatStaticFailure(pass2.result.output, pass2.result.timedOut, retryStdioPath);
     const failedCount = pass2.summary?.failed ?? "?";
+    const retryDuration = formatSeconds(totalMs);
     return {
       name: label,
       status: "FAIL",
-      detail: `failed after retry (${failedCount} failed, exit ${effectiveExit}, ${formatSeconds(totalMs)})`,
+      detail: `failed after retry (${failedCount} failed, exit ${effectiveExit}, ${retryDuration})`,
       exitCode: effectiveExit,
       logPath: retryJsonPath,
       diagnostics,

@@ -302,7 +302,7 @@ void test("parsePlaywrightJsonReport extracts exact counts and actionable failur
   assert.equal(parsePlaywrightJsonReport("{invalid"), null);
 });
 
-void test("scripts/agent-check.sh runs quietly, prints failure details, and enforces timeouts", () => {
+void test("scripts/agent-check.sh runs quietly, prints errors, and enforces timeouts", () => {
   const sandbox = mkdtempSync(join(tmpdir(), "tapboard-agent-check-test-"));
   const passLogDir = join(sandbox, "pass-logs");
   const failLogDir = join(sandbox, "fail-logs");
