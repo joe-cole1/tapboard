@@ -23,15 +23,20 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
 
 ## Commands
 
-- Install with `npm ci` on Node 24. Building `better-sqlite3` may require a C/C++ toolchain.
+- Install with `npm ci` on Node 24 (`bash scripts/setup-cloud-env.sh` handles Node 24, cached
+  `npm ci`, and `TAPBOARD_E2E_CHROMIUM_PATH` for Codex Cloud and Claude Code Cloud; skip
+  `playwright install` when that variable is set).
 - `npm start` serves http://127.0.0.1:3000 with `GET /healthz` for readiness. The database
   defaults to `data/tapboard-v2.sqlite3`. Set `TAPBOARD_DATABASE_PATH` for a disposable database.
-- `npm run check` runs formatting, lint, types, architecture, CSS and unit tests.
-- Run one test file with `node --test test/<name>.test.ts`.
-- Run browser tests with `npm run test:e2e`. Locally, run `npx playwright install chromium` once.
-  In Cloud sessions, use the preinstalled Chromium through `TAPBOARD_E2E_CHROMIUM_PATH`, which
-  the SessionStart hook sets. Skip `playwright install` there.
-- Format with `npm run format`.
+- Iterate quietly with `bash scripts/agent-check.sh` (`npm run check:agent`): parallel static
+  gates + git-diff targeted unit tests (falls back to all unit tests when unmapped or shared
+  files change). Add `--e2e test/e2e/<spec>.spec.ts` during UI/route iteration (`--max-failures=3`).
+- Run `bash scripts/agent-check.sh --preflight` once as a single blocking command before pushing
+  or opening/updating a PR: all static gates, whitespace check, all unit tests, and relevant E2E
+  specs (auto-escalates to all E2E specs on layout/routing/auth/schema/dep changes, or pass
+  `--full-e2e`; includes 1 internal `--last-failed` Playwright retry).
+- Underlying CI commands: `npm run check`, `node --test test/<name>.test.ts`, `npm run test:e2e`,
+  and `npm run format`. See [docs/development.md](docs/development.md#checks-and-tests) for options.
 
 ## Where things live
 
@@ -121,35 +126,11 @@ adding engine-version metadata to a new contract, use the explicit `flavor-vN` i
 `flavor-v5-implementation` names the topic guide. A spec's draft revision stays independent
 of the algorithm it describes.
 
-## Locked BJCP release defaults (`bjcp-judging-r4`)
+## BJCP judging
 
-1. **Independent publication.** Casual and BJCP close and publish separately. Casual uses
-   **Approve and publish Casual**. Approving an individual BJCP sheet stages it. **Publish
-   party results** atomically freezes a numbered snapshot. Late approvals require explicit
-   republication. One or two approved sheets can publish a limited result with personal
-   sheets only. Group statistics and a public Story score require three approved sheets.
-   **Publish to Story** is a separate host action. In a blind party, published results use
-   the entry number until both sections stop accepting submissions. Story publication
-   waits for the same closure. Mystery restrictions and host score guards still apply.
-   Submitted blind sheets are read-only unless the host reopens them. Non-blind sheets
-   remain editable until scoring closes. Every committed save appends an immutable revision.
-2. **Exclusion and restoration.** Soft-exclude with `excluded_at` and retain the original
-   sheet and revisions. Before BJCP publication, one tap on **Restore** clears `excluded_at`
-   and returns the sheet to `pending_review` without a publication preview or a session
-   version increment. After publication, **Exclude** and **Restore** require a preview
-   and increment the session version. Restoring a sheet can automatically reinstate a
-   Story score that moderation hid, when the preview confirms that the score qualifies.
-3. **Two-judge consent (post-cutover).** Scope consent to a single beer and active round.
-   Start each round with fresh consent. Consent locks that judge's initial score while it
-   remains in effect. Withdrawal before the peer consents resets consent. Once both judges
-   consent, consent stays active through reconciliation. Preserve the original individual
-   scores alongside any consensus score.
-4. **Release scope.** Ship `beer-2021`, `mead-2026` and `cider-2025-v2` (including perry),
-   mobile dual-tab evaluation, lazy participant allocation up to 100, fragment recovery,
-   score-visibility guards, versioned moderation and a static post-reveal warning for a
-   spread greater than seven points. Gate live discussion until `v3.1.0`. Keep the domain
-   code, tests and additive schema. Track the deferred work in the
-   [judging release handoff](docs/development.md#bjcp-judging-release-handoff).
+- When working on BJCP judging or tasting parties, follow the
+  [locked BJCP release defaults](docs/development.md#locked-bjcp-release-defaults-bjcp-judging-r4)
+  and [judging release handoff](docs/development.md#bjcp-judging-release-handoff).
 
 ## Pre-Refactor Guardrails
 
@@ -212,61 +193,35 @@ These apply to `main` through the BJCP release and subsequent `flavor-vN` iterat
 
 ## Before asking to ship
 
-- Run `npm run check`, plus `npm run test:e2e` when UI or routes changed.
+- Iterate with `bash scripts/agent-check.sh` (and `--e2e <spec...>` for UI/route work), then run
+  `bash scripts/agent-check.sh --preflight` once as a single blocking command before pushing or
+  opening/updating a PR (add `--full-e2e` if broad UI changes aren't auto-escalated).
+- Do not background checks to poll in a sleep loop, do not rerun passing checks unless later edits
+  could invalidate them, and do not watch or poll remote GitHub Actions runs unless explicitly
+  requested. Clearly distinguish passed, failed, and skipped checks in the final report.
 - For changes to migrations, auth, secrets, outbound, telemetry ingest, or transactions, run
   `/code-review` and `/security-review` on the diff and address or rebut every finding.
 - Use plan mode before migrations, feature removals, or changes to `src/application.ts` wiring.
-- Report verification gaps when Cloud sessions (claude.ai/code) lack a WSL launcher or Docker
-  daemon.
+- Report verification gaps when Cloud sessions lack Node 24 dependencies, a WSL launcher, or a
+  Docker daemon.
+- On the operator WSL workstation (when `/home/joeadmin/.local/bin/tapboard-dev` exists), follow
+  the [WSL rebuild, health check, and `gh` auth workflow](docs/development.md#operator-workstation-native-wsl-launcher)
+  before committing.
 - Branch from the latest `origin/main`. On "ship it", commit, push, open the PR, and enable
   squash auto-merge. `main` requires the `check`, `e2e`, and `production-container` jobs and
   requires the PR to be up to date with `main`, so every commit on `main` was tested as it is.
-  GitHub merges once CI passes. Let GitHub do that without waiting for or polling CI. A PR that falls behind (another PR
-  merged first) waits until `gh pr update-branch <number>` brings it up to date and its rerun
-  passes. A failing check blocks the merge and gets fixed on the same PR.
+  GitHub merges once CI passes without agent polling. A PR that falls behind waits until
+  `gh pr update-branch <number>` brings it up to date and its rerun passes.
 - Always turn on Auto-fix after opening a PR (standing authorization), and fix CI failures, merge
   conflicts, and valid review comments on that PR without asking. If the session can't turn it
   on, say so and ask the operator to.
 
-## Operator workstation (WSL)
-
-These instructions apply when `/home/joeadmin/.local/bin/tapboard-dev` exists.
-
-- Once the change is ready and `npm run check` passes, run `tapboard-dev rebuild` and then
-  `tapboard-dev health` from that path before any commit (standing authorization). The recreated
-  container must run the current working tree, including uncommitted changes, and report healthy
-  at http://localhost:3000/healthz. Preserve the `tapboard-dev-data` volume and the PIN.
-- A rebuild or health failure blocks shipping. Report the exact error. On success, present
-  http://localhost:3000 and the MANUAL DEV TEST, then wait for "ship it" before committing. A
-  passing health check is not "ship it". If runtime code changes afterwards, rebuild again.
-- After merge, update local `main`, rebuild without deleting the development volume,
-  verify `/healthz` and exercise the issue-specific manual checks.
-
-### GitHub CLI authentication in WSL
-
-Treat `gh auth status` as diagnostic in WSL. It can report stale authentication while the CLI
-and Git are still usable. Identify the CLI with `type -a gh` and `gh --version`. Check real,
-read-only authentication with `gh api user --jq .login` and repository access with
-`gh repo view --json nameWithOwner,defaultBranchRef` or the exact read-only PR operation.
-Check any alternate installed CLI context and distinguish authentication from sandbox, DNS,
-proxy, network and service failures. Use the required sandbox approval flow for a legitimate
-retry. Report expired or invalid credentials only when the authenticated and repository
-checks both fail for an authentication-specific reason. List the commands and sanitized error
-category. Never print tokens, credential files or configuration contents.
-
 ## Agent coordination
 
-Subagents are optional. Use them for bounded, independent work or read-only research and
-review. The coordinator preserves the user's selected model and reasoning, reads applicable
-instructions and handoffs, owns architecture, integration and final verification, and reports
-the actual acceptance status. Give workers self-contained assignments with explicit,
-non-overlapping ownership and a verification command. Use at most three concurrent workers.
-Keep shared integration surfaces sequential. Inspect every change and verify worker
-findings independently. A final read-only review, when delegated, covers security, privacy,
-transaction ordering, failure handling, migration safety, compatibility and missing tests.
-
-Workers stay within their assigned scope. Branch changes, GitHub mutations, commits,
-rebuilds, cross-cutting decisions and final quality control belong to the coordinator.
-Workers cannot access credentials, call live services, modify Home Assistant or touch
-production data. A task handoff can refine ownership without weakening these limits,
-the safety rules or the canonical verification gates.
+Subagents are optional. Never delegate routine test execution or CI monitoring to subagents—run
+`scripts/agent-check.sh` directly. Use subagents only for bounded, independent work or read-only
+research and review, avoiding unnecessary heavy-model inheritance. The coordinator owns
+architecture, integration, commits, branch changes, GitHub mutations, rebuilds, and final
+verification, and reports the actual acceptance status. Use at most three concurrent workers with
+explicit, non-overlapping ownership. Workers cannot access credentials, call live services, modify
+Home Assistant, or touch production data.

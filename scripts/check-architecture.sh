@@ -40,35 +40,67 @@ active_repository_files() {
     -print | sed 's#^\./##' | LC_ALL=C sort
 }
 
-import_specifiers() {
-  grep -Eo "(from|import)[[:space:]]*(\()?[[:space:]]*['\"][^'\"]+['\"]" "$1" |
-    sed -E "s/^(from|import)[[:space:]]*(\()?[[:space:]]*['\"]//; s/['\"]$//"
+# Batch grep across an array of files, printing matching file paths one per line.
+batch_grep_files() {
+  local flags="$1"
+  local pattern="$2"
+  shift 2
+  if (($# == 0)); then
+    return 0
+  fi
+  printf '%s\0' "$@" | xargs -0 -r grep "$flags" -- "$pattern" || true
 }
 
-while IFS= read -r sql_file; do
-  if grep -Eq '^src/infrastructure/database/(connection|migrations)\.ts$|^src/features/[^/]+/repository\.ts$|^src/features/[^/]+/repositories/[^/]+\.ts$' <<<"$sql_file"; then
-    continue
-  fi
+sql_candidates=()
+sqlite_candidates=()
+crypto_candidates=()
+activity_files=()
+public_files=()
 
-  # Requiring SQL whitespace after standalone keywords avoids treating common
-  # JavaScript methods such as cryptographic `.update(...)` as SQL.
-  if grep -Ein '\b(SELECT|INSERT|UPDATE|PRAGMA)[[:space:]]+|\bDELETE[[:space:]]+FROM\b|\b(CREATE|ALTER|DROP)[[:space:]]+TABLE\b' "$sql_file" >/dev/null; then
-    report "[sql-ownership] raw SQL outside approved database ownership: $sql_file"
+while IFS= read -r file; do
+  if [[ "$file" =~ ^src/.*\.(js|mjs|cjs|ts|mts|cts)$ ]]; then
+    if ! [[ "$file" =~ ^src/infrastructure/database/(connection|migrations)\.ts$ ||
+      "$file" =~ ^src/features/[^/]+/repository\.ts$ ||
+      "$file" =~ ^src/features/[^/]+/repositories/[^/]+\.ts$ ]]; then
+      sql_candidates+=("$file")
+    fi
+
+    if [[ "$file" != "src/infrastructure/database/connection.ts" ]]; then
+      sqlite_candidates+=("$file")
+    fi
+
+    if [[ "$file" != "src/features/secrets/crypto.ts" ]]; then
+      crypto_candidates+=("$file")
+    fi
+
+    if [[ "$file" =~ ^src/features/activity/ ]]; then
+      activity_files+=("$file")
+    fi
+  elif [[ "$file" =~ ^public/.*\.(js|mjs|cjs|ts|mts|cts)$ ]]; then
+    public_files+=("$file")
   fi
-done < <(active_repository_files | grep -E '^src/.*\.(js|mjs|cjs|ts|mts|cts)$' || true)
+done < <(active_repository_files)
+
+# Requiring SQL whitespace after standalone keywords avoids treating common
+# JavaScript methods such as cryptographic `.update(...)` as SQL.
+while IFS= read -r sql_file; do
+  [[ -n "$sql_file" ]] && report "[sql-ownership] raw SQL outside approved database ownership: $sql_file"
+done < <(batch_grep_files -Eil '\b(SELECT|INSERT|UPDATE|PRAGMA)[[:space:]]+|\bDELETE[[:space:]]+FROM\b|\b(CREATE|ALTER|DROP)[[:space:]]+TABLE\b' ${sql_candidates[@]+"${sql_candidates[@]}"})
 
 while IFS= read -r database_file; do
-  if [[ "$database_file" == "src/infrastructure/database/connection.ts" ]]; then
-    continue
-  fi
+  [[ -n "$database_file" ]] && report "[sqlite-boundary] better-sqlite3 access or construction outside connection boundary: $database_file"
+done < <(batch_grep_files -El 'better-sqlite3|new[[:space:]]+Database[[:space:]]*\(' ${sqlite_candidates[@]+"${sqlite_candidates[@]}"})
 
-  if grep -En "better-sqlite3|new[[:space:]]+Database[[:space:]]*\(" "$database_file" >/dev/null; then
-    report "[sqlite-boundary] better-sqlite3 access or construction outside connection boundary: $database_file"
-  fi
-done < <(active_repository_files | grep -E '^src/.*\.(js|mjs|cjs|ts|mts|cts)$' || true)
+if ((${#public_files[@]} > 0)); then
+  declare -A reported_browser=()
+  while IFS= read -r match; do
+    [[ -z "$match" ]] && continue
+    browser_file="${match%%:*}"
+    [[ -n "${reported_browser[$browser_file]:-}" ]] && continue
+    raw_match="${match#*:}"
+    specifier="${raw_match#*[\'\"]}"
+    specifier="${specifier%[\'\"]}"
 
-while IFS= read -r browser_file; do
-  while IFS= read -r specifier; do
     case "$specifier" in
       ./*|../*)
         normalized_specifier="$(realpath -m --relative-to=. -- "$(dirname "$browser_file")/$specifier")"
@@ -84,25 +116,18 @@ while IFS= read -r browser_file; do
     if [[ "$normalized_specifier" =~ ^src/(application|main|config)\.([cm]?[jt]s)$ ||
       "$normalized_specifier" =~ ^src/infrastructure/ ]]; then
       report "[browser-server] browser source imports server/infrastructure source: $browser_file"
-      break
+      reported_browser["$browser_file"]=1
     fi
-  done < <(import_specifiers "$browser_file" || true)
-done < <(active_repository_files | grep -E '^public/.*\.(js|mjs|cjs|ts|mts|cts)$' || true)
+  done < <(printf '%s\0' "${public_files[@]}" | xargs -0 -r grep -EHo "(from|import)[[:space:]]*(\()?[[:space:]]*['\"][^'\"]+['\"]" || true)
+fi
 
 while IFS= read -r crypto_file; do
-  if [[ "$crypto_file" == "src/features/secrets/crypto.ts" ]]; then
-    continue
-  fi
-  if grep -En '\b(createCipheriv|createDecipheriv)\b' "$crypto_file" >/dev/null; then
-    report "[secret-crypto] integration-secret encryption is outside its centralized owner: $crypto_file"
-  fi
-done < <(active_repository_files | grep -E '^src/.*\.(js|mjs|cjs|ts|mts|cts)$' || true)
+  [[ -n "$crypto_file" ]] && report "[secret-crypto] integration-secret encryption is outside its centralized owner: $crypto_file"
+done < <(batch_grep_files -El '\b(createCipheriv|createDecipheriv)\b' ${crypto_candidates[@]+"${crypto_candidates[@]}"})
 
 while IFS= read -r activity_file; do
-  if grep -Ein "(from|import)[[:space:]]*(\()?[[:space:]]*['\"][^'\"]*/(events|outbox)/" "$activity_file" >/dev/null; then
-    report "[activity-outbox] Activity must not depend on events or outbox: $activity_file"
-  fi
-done < <(active_repository_files | grep -E '^src/features/activity/.*\.(js|mjs|cjs|ts|mts|cts)$' || true)
+  [[ -n "$activity_file" ]] && report "[activity-outbox] Activity must not depend on events or outbox: $activity_file"
+done < <(batch_grep_files -Eil "(from|import)[[:space:]]*(\()?[[:space:]]*['\"][^'\"]*/(events|outbox)/" ${activity_files[@]+"${activity_files[@]}"})
 
 if ((violations > 0)); then
   printf '%d architecture violation(s) found.\n' "$violations" >&2
