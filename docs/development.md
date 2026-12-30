@@ -44,18 +44,23 @@ The server, shared and client configs use NodeNext, ES2024-only and Bundler with
 
 ## Checks and tests
 
-| Command                                      | What it does                                                                                                                                        |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, client bundle budgets and unit tests. CI runs the same gate. |
-| `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                                                 |
-| `node --test test/<name>.test.ts`            | One test file.                                                                                                                                      |
-| `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                                      |
-| `npm run check:bundle-size`                  | Builds the client and checks the gzip totals of both entries and their static dependencies.                                                         |
-| `npm run check:css`                          | The stylesheet rules only (`scripts/check-css.ts`).                                                                                                 |
-| `npm run format`                             | Rewrites files with Prettier.                                                                                                                       |
-| `npm run test:e2e`                           | Builds the production client and runs Playwright against a fixture server on port 4176 (`TAPBOARD_E2E_PORT` changes it).                            |
-| `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                |
-| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                      |
+| Command                                      | What it does                                                                                                                                            |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bash scripts/agent-check.sh`                | Quiet iteration check: parallel static gates, client bundle check, and git-diff targeted unit tests (falls back to all unit tests on shared changes).   |
+| `bash scripts/agent-check.sh --e2e <spec>`   | Quiet UI/route iteration check: static gates, bundle check, unit tests, and specified Playwright spec(s) with `--max-failures=3`.                       |
+| `bash scripts/agent-check.sh --preflight`    | Quiet pre-PR gate: static gates, bundle check, whitespace, full unit suite, and relevant E2E specs (auto-escalates on shared changes, with 1 retry).    |
+| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, client bundle budgets and unit tests. CI runs the same gate.     |
+| `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                                                     |
+| `node --test test/<name>.test.ts`            | One test file.                                                                                                                                          |
+| `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                                          |
+| `npm run check:bundle-size`                  | Builds the client and checks the gzip totals of both entries and their static dependencies.                                                             |
+| `npm run check:css`                          | The stylesheet rules only (`scripts/check-css.ts`).                                                                                                     |
+| `npm run format`                             | Rewrites files with Prettier.                                                                                                                           |
+| `npm run test:e2e`                           | Builds the production client and runs Playwright against a fixture server on port 4176 (`TAPBOARD_E2E_PORT` changes it).                                |
+| `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                    |
+| `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                          |
+
+`npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--fix` to run `npm run format` (Prettier `--write`) before checking, and `--full-e2e` with `--preflight` to force all Playwright specs.
 
 The browser suite needs Chromium. Install Playwright's build once:
 
@@ -65,7 +70,14 @@ npx playwright install chromium
 
 Two runs at the same time need their own port, output folder and fixture database: `TAPBOARD_E2E_PORT`, `TAPBOARD_E2E_OUTPUT_DIR` and `TAPBOARD_E2E_DATABASE_PATH`.
 
-To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHROMIUM_PATH` to its executable. In Claude Code cloud sessions, the SessionStart hook in `.claude/hooks/` activates Node 24, installs dependencies, and sets that variable; don't run `playwright install` there.
+To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHROMIUM_PATH` to its executable.
+
+### Cloud environment setup (Codex Cloud and Claude Code Cloud)
+
+`scripts/setup-cloud-env.sh` activates Node 24, persists `PATH` and `TAPBOARD_E2E_CHROMIUM_PATH` at the profile/filesystem level (and idempotently in `CLAUDE_ENV_FILE`), and runs a lockfile-stamped `npm ci --no-audit --no-fund`.
+
+- **Codex Cloud**: In **Settings → Codex Cloud → Environments**, set the **Install script** to `bash scripts/setup-cloud-env.sh` and **re-publish** the environment so new tasks inherit the persisted Node 24 binary, dependencies, and Chromium path.
+- **Claude Code Cloud**: `.claude/hooks/session-start.sh` calls `scripts/setup-cloud-env.sh` automatically on `SessionStart`. Skip `playwright install` when `TAPBOARD_E2E_CHROMIUM_PATH` is already set.
 
 `scripts/check-production-container.sh` uses only its own uniquely named project, containers, and volume and removes only what it created; it never touches development or production data.
 
@@ -91,6 +103,16 @@ This applies only where `/home/joeadmin/.local/bin/tapboard-dev` exists. The lau
 ```
 
 `rebuild` builds `Dockerfile.dev` from the `/home/joeadmin/projects/tapboard` checkout, including uncommitted changes, labels the image with the revision and whether the tree was dirty, and waits for health. It needs a regular, Git-ignored `.env` in that checkout, which it passes to the container without reading. Start, stop, and rebuild keep the `tapboard-dev-data` volume and its PIN. That volume is separate from portable Compose's `tapboard-dev_tapboard-data`; never swap or delete either. The container does not start automatically after a Windows reboot. This workflow does not replace the Docker-based production container check.
+
+#### WSL agent ship workflow
+
+- Once the change is ready and preflight passes, run `tapboard-dev rebuild` and then `tapboard-dev health` from `/home/joeadmin/.local/bin/tapboard-dev` before any commit (standing authorization). The recreated container must run the current working tree, including uncommitted changes, and report healthy at http://localhost:3000/healthz. Preserve the `tapboard-dev-data` volume and the PIN.
+- A rebuild or health failure blocks shipping. Report the exact error. On success, present http://localhost:3000 and the `MANUAL DEV TEST`, then wait for "ship it" before committing. A passing health check is not "ship it". If runtime code changes afterwards, rebuild again.
+- After merge, update local `main`, rebuild without deleting the development volume, verify `/healthz`, and exercise the issue-specific manual checks.
+
+#### GitHub CLI authentication in WSL
+
+Treat `gh auth status` as diagnostic in WSL. It can report stale authentication while the CLI and Git are still usable. Identify the CLI with `type -a gh` and `gh --version`. Check real, read-only authentication with `gh api user --jq .login` and repository access with `gh repo view --json nameWithOwner,defaultBranchRef` or the exact read-only PR operation. Check any alternate installed CLI context and distinguish authentication from sandbox, DNS, proxy, network and service failures. Use the required sandbox approval flow for a legitimate retry. Report expired or invalid credentials only when the authenticated and repository checks both fail for an authentication-specific reason. List the commands and sanitized error category. Never print tokens, credential files or configuration contents.
 
 ### Portable Docker Compose
 
@@ -168,6 +190,15 @@ The workflow uses only GitHub's own token, and only the approved job may write p
 Dependabot proposes updates every week: one pull request each for npm packages, actions and base images, and major versions alone. `.github/workflows/dependabot-merge.yml` lets npm and base image updates merge by themselves once the required checks pass. Major versions and updates of actions wait for a person. A pull request that falls behind `main` waits until Dependabot rebases it, or for `gh pr update-branch <number>`. A new base image reaches servers only with the next release. The three pinned tools in `scripts/release-image.sh` are updated by hand.
 
 ## BJCP judging release handoff
+
+### Locked BJCP release defaults (`bjcp-judging-r4`)
+
+1. **Independent publication.** Casual and BJCP close and publish separately. Casual uses **Approve and publish Casual**. Approving an individual BJCP sheet stages it. **Publish party results** atomically freezes a numbered snapshot. Late approvals require explicit republication. One or two approved sheets can publish a limited result with personal sheets only. Group statistics and a public Story score require three approved sheets. **Publish to Story** is a separate host action. In a blind party, published results use the entry number until both sections stop accepting submissions. Story publication waits for the same closure. Mystery restrictions and host score guards still apply. Submitted blind sheets are read-only unless the host reopens them. Non-blind sheets remain editable until scoring closes. Every committed save appends an immutable revision.
+2. **Exclusion and restoration.** Soft-exclude with `excluded_at` and retain the original sheet and revisions. Before BJCP publication, one tap on **Restore** clears `excluded_at` and returns the sheet to `pending_review` without a publication preview or a session version increment. After publication, **Exclude** and **Restore** require a preview and increment the session version. Restoring a sheet can automatically reinstate a Story score that moderation hid, when the preview confirms that the score qualifies.
+3. **Two-judge consent (post-cutover).** Scope consent to a single beer and active round. Start each round with fresh consent. Consent locks that judge's initial score while it remains in effect. Withdrawal before the peer consents resets consent. Once both judges consent, consent stays active through reconciliation. Preserve the original individual scores alongside any consensus score.
+4. **Release scope.** Ship `beer-2021`, `mead-2026` and `cider-2025-v2` (including perry), mobile dual-tab evaluation, lazy participant allocation up to 100, fragment recovery, score-visibility guards, versioned moderation and a static post-reveal warning for a spread greater than seven points. Gate live discussion until `v3.1.0`. Keep the domain code, tests and additive schema.
+
+### Deferred live discussion checklist
 
 Live discussion is deferred to the post-Preact `v3.1.0` release. The domain implementation,
 normalized discussion tables and draft workflow tests remain available. Before enabling
