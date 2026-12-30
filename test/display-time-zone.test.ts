@@ -292,7 +292,7 @@ async function fixture(context: TestContext, timeZone: string) {
   };
 }
 
-void test("Admin pages and the Admin Story sections show dates in the display time zone", async (context) => {
+void test("Admin fill, log and Tap History pages show dates in the display time zone", async (context) => {
   const f = await fixture(context, NEW_YORK);
   const fillPage = await f.admin(f.fillPath);
   assert.match(
@@ -310,12 +310,10 @@ void test("Admin pages and the Admin Story sections show dates in the display ti
   assert.match(history, /<th scope="col">Time<\/th>/u);
   assert.match(history, /[AP]M EST</u);
 
-  const story = await f.admin(`/taps/${f.tapId}/story`);
-  assert.match(story, /<dt>Assigned<\/dt><dd><time datetime="[^"]+">[^<]+ EST<\/time>/u);
-  assert.match(
-    story,
-    /<time datetime="2026-11-21T04:30:00\.000Z">Nov 20, 2026, 11:30 PM EST<\/time>/u,
-  );
+  const storyPath = `/taps/${f.tapId}/story`;
+  const story = await f.admin(storyPath);
+  assert.equal(story, await f.visitor(storyPath));
+  assert.doesNotMatch(story, /2026-11-21T04:30:00|"history"|America\/New_York/u);
 });
 
 void test("public pages and JSON never reveal the display time zone", async (context) => {

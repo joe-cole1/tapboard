@@ -201,9 +201,19 @@ async function verifyPublic(origin = baseUrl) {
     );
     const html = await response.text();
     check(/<!doctype html>/i.test(html) && /<body\b/i.test(html), "ssr-document");
-    if (path === "/admin/login") {
-      check(/name="pin"/.test(html) && /type="password"/.test(html), "login-form");
-    }
+    check(response.headers.get("cache-control") === "no-store", "shell-cache");
+    const bootstrap = JSON.parse(
+      html.match(
+        /<script type="application\/json" id="tapboard-bootstrap">([^<]+)<\/script>/u,
+      )?.[1] || "null",
+    );
+    check(bootstrap?.data.page === (path === "/" ? "dashboard" : "login"), "public-shell-data");
+    check(
+      /^[a-f0-9]{64}$/u.test(bootstrap.buildId) && typeof bootstrap.livePosition === "string",
+      "public-shell-version",
+    );
+    const entry = html.match(/data-public-entry src="(\/assets\/app\/public-[\w-]+\.js)"/u)?.[1];
+    check(entry && (await request(entry, {}, origin)).status === 200, "public-shell-entry");
   }
 }
 

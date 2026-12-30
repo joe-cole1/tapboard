@@ -1,3 +1,4 @@
+import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
@@ -161,24 +162,26 @@ void test("hidden, mystery and switched-off batches are nowhere guests can look"
   assert.doesNotMatch(await publicText(), new RegExp(fill!.id, "u"));
 });
 
-void test("an empty line is hidden from the first page load", async (context) => {
+void test("initial dashboard projection leaves the bottom line empty until a stage is enabled", async (context) => {
   const { admin, show, brewing } = await taproom(context);
-  const footer = async () =>
-    /<footer class="on-deck"[^>]*>/u.exec((await admin.request("GET", "/")).body)![0];
-  assert.match(await footer(), / hidden/u);
+  const bottomLine = async () => {
+    const { data } = publicBootstrap((await admin.request("GET", "/")).body);
+    assert.equal(data.page, "dashboard");
+    return data.dashboard.onDeck;
+  };
+  assert.deepEqual(await bottomLine(), { items: [], brewing: [] });
   const created = await admin.post("/admin/beverages/create", {
     name: "Garage Cider",
     beverageType: "cider",
   });
   const id = /beverages\/([0-9a-f-]{36})/u.exec(created)![1]!;
   await brewing(id, { stage: "fermenting", since: daysAgo(3).slice(0, 10) });
-  assert.match(await footer(), / hidden/u);
+  assert.deepEqual(await bottomLine(), { items: [], brewing: [] });
   await show("showFermenting");
-  assert.doesNotMatch(await footer(), / hidden/u);
-  assert.match(
-    (await admin.request("GET", "/")).body,
-    /Fermenting:[\s\S]*Garage Cider[\s\S]*, \d days/u,
-  );
+  const [stage] = (await bottomLine()).brewing;
+  assert.equal(stage?.label, "Fermenting");
+  assert.equal(stage.items[0]?.name, "Garage Cider");
+  assert.match(stage.items[0]?.days ?? "", /^\d days$/u);
 });
 
 void test("an outdated switch or brewing form is refused", async (context) => {

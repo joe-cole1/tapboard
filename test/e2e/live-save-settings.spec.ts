@@ -3,13 +3,11 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { closeCurrentWar, saveLive, signIn, startWar } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 /** Signs in with JavaScript off, where the PIN form is submitted with its button. */
 async function signInWithoutJavaScript(page: Page): Promise<void> {
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await signInForEta(page);
 }
 
 async function adminPage(browser: Browser, javaScriptEnabled: boolean) {

@@ -3,6 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { addHomeAssistant, addReceiver, signIn } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 // What a connection gets, in which format and when, as the operator sets it up.
 
@@ -24,9 +25,7 @@ for (const [width, javaScriptEnabled] of [
 
     test.beforeEach(async ({ page }) => {
       if (javaScriptEnabled) return signIn(page);
-      await page.goto("/admin/login");
-      await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-      await page.getByRole("button", { name: "Sign in" }).click();
+      await signInForEta(page);
     });
 
     test("a webhook gets a filter and its own JSON", async ({ page }, info) => {

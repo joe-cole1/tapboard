@@ -172,6 +172,7 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
         tap === undefined || storyService.getStory(tap.id) === undefined
           ? "/"
           : `/taps/${encodeURIComponent(tap.id)}/story?tag=1`,
+        302,
       );
     },
   );

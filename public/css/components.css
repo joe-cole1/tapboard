@@ -100,6 +100,12 @@
   .button--touch {
     min-block-size: 2.75rem;
   }
+  [data-area="public"] {
+    display: contents;
+  }
+  [data-area="public"] .button.button--touch {
+    min-block-size: 3rem;
+  }
   /* A square icon button: an inline SVG plus an accessible name on the button. */
   .button--icon {
     inline-size: 2.5rem;
@@ -874,7 +880,7 @@
   }
   @media (max-width: 40rem) {
     .public-header {
-      padding-block: var(--space-1-5);
+      padding-block: var(--space-1);
     }
     .offline-status:not(:empty) {
       font-size: 0;

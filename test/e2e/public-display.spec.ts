@@ -1,5 +1,8 @@
 /// <reference lib="dom" />
 
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
+import { bootstrapJson } from "../../src/features/web/shell.ts";
+
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -237,10 +240,8 @@ test("a very large screen gets larger type and columns that fit the number of Ta
   );
 });
 
-test("Taps without a current reading say one thing, also without JavaScript", async ({
-  browser,
-}) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
+test("Taps without a current reading say one thing", async ({ browser }) => {
+  const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(server.url);
   const empty = cardAt(page, 6);
@@ -301,20 +302,18 @@ test("the dashboard and Story show Offline while the connection is lost", async 
   for (const open of [page, story]) await expect(offline(open)).toBeVisible();
   // The beers stay readable.
   await expect(cardAt(page, 9)).toContainText("Hazy IPA");
-  // With every card gone, the returning page has to build them all itself.
-  await page.locator("[data-tap-grid]").evaluate((grid) => grid.replaceChildren());
 
   await server.start();
   for (const open of [page, story]) await expect(offline(open)).toHaveCount(0);
   await expect(page.locator(".tap-card")).toHaveCount(12);
   // Tap 3's reading is old by now, so it is the one card that may differ.
-  const rebuilt = await page
+  const refreshed = await page
     .locator(".tap-card")
     .evaluateAll((cards) =>
       cards.map((card) => [card.getAttribute("aria-label"), (card as HTMLElement).innerText]),
     );
   const steady = (cards: typeof rendered) => cards.filter((_, index) => index !== 2);
-  expect(steady(rebuilt)).toEqual(steady(rendered));
+  expect(steady(refreshed)).toEqual(steady(rendered));
 
   await context.setOffline(true);
   await expect(offline(page)).toBeVisible();
@@ -346,14 +345,30 @@ async function openSix(page: Page) {
       }
     });
   await intercept("**/api/public/dashboard/taps/*", (card) => change(card));
-  // The page loads everything again when it reconnects.
+  // Limit the authoritative snapshot to the same six cards as the first load.
   await intercept("**/api/public/dashboard", (dashboard) => ({
     ...dashboard,
     taps: (dashboard.taps as readonly Card[]).slice(0, 6).map((card) => change(card)),
   }));
+  await page.route(server.url, async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const bootstrap = publicBootstrap(html);
+    if (bootstrap.data.page !== "dashboard") throw new Error("Expected the dashboard shell.");
+    const { dashboard } = bootstrap.data;
+    const six = { ...dashboard, taps: dashboard.taps.slice(0, 6) };
+    await route.fulfill({
+      response,
+      body: html.replace(bootstrapJson(bootstrap), () =>
+        bootstrapJson({
+          ...bootstrap,
+          data: { page: "dashboard", dashboard: six },
+        }),
+      ),
+    });
+  });
   await openLive(page, server.url);
   const cards = page.locator(".tap-card");
-  await cards.evaluateAll((all) => all.slice(6).forEach((card) => card.remove()));
   return {
     show: async (next: Card): Promise<void> => {
       round += 1;
@@ -536,19 +551,10 @@ test("each tap on a rating button counts, and the buttons come back for the next
 
 test("a Story nobody touches goes back to the dashboard after two minutes", async ({ page }) => {
   await openStopped(page, server.storyUrl);
-  // On this clock the live stream falls silent, so the page connects and loads again by itself.
-  // That is nobody touching it.
-  const untouched = async () => {
-    const reloaded = page.waitForEvent("load");
-    await page.clock.runFor(45_000);
-    await reloaded;
-  };
-  await untouched();
-  await untouched();
+  // Stream reconnects stay in place and do not count as gestures.
+  await page.clock.runFor(90_000);
   await page.getByRole("heading", { level: 1 }).click();
-  await untouched();
-  await untouched();
-  await page.clock.runFor(25_000);
+  await page.clock.runFor(115_000);
   expect(page.url()).toBe(server.storyUrl);
   await page.clock.runFor(10_000);
   await expect(page).toHaveURL(server.url);

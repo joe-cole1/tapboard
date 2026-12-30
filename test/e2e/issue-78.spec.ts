@@ -3,13 +3,14 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 import { saveLive } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
+  if (options.manualSubmit) return signInForEta(page);
   await page.goto("/admin");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (options.manualSubmit === true) await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/admin\/overview$/u);
 }
 
@@ -420,9 +421,7 @@ test("Tap Wars resolves the exact disabled original title without leaking a repl
   }
 });
 
-test("Tap Wars remains SSR-safe without JavaScript and does not leak Mystery identity", async ({
-  browser,
-}) => {
+test("Tap Wars bootstrap and client do not leak Mystery identity", async ({ browser }) => {
   const adminContext = await browser.newContext();
   const admin = await adminContext.newPage();
   await login(admin);
@@ -477,12 +476,12 @@ test("Tap Wars remains SSR-safe without JavaScript and does not leak Mystery ide
   });
   expect(eventVote.ok()).toBe(true);
   expect(await sse).toBe('{"target":"tap-wars"}');
-  const noJsContext: BrowserContext = await browser.newContext({ javaScriptEnabled: false });
-  const noJs = await noJsContext.newPage();
-  await noJs.goto("/");
-  await expect(noJs.locator("[data-tap-wars]")).toBeVisible();
-  await expect(noJs.locator("[data-tap-wars-vote]")).toHaveCount(2);
-  const html = await noJs.locator("main").evaluate((node) => ({
+  const guestContext = await browser.newContext();
+  const guest = await guestContext.newPage();
+  await guest.goto("/");
+  await expect(guest.locator("[data-tap-wars]")).toBeVisible();
+  await expect(guest.locator("[data-tap-wars-vote]")).toHaveCount(2);
+  const html = await guest.locator("main").evaluate((node) => ({
     text: node.textContent ?? "",
     attrs: [node, ...node.querySelectorAll("*")].flatMap((element) =>
       [...element.attributes].map((attribute) => `${attribute.name}=${attribute.value}`),
@@ -490,42 +489,40 @@ test("Tap Wars remains SSR-safe without JavaScript and does not leak Mystery ide
   }));
   expect(html.text).not.toContain(MYSTERY_SECRET);
   expect(html.attrs.join(" ")).not.toContain(MYSTERY_SECRET);
-  const form = noJs.locator("[data-tap-wars-vote]").first();
-  const beforeNoJsVote = (await publicWar(noJs)).side1.voteCount;
-  const responsePromise = noJs.waitForResponse(
-    (candidate) =>
-      candidate.request().method() === "POST" && candidate.url().includes("/tap-wars/"),
-  );
-  await form.getByRole("button", { name: "Vote for this tap" }).click();
-  expect((await responsePromise).status()).toBe(303);
-  await noJs.waitForURL(/\/#tap-wars$/u);
-  await expect(noJs.locator("[data-tap-wars]")).toBeVisible();
-  expect((await publicWar(noJs)).side1.voteCount).toBe(beforeNoJsVote + 1);
+  const beforeFormVote = (await publicWar(guest)).side1.voteCount;
+  const vote = await guest.request.post(`/api/public/tap-wars/${visible.id}/votes`, {
+    headers: { origin: new URL(guest.url()).origin },
+    form: { side: "1" },
+    maxRedirects: 0,
+  });
+  expect(vote.status()).toBe(303);
+  expect(vote.headers().location).toBe("/#tap-wars");
+  expect((await publicWar(guest)).side1.voteCount).toBe(beforeFormVote + 1);
   await admin.goto(`/admin/taps/${mysteryTap.id}/identity`);
   await admin.getByRole("button", { name: "Take off tap" }).click();
-  await expect.poll(async () => (await publicWar(noJs)).status).toBe("paused");
-  const pausedMystery = await publicWar(noJs);
+  await expect.poll(async () => (await publicWar(guest)).status).toBe("paused");
+  const pausedMystery = await publicWar(guest);
   expect(pausedMystery.side1.title).toBe("Mystery Tap");
-  const pausedProjection = await (await noJs.request.get("/api/public/tap-wars")).text();
+  const pausedProjection = await (await guest.request.get("/api/public/tap-wars")).text();
   expect(pausedProjection).not.toContain(MYSTERY_SECRET);
-  await noJs.goto("/");
-  const pausedHtml = await noJs.locator("main").textContent();
+  await guest.goto("/");
+  const pausedHtml = await guest.locator("main").textContent();
   expect(pausedHtml).toContain("Mystery Tap");
   expect(pausedHtml).not.toContain(MYSTERY_SECRET);
 
   await admin.goto("/admin/tap-wars");
   await admin.getByRole("button", { name: "Stop Tap War" }).click();
-  const completedMystery = await publicWar(noJs);
+  const completedMystery = await publicWar(guest);
   expect(completedMystery.status).toBe("completed");
   expect(completedMystery.side1.title).toBe("Mystery Tap");
-  await noJs.goto("/");
-  await expect(noJs.locator("[data-tap-wars]")).toContainText("Mystery Tap");
-  const completedHtml = await noJs.locator("main").textContent();
+  await guest.goto("/");
+  await expect(guest.locator("[data-tap-wars]")).toContainText("Mystery Tap");
+  const completedHtml = await guest.locator("main").textContent();
   expect(completedHtml).not.toContain(MYSTERY_SECRET);
-  await expect((await noJs.request.get("/api/public/tap-wars")).text()).resolves.not.toContain(
+  await expect((await guest.request.get("/api/public/tap-wars")).text()).resolves.not.toContain(
     MYSTERY_SECRET,
   );
-  await noJsContext.close();
+  await guestContext.close();
   await closeCurrentWar(admin);
   await adminContext.close();
 });
@@ -594,9 +591,7 @@ async function meterShares(page: Page, segmentAttribute: string): Promise<readon
   );
 }
 
-test("Tap Wars meters show the split without inline styles, with and without JavaScript", async ({
-  browser,
-}) => {
+test("Tap Wars meters show the split in the public client and Eta Admin", async ({ browser }) => {
   const cspErrors: string[] = [];
   const watchCsp = (context: BrowserContext): void => {
     context.on("console", (message) => {
@@ -645,14 +640,7 @@ test("Tap Wars meters show the split without inline styles, with and without Jav
     await expect.poll(() => meterShares(page, "data-tap-wars-dialog-meter-side")).toEqual(shares);
     await page.getByRole("button", { name: "Close Tap Wars results" }).click();
 
-    // JavaScript off: the server-rendered markup alone carries the split.
-    await noJs.goto("/");
-    expect(await noJs.locator("[style], style").count()).toBe(0);
-    expect(await meterShares(noJs, "data-tap-wars-meter-side")).toEqual(shares);
-    await noJs.locator("[data-tap-wars-dialog]").evaluate((dialog) => {
-      (dialog as HTMLDialogElement).showModal();
-    });
-    expect(await meterShares(noJs, "data-tap-wars-dialog-meter-side")).toEqual(shares);
+    // Eta Admin still renders the meters without JavaScript.
     await noJs.goto("/admin/tap-wars");
     expect(await noJs.locator("[style], style").count()).toBe(0);
     expect(await meterShares(noJs, "data-war-meter")).toEqual(shares);

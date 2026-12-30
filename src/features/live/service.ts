@@ -31,6 +31,7 @@ export interface LiveUpdateServiceOptions {
   readonly maxQueuedEvents?: number;
   readonly maxQueuedBytes?: number;
   readonly adminRevalidateMs?: number;
+  readonly replayLimit?: number;
   /** Also told about every change, in this process. */
   readonly onPublished?: (event: PublicLiveEvent) => void;
 }
@@ -43,12 +44,15 @@ export class LiveUpdateService {
   #published = 0;
   /** The latest event of each kind and target with its number, oldest first. */
   readonly #latest = new Map<string, { readonly number: number; readonly event: SseEvent }>();
+  readonly #replayLimit: number;
+  #replayFloor = 0;
   readonly #onPublished: LiveUpdateServiceOptions["onPublished"];
   readonly #publicHub: SseHub;
   readonly #adminHub: SseHub<AdminSseContext>;
 
   constructor(authService: AuthService, options: LiveUpdateServiceOptions = {}) {
     this.#onPublished = options.onPublished;
+    this.#replayLimit = options.replayLimit ?? 256;
     const shared = {
       heartbeatMs: options.heartbeatMs ?? 15_000,
       maxQueuedEvents: options.maxQueuedEvents ?? 64,
@@ -73,8 +77,19 @@ export class LiveUpdateService {
   }
 
   /** `since` is the position the page was rendered at; without one, only later events are sent. */
-  connectPublic(response: ServerResponse, since?: string | null): boolean {
-    return this.#publicHub.connect(response, {}, this.#missedSince(since));
+  connectPublic(
+    response: ServerResponse,
+    since?: string | null,
+    hello?: { readonly buildId: string; readonly workspace: "live" | "simulation" },
+  ): boolean {
+    const missed = this.#missedSince(since);
+    const current = this.position();
+    return this.#publicHub.connect(response, {}, [
+      ...(hello
+        ? [{ name: "hello", value: hello, ...(missed.length === 0 ? { id: current } : {}) }]
+        : []),
+      ...missed.map((event) => (event.name === "resync" ? { ...event, id: current } : event)),
+    ]);
   }
 
   connectAdmin(response: ServerResponse, sessionToken: string, since?: string | null): boolean {
@@ -89,7 +104,13 @@ export class LiveUpdateService {
     if (since === null || since === undefined) return [];
     const [run, digits = "", ...rest] = since.split(".", 3);
     const number = /^\d{1,15}$/u.test(digits) ? Number(digits) : Infinity;
-    if (run !== this.#run || rest.length > 0 || number > this.#published) return [RESYNC];
+    if (
+      run !== this.#run ||
+      rest.length > 0 ||
+      number > this.#published ||
+      number < this.#replayFloor
+    )
+      return [RESYNC];
     return [...this.#latest.values()]
       .filter((latest) => latest.number > number)
       .map(({ event }) => event);
@@ -104,9 +125,14 @@ export class LiveUpdateService {
     this.#latest.delete(dirtyKey);
     this.#latest.set(dirtyKey, {
       number: this.#published,
-      event: { name: event.name, value: payload, dirtyKey },
+      event: { name: event.name, value: payload, dirtyKey, id: this.position() },
     });
-    this.#publicHub.publish(event.name, payload, { dirtyKey });
+    if (this.#latest.size > this.#replayLimit) {
+      const oldest = this.#latest.entries().next().value!;
+      this.#latest.delete(oldest[0]);
+      this.#replayFloor = oldest[1].number;
+    }
+    this.#publicHub.publish(event.name, payload, { dirtyKey, id: this.position() });
     this.#adminHub.publish(event.name, payload, { dirtyKey });
   }
 

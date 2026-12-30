@@ -2,6 +2,8 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { SimulationStatus } from "../../src/features/simulation/ui-types.ts";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
+import { signInForEta } from "./helpers.ts";
 
 test("simulation workspace: actual live pour, pause, persistent exit/reentry, reset and mobile layout", async ({
   page,
@@ -189,9 +191,7 @@ async function withNoJavaScriptSimulation(
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   try {
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await signInForEta(page);
     await page.goto("/admin/simulator");
     const toggle = page.getByRole("switch", { name: "Enable simulation" });
     if ((await toggle.getAttribute("aria-checked")) === "true") {
@@ -249,7 +249,7 @@ test("a failure inside a no-JavaScript Simulation spec still exits Simulation", 
 });
 
 for (const javaScriptEnabled of [true, false]) {
-  test(`public simulation layout fits desktop and tablet with JavaScript ${javaScriptEnabled ? "enabled" : "disabled"}`, async ({
+  test(`public simulation ${javaScriptEnabled ? "layout fits desktop and tablet" : "shows its shell prompt without JavaScript"}`, async ({
     page,
     browser,
   }) => {
@@ -265,6 +265,14 @@ for (const javaScriptEnabled of [true, false]) {
     });
     try {
       const display = await displayContext.newPage();
+      if (!javaScriptEnabled) {
+        const response = await display.goto("/");
+        const shell = publicBootstrap((await response?.text()) ?? "");
+        expect(shell.workspace).toBe("simulation");
+        expect(shell.data.page === "dashboard" && shell.data.dashboard.taps).toHaveLength(6);
+        await expect(display.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
+        return;
+      }
       for (const viewport of [
         { width: 800, height: 900 },
         { width: 1280, height: 720 },

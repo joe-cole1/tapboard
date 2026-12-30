@@ -40,6 +40,7 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["GET", "/api/public/taps/:tapId/story"],
   ["POST", "/api/public/taps/:tapId/ratings"],
   ["GET", "/api/public/events"],
+  ["GET", "/api/admin/display/access"],
   ["GET", "/party/recover"],
   ["POST", "/party/recover"],
   ["POST", "/party/:code/casual"],

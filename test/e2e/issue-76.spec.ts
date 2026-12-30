@@ -3,12 +3,13 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { saveLive } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
+  if (options.manualSubmit) return signInForEta(page);
   await page.goto("/admin");
   await expect(page).toHaveURL(/\/admin\/login$/u);
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (options.manualSubmit === true) await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/admin\/overview$/u);
 }
 
@@ -44,10 +45,10 @@ async function saveSharedTapboardName(page: Page, name: string): Promise<void> {
   await saveLive(form, "Save default theme");
 }
 
-test("authoritative SSR works without JavaScript and keeps private APIs protected", async ({
+test("public bootstrap renders through the compiled client and keeps private APIs protected", async ({
   browser,
 }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
+  const context = await browser.newContext();
   const page = await context.newPage();
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);
@@ -105,9 +106,7 @@ test("authoritative SSR works without JavaScript and keeps private APIs protecte
   await context.close();
 });
 
-test("Admin login, navigation, and a normal HTTP mutation work without JavaScript", async ({
-  browser,
-}) => {
+test("Eta Admin navigation and mutations work without JavaScript", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await login(page, { manualSubmit: true });
@@ -568,7 +567,7 @@ test("On Deck overflow can pause and resume while the control remains focused", 
   await expect(toggle).toBeHidden();
 });
 
-test("a missed event is reconciled from the authoritative dashboard on reconnect", async ({
+test("an unavailable replay is reconciled from the authoritative dashboard on reconnect", async ({
   browser,
 }) => {
   const context = await browser.newContext();
@@ -608,6 +607,11 @@ test("a missed event is reconciled from the authoritative dashboard on reconnect
     await route.fulfill({ response: snapshot });
   });
   await publicPage.unroute("**/api/public/events*");
+  await publicPage.route("**/api/public/events*", (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set("since", "retired-server.0");
+    return route.continue({ url: url.href });
+  });
   await expect.poll(() => interceptedReconnectSnapshot, { timeout: 10_000 }).toBe(true);
   await expect.poll(() => reconnectSnapshotAttempts, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
   await expect(publicBrand).toHaveText("Reconnect Handoff Tapboard", { timeout: 10_000 });
@@ -1018,9 +1022,6 @@ test("targeted tap updates leave every card's bubble animation running", async (
     return bubbles.length;
   });
   expect(captured).toBeGreaterThanOrEqual(24);
-  // patchTap always rewrites the card's accessible name, so this marks when the patch landed.
-  await publicTap1.evaluate((node) => node.setAttribute("aria-label", "before targeted update"));
-
   const admin = await context.newPage();
   await login(admin);
   await admin.goto("/admin/taps");
@@ -1030,10 +1031,11 @@ test("targeted tap updates leave every card's bubble animation running", async (
     .click();
   const form = await openTapNameForm(admin);
   const originalName = await form.getByLabel("Tap name").inputValue();
+  const refreshed = publicPage.waitForResponse(`**/api/public/dashboard/taps/${tap1Id}`);
   await form.getByLabel("Tap name").fill("Bubble continuity Tap");
   await saveLive(form, "Save name");
   await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
-  await expect(publicTap1).not.toHaveAttribute("aria-label", "before targeted update");
+  expect((await refreshed).ok()).toBe(true);
 
   // Moving a card in the DOM cancels its CSS animations, so the bubbles would jump back.
   expect(

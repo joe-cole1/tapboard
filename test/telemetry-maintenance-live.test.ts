@@ -135,10 +135,10 @@ void test("a flow pour closed by maintenance refreshes the display and health wi
   const tapEvent = `data: {"tapId":"${tap.id}"}\n\n`;
   // Health is evaluated before the display is told to refresh, so the first refresh already
   // carries the new low-keg state.
-  assert.deepEqual(events.chunks, [
-    `event: health.updated\n${tapEvent}`,
-    `event: telemetry.updated\n${tapEvent}`,
-  ]);
+  assert.deepEqual(
+    events.chunks.map((frame) => frame.replace(/^id: [\w.-]+\n/u, "")),
+    [`event: health.updated\n${tapEvent}`, `event: telemetry.updated\n${tapEvent}`],
+  );
   const evaluated = { state: "degraded", reason_code: "threshold_settling" };
   assert.deepEqual(healthAtEvent, [evaluated, evaluated]);
   assert.equal(database.prepare<[], { n: number }>("SELECT count(*) AS n FROM pours").get()!.n, 1);

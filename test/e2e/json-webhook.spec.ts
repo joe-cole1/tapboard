@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 import { addWebhook, signIn } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 // A device's own JSON, from adding the connection to a mapped reading, as the operator does it.
 
@@ -96,9 +97,7 @@ test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
   test("a mapping is previewed, corrected and saved with plain forms", async ({ page }) => {
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await signInForEta(page);
     await addTap(page, 63);
     const webhook = await addWebhook(page, "No script");
     await webhook.send({ temp: 39.2 });

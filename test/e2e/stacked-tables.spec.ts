@@ -3,6 +3,7 @@
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 import { signIn } from "./helpers.ts";
+import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 // #181 (PR 4 of 4) and #253: tables never scroll sideways. Below the width a table needs, each
 // row stacks, and stacked rows still expose their column headers to assistive technology.
@@ -268,10 +269,8 @@ test("the On Deck drag handle appears only when the script that drives it runs",
     const context = await browser.newContext({ javaScriptEnabled });
     const page = await context.newPage();
     try {
-      await page.goto("/admin/login");
-      await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-      if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-      await expect(page).toHaveURL(/\/admin\/overview$/u);
+      if (javaScriptEnabled) await signInPage(page);
+      else await signInForEta(page);
       await page.goto("/admin/keg-room");
       // An earlier spec may have taken the fixture's Filled Keg off the queue; put it back.
       const putOnDeck = page

@@ -158,19 +158,18 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   ).json()) as { sensory: Record<"body" | "malt", { value: number | null }> };
   expect(after.sensory.body.value).toBe(5);
   expect(after.sensory.malt.value).toBeNull();
-  const noJsContext = await browser.newContext({
-    javaScriptEnabled: false,
+  const guestContext = await browser.newContext({
     viewport: { width: 390, height: 900 },
   });
-  const noJsPage = await noJsContext.newPage();
-  await noJsPage.goto(manifest.taps[0]!.storyPath);
-  await expect(noJsPage.locator(".flavor-result").first()).toBeVisible();
-  await noOverflow(noJsPage);
-  await noJsPage.screenshot({
-    path: "/tmp/tapboard-sensory-preview/screenshots/B064-nojs-390.png",
+  const guestPage = await guestContext.newPage();
+  await guestPage.goto(manifest.taps[0]!.storyPath);
+  await expect(guestPage.locator(".flavor-result").first()).toBeVisible();
+  await noOverflow(guestPage);
+  await guestPage.screenshot({
+    path: "/tmp/tapboard-sensory-preview/screenshots/B064-guest-390.png",
     fullPage: true,
   });
-  await noJsContext.close();
+  await guestContext.close();
   await context.close();
 });
 

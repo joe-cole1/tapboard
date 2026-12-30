@@ -1,5 +1,5 @@
 import { readFormBody } from "../../infrastructure/http/form.ts";
-import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
+import { redirect } from "../../infrastructure/http/html.ts";
 import { clientAddress } from "../../infrastructure/http/security/client-address.ts";
 import {
   clearCsrfCookie,
@@ -22,6 +22,7 @@ import {
   safeReturnPath,
   signInLocation,
 } from "./admin/context.ts";
+import { createPublicShell } from "./shell.ts";
 import type { RegisterAuthenticationRoutesDependencies } from "./contracts.ts";
 
 export function registerAuthenticationRoutes(
@@ -40,17 +41,21 @@ export function registerAuthenticationRoutes(
       redirect(response, afterSignIn(requestUrl(request).searchParams.get("next")));
       return;
     }
+    const livePosition = dependencies.liveUpdates.position();
     const display = dependencies.displayService.getSettings();
-    const page = {
-      title: "Admin sign in",
-      path: "/admin/login",
-      siteName: display.tapboardName,
+    const shell = dependencies.publicShell ?? createPublicShell(undefined, false, false);
+    shell.send(response, 200, {
+      title: `Admin sign in · ${display.tapboardName}`,
       themeColors: ADMIN_THEME_COLORS,
-      displayStylesheetHref: displayStylesheetHref(display.theme, display.accent, display.font),
-      next: safeReturnPath(requestUrl(request).searchParams.get("next")),
-      ...pageMessage(request),
-    };
-    sendHtml(response, 200, dependencies.renderer.render("/admin/login", { page }));
+      stylesheet: displayStylesheetHref(display.theme, display.accent, display.font),
+      livePosition,
+      data: {
+        page: "login",
+        siteName: display.tapboardName,
+        next: safeReturnPath(requestUrl(request).searchParams.get("next")),
+        ...pageMessage(request),
+      },
+    });
   });
   dependencies.router.post("/admin/login", async (request, response) => {
     let next: string | undefined;

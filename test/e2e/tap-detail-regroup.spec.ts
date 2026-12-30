@@ -6,14 +6,13 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { closeCurrentWar } from "./helpers.ts";
+import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
   const context = await browser.newContext({ javaScriptEnabled });
   const page = await context.newPage();
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  if (javaScriptEnabled) await signInPage(page);
+  else await signInForEta(page);
   return page;
 }
 

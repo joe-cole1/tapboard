@@ -10,6 +10,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 import { closeCurrentWar, signIn, startWar } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 const WIDTHS = [1280, 768, 375] as const;
 const SKIP = /\/logout|\/export|\/api\/|\/admin\/login|\.(csv|json|svg|png|js|css)(\?|$)/u;
@@ -347,7 +348,7 @@ for (const colorScheme of ["light", "dark"] as const) {
   });
 }
 
-test("without JavaScript: sign-in works, no inert buttons, menu after content on phones, Tap Wars split shows", async ({
+test("Eta Admin without JavaScript has no inert buttons and places the phone menu after content", async ({
   browser,
 }) => {
   test.setTimeout(180_000);
@@ -362,10 +363,7 @@ test("without JavaScript: sign-in works, no inert buttons, menu after content on
   const cspErrors = watchCsp(context);
   const page = await context.newPage();
   try {
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/admin\/overview$/u);
+    await signInForEta(page);
 
     const problems = new Map<string, string[]>();
     for (const path of paths) {
@@ -394,9 +392,6 @@ test("without JavaScript: sign-in works, no inert buttons, menu after content on
     }
     expect(report(problems)).toEqual([]);
 
-    await page.goto("/");
-    await expect(page.locator("[data-tap-wars] [data-tap-wars-meter]")).toBeVisible();
-    await expect(page.locator("[data-tap-wars-label='1']")).toContainText("Tap 4");
     expect(cspErrors).toEqual([]);
   } finally {
     await context.close();

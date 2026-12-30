@@ -1,3 +1,4 @@
+import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { vocabulary } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -682,10 +683,11 @@ void test("two lines share answers and keep their keg context, reminder and priv
     }),
     /deleted/u,
   );
-  assert.match(
+  const { data } = publicBootstrap(
     (await admin.request("GET", "/taps/" + lines[1]!.tap.id + "/story")).body,
-    /Estimated from the recipe/u,
   );
+  assert.equal(data.page, "story");
+  assert.equal(data.story?.flavorProfile?.estimated, true);
 });
 void test("a deleted beverage renders the Admin 404, while cider only offers three bars", async (ctx) => {
   const db = openDatabase(":memory:");

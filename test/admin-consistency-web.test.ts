@@ -15,6 +15,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
+import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
 /** The text a reader sees or hears: element text, labels, titles and placeholders. */
@@ -435,7 +436,9 @@ void test("an empty list offers one way to add its first record", async (context
   const fill = await admin.get("/admin/keg-room/fills/new");
   assert.match(fill, /href="\/admin\/beverages\/new"[^>]*>Add beverage</u);
   assert.match(fill, /href="\/admin\/keg-room\/kegs\/new"[^>]*>Add Keg</u);
-  assert.match(await admin.get("/"), /data-dashboard-empty[\s\S]*href="\/admin\/simulator"/u);
+  const board = publicBootstrap(await admin.get("/")).data;
+  assert.equal(board.page, "dashboard");
+  if (board.page === "dashboard") assert.deepEqual(board.dashboard.taps, []);
 });
 
 void test("Story's title names the beer, and never a hidden one", async (context) => {
@@ -443,9 +446,15 @@ void test("Story's title names the beer, and never a hidden one", async (context
   const story = `/taps/${room.tap.id}/story`;
   const open = await room.admin.get(story);
   assert.equal(titleOf(open), "Porter · Tapboard");
-  assert.doesNotMatch(open, /<dt>Name<\/dt>/u);
-  assert.match(open, /<dd>1\.050<\/dd>/u);
-  assert.match(open, /\b1 item\b/u);
+  const page = publicBootstrap(open).data;
+  assert.equal(page.page, "story");
+  if (page.page !== "story") assert.fail("Expected a Story bootstrap");
+  assert.equal(page.story?.presentation.og, 1.05);
+  assert.ok(
+    page.story?.recipes?.custom?.ingredients.some(
+      (row) => row.amount === 1 && row.unit === "items",
+    ),
+  );
   await room.admin.post(`/admin/fills/${room.porter.fill.id}/mystery`, { mystery: "true" });
   const hidden = await room.admin.get(story);
   assert.equal(titleOf(hidden), "Mystery Tap · Tapboard");

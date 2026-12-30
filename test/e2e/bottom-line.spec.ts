@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 import { signIn } from "./helpers.ts";
+import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 const BEERXML = readFileSync(
   new URL("../fixtures/recipe-files/pale-ale.beerxml.xml", import.meta.url),
@@ -95,8 +96,8 @@ test("the bottom line shows what is brewing, keeps its height, and gives its spa
       await dashboard.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
 
-    // Without JavaScript the server's page says the same.
-    const plain = await browser.newContext({ javaScriptEnabled: false });
+    // A fresh display starts with the same projected bottom line.
+    const plain = await browser.newContext();
     const page2 = await plain.newPage();
     await page2.goto("/");
     await expect(line(page2)).toContainText(`${NAMES.cold_crashing}, since today`);
@@ -138,10 +139,8 @@ for (const javaScriptEnabled of [true, false])
     const file = `<RECIPES>${named(`Amber ${suffix}`)}${named("")}${named(`Bitter ${suffix}`)}</RECIPES>`;
     const context = await browser.newContext({ javaScriptEnabled });
     const page = await context.newPage();
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/admin\/overview$/u);
+    if (javaScriptEnabled) await signInPage(page);
+    else await signInForEta(page);
 
     const read = async () => {
       await page.goto("/admin/beverages");

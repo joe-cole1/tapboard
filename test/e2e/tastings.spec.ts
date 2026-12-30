@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { test, expect } from "@playwright/test";
+import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 test("blind tasting with no script conceals both recipes and retains a full invalid form", async ({
   browser,
@@ -10,9 +11,7 @@ test("blind tasting with no script conceals both recipes and retains a full inva
     viewport: { width: 320, height: 900 },
   });
   const page = await ctx.newPage();
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await signInForEta(page);
   await page.goto("/admin/simulator");
   const simulation = page.getByRole("switch", { name: "Enable simulation" });
   const wasEnabled = (await simulation.getAttribute("aria-checked")) === "true";
@@ -78,10 +77,8 @@ for (const javaScriptEnabled of [false, true]) {
     const context = await browser.newContext({ javaScriptEnabled });
     try {
       const page = await context.newPage();
-      await page.goto("/admin/login");
-      await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-      if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-      await expect(page).toHaveURL(/\/admin\/overview$/u);
+      if (javaScriptEnabled) await signInPage(page);
+      else await signInForEta(page);
       await page.goto("/admin/simulator");
       const simulation = page.getByRole("switch", { name: "Enable simulation" });
       const wasEnabled = (await simulation.getAttribute("aria-checked")) === "true";

@@ -33,6 +33,7 @@ import type { OutboundService } from "../outbound/service.ts";
 import type { SystemService } from "../system/index.ts";
 
 export interface WebRouteDependencies {
+  readonly publicShell?: import("./shell.ts").PublicShell;
   readonly partyJudgingService: import("../judging/party-service.ts").PartyJudgingService;
   readonly judgingService: import("../judging/service.ts").JudgingService;
   readonly tastingService: import("../tasting/service.ts").TastingService;
@@ -84,6 +85,7 @@ export interface WebRouteDependencies {
 
 export type RegisterPublicRoutesDependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
   | "authService"
   | "canonicalOrigin"
   | "dashboardService"
@@ -99,6 +101,8 @@ export type RegisterPublicRoutesDependencies = Pick<
 >;
 export type RegisterAuthenticationRoutesDependencies = Pick<
   WebRouteDependencies,
+  | "liveUpdates"
+  | "publicShell"
   | "authService"
   | "canonicalOrigin"
   | "displayService"
@@ -445,7 +449,13 @@ export type RegisterAdminActionDependencies = Pick<
 >;
 export type RegisterAdminNotFoundDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "dashboardService" | "displayService" | "renderer" | "router"
+  | "authService"
+  | "dashboardService"
+  | "displayService"
+  | "renderer"
+  | "router"
+  | "publicShell"
+  | "liveUpdates"
 >;
 export type SendTapWarsVoteErrorDependencies = Pick<WebRouteDependencies, "publicTapWarsService">;
 export type AdminTapWarsPageDataDependencies = Pick<

@@ -69,13 +69,16 @@ async function taproom(context: TestContext) {
 void test("a Tap's tag shows guests the Story, and nothing about a Tap they can't see", async (context) => {
   const f = await taproom(context);
   const story = `/taps/${f.tapId(1)}/story?tag=1`;
-  assert.equal((await f.guest("/t/1")).location, story);
-  const page = (await f.guest(story)).body;
-  assert.match(page, /href="\/admin\/login\?next=%2Ft%2F1"/u);
+  const tagged = await f.guest("/t/1");
+  assert.equal(tagged.status, 302);
+  assert.equal(tagged.location, story);
   assert.doesNotMatch((await f.guest(story.replace("?tag=1", ""))).body, /admin\/login/u);
   // Empty, off, unknown and nonsense look the same.
-  for (const path of ["/t/2", "/t/3", "/t/99", "/t/abc", "/t/0", "/t/1e0"])
-    assert.equal((await f.guest(path)).location, "/", path);
+  for (const path of ["/t/2", "/t/3", "/t/99", "/t/abc", "/t/0", "/t/1e0"]) {
+    const response = await f.guest(path);
+    assert.equal(response.status, 302, path);
+    assert.equal(response.location, "/", path);
+  }
 });
 
 void test("a keg's tag answers a guest the same for every number", async (context) => {

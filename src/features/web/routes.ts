@@ -1,3 +1,5 @@
+import { sendJson } from "../../infrastructure/http/error-mapper.ts";
+import { adminContext } from "./admin/context.ts";
 import { registerPartyJudgingAdmin } from "./admin/party-judging.ts";
 import { registerUnifiedParties } from "./judging-party-routes.ts";
 import { registerAdminJudging } from "./admin/judging.ts";
@@ -40,6 +42,18 @@ export type { WebRouteDependencies } from "./contracts.ts";
 export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerAdminNotFound(dependencies);
   registerPublicRoutes(dependencies);
+  // Preview eligibility is queried separately from the shared public projection.
+  dependencies.router.get("/api/admin/display/access", (request, response) => {
+    const authorized = adminContext(request, dependencies.authService) !== undefined;
+    if (!authorized) {
+      sendJson(response, 401, {
+        error: { code: "auth.unauthorized", message: "Sign in to continue." },
+      });
+      return;
+    }
+    response.writeHead(204, { "cache-control": "no-store" });
+    response.end();
+  });
   registerPartyRoutes(dependencies, registerUnifiedParties(dependencies));
   registerAuthenticationRoutes(dependencies);
   // Preserve the original page and API registration pass.

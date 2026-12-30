@@ -3,6 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { signIn } from "./helpers.ts";
+import { signInForEta } from "./helpers.ts";
 
 // #181 (PR 3 of 4) and #253: Admin forms use flat fieldsets and one switch. Every checkbox,
 // radio and switch is at least a 24px target (WCAG 2.5.8), switches keep 3:1 non-text
@@ -194,10 +195,7 @@ test("both switch hosts submit without JavaScript", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   try {
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/admin\/overview$/u);
+    await signInForEta(page);
 
     // A checkbox switch saves with its form.
     await page.goto("/admin/display/shared");
