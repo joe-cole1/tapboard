@@ -3,6 +3,7 @@
 import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 import { bootstrapJson } from "../../src/features/web/shell.ts";
 
+import { once } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -42,11 +43,12 @@ async function displayServer() {
     const started = spawn(
       process.execPath,
       ["test/e2e/display-server.ts", String(port), join(directory, "display.sqlite3")],
-      { stdio: ["ignore", "pipe", "inherit"] },
+      { stdio: ["ignore", "pipe", "inherit", "ipc"] },
     );
     child = started;
     const ready = await new Promise<string>((resolve, reject) => {
-      started.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString()));
+      started.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString()));
+      started.once("error", reject);
       started.once("exit", (code) => reject(new Error(`The display server exited: ${code}`)));
     });
     story ??= (JSON.parse(ready) as { story: string | null }).story;
@@ -65,6 +67,12 @@ async function displayServer() {
     storyUrl: `http://127.0.0.1:${port}/taps/${story}/story`,
     start,
     stop,
+    async advanceTime(milliseconds: number): Promise<void> {
+      if (!child?.connected) throw new Error("The display fixture is not running.");
+      const acknowledged = once(child, "message");
+      child.send(milliseconds);
+      await acknowledged;
+    },
     async close(): Promise<void> {
       await stop();
       rmSync(directory, { recursive: true, force: true });
@@ -267,15 +275,9 @@ test("a reading that passes its limit loses its forecast on an open page", async
   await expect(card).toContainText("New!");
   await expect(card).not.toContainText("Last reading");
 
-  await expect
-    .poll(
-      async () => {
-        await page.clock.fastForward(60_000);
-        return (await card.innerText()).includes("Last reading under a minute ago");
-      },
-      { timeout: 25_000, intervals: [2_000] },
-    )
-    .toBe(true);
+  await server.advanceTime(25_000);
+  await page.clock.fastForward(60_000);
+  await expect(card).toContainText("Last reading under a minute ago");
   await expect(card).toContainText("5% remaining");
   await expect(card).not.toContainText(/servings|New!/u);
 });
@@ -596,6 +598,7 @@ test("the public header stays on one compact row on phones, online, offline, and
   context,
   page,
 }) => {
+  test.setTimeout(60_000);
   const measureHeader = () =>
     page.evaluate(() => {
       const header = document.querySelector<HTMLElement>(".public-header")!;

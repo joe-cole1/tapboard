@@ -26,6 +26,7 @@ type Synchronous<Result> = Result extends PromiseLike<unknown> ? never : Result;
 
 export interface DatabaseConnection extends DatabaseExecutor {
   readonly isOpen: boolean;
+  afterCommit(notify: () => void): void;
   close(): void;
 }
 
@@ -35,6 +36,7 @@ export interface OpenDatabaseOptions {
 
 class ControlledDatabaseConnection implements DatabaseConnection {
   readonly #database: BetterSqlite3.Database;
+  readonly #notifications: (() => void)[] = [];
 
   constructor(database: BetterSqlite3.Database) {
     this.#database = database;
@@ -78,7 +80,24 @@ class ControlledDatabaseConnection implements DatabaseConnection {
       return result;
     });
 
-    return transaction.immediate();
+    const checkpoint = this.#notifications.length;
+    let result: Result;
+    try {
+      result = transaction.immediate();
+    } catch (error) {
+      this.#notifications.length = checkpoint;
+      throw error;
+    }
+    if (!this.#database.inTransaction) {
+      for (const notify of this.#notifications.splice(0)) notify();
+    }
+    return result;
+  }
+
+  afterCommit(notify: () => void): void {
+    this.#assertOpen();
+    if (this.#database.inTransaction) this.#notifications.push(notify);
+    else notify();
   }
 
   close(): void {

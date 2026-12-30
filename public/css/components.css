@@ -188,7 +188,7 @@
     min-width: 0;
     flex-wrap: nowrap;
     gap: var(--space-2-5);
-    padding: var(--space-2) clamp(0.75rem, 3vw, 3rem);
+    padding: var(--space-1-5) clamp(0.75rem, 3vw, 3rem);
   }
   .public-header h1,
   .public-header p {

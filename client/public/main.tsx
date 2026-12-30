@@ -341,6 +341,7 @@ const element = document.getElementById("tapboard-bootstrap");
 if (root && element?.textContent) {
   const { data, ...bootstrap } = JSON.parse(element.textContent) as Bootstrap<PublicPage>;
   element.remove();
+  root.replaceChildren();
   if (data.page === "dashboard" || data.page === "story") {
     render(<BoardApp initial={data} bootstrap={bootstrap} />, root);
   } else {

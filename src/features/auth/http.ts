@@ -19,6 +19,7 @@ function unauthorized(message: string): never {
 export function requireSession(
   request: IncomingMessage,
   authService: AuthService,
+  touch = true,
 ): AuthenticatedSession {
   let token: string | undefined;
   if (request.headers.cookie !== undefined) {
@@ -29,7 +30,9 @@ export function requireSession(
     }
   }
   if (token === undefined) unauthorized("Authentication is required.");
-  const session = authService.authenticateSession(token);
+  const session = touch
+    ? authService.authenticateSession(token)
+    : authService.validateSession(token);
   if (session === undefined) unauthorized("Authentication is required.");
   return session;
 }

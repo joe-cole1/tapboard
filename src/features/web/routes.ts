@@ -1,4 +1,5 @@
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
+import { registerAdminFoundation } from "./admin/foundation.ts";
 import { adminContext } from "./admin/context.ts";
 import { registerPartyJudgingAdmin } from "./admin/party-judging.ts";
 import { registerUnifiedParties } from "./judging-party-routes.ts";
@@ -56,6 +57,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   });
   registerPartyRoutes(dependencies, registerUnifiedParties(dependencies));
   registerAuthenticationRoutes(dependencies);
+  registerAdminFoundation(dependencies);
   // Preserve the original page and API registration pass.
   registerOverviewPages(dependencies);
   registerConnectionPages(dependencies);

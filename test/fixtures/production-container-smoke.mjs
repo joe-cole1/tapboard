@@ -186,7 +186,7 @@ async function verifyPublic(origin = baseUrl) {
   const health = await request("/healthz", {}, origin);
   check(health.status === 200, "get-health-status");
   const readiness = await health.json();
-  check(readiness.status === "ok" && readiness.schemaVersion === 9, "schema-9-readiness");
+  check(readiness.status === "ok" && readiness.schemaVersion === 10, "schema-10-readiness");
   check(
     (await request("/assets/app/manifest.json", {}, origin)).status === 404,
     "manifest-private",
@@ -353,7 +353,12 @@ async function login(credentials) {
 async function api(path, headers, method = "GET", body) {
   const response = await request(path, {
     method,
-    headers: { ...headers, "content-type": "application/json" },
+    headers: {
+      ...headers,
+      "content-type": "application/json",
+      "x-tapboard-workspace": "live",
+      ...(method === "POST" ? { "idempotency-key": globalThis.crypto.randomUUID() } : {}),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   check(
@@ -361,6 +366,19 @@ async function api(path, headers, method = "GET", body) {
     "admin-api-status",
   );
   return response.json();
+}
+
+async function verifyAdminShell(headers) {
+  const shell = await request("/admin", { headers });
+  const html = await shell.text();
+  check(shell.status === 200 && shell.headers.get("cache-control") === "no-store", "admin-shell");
+  const entry = html.match(/data-admin-entry src="(\/assets\/app\/admin-[\w-]+\.js)"/u)?.[1];
+  check(entry && (await request(entry)).status === 200, "admin-shell-entry");
+  const { authenticated, csrfToken, workspace } = await api("/api/admin/session", headers);
+  check(
+    authenticated === true && csrfToken === headers["x-csrf-token"] && workspace === "live",
+    "admin-session",
+  );
 }
 
 async function verifySavedKeg(headers) {
@@ -377,6 +395,7 @@ async function exercise(phase, credentials) {
   await verifyPublic();
   const headers = await login(credentials);
   if (phase === "create") {
+    await verifyAdminShell(headers);
     const { keg } = await api("/api/admin/kegs", headers, "POST", {
       kegNumber: 1,
       label: "Production smoke keg",

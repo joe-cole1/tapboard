@@ -98,8 +98,8 @@ function OnDeck({ items, brewing }: PublicOnDeckView) {
         holdUntil = Date.now() + 1000;
         return;
       }
-      node.scrollLeft += direction;
-    }, 33);
+      node.scrollLeft += 2 * direction;
+    }, 66);
     return () => {
       window.clearInterval(timer);
       node.removeEventListener("pointerdown", hold);

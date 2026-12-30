@@ -418,7 +418,7 @@ docker compose logs -f --tail=200 tapboard
 
 ## Tasting history and upgrades
 
-Run `operator:backup` before the first start on schema 9. Schema 9 adds line and unbound signal targets while preserving existing mappings and credentials. The Activities migration preserves legacy parties, answers, decisions and signed browser receipts. Schema 8 adds independent judging publication snapshots, carries forward existing explicit Story publications and closes any previously active discussion rounds. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
+Run `operator:backup` before the first start on schema 10. Schema 10 adds short-lived Admin action replies to prevent duplicate writes on retry. Schema 9 adds line and unbound signal targets while preserving existing mappings and credentials. The Activities migration preserves legacy parties, answers, decisions and signed browser receipts. Schema 8 adds independent judging publication snapshots, carries forward existing explicit Story publications and closes any previously active discussion rounds. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
 
 Start a tasting from the beverage’s **Flavor** tab at any time. **Public tasting** is on by default. The latest public tasting supplies flavor results to the guest Story when the drink is on tap and Flavor is visible. Turn the switch off to save the result in Admin only.
 

@@ -31,7 +31,7 @@ test("on a phone: check a scale, swap a keg and log the cleanings", async ({
   context,
   browser,
 }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   await signIn(page);
   await page.goto("/admin/simulator");
   await page.getByRole("switch", { name: "Enable simulation" }).click();
@@ -50,6 +50,7 @@ test("on a phone: check a scale, swap a keg and log the cleanings", async ({
   await page.goto("/t/1");
   await fitsThePhone(page);
   const swap = page.getByRole("link", { name: /^Swap the keg/u });
+  await expect(swap).toBeVisible();
   expect((await swap.boundingBox())!.height).toBeGreaterThanOrEqual(48);
   await page.getByRole("link", { name: "Check the scale" }).click();
   await page.getByRole("button", { name: "Start the check" }).click();

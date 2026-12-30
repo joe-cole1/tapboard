@@ -642,54 +642,50 @@ test("local display preferences are prepaint, strict, persistent, resettable, an
           overrides: { theme: "warm_pub", layoutMode: "scroll", unitSystem: "metric" },
         }),
       );
-      requestAnimationFrame(() => {
+      const firstCard = new MutationObserver(() => {
         const remaining = document.querySelector(
           '[data-tap-number="1"] [data-field="remaining-readout"]',
         );
-        const temperature = document.querySelector(
-          '[data-tap-number="1"] [data-field="temperature"]',
+        const metric = document.querySelector(
+          '[data-tap-number="1"] [data-field="temperature"] [data-unit="metric"]',
         );
-        (
-          window as unknown as {
-            firstFrameTheme: string | undefined;
-            firstFrameUnits: readonly [string, string, string, string] | undefined;
-          }
-        ).firstFrameTheme = document.documentElement.dataset.theme;
-        (
-          window as unknown as {
-            firstFrameUnits: readonly [string, string, string, string] | undefined;
-          }
-        ).firstFrameUnits = [
-          remaining!.textContent,
-          temperature!.querySelector('[data-unit="metric"]')!.textContent,
-          getComputedStyle(temperature!.querySelector('[data-unit="metric"]')!).display,
-          getComputedStyle(temperature!.querySelector('[data-unit="us"]')!).display,
-        ];
+        const us = document.querySelector(
+          '[data-tap-number="1"] [data-field="temperature"] [data-unit="us"]',
+        );
+        if (!remaining || !metric || !us) return;
+        firstCard.disconnect();
+        Reflect.set(window, "firstFrameUnits", [
+          remaining.textContent,
+          metric.textContent,
+          getComputedStyle(metric).display,
+          getComputedStyle(us).display,
+        ]);
       });
+      firstCard.observe(document, { childList: true, subtree: true });
     }
   });
   const first = await context.newPage();
-  await first.route("**/assets/js/dashboard.js", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    await route.continue();
-  });
-  await first.goto("/", { waitUntil: "commit" });
+  // Hold the production entry so the test can check the prepaint bootstrap independently.
+  const entry = "**/assets/app/public-*.js";
+  const gate = Promise.withResolvers<void>();
+  await first.route(
+    entry,
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await first.goto("/", { waitUntil: "commit" });
+    await expect(first.locator("html")).toHaveAttribute("data-theme", "warm_pub");
+    await expect(first.locator("html")).toHaveAttribute("data-unit-system", "metric");
+    await expect(first.locator("[data-tap-grid]")).toHaveCount(0);
+  } finally {
+    gate.resolve();
+  }
   await expect
-    .poll(() =>
-      first.evaluate(() => (window as unknown as { firstFrameTheme?: string }).firstFrameTheme),
-    )
-    .toBe("warm_pub");
-  await expect
-    .poll(() =>
-      first.evaluate(
-        () =>
-          (
-            window as unknown as {
-              firstFrameUnits?: readonly [string, string, string, string];
-            }
-          ).firstFrameUnits,
-      ),
-    )
+    .poll(() => first.evaluate((): unknown => Reflect.get(window, "firstFrameUnits")))
     .toEqual(["63% remaining", "4.0 °C", "inline", "none"]);
   await expect(first.locator("html")).toHaveAttribute("data-theme", "warm_pub");
   await expect(first.locator("html")).toHaveAttribute("data-unit-system", "metric");

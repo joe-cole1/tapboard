@@ -100,14 +100,14 @@ void test("opening tags changes nothing, and shows what makes sense now", async 
     f.one<{ n: number }>("SELECT (SELECT count(*) FROM activity_log) AS n").n + f.lines().length;
   const before = count();
   const [tap, free, retired, keg, onTap, unknown] = [
-    await f.admin.get("/t/1"),
-    await f.admin.get("/t/2"),
-    await f.admin.get("/t/99"),
-    await f.admin.get("/k/2"),
-    await f.admin.get("/k/1"),
-    await f.admin.get("/k/77"),
+    await f.admin.get("/api/admin/tags/tap/1"),
+    await f.admin.get("/api/admin/tags/tap/2"),
+    await f.admin.get("/api/admin/tags/tap/99"),
+    await f.admin.get("/api/admin/tags/keg/2"),
+    await f.admin.get("/api/admin/tags/keg/1"),
+    await f.admin.get("/api/admin/tags/keg/77"),
   ];
-  await f.admin.get("/t/1");
+  await f.admin.get("/api/admin/tags/tap/1");
   await f.admin.get(`/admin/taps/${f.tapId(1)}/swap`);
   assert.equal(count(), before);
   assert.match(tap, /Porter \(Keg 1\)[\s\S]*This line cleaned[\s\S]*Swap the keg/u);
@@ -115,7 +115,7 @@ void test("opening tags changes nothing, and shows what makes sense now", async 
   assert.match(retired, /No such Tap/u);
   assert.match(keg, /Put it on Tap 2[\s\S]*Put it on Tap 1/u);
   assert.match(onTap, /on Tap 1/u);
-  assert.match(unknown, /href="\/admin\/keg-room\/kegs\/new\?number=77"/u);
+  assert.match(unknown, /"href":"\/admin\/keg-room\/kegs\/new\?number=77"/u);
   assert.match(await f.admin.get("/admin/keg-room/kegs/new?number=77"), /value="77"/u);
 });
 
@@ -199,7 +199,7 @@ void test("a kicked keg says it isn't clean until that is logged, and can be fil
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
   assert.match(await page(), /Not cleaned since Porter/u);
   assert.match(await f.admin.get("/admin/keg-room/kegs"), /Not cleaned since Porter/u);
-  assert.match(await f.admin.get("/k/1"), /Keg cleaned/u);
+  assert.match(await f.admin.get("/api/admin/tags/keg/1"), /Keg cleaned/u);
   assert.match(await f.admin.get(`/admin/keg-room/fills/new?keg=${f.keg[1]}`), /selected/u);
   // Any spelling of the word in the free-text form counts; other work doesn't.
   await f.admin.post(`/admin/kegs/${f.keg[1]}/maintenance`, { maintenanceType: "New lid" });
@@ -241,7 +241,7 @@ void test("a keg kicked right after a cleaning can be logged as cleaned again", 
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
   assert.match(await press(), /logged as cleaned/u);
   assert.match(await press(), /Already logged/u);
-  assert.doesNotMatch(await f.admin.get("/k/1"), /Not cleaned since/u);
+  assert.doesNotMatch(await f.admin.get("/api/admin/tags/keg/1"), /Not cleaned since/u);
 });
 
 void test("a cleaning is logged for the day it was done, never for tomorrow", async (context) => {

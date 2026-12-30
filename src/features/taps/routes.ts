@@ -3,6 +3,7 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import type { Router } from "../../infrastructure/http/router.ts";
 import { readJsonBody, readRequestBody } from "../../infrastructure/http/security/body.ts";
+import { type AdminIdempotency, sendMutation } from "../admin-api/idempotency.ts";
 import { requireMutationAuth, requireSession } from "../auth/http.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { PublicStoryService } from "../story/service.ts";
@@ -11,6 +12,7 @@ import type { TapService } from "./service.ts";
 export interface TapRouteDependencies {
   readonly router: Router;
   readonly tapService: TapService;
+  readonly idempotency?: AdminIdempotency;
   readonly authService: AuthService;
   readonly storyService: PublicStoryService;
 }
@@ -49,14 +51,17 @@ export function registerTapRoutes(dependencies: TapRouteDependencies): void {
 
   // POST /api/admin/taps
   router.post("/api/admin/taps", async (request: IncomingMessage, response: ServerResponse) => {
-    const session = requireMutationAuth(request, authService);
+    requireMutationAuth(request, authService);
     const body = await readJsonBody(request);
-    const tap = tapService.createTap(body, {
-      actorType: "admin",
-      actorId: session.id,
-      sessionId: session.id,
+    const session = requireMutationAuth(request, authService);
+    sendMutation(response, dependencies.idempotency, request, body, () => {
+      const tap = tapService.createTap(body, {
+        actorType: "admin",
+        actorId: session.id,
+        sessionId: session.id,
+      });
+      return { status: 201, body: { tap } };
     });
-    sendJson(response, 201, { tap });
   });
 
   // GET /api/admin/taps/:id

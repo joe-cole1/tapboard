@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { AdminSession, ApiError } from "../src/shared/web/admin.ts";
+import test from "node:test";
+import { AdminIdempotency } from "../src/features/admin-api/idempotency.ts";
+import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { adminApp } from "./fixtures/admin-app.ts";
+
+const request = (key: string, url = "/api/admin/taps") => ({
+  method: "POST",
+  url,
+  headers: { "idempotency-key": key },
+});
+
+const parseError = (body: string) => (JSON.parse(body) as { error: ApiError }).error;
+
+void test("Admin session and mutations enforce the canonical protection and error contract", async (t) => {
+  const app = await adminApp(t, openDatabase(":memory:"));
+  const guest = await app.request("GET", "/api/admin/session");
+  assert.equal(guest.status, 401);
+  assert.equal(parseError(guest.body).code, "auth.unauthorized");
+  const session = await app.api("GET", "/api/admin/session");
+  assert.equal(session.status, 200);
+  const signedIn = JSON.parse(session.body) as AdminSession;
+  assert.equal(signedIn.authenticated, true);
+  assert.equal(signedIn.workspace, "live");
+  assert.ok(Number.isFinite(signedIn.idleReturnMinutes));
+  assert.match(signedIn.csrfToken, /^[\w-]{43}$/u);
+  assert.ok(signedIn.buildId);
+  const input = { kegNumber: 444, capacityMl: 19000, currentTareG: 4500 };
+  const path = "/api/admin/kegs";
+  const badOrigin = await app.api("POST", path, input, { origin: "https://invalid.example" });
+  assert.equal(badOrigin.status, 403);
+  assert.equal(parseError(badOrigin.body).code, "http.origin_forbidden");
+  const stale = await app.api("POST", path, input, { "x-tapboard-workspace": "simulation" });
+  assert.equal(stale.status, 409);
+  assert.deepEqual(parseError(stale.body).current, { workspace: "live" });
+  const badCsrf = await app.api("POST", path, input, { "x-csrf-token": "stale" });
+  assert.equal(badCsrf.status, 403);
+  assert.equal(parseError(badCsrf.body).code, "csrf.invalid");
+  const badKey = await app.api("POST", path, input, { "idempotency-key": "" });
+  assert.equal(badKey.status, 400);
+  assert.equal(parseError(badKey.body).code, "idempotency.invalid_key");
+  const key = { "idempotency-key": randomUUID() };
+  const replies = await Promise.all([
+    app.api("POST", path, input, key),
+    app.api("POST", path, input, key),
+  ]);
+  assert.equal(replies[0].status, 201);
+  assert.deepEqual(replies[0], replies[1]);
+  const conflict = await app.api("POST", path, { ...input, kegNumber: 445 }, key);
+  assert.equal(conflict.status, 409);
+  assert.equal(parseError(conflict.body).code, "idempotency.request_conflict");
+  const kegs = JSON.parse((await app.api("GET", path)).body) as { kegs: unknown[] };
+  assert.equal(kegs.kegs.length, 1);
+});
+
+void test("idempotency isolates workspaces, rejects request changes and expires independently", () => {
+  const database = openDatabase(":memory:");
+  try {
+    let now = 0;
+    const live = new AdminIdempotency(database, "live", () => now);
+    const simulation = new AdminIdempotency(database, "simulation", () => now);
+    const key = randomUUID();
+    let writes = 0;
+    const work = () => ({ status: 201, body: { write: ++writes } });
+    const first = live.run(request(key), { name: "one" }, work);
+    assert.deepEqual(live.run(request(key), { name: "one" }, work), first);
+    assert.throws(() => live.run(request(key, "/api/admin/kegs"), { name: "one" }, work), {
+      code: "idempotency.request_conflict",
+    });
+    now = 60_000;
+    const absent = request(randomUUID());
+    live.run(absent, undefined, work);
+    assert.throws(() => live.run(absent, null, work), { code: "idempotency.request_conflict" });
+    const sample = simulation.run(request(key), { name: "sample" }, work);
+    assert.equal(sample.body.write, 3);
+    now = 601_000;
+    assert.deepEqual(simulation.run(request(key), { name: "sample" }, work), sample);
+    assert.equal(live.run(request(key), { name: "new" }, work).body.write, 4);
+    now = 661_000;
+    assert.equal(simulation.run(request(key), { name: "sample" }, work).body.write, 5);
+  } finally {
+    database.close();
+  }
+});
+
+for (const workspace of ["live", "simulation"] as const) {
+  void test(`idempotency recovers interrupted local writes and follow-up in ${workspace}`, async () => {
+    const database = openDatabase(":memory:");
+    try {
+      database.execute("CREATE TABLE action_count (id INTEGER PRIMARY KEY)");
+      const storage = new AdminIdempotency(database, workspace);
+      const key = request(randomUUID());
+      const insert = () => database.prepare("INSERT INTO action_count DEFAULT VALUES").run();
+      const count = () =>
+        database.prepare<[], { count: number }>("SELECT count(*) AS count FROM action_count").get()!
+          .count;
+      assert.throws(
+        () =>
+          storage.run(key, null, () => {
+            insert();
+            throw new Error("interrupted before commit");
+          }),
+        /interrupted/u,
+      );
+      assert.equal(count(), 0);
+
+      const fallback = { status: 200, body: { state: "committed" } };
+      const { promise, reject } = Promise.withResolvers<never>();
+      const first = storage.runWithFollowUp(key, null, (record) => {
+        database.withTransaction(() => {
+          insert();
+          record(fallback);
+        });
+        return promise;
+      });
+      assert.equal(count(), 1);
+      await assert.rejects(
+        storage.runWithFollowUp(key, null, () => assert.fail("duplicate write")),
+        {
+          code: "idempotency.in_progress",
+        },
+      );
+      await assert.rejects(
+        storage.runWithFollowUp(key, { changed: true }, () => assert.fail("conflicting write")),
+        {
+          code: "idempotency.request_conflict",
+        },
+      );
+      reject(new Error("interrupted after commit"));
+      await assert.rejects(first, /interrupted after commit/u);
+      const restarted = new AdminIdempotency(database, workspace);
+      assert.deepEqual(
+        await restarted.runWithFollowUp(key, null, () => assert.fail("replayed write")),
+        fallback,
+      );
+      assert.equal(count(), 1);
+    } finally {
+      database.close();
+    }
+  });
+}
+
+void test("the idempotency store preserves existing replies when full and admits new actions after expiry", () => {
+  const database = openDatabase(":memory:");
+  try {
+    let now = 0;
+    const store = new AdminIdempotency(database, "live", () => now);
+    const first = request(randomUUID());
+    const reply = { status: 200, body: { ok: true } };
+    store.run(first, null, () => reply);
+    for (let index = 1; index < 512; index += 1) {
+      store.run(request(randomUUID()), null, () => reply);
+    }
+    const next = request(randomUUID());
+    assert.throws(() => store.run(next, null, () => assert.fail("capacity")), {
+      code: "idempotency.capacity",
+    });
+    assert.deepEqual(
+      store.run(first, null, () => assert.fail("replay")),
+      reply,
+    );
+    now = 600_000;
+    assert.deepEqual(
+      store.run(next, null, () => reply),
+      reply,
+    );
+  } finally {
+    database.close();
+  }
+});

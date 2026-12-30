@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 9;
+export const CURRENT_SCHEMA_VERSION = 10;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2571,6 +2571,25 @@ DROP TABLE signal_mappings;
 ALTER TABLE signal_mappings_next RENAME TO signal_mappings;
 CREATE INDEX idx_signal_mappings_tap ON signal_mappings(tap_id);
 CREATE INDEX idx_signal_mappings_equipment ON signal_mappings(equipment_id);
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 10,
+    name: "admin-idempotency",
+    apply(database): undefined {
+      database.execute(`
+CREATE TABLE admin_idempotency (
+  workspace TEXT NOT NULL CHECK (workspace IN ('live', 'simulation')),
+  key TEXT NOT NULL CHECK (length(key) = 36),
+  request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
+  status INTEGER NOT NULL CHECK (status BETWEEN 200 AND 299),
+  response_json TEXT NOT NULL CHECK (length(CAST(response_json AS BLOB)) <= 262144),
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (workspace, key)
+);
+CREATE INDEX idx_admin_idempotency_expiry ON admin_idempotency(expires_at);
 `);
       return undefined;
     },

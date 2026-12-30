@@ -180,7 +180,12 @@ export class SseHub<C extends SseClientContext = SseClientContext> {
 
   /** End existing streams while keeping this hub available for reconnects. */
   disconnectAll(): void {
+    this.disconnect(() => true);
+  }
+
+  disconnect(matches: (context: C) => boolean): void {
     for (const client of [...this.#clients]) {
+      if (!matches(client.context)) continue;
       try {
         client.response.end();
       } finally {

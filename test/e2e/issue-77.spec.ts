@@ -316,7 +316,11 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   const rotateResponse = await admin.request.post(
     `/api/admin/telemetry/sources/${source!.id}/rotate`,
     {
-      headers: { origin: new URL(admin.url()).origin, "x-csrf-token": csrfToken },
+      headers: {
+        origin: new URL(admin.url()).origin,
+        "x-csrf-token": csrfToken,
+        "x-tapboard-workspace": "live",
+      },
       // Rotation takes no fields; the key is labelled with the source name (#253).
       data: {},
     },

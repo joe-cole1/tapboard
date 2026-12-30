@@ -189,6 +189,7 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
       Origin: origin,
       "Content-Type": "application/json",
       "X-CSRF-Token": h.getCsrf(),
+      "X-Tapboard-Workspace": "simulation",
     },
     body: JSON.stringify({ enabled: true }),
   });
@@ -382,8 +383,12 @@ void test("Simulation supplies style-only calibration evidence and a private Por
   const report = await (await h.request("/admin/beverages/calibration")).text();
   assert.match(report, /Body\s*<br><small>1 with style guidance only<\/small>/u);
   for (const tap of [3, 7]) {
-    const tag = await (await h.request("/t/" + tap)).text();
-    const link = tag.match(/href="([^"]+\/taste\?tap=\d+)"/u)?.[1];
+    const tag = (await (
+      await h.request("/api/admin/tags/tap/" + tap)
+    ).json()) as import("../src/shared/web/admin.ts").AdminTag;
+    const link = [...tag.actions, ...tag.more].find(({ href }) =>
+      href?.includes("/taste?tap="),
+    )?.href;
     assert.ok(link);
     const taste = await (await h.request(link + "&style=1")).text();
     if (tap === 3) assert.match(taste, /<option value="20A" selected>American Porter/u);

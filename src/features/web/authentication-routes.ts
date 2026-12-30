@@ -22,6 +22,7 @@ import {
   safeReturnPath,
   signInLocation,
 } from "./admin/context.ts";
+import { sendAdminShell } from "./admin/foundation.ts";
 import { createPublicShell } from "./shell.ts";
 import type { RegisterAuthenticationRoutesDependencies } from "./contracts.ts";
 
@@ -29,12 +30,11 @@ export function registerAuthenticationRoutes(
   dependencies: RegisterAuthenticationRoutesDependencies,
 ): void {
   dependencies.router.get("/admin", (request, response) => {
-    redirect(
-      response,
-      adminContext(request, dependencies.authService) === undefined
-        ? "/admin/login"
-        : "/admin/overview",
-    );
+    if (adminContext(request, dependencies.authService) === undefined) {
+      redirect(response, signInLocation(request.url));
+      return;
+    }
+    sendAdminShell(dependencies, response);
   });
   dependencies.router.get("/admin/login", (request, response) => {
     if (adminContext(request, dependencies.authService) !== undefined) {

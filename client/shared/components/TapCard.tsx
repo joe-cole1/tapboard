@@ -216,13 +216,13 @@ export function TapCard({
               aria-live="polite"
               hidden={!tap.pouring && !preview}
             >
-              Now pouring
+              {(tap.pouring || preview) && "Now pouring"}
             </span>
             <span data-field="forecast-servings" hidden={servings === null}>
               {servings !== null && `${servings} ${servings === 1 ? "serving" : "servings"}`}
             </span>
             <span data-field="forecast-estimate" hidden={!current || !tap.estimate}>
-              {tap.estimate}
+              {current && tap.estimate}
             </span>
             <span data-field="forecast-status" hidden={empty || tap.pouring || !tap.statusMessage}>
               {tap.statusMessage}

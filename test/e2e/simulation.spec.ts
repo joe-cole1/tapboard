@@ -258,7 +258,7 @@ for (const javaScriptEnabled of [true, false]) {
     await expect(page).toHaveURL(/\/admin\/overview/u);
     await page.goto("/admin/simulator");
     await page.getByRole("switch", { name: "Enable simulation" }).click();
-    await expect(page).toHaveURL(/\/admin\/simulator/u);
+    await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6, { timeout: 20_000 });
     const displayContext = await browser.newContext({
       baseURL: new URL(page.url()).origin,
       javaScriptEnabled,

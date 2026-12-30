@@ -70,6 +70,7 @@ const THIS_TAPBOARD = "http://tapboard.local";
  */
 export function safeReturnPath(value: string | null | undefined): string | undefined {
   if (!value || value.length > MAX_RETURN_PATH || /[\\\s\p{Cc}]/u.test(value)) return undefined;
+  if (value === "/admin") return value;
   if (!/^\/(?:admin|t|k)\//u.test(value)) return undefined;
   let url: URL;
   let path: string;
