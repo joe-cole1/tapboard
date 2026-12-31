@@ -21,12 +21,13 @@ export interface SheetDraft {
   sent?: string;
 }
 
-/** For a browser that refuses storage. It lasts until the page closes. */
+/** What the browser refused to store, so it is newer than what is stored. It ends with the page. */
 const memory = new Map<string, string>();
 
 function read(key: string): unknown {
   try {
-    return JSON.parse(localStorage.getItem(PREFIX + key) ?? memory.get(key) ?? "null") as unknown;
+    const text = memory.get(key) ?? localStorage.getItem(PREFIX + key) ?? "null";
+    return JSON.parse(text) as unknown;
   } catch {
     return null;
   }
@@ -102,24 +103,27 @@ export function hasDraft(sheet: string, revision: number, saves: readonly string
   return false;
 }
 
-/** What was typed over a revision, whether or not it is the latest one by now. */
+/**
+ * What was typed over the latest revision, or else over the one nearest to it. Any older sheet
+ * stays on the device until this one is saved or discarded.
+ */
 export function openDraft(
   sheet: string,
   revision: number,
   saves: readonly string[],
 ): SheetDraft | undefined {
-  let draft: SheetDraft | undefined;
-  for (let older = 0; older <= revision; older += 1) {
-    const key = `${sheet}:${older}`;
+  for (let over = revision; over >= 0; over -= 1) {
+    const key = `${sheet}:${over}`;
     const found = readDraft(key);
-    if (older === revision) return found ?? draft;
     if (found === undefined) continue;
+    if (over === revision) return found;
     remove(key);
-    if (hasArrived(found, older, saves)) continue;
-    draft = { at: found.at, values: found.values, submissionId: actionKey() };
+    if (hasArrived(found, over, saves)) continue;
+    const draft = { at: found.at, values: found.values, submissionId: actionKey() };
     write(`${sheet}:${revision}`, draft);
+    return draft;
   }
-  return draft;
+  return undefined;
 }
 
 export const sentAs = (revision: number, values: Fields): string =>

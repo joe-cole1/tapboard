@@ -206,3 +206,65 @@ test("a solo scoresheet never replaces an open sheet, and a lost answer never sa
     await deleteBeverageFixture(page, id, name);
   }
 });
+
+test("a solo scoresheet can be filled in while the browser refuses storage", async ({ page }) => {
+  await signIn(page);
+  const name = "No Storage Saison";
+  const id = await createBeverageFixture(page, { name });
+  try {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "localStorage", {
+        get() {
+          throw new DOMException("Storage is blocked.", "SecurityError");
+        },
+      });
+    });
+    await page.goto(`/admin/tastings/solo/start?beverage=${id}&format=beer&styleId=20A`);
+    await page.getByLabel("Entry number").fill("7");
+    await page.getByRole("button", { name: "Start evaluation" }).click();
+    await expect(page.getByText("Entry 7 · Beer")).toBeVisible();
+    await page.getByLabel("Display name").fill("Sam");
+    await fillSheet(page, "3");
+    await submitSheet(page);
+    await expect(page.getByText("Saved · 15 / 50 · Fair")).toBeVisible();
+  } finally {
+    await deleteBeverageFixture(page, id, name);
+  }
+});
+
+test("an unfinished sheet from an older revision never replaces the newer unfinished one", async ({
+  page,
+  context,
+}) => {
+  await signIn(page);
+  const name = "Two Tabs Tripel";
+  const id = await createBeverageFixture(page, { name });
+  try {
+    await page.goto(`/admin/tastings/solo/start?beverage=${id}&format=beer&styleId=20A`);
+    await page.getByRole("button", { name: "Start evaluation" }).click();
+    await page.getByLabel("Display name").fill("Sam");
+    await fillSheet(page, "2");
+    await submitSheet(page);
+    await expect(page.getByText("Saved · 10 / 50 · Problematic")).toBeVisible();
+
+    // One tab stays on revision 1. The other saves revision 2, and then both have a change.
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await fillSheet(other, "3");
+    await submitSheet(other);
+    await expect(other.getByText("Saved · 15 / 50 · Fair")).toBeVisible();
+    await page.getByRole("slider", { name: "Aroma score" }).fill("1");
+    const aroma = other.getByRole("slider", { name: "Aroma score" });
+    await aroma.fill("8");
+
+    await other.reload();
+    await expect(other.getByText("What you filled in before is back.")).toBeVisible();
+    await expect(aroma).toHaveValue("8");
+    // The older one is still on the device, and comes back once the newer one is out of the way.
+    other.on("dialog", (dialog) => void dialog.accept());
+    await other.getByRole("button", { name: "Discard" }).click();
+    await expect(aroma).toHaveValue("1");
+  } finally {
+    await deleteBeverageFixture(page, id, name);
+  }
+});
