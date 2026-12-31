@@ -24,7 +24,7 @@ import {
 import { sendAdminShell } from "./shell.ts";
 import { registerFormAction, registerView } from "./views.ts";
 import type { IncomingMessage } from "node:http";
-import { filterForm, numberedPageNavigation } from "./presentation.ts";
+import { filterForm } from "./presentation.ts";
 import { TAP_TABS, tapDetailView, tapFormUnits, tapPagePath } from "./tap-detail.ts";
 import { inputNotes, SENSOR_FIELDS, tapInputsFromForm } from "./tap-sensors.ts";
 import { nullable, invalidForm } from "./forms.ts";
@@ -128,13 +128,6 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
               title: "No Taps yet",
               text: "Add a Tap for each faucet you pour from.",
             },
-      pageNavigation: numberedPageNavigation(
-        "Tap pages",
-        index.page,
-        index.pageCount,
-        previousPage,
-        nextPage,
-      ),
       pagination: {
         page: index.page,
         pageCount: index.pageCount,

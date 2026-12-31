@@ -148,36 +148,6 @@ export interface StatTile {
   readonly href: string;
 }
 
-export interface PageLink {
-  readonly label: string;
-  readonly href: string;
-}
-
-/** Links between the pages of a list, rendered by `views/partials/pagination.eta`. */
-export interface PageNavigation {
-  readonly label: string;
-  readonly previous: PageLink | null;
-  readonly status: string | null;
-  readonly next: PageLink | null;
-}
-
-/** Previous, "Page n of m" and Next for a numbered list; null when there is nowhere to go. */
-export function numberedPageNavigation(
-  label: string,
-  page: number,
-  pageCount: number,
-  previousHref: string | null,
-  nextHref: string | null,
-): PageNavigation | null {
-  if (previousHref === null && nextHref === null) return null;
-  return {
-    label,
-    previous: previousHref === null ? null : { label: "Previous", href: previousHref },
-    status: `Page ${page} of ${pageCount}`,
-    next: nextHref === null ? null : { label: "Next", href: nextHref },
-  };
-}
-
 /** A form that saves as its fields change, rendered by `views/partials/autosave-attributes.eta`. */
 export interface AutosaveForm {
   readonly action: string;
