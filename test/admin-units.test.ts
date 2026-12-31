@@ -19,6 +19,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { newTap, tapTab } from "./fixtures/tap-views.ts";
 
 const PSI = 6.894757293168;
 
@@ -159,9 +160,8 @@ void test("Tap forms ask for psi, feet and inches, and store kPa and mm", async 
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const taps = createTapService(database);
-  const blank = await admin.get("/admin/taps/new");
-  for (const label of ["Serving pressure (psi)", "Line length (ft)", "Line diameter (in)"])
-    assert.ok(blank.includes(label), label);
+  const units = { system: "us", pressure: "psi", lineLength: "ft", lineDiameter: "in" };
+  assert.deepEqual((await newTap(admin)).units, units);
   await admin.post("/admin/taps/create", {
     tapNumber: "1",
     enabled: "true",
@@ -173,9 +173,10 @@ void test("Tap forms ask for psi, feet and inches, and store kPa and mm", async 
   const tap = taps.listTaps()[0]!;
   assert.deepEqual([tap.servingPressureKpa, tap.lineLengthMm], [12 * PSI, 3_048]);
   assert.ok(Math.abs(tap.lineDiameterMm! - 4.7625) < 1e-9);
-  const html = await admin.get(`/admin/taps/${tap.id}/identity`);
+  const { configuration } = (await tapTab(admin, tap.id, "identity")).tap;
+  assert.deepEqual(configuration.units, units);
   assert.deepEqual(
-    ["servingPressureKpa", "lineLengthMm", "lineDiameterMm"].map((name) => field(html, name).value),
+    [configuration.servingPressure, configuration.lineLength, configuration.lineDiameter],
     ["12", "10", "0.1875"],
   );
   const saved = await admin.autosave(`/admin/taps/${tap.id}/update`, {
@@ -200,10 +201,14 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const tap = createTapService(database).createTap({ tapNumber: 1 });
-  const sensors = `/admin/taps/${tap.id}/sensors`;
-  const html = await admin.get(sensors);
-  assert.doesNotMatch(html, /\((?:ms|mL|kPa|°C)\)| ms\b|\d mL\b|kPa/u);
-  assert.match(html, /placeholder="Automatic: 1 fl oz"/u);
+  const sensors = async () => (await tapTab(admin, tap.id, "sensors")).tap;
+  const before = await sensors();
+  assert.doesNotMatch(JSON.stringify(before), /\((?:ms|mL|kPa|°C)\)| ms\b|\d mL\b|kPa/u);
+  const detector = before.detector.groups.flatMap(({ fields }) => fields);
+  assert.equal(
+    detector.find(({ name }) => name === "minimumPourMl")?.placeholder,
+    "Automatic: 1 fl oz",
+  );
   await admin.post(`/admin/taps/${tap.id}/detector-config`, {
     "detector.minimumPourMl": "2",
     "detector.quietPeriodMs": "4.5",
@@ -216,7 +221,15 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
     "health.low_keg.fixedThresholdMl": "64",
     units: "us",
   });
-  const saved = await admin.get(sensors);
+  const saved = await sensors();
+  const fields = [
+    ...saved.detector.groups.flatMap((group) =>
+      group.fields.map(({ name, override }) => ({ name: `detector.${name}`, override })),
+    ),
+    ...saved.health.sections.flatMap((group) =>
+      group.fields.map(({ name, override }) => ({ name: `health.${group.id}.${name}`, override })),
+    ),
+  ];
   const names = {
     "detector.minimumPourMl": "2",
     "detector.quietPeriodMs": "4.5",
@@ -225,7 +238,8 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
     "health.serving_pressure.normalMin": "8",
     "health.low_keg.fixedThresholdMl": "64",
   };
-  for (const [name, value] of Object.entries(names)) assert.equal(field(saved, name).value, value);
+  for (const [name, value] of Object.entries(names))
+    assert.equal(String(fields.find((field) => field.name === name)?.override), value, name);
   const rows = database
     .prepare<[], { minimum_pour_ml: number; quiet_period_ms: number }>(
       "SELECT minimum_pour_ml, quiet_period_ms FROM detector_tap_overrides",

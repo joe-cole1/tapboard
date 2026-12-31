@@ -13,6 +13,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapTab } from "./fixtures/tap-views.ts";
 
 const SECRET = "SECRET_MYSTERY_BEER_NEVER_PUBLIC";
 
@@ -109,26 +110,21 @@ void test("the Tap's History tab lists its Fills and only its own Activity, and 
   taps.assignFill(other.id, { fillId: fill("Other Tap Lager").id });
   const admin = await adminApp(context, database);
 
-  const history = await admin.get(`/admin/taps/${tap.id}/history`);
-  const fills = /<section aria-labelledby="fill-history-heading">[\s\S]*?<\/section>/u.exec(
-    history,
-  )?.[0];
-  assert.ok(fills);
-  // Newest first: the Fill on tap now, then the one taken off.
-  assert.ok(fills.indexOf("Second Stout") < fills.indexOf("First Saison"));
-  assert.match(fills, /Second Stout[\s\S]*?On tap now/u);
-  assert.match(fills, /First Saison[\s\S]*?Taken off tap/u);
-  assert.doesNotMatch(fills, /Other Tap Lager/u);
+  const { history } = (await tapTab(admin, tap.id, "history")).tap;
+  // Newest first: the Fill on tap now, then the one taken off. Another Tap's Fill is not listed.
+  assert.deepEqual(
+    history.fills.map(({ beverageName, endLabel }) => [beverageName, endLabel]),
+    [
+      ["Second Stout", "On tap now"],
+      ["First Saison", "Taken off tap"],
+    ],
+  );
 
   // Activity is filtered to this Tap's own entries.
   const own = readSystemActivityPageRows(database, { tapId: tap.id });
   assert.ok(own.length > 0);
   assert.ok(own.every((item) => item.entityType === "tap" && item.entityId === tap.id));
-  const activity = /<section aria-labelledby="tap-activity-heading">[\s\S]*?<\/section>/u.exec(
-    history,
-  )?.[0];
-  assert.ok(activity);
-  assert.equal(activity.match(/<tr>/gu)?.length, own.length + 1);
+  assert.equal(history.activity?.items.length, own.length);
 
   // Each form returns to the tab it lives on.
   assert.match(
@@ -147,8 +143,11 @@ void test("the Tap's History tab lists its Fills and only its own Activity, and 
     await admin.post(`/admin/taps/${tap.id}/display`, { showAbv: "hide" }),
     new RegExp(`^/admin/taps/${tap.id}\\?notice=`, "u"),
   );
-  const maintenance = await admin.get(`/admin/taps/${tap.id}/maintenance`);
-  assert.match(maintenance, /<td data-label="Type">Line cleaned<\/td>/u);
+  const { maintenance } = (await tapTab(admin, tap.id, "maintenance")).tap;
+  assert.deepEqual(
+    maintenance.records.map(({ typeLabel }) => typeLabel),
+    ["Line cleaned"],
+  );
 });
 
 void test("every Tap setting saves live as JSON, keeping the Tap's revision current", async (context) => {

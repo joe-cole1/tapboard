@@ -5,6 +5,7 @@ import { createKegService } from "../src/features/kegs/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { noonOn } from "../src/shared/time-zone.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapSwap, tapTab } from "./fixtures/tap-views.ts";
 
 const message = (location: string, kind: "notice" | "error") =>
   new URL(location, "http://x").searchParams.get(kind) ?? "";
@@ -121,10 +122,14 @@ void test("opening tags changes nothing, and shows what makes sense now", async 
 
 void test("a swap kicks, logs the cleaning and puts the next keg on in one step", async (context) => {
   const f = await taproom(context);
-  const page = await f.admin.get(`/admin/taps/${f.tapId(1)}/swap`);
   // The one On Deck is chosen, and listed before the others.
-  assert.match(page, new RegExp(`value="${f.fill.Stout}" required checked`, "u"));
-  assert.ok(page.indexOf("Stout (Keg 2)") < page.indexOf("Cider (Keg 3)"));
+  assert.deepEqual(
+    (await tapSwap(f.admin, f.tapId(1))).waiting.map(({ label, chosen }) => [label, chosen]),
+    [
+      ["Stout (Keg 2)", true],
+      ["Cider (Keg 3)", false],
+    ],
+  );
   const values = {
     current: f.fill.Porter!,
     next: f.fill.Stout!,
@@ -142,7 +147,8 @@ void test("a swap kicks, logs the cleaning and puts the next keg on in one step"
     f.lines().map(({ tap, type }) => [tap, type]),
     [[1, "line_cleaned"]],
   );
-  assert.match(await f.admin.get(`/admin/taps/${f.tapId(1)}`), /Mystery/u);
+  const { assignment } = (await tapTab(f.admin, f.tapId(1), "card")).tap;
+  assert.equal(assignment.mystery?.enabled, true);
 
   // Pressed twice: the second one names a keg that is gone.
   const again = await f.swap(1, { ...values, confirmKick: "true", next: "none" });

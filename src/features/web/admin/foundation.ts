@@ -10,7 +10,11 @@ import {
 } from "../../../infrastructure/http/security/cookie.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import type { AdminSession } from "../../../shared/web/admin.ts";
-import { requireAdminOrigin, requireWorkspace } from "../../admin-api/guards.ts";
+import {
+  requireAdminMutation,
+  requireAdminOrigin,
+  requireWorkspace,
+} from "../../admin-api/guards.ts";
 import type { AuthenticatedSession } from "../../auth/service.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import { createPublicShell } from "../shell.ts";
@@ -59,6 +63,12 @@ export function registerAdminFoundation(dependencies: WebRouteDependencies): voi
     if (csrf !== cookie)
       response.setHeader("set-cookie", csrfCookie(csrf, session.absoluteExpiresAt));
     sendJson(response, 200, { ...sessionBody(csrf) });
+  });
+
+  // Moving around Admin counts as use. The authorized mutation extends the inactivity deadline.
+  router.post("/api/admin/session", (request, response) => {
+    requireAdminMutation(request, authService, canonicalOrigin, shell.workspace);
+    sendJson(response, 200, {});
   });
 
   router.post("/api/admin/unlock", async (request: IncomingMessage, response) => {

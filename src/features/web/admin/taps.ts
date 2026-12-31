@@ -24,16 +24,11 @@ import {
   tapStatusBadge,
 } from "./tap-presentation.ts";
 import { renderAdmin } from "./layout.ts";
-import { registerTapFormAction, registerTapView, serveTapShell } from "./tap-views.ts";
+import { sendAdminShell } from "./shell.ts";
+import { registerTapFormAction, registerTapView } from "./tap-views.ts";
 import type { IncomingMessage } from "node:http";
 import { filterForm, numberedPageNavigation } from "./presentation.ts";
-import {
-  renderTapDetail,
-  TAP_TABS,
-  tapDetailView,
-  tapFormUnits,
-  tapPagePath,
-} from "./tap-detail.ts";
+import { TAP_TABS, tapDetailView, tapFormUnits, tapPagePath } from "./tap-detail.ts";
 import { inputNotes, SENSOR_FIELDS, tapInputsFromForm } from "./tap-sensors.ts";
 import { nullable, invalidForm } from "./forms.ts";
 import {
@@ -159,26 +154,14 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
       },
     };
   }
-  registerAdminGet(dependencies, "/admin/taps", (request, response, context) => {
-    if (!serveTapShell(dependencies, response)) {
-      renderAdmin(
-        dependencies,
-        response,
-        request,
-        context,
-        "/admin/taps",
-        "Taps",
-        "/admin/taps",
-        list(request),
-      );
-    }
-  });
+  registerAdminGet(dependencies, "/admin/taps", (_request, response) =>
+    sendAdminShell(dependencies, response),
+  );
   registerTapView(dependencies, "/api/admin/taps/views/list", (_params, request) => list(request));
 
-  registerAdminGet(dependencies, "/admin/taps/new", (request, response, context) => {
-    if (!serveTapShell(dependencies, response))
-      renderNewTap(dependencies, { request, response, context });
-  });
+  registerAdminGet(dependencies, "/admin/taps/new", (_request, response) =>
+    sendAdminShell(dependencies, response),
+  );
   registerTapView(dependencies, "/api/admin/taps/views/new", () => ({
     units: tapFormUnits(unitSystemOf(dependencies.displayService.getSettings())),
     suggestedNumber: suggestedTapNumber(
@@ -190,8 +173,9 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
     registerAdminGet(
       dependencies,
       `/admin/taps/:id${tab.path}`,
-      (request, response, context, params) => {
-        renderTapDetail(dependencies, request, response, context, params, tab.id);
+      (_request, response, _context, params) => {
+        dependencies.tapService.getTap(params.id ?? "");
+        sendAdminShell(dependencies, response);
       },
     );
     registerTapView(dependencies, `/api/admin/taps/:id/view${tab.path}`, (params, request) =>
@@ -207,13 +191,14 @@ function suggestedTapNumber(numbers: readonly number[]): number {
   return number;
 }
 
+/** Shows a refused form post again until the native Tap form posts go in PR 5. */
 function renderNewTap(
   dependencies: RenderAdminDependencies,
   { request, response, context }: Omit<AdminPageRequest, "params">,
-  refused?: RefusedForm,
+  refused: RefusedForm,
 ): void {
   const system = refusedUnitSystem(
-    refused?.form,
+    refused.form,
     unitSystemOf(dependencies.displayService.getSettings()),
   );
   renderAdmin(
@@ -286,7 +271,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
       throw new ApplicationError({
         category: "conflict",
         code: "tap.stale_revision",
-        clientMessage: "This Tap changed. Reload it before saving again.",
+        clientMessage: "This Tap changed on another device. Check it, then try again.",
       });
     }
   };

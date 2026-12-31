@@ -174,12 +174,20 @@ function AdminShell({
     };
   }, [api]);
   useLayoutEffect(() => {
-    document.title = `${state === "locked" ? "Admin session locked" : title} · ${siteName}`;
+    // An open Tap page sets its own title, and its effect runs before this one.
+    if (state !== "ready" || !taps)
+      document.title = `${state === "locked" ? "Admin session locked" : title} · ${siteName}`;
     if (state === "ready") main.current?.focus();
-  }, [url, state, siteName, title]);
+  }, [url, state, siteName, title, taps]);
   useEffect(() => {
     setError("");
   }, [generation, path]);
+  const openedUrl = useRef(url);
+  useEffect(() => {
+    if (openedUrl.current === url) return;
+    openedUrl.current = url;
+    api.navigated();
+  }, [api, url]);
 
   return (
     <>
@@ -242,6 +250,20 @@ function AdminShell({
                 <p class="notice" role="status">
                   Reconnecting to live updates…
                 </p>
+              )}
+              {api.outdated.value && (
+                <div class="notice cluster">
+                  <span role="status">
+                    Tapboard was updated. Finish here, and the new version loads.
+                  </span>
+                  <button
+                    class="button button--secondary button--touch"
+                    type="button"
+                    onClick={() => location.reload()}
+                  >
+                    Reload now
+                  </button>
+                </div>
               )}
               {issue || (!home && !section && !tag && !taps) ? (
                 <>

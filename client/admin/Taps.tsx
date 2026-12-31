@@ -65,8 +65,13 @@ export function Taps({
       : mode === "detail"
         ? `${API}/${id}/view${tab ? "/" + tab : ""}`
         : `${API}/${id}/${mode}`;
+  const heading = mode === "new" ? "Add Tap" : mode === "scale" ? "Check the scale" : "Taps";
   const title =
-    view && "documentTitle" in view ? view.documentTitle : mode === "new" ? "Add Tap" : "Taps";
+    view && "documentTitle" in view
+      ? view.documentTitle
+      : mode === "new"
+        ? "Add Tap · Taps"
+        : heading;
 
   useLayoutEffect(() => {
     document.title = `${title} · ${siteName}`;
@@ -111,12 +116,17 @@ export function Taps({
   }
 
   const revision = useRef<FormBindings["revision"]["current"]>(undefined);
-  const bindings = { api, saved, revision };
+  const bindings = {
+    api,
+    saved,
+    revision,
+    refresh: () => setRefresh((count) => count + 1),
+  };
   if (view === undefined || (failure instanceof AdminRequestError && failure.status === 404)) {
     if (!failure)
       return (
         <>
-          <h1>{mode === "scale" ? "Check the scale" : title}</h1>
+          <h1>{heading}</h1>
           <p role="status">Loading…</p>
         </>
       );
@@ -163,12 +173,7 @@ export function Taps({
       ) : mode === "swap" ? (
         <TapSwap view={view as TapSwapView} action={resource} {...bindings} />
       ) : mode === "scale" ? (
-        <TapScale
-          view={view as TapScaleView}
-          action={resource}
-          reload={() => setRefresh((count) => count + 1)}
-          {...bindings}
-        />
+        <TapScale view={view as TapScaleView} action={resource} {...bindings} />
       ) : (
         <TapDetail view={view as TapDetailView} {...bindings} />
       )}

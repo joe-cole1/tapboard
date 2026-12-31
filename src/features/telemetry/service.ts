@@ -20,6 +20,7 @@ import {
   findTapById,
   findTapByNumber,
   registerTapFirstUse,
+  touchTap,
 } from "../taps/repository.ts";
 import {
   computeSemanticPayloadDigest,
@@ -737,6 +738,7 @@ export class TelemetryService {
       const authority = readTapAuthority(this.database, tapId);
       const used: Partial<Record<TelemetryAuthorityRole, string | null>> = {};
       const reordered: TelemetryAuthorityRole[] = [];
+      let inputsChanged = false;
       for (const role of TELEMETRY_AUTHORITY_ROLES) {
         const now = authority[role]?.sourceId ?? null;
         const [first = null] = inputs[role];
@@ -746,7 +748,9 @@ export class TelemetryService {
         if (inputs[role].join() === before[role].join()) continue;
         replaceTapInputs(this.database, tapId, role, inputs[role], nowIso);
         if (next === now) reordered.push(role);
+        inputsChanged = true;
       }
+      if (inputsChanged) touchTap(this.database, tapId, nowIso);
       const requiresFreshBaseline = this.useInputs(tapId, used, nowIso, options);
       for (const role of reordered)
         this.logTapInputs(tapId, { role, change: "choices_changed" }, options);

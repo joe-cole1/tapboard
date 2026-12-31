@@ -5,6 +5,7 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { MAX_MAPPING_ROWS } from "../src/features/signals/mapping.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapTab } from "./fixtures/tap-views.ts";
 
 const text = (html: string) =>
   html
@@ -183,11 +184,11 @@ void test("another connection keeps its job until the operator says so", async (
 
   // The Sensors page offers it only for what it is mapped to.
   const options = async (tapId: string) => {
-    const html = await admin.get(`/admin/taps/${tapId}/sensors`);
+    const { jobs } = (await tapTab(admin, tapId, "sensors")).tap.telemetry;
     return ["levelSourceId", "conditionSourceId", "flowSourceId"].map((name) =>
-      new RegExp(`<select name="${name}">[\\s\\S]*?</select>`, "u")
-        .exec(html)![0]
-        .includes(room.id),
+      jobs
+        .find(({ choices }) => choices[0]!.name === name)!
+        .options.some(({ id }) => id === room.id),
     );
   };
   assert.deepEqual(await options(room.tapIds[0]), [true, false, false]);
@@ -222,16 +223,15 @@ void test("a job another connection has can get a second choice, and a third", a
   const job = /name="(taken_1:level:[^"]+)" value="add"/u.exec(asked.body)![1]!;
   await admin.post(`${page}/mapping`, await room.form([WEIGHT], { [job]: "add" }));
   const levels = async () => {
-    const html = await admin.get(`/admin/taps/${room.tapIds[0]}/sensors`);
+    const { jobs } = (await tapTab(admin, room.tapIds[0], "sensors")).tap.telemetry;
+    const choices = jobs.flatMap((item) => item.choices);
     return ["levelSourceId", "levelSourceId2", "levelSourceId3"].map(
-      (name) =>
-        new RegExp(`<select name="${name}">[\\s\\S]*?</select>`, "u")
-          .exec(html)![0]
-          .match(/value="([^"]*)" selected/u)?.[1] ?? "",
+      (name) => choices.find((choice) => choice.name === name)!.value,
     );
   };
   assert.deepEqual(await levels(), [one, room.id, ""]);
-  assert.match(text(await admin.get(`/admin/taps/${room.tapIds[0]}/sensors`)), /Using One, /u);
+  const { telemetry } = (await tapTab(admin, room.tapIds[0], "sensors")).tap;
+  assert.match(telemetry.jobs[0]!.note.text, /^Using One, /u);
   assert.match(text(await admin.get(page)), /Tap 1 has this as its second choice, so it can't be/u);
   // Saving again asks nothing, and unmapping leaves the first choice alone.
   await admin.post(`${page}/mapping`, await room.form([WEIGHT]));

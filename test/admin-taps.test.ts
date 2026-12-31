@@ -24,7 +24,7 @@ void test("Tap shells and projections keep list order, filters, return paths and
   const tap = taps.createTap({ tapNumber: 2, name: "Mystery porch" });
   taps.createTap({ tapNumber: 5, name: "Inside", enabled: false });
   taps.assignFill(tap.id, { fillId: fill.id, mystery: true });
-  const admin = await adminApp(context, database, { legacyTapPages: false });
+  const admin = await adminApp(context, database);
 
   const path = "/admin/taps?state=unassigned&q=Patio&page=2";
   const signedOut = await admin.request("GET", path);
@@ -128,4 +128,64 @@ void test("Tap maintenance is scoped, validates input and records a retried acti
     view.tap.maintenance.records.map(({ typeLabel }) => typeLabel),
     ["Inspection"],
   );
+});
+
+void test("every Tap save moves the revision, so a form opened before it can't overwrite it", async (context) => {
+  const database = openDatabase(":memory:");
+  const taps = createTapService(database);
+  const { beverage } = createBeverageService(database).createCustomBeverage({ name: "Revised" });
+  const keg = createKegService(database).createKeg({ kegNumber: 3, capacityMl: 19_000 });
+  const fill = createFillService(database).createFill({ beverageId: beverage.id, kegId: keg.id });
+  const tap = taps.createTap({ tapNumber: 6 });
+  taps.assignFill(tap.id, { fillId: fill.id });
+  const admin = await adminApp(context, database);
+  const revision = () => taps.getTap(tap.id).updatedAt;
+  const act = (action: string, values: Record<string, string>, updatedAt: string) =>
+    admin.api("POST", `/api/admin/taps/${tap.id}/actions/${action}`, { ...values, updatedAt });
+  const source = await admin.api("POST", "/api/admin/telemetry/sources", { name: "Scale" });
+  const { id } = (JSON.parse(source.body) as { source: { id: string } }).source;
+  const noSource = { levelSourceId: "", conditionSourceId: "", flowSourceId: "" };
+  const second = {
+    ...noSource,
+    levelSourceId: id,
+    levelSourceId2: "",
+  };
+  const saves: readonly (readonly [string, Record<string, string>, Record<string, string>])[] = [
+    ["mystery", { enabled: "true", revealStyle: "true" }, { enabled: "false" }],
+    ["authority", second, noSource],
+    [
+      "detector-config",
+      { "detector.minimumPourMl": "2", units: "us" },
+      { "detector.minimumPourMl": "3", units: "us" },
+    ],
+    [
+      "health-config",
+      { "health.low_keg.fixedThresholdMl": "64", units: "us" },
+      { "health.low_keg.fixedThresholdMl": "32", units: "us" },
+    ],
+  ];
+  for (const [action, mine, theirs] of saves) {
+    const opened = revision();
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const saved = await act(action, mine, opened);
+    assert.equal(saved.status, 200, `${action}: ${saved.body}`);
+    assert.notEqual(revision(), opened, `${action} moves the revision`);
+    const answered = (JSON.parse(saved.body) as { revision?: string }).revision;
+    if (answered !== undefined) assert.equal(answered, revision(), action);
+    const stale = await act(action, theirs, opened);
+    assert.equal(stale.status, 409, `${action}: ${stale.body}`);
+    assert.equal(
+      (JSON.parse(stale.body) as { error: { code: string } }).error.code,
+      "tap.stale_revision",
+      action,
+    );
+  }
+  assert.equal(taps.getAssignmentMystery(tap.id).enabled, true);
+
+  // The Filled Keg page changes the same Mystery setting, so it moves the revision too.
+  const opened = revision();
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  await admin.post(`/admin/fills/${fill.id}/mystery`, { mystery: "false" });
+  assert.equal((await act("mystery", { enabled: "true" }, opened)).status, 409);
+  assert.equal(taps.getAssignmentMystery(tap.id).enabled, false);
 });

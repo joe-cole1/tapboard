@@ -13,6 +13,7 @@ import { filterForm, timestampLabel } from "../src/features/web/admin/presentati
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapList } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
 const ISO_TIMESTAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/u;
@@ -94,7 +95,6 @@ void test("every list filter renders one Apply button and the same form", async 
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   for (const path of [
-    "/admin/taps",
     "/admin/beverages",
     "/admin/keg-room",
     "/admin/keg-room/kegs",
@@ -111,8 +111,14 @@ void test("every list filter renders one Apply button and the same form", async 
       '<button class="button button--secondary button--small" type="submit">Apply</button>',
     ]);
   }
-  assert.doesNotMatch(await admin.get("/admin/taps"), />Clear<\/a>/u);
-  assert.match(await admin.get("/admin/taps?state=retired"), /href="\/admin\/taps">Clear<\/a>/u);
+  // The Taps page builds its form from the same filter; admin-tap-pages.spec.ts reads it.
+  assert.equal((await tapList(admin)).filter.clearHref, null);
+  const retired = (await tapList(admin, "?state=retired")).filter;
+  assert.equal(retired.clearHref, "/admin/taps");
+  assert.deepEqual(
+    retired.selects[0]!.options.filter(({ selected }) => selected).map(({ value }) => value),
+    ["retired"],
+  );
 });
 
 void test("theme-color follows each layout's real background", () => {
@@ -147,7 +153,7 @@ void test("Admin and public pages carry the favicon and theme-color, and the ico
 void test("sidebar group labels are not headings, so each page's <h1> comes first", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const html = await admin.get("/admin/taps");
+  const html = await admin.get("/admin/beverages");
   const headings = [...html.matchAll(/<h([1-6])\b/gu)].map((match) => match[1]);
   assert.equal(headings[0], "1");
   assert.equal(headings.filter((level) => level === "1").length, 1);

@@ -368,6 +368,13 @@ export function updateTap(database: DatabaseExecutor, tap: Tap): boolean {
   return result.changes > 0;
 }
 
+/** Every saved Tap setting moves the Tap's revision, so a form rendered before it is refused. */
+export function touchTap(database: DatabaseExecutor, tapId: string, updatedAt: string): void {
+  database
+    .prepare<[string, string]>("UPDATE taps SET updated_at = ? WHERE id = ?")
+    .run(updatedAt, tapId);
+}
+
 export function touchTapIfUpdatedAt(
   database: DatabaseExecutor,
   tapId: string,

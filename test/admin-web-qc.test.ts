@@ -1,4 +1,5 @@
 import type { AdminOverview } from "../src/shared/web/admin.ts";
+import type { NewTapView, TapDetailView, TapListView } from "../src/shared/web/admin-taps.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
@@ -802,7 +803,6 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   for (const [path, heading] of [
     ["/admin/beverages", "Beverages"],
     ["/admin/kegs", "Kegs"],
-    ["/admin/taps", "Taps"],
   ] as const) {
     const response = await fetch(`${base}${path}`, { headers: getHeaders });
     assert.equal(response.status, 200, path);
@@ -944,157 +944,118 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     },
   ]);
 
-  const newTapResponse = await fetch(`${base}/admin/taps/new`, { headers: getHeaders });
+  const tapView = async <Tab extends TapDetailView["tab"]>(tab: Tab) => {
+    const path = tab === "card" ? "" : `/${tab}`;
+    const response = await fetch(`${base}/api/admin/taps/${TAP_ID}/view${path}`, {
+      headers: getHeaders,
+    });
+    assert.equal(response.status, 200, tab);
+    return (await response.json()) as Extract<TapDetailView, { tab: Tab }>;
+  };
+  const newTapResponse = await fetch(`${base}/api/admin/taps/views/new`, { headers: getHeaders });
   assert.equal(newTapResponse.status, 200);
-  const newTapHtml = await newTapResponse.text();
-  assert.match(newTapHtml, /<h1>Add Tap<\/h1>/);
-  assert.match(newTapHtml, /action="\/admin\/taps\/create"/);
-  assert.doesNotMatch(newTapHtml, /Tap 3 — QC Tap/);
+  const newTap = (await newTapResponse.json()) as NewTapView;
+  assert.deepEqual(Object.keys(newTap).sort(), ["suggestedNumber", "units"]);
   assert.equal(tapGetCalls.includes("new"), false);
 
-  // #253: the Tap page is five tabs, each with only its own sections, in this order. The
-  // content checks further down read all five pages together.
+  // #253: the Tap page is five tabs, each with only its own data. The order of the sections on
+  // each page, and what waits behind a disclosure, is checked in admin-tap-pages.spec.ts.
   const tapTabs = [
-    ["", "Public card", ["public-preview-heading", "public-card-heading", "mystery-heading"]],
-    [
-      "/identity",
-      "Identity",
-      ["tap-identity-heading", "assignment-heading", "lifecycle-heading", "tap-delete-heading"],
-    ],
-    ["/sensors", "Sensors", ["sensors-heading", "advanced-heading"]],
-    ["/maintenance", "Maintenance", ["maintenance-heading"]],
-    ["/history", "History", ["fill-history-heading", "tap-activity-heading"]],
+    ["card", "", "Public card"],
+    ["identity", "/identity", "Identity"],
+    ["sensors", "/sensors", "Sensors"],
+    ["maintenance", "/maintenance", "Maintenance"],
+    ["history", "/history", "History"],
   ] as const;
-  const allSections = tapTabs.flatMap(([, , sections]) => sections);
-  const tapTabHtml: string[] = [];
-  for (const [path, label, sections] of tapTabs) {
-    const response = await fetch(`${base}/admin/taps/${TAP_ID}${path}`, { headers: getHeaders });
-    assert.equal(response.status, 200, path);
-    const html = await response.text();
-    tapTabHtml.push(html);
-    assert.match(html, /<h1>Tap 3 — QC Tap<\/h1>/);
-    const tabs = /<nav class="tabs"[\s\S]*?<\/nav>/u.exec(html)?.[0] ?? "";
-    assert.equal(tabs.match(/<a /g)?.length, 5, path);
-    assert.equal(tabs.match(/aria-current="page"/g)?.length, 1, path);
-    assert.match(
-      tabs,
-      new RegExp(`href="/admin/taps/${TAP_ID}${path}" aria-current="page">${label}<`, "u"),
-    );
-    const order = sections.map((id) => html.indexOf(`id="${id}"`));
-    assert.ok(
-      order.every((index) => index >= 0),
-      path,
-    );
+  for (const [tab, path, label] of tapTabs) {
+    const view = await tapView(tab);
+    assert.equal(view.tab, tab);
+    assert.equal(view.header.title, "Tap 3 — QC Tap", tab);
+    assert.equal(view.tabs.items.length, 5, tab);
     assert.deepEqual(
-      order,
-      [...order].sort((left, right) => left - right),
-      path,
+      view.tabs.items.filter(({ current }) => current),
+      [{ label, href: `/admin/taps/${TAP_ID}${path}`, current: true }],
     );
-    for (const other of allSections.filter((id) => !(sections as readonly string[]).includes(id)))
-      assert.equal(html.includes(`id="${other}"`), false, `${path} shows ${other}`);
+    for (const [other, field] of [
+      ["card", "cardMetrics"],
+      ["identity", "configuration"],
+      ["sensors", "detector"],
+      ["maintenance", "maintenance"],
+      ["history", "history"],
+    ] as const)
+      assert.equal(field in view.tap, other === tab, `${tab} and ${field}`);
   }
-  const [cardHtml, identityHtml, sensorsHtml] = tapTabHtml as [string, string, string];
-  // Expert tuning sits behind the one Advanced settings disclosure on Sensors; the only other
-  // disclosure is Retire on Identity, and everyday forms are open.
-  assert.equal(cardHtml.match(/<details class="disclosure">/g), null);
-  assert.equal(identityHtml.match(/<details class="disclosure">/g)?.length, 1);
-  assert.equal(sensorsHtml.match(/<details class="disclosure">/g)?.length, 1);
-  assert.match(
-    sensorsHtml,
-    /<details class="disclosure">\s*<summary id="advanced-heading">Advanced settings[\s\S]*?<h3>Pour detection<\/h3>[\s\S]*?<h3>Health rules<\/h3>[\s\S]*?<\/details>/u,
-  );
+  const { tap: identityTap } = await tapView("identity");
+  const sensorsView = await tapView("sensors");
+  const { tap: sensorsTap } = sensorsView;
   // Sub-tabs add the Tap to the breadcrumb, linked.
-  assert.match(sensorsHtml, new RegExp(`href="/admin/taps/${TAP_ID}">Tap 3 — QC Tap</a>`, "u"));
-  const tapDetailHtml = tapTabHtml.join("\n");
-  assert.match(tapDetailHtml, /name="updatedAt"/);
-  assert.match(tapDetailHtml, /<h2 id="sensors-heading">Sensors<\/h2>/);
-  assert.match(tapDetailHtml, /Level: QC telemetry source · Condition and flow: none/);
-  assert.match(tapDetailHtml, /Latest pressure: 82\.7 kPa, measured Aug 1, 2026, 12:05 AM UTC/);
-  assert.match(tapDetailHtml, /name="levelSourceId"/);
-  assert.match(tapDetailHtml, /name="conditionSourceId"/);
-  assert.match(tapDetailHtml, /name="flowSourceId"/);
+  assert.deepEqual(sensorsView.breadcrumbParents?.at(-1), {
+    label: "Tap 3 — QC Tap",
+    href: `/admin/taps/${TAP_ID}`,
+  });
+  assert.equal(identityTap.identity.updatedAt, "2026-08-01T00:00:00.000Z");
+  const { telemetry } = sensorsTap;
+  assert.equal(telemetry.authoritySummary, "Level: QC telemetry source · Condition and flow: none");
+  assert.match(telemetry.pressureLabel, /^82\.7 kPa, measured Aug 1, 2026, 12:05 AM UTC/);
   // Every choice of every job offers the enabled source and none offers the disabled one (#225).
-  assert.equal(
-    tapDetailHtml.match(/<option value="7e1e0000-0000-4000-8000-00000000000a"/g)?.length,
-    9,
+  assert.deepEqual(
+    telemetry.jobs.map(({ choices }) => choices.map(({ name }) => name)),
+    ["level", "condition", "flow"].map((job) =>
+      ["", "2", "3"].map((choice) => `${job}SourceId${choice}`),
+    ),
   );
-  assert.doesNotMatch(tapDetailHtml, /<option value="7e1e0000-0000-4000-8000-00000000000d"/);
+  for (const { options } of telemetry.jobs) {
+    assert.ok(options.some(({ id }) => id === "7e1e0000-0000-4000-8000-00000000000a"));
+    assert.ok(!options.some(({ id }) => id === "7e1e0000-0000-4000-8000-00000000000d"));
+  }
   unitSystem = "us";
   try {
-    const usTapDetailHtml = await (
-      await fetch(`${base}/admin/taps/${TAP_ID}/sensors`, { headers: getHeaders })
-    ).text();
-    assert.match(usTapDetailHtml, /Latest pressure: 12\.0 psi, measured Aug 1, 2026/);
+    assert.match(
+      (await tapView("sensors")).tap.telemetry.pressureLabel,
+      /^12\.0 psi, measured Aug 1, 2026/,
+    );
   } finally {
     unitSystem = "metric";
   }
-  assert.match(tapDetailHtml, /<h2 id="mystery-heading">Mystery Tap<\/h2>/);
-  assert.match(tapDetailHtml, /Delete Tap/);
-  assert.match(tapDetailHtml, /<dt>First used<\/dt><dd>Never<\/dd>/);
-  assert.match(tapDetailHtml, /Aug 1, 2026, 12:00 AM UTC/);
-  assert.match(tapDetailHtml, /When a pour starts/);
-  assert.match(tapDetailHtml, /Smallest drop \(mL\)/);
-  assert.match(tapDetailHtml, /Low keg level/);
-  assert.match(tapDetailHtml, /Automatic: 23\.66 mL/);
-  assert.doesNotMatch(tapDetailHtml, />candidateLossMl</u);
-  assert.doesNotMatch(tapDetailHtml, />low_keg</u);
-  assert.match(tapDetailHtml, /href="\/assets\/css\/dashboard\.css"/);
-  assert.match(tapDetailHtml, /Available Ale/);
-  assert.match(tapDetailHtml, /Queued Pilsner/);
-  assert.doesNotMatch(tapDetailHtml, /Rendered from dashboardService\.getTap\(\)/);
+  assert.equal(identityTap.lifecycle.firstUsedAtLabel, "Never");
+  assert.equal(identityTap.identity.updatedAtLabel, "Aug 1, 2026, 12:00 AM UTC");
+  assert.ok(sensorsTap.detector.groups.some(({ title }) => title === "When a pour starts"));
+  const smallestDrop = sensorsTap.detector.groups
+    .flatMap(({ fields }) => fields)
+    .find(({ label }) => label === "Smallest drop (mL)");
+  assert.equal(smallestDrop?.placeholder, "Automatic: 23.66 mL");
+  assert.ok(sensorsTap.health.sections.some(({ title }) => title === "Low keg level"));
+  const fillLabels = identityTap.assignableFills.map(({ label }) => label).join("\n");
+  assert.match(fillLabels, /Available Ale/);
+  assert.match(fillLabels, /Queued Pilsner/);
 
   previewAssignment = activePreviewAssignment("assignment-normal-qc");
   previewMysteryEnabled = false;
   currentPublicPreview = normalMysteryNamedPreview;
-  const normalNamedTapDetailResponse = await fetch(`${base}/admin/taps/${TAP_ID}`, {
-    headers: getHeaders,
-  });
-  assert.equal(normalNamedTapDetailResponse.status, 200);
-  const normalNamedCardHtml = await normalNamedTapDetailResponse.text();
-  assert.match(normalNamedCardHtml, /Normal-style-only/);
-  assert.match(normalNamedCardHtml, /normal beverage identity/);
+  const normalCard = JSON.stringify((await tapView("card")).tap.publicPreview);
+  assert.match(normalCard, /Normal-style-only/);
+  assert.match(normalCard, /normal beverage identity/);
   // The Filled Keg on tap, and its actions, are on the Identity tab.
-  const normalNamedIdentityResponse = await fetch(`${base}/admin/taps/${TAP_ID}/identity`, {
-    headers: getHeaders,
-  });
-  assert.equal(normalNamedIdentityResponse.status, 200);
-  const normalNamedTapDetailHtml = await normalNamedIdentityResponse.text();
-  assert.match(normalNamedTapDetailHtml, /href="\/admin\/keg-room\/fills\/fill-on-tap-qc"/);
-  assert.match(normalNamedTapDetailHtml, /href="\/admin\/keg-room\/kegs\/keg-qc"/);
-  assert.match(normalNamedTapDetailHtml, /Aug 2, 2026, 12:30 PM UTC/);
-  // Everyday actions come first; Kick keg sits apart, last.
-  assert.ok(
-    normalNamedTapDetailHtml.indexOf("Take off tap") <
-      normalNamedTapDetailHtml.indexOf("Kick keg…"),
-  );
-  assert.match(
-    normalNamedTapDetailHtml,
-    /action="\/admin\/fills\/fill-on-tap-qc\/kick"[^>]*data-confirm=/,
-  );
+  const { assignment } = (await tapView("identity")).tap;
+  assert.equal(assignment.active?.assignedAtLabel, "Aug 2, 2026, 12:30 PM UTC");
+  const assignmentLinks = assignment.actions.map(({ href }) => href);
+  assert.ok(assignmentLinks.includes("/admin/keg-room/fills/fill-on-tap-qc"));
+  assert.equal(assignment.active.kegId, "keg-qc");
 
   previewAssignment = activePreviewAssignment("assignment-mystery-qc");
   previewMysteryEnabled = true;
   currentPublicPreview = redactedMysteryPreview;
-  const mysteryTapDetailResponse = await fetch(`${base}/admin/taps/${TAP_ID}`, {
-    headers: getHeaders,
-  });
-  assert.equal(mysteryTapDetailResponse.status, 200);
-  const mysteryTapDetailHtml = await mysteryTapDetailResponse.text();
-  assert.match(mysteryTapDetailHtml, /Mystery Tap/);
-  assert.doesNotMatch(mysteryTapDetailHtml, /Secret Mystery Beverage/);
-  assert.doesNotMatch(mysteryTapDetailHtml, /normal beverage identity/);
+  const mysteryCard = JSON.stringify((await tapView("card")).tap);
+  assert.match(mysteryCard, /Mystery Tap/);
+  assert.doesNotMatch(mysteryCard, /Secret Mystery Beverage/);
+  assert.doesNotMatch(mysteryCard, /normal beverage identity/);
 
   previewMysteryLookupThrows = true;
   currentPublicPreview = redactedMysteryPreview;
-  const mysteryLookupFailureResponse = await fetch(`${base}/admin/taps/${TAP_ID}`, {
-    headers: getHeaders,
-  });
-  assert.equal(mysteryLookupFailureResponse.status, 200);
-  const mysteryLookupFailureHtml = await mysteryLookupFailureResponse.text();
-  assert.match(mysteryLookupFailureHtml, /Guests see no card for this Tap\./u);
-  assert.doesNotMatch(mysteryLookupFailureHtml, /class="tap-card"/u);
-  assert.doesNotMatch(mysteryLookupFailureHtml, /Secret Mystery Beverage/u);
-  assert.doesNotMatch(mysteryLookupFailureHtml, /normal beverage identity/u);
+  const { tap: mysteryLookupFailure } = await tapView("card");
+  assert.equal(mysteryLookupFailure.publicPreview, null);
+  assert.doesNotMatch(JSON.stringify(mysteryLookupFailure), /Secret Mystery Beverage/u);
+  assert.doesNotMatch(JSON.stringify(mysteryLookupFailure), /normal beverage identity/u);
 
   currentPublicPreview = normalMysteryNamedPreview;
   previewAssignment = null;
@@ -1271,12 +1232,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.match(kegHtml, /class="table table--wide table--library"/);
   assert.match(kegHtml, /href="\/admin\/keg-room\/kegs\/keg-qc"/);
   assert.doesNotMatch(kegHtml, /class="resource-card keg-inventory-card"/);
-  const tapHtml = await (await fetch(`${base}/admin/taps`, { headers: getHeaders })).text();
-  assert.match(tapHtml, /class="table table--wide table--library"/);
-  assert.match(tapHtml, /class="library-cell__preview"[\s\S]*data-graphic-id=/);
-  assert.match(tapHtml, /Tap 3 — QC Tap/);
-  assert.match(tapHtml, /Open/);
-  assert.doesNotMatch(tapHtml, /class="resource-card tap-list-card"/);
+  const tapsResponse = await fetch(`${base}/api/admin/taps/views/list`, { headers: getHeaders });
+  const listedTap = ((await tapsResponse.json()) as TapListView).taps.find(
+    ({ id }) => id === TAP_ID,
+  );
+  assert.deepEqual([listedTap?.tapNumber, listedTap?.name], [3, "QC Tap"]);
+  assert.ok(listedTap?.vessel);
+  assert.equal("gasType" in listedTap, false);
   const tapWarsResponse = await fetch(`${base}/admin/tap-wars`, { headers: getHeaders });
   assert.equal(tapWarsResponse.status, 200);
   const tapWarsHtml = await tapWarsResponse.text();
@@ -1287,16 +1249,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.doesNotMatch(tapWarsHtml, /data-tap-wars-start|data-tap-wars-selector/);
   assert.match(tapWarsHtml, /href="\/admin\/keg-room"/);
   assert.match(tapWarsHtml, /href="\/admin\/taps"/);
-  assert.doesNotMatch(tapHtml, /name="gasType"/);
-  assert.doesNotMatch(tapHtml, /href="\/assets\/css\/dashboard\.css"/);
-  assert.match(tapDetailHtml, /CO2 &amp; &lt;tag&gt;/);
-  assert.match(tapDetailHtml, /Serving pressure \(kPa\)/);
-  assert.match(tapDetailHtml, /name="gasType"/);
-  assert.match(tapDetailHtml, /name="servingPressureKpa"/);
-  assert.match(tapDetailHtml, /name="lineLengthMm"/);
-  assert.match(tapDetailHtml, /name="lineDiameterMm"/);
-  assert.match(tapDetailHtml, /name="notes"/);
-  assert.match(tapDetailHtml, /class="confirm-prompt__value">Tap 3 — QC Tap</);
+  // Text stays text in JSON; the browser never reads it as markup.
+  assert.equal(identityTap.configuration.gasType, "CO2 & <tag>");
+  assert.equal(identityTap.configuration.units.pressure, "kPa");
+  assert.equal(identityTap.identity.confirmationLabel, "Tap 3 — QC Tap");
 
   async function post(path: string, values: Readonly<Record<string, string>>, csrf = CSRF_TOKEN) {
     return fetch(`${base}${path}`, {

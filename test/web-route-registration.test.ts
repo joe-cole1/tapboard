@@ -58,6 +58,7 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/admin/login"],
   ["POST", "/admin/logout"],
   ["GET", "/api/admin/session"],
+  ["POST", "/api/admin/session"],
   ["POST", "/api/admin/unlock"],
   ["GET", "/admin/sections/taps"],
   ["GET", "/admin/sections/beers"],

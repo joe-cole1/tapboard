@@ -18,6 +18,8 @@ import {
 import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
 import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { NOT_ON_SCREEN } from "./fixtures/screen-words.ts";
+import { newTap, tapList, tapTab, tapViewPath } from "./fixtures/tap-views.ts";
 
 /** The text a reader sees or hears: element text, labels, titles and placeholders. */
 function visibleText(html: string): string {
@@ -30,6 +32,17 @@ function visibleText(html: string): string {
     .replace(/<(code|pre)[\s\S]*?<\/\1>/gu, " ")
     .replace(/<[^>]*>/gu, " ");
   return [text, ...attributes].join(" | ").replace(/\s+/gu, " ");
+}
+
+/** What a Preact page's JSON puts on screen: its words, not its ids, addresses and codes. */
+function shownStrings(value: unknown, key = ""): string[] {
+  if (typeof value === "string")
+    return /id$|href|^(?:key|field|name|value|source|tone|updatedAt|state)$/iu.test(key)
+      ? []
+      : [value];
+  if (Array.isArray(value)) return value.flatMap((item) => shownStrings(item, key));
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([name, item]) => shownStrings(item, name));
 }
 
 function titleOf(html: string): string {
@@ -268,19 +281,6 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
   ];
 }
 
-/** British spelling, and words that only make sense inside the code. */
-const NOT_ON_SCREEN: readonly RegExp[] = [
-  /colour|flavour|litre|\bgrey\b|labelled|recognis|organis|customis/iu,
-  /\b(?:new|create|created) (?:tap|keg|beverage|filled keg|fill|source|destination)\b/iu,
-  /\bphysical\b|\btare\b|\bbaseline|\brebaselin|\bhysteresis\b/iu,
-  /\bcandidate|\barbitrat|\bauthoritative\b|\bauthority\b|\bepoch\b|\bprojection\b/iu,
-  /\bASCII\b|\bdigest|\bmetadata\b|\bpayloads?\b(?! format)|\blifecycle\b|\bservice\b/iu,
-  /\boperator|\bbounded\b|\bheuristic|\bdeterministic\b|\benrichment\b|\bsafe (?:error|source|header)/iu,
-  /\breceipts?\b|\breconnect horizon\b|\bleased\b|\bterminal\b|\bpruning\b/iu,
-  /\bdegraded\b|not configured\b|not_configured|\baggregate\b|\binherit/iu,
-  /\(m[lL]\)|\(g\)|\(mm\)|\(kPa\)|\(ms\)|\(seconds\) \d{3}/u,
-];
-
 void test("each page's title names the record, the section and the site", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   const seen = new Set<string>();
@@ -293,6 +293,15 @@ void test("each page's title names the record, the section and the site", async 
       ) as AdminTag;
       assert.equal(tag.documentTitle, title, path);
       assert.equal(tag.header.title, h1, path);
+    } else if (tapViewPath(path) !== null) {
+      // The list and Add Tap name themselves in the browser; admin-tap-pages.spec.ts reads those,
+      // and the heading of every other Tap page.
+      const view = JSON.parse(await room.admin.get(tapViewPath(path)!)) as {
+        documentTitle?: string;
+        header?: { title: string };
+      };
+      if (view.documentTitle !== undefined) assert.equal(view.documentTitle, title, path);
+      if (view.header !== undefined) assert.equal(view.header.title, h1, path);
     } else {
       const html = await room.admin.get(path);
       assert.equal(titleOf(html), `${title} · Tapboard`, path);
@@ -307,7 +316,12 @@ void test("no page shows internal words, British spelling or metric field labels
   const room = await taproom(context, openDatabase(":memory:"));
   const found: string[] = [];
   for (const [path] of pages(room)) {
-    const text = visibleText(await room.admin.get(path));
+    const view = tapViewPath(path);
+    // admin-tap-pages.spec.ts reads the words that the browser adds to a Tap's JSON.
+    const text =
+      view === null
+        ? visibleText(await room.admin.get(path))
+        : shownStrings(JSON.parse(await room.admin.get(view))).join(" | ");
     for (const pattern of NOT_ON_SCREEN) {
       const match = pattern.exec(text);
       if (match !== null)
@@ -322,8 +336,8 @@ void test("no page shows internal words, British spelling or metric field labels
 void test("each page has at most one main button, and Log out is never it", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   for (const [path] of pages(room)) {
-    // The Preact tag buttons are checked in admin-foundation.spec.ts.
-    if (/^\/(t|k)\//u.test(path)) continue;
+    // The Preact pages are checked in admin-foundation.spec.ts and admin-tap-pages.spec.ts.
+    if (/^\/(t|k)\//u.test(path) || tapViewPath(path) !== null) continue;
     const html = await room.admin.get(path);
     // The Tap Wars page previews the public banner, whose results dialog opens over the page.
     const page = html.replace(/<dialog[\s\S]*?<\/dialog>/gu, "");
@@ -375,17 +389,10 @@ void test("Overview lists exactly the Taps that need attention, in the words of 
   assert.deepEqual(none.attention, []);
   assert.equal(none.health, "unreported");
 
-  const badge = (html: string, start: string, end: string) => {
-    const from = html.indexOf(start);
-    assert.ok(from > 0, start);
-    return /class="badge[^"]*"[^>]*>([^<]+)</u
-      .exec(html.slice(from, html.indexOf(end, from)))?.[1]
-      ?.trim();
-  };
   const tapsList = async () =>
-    badge(await room.admin.get("/admin/taps"), 'data-label="Health"', "</td>");
+    (await tapList(room.admin)).taps.find(({ id }) => id === room.tap.id)?.healthBadge.label;
   const tapPage = async () =>
-    badge(await room.admin.get(`/admin/taps/${room.tap.id}/sensors`), "Health rules</h3>", "</p>");
+    (await tapTab(room.admin, room.tap.id, "sensors")).tap.health.overview.badge.label;
 
   setHealth(database, room.tap.id, "healthy", "none");
   setHealth(database, room.spare.id, "healthy", "none");
@@ -433,13 +440,17 @@ void test("a Keg Room filter shows only its own section", async (context) => {
 void test("an empty list offers one way to add its first record", async (context) => {
   const admin = await adminApp(context, openDatabase(":memory:"));
   for (const [path, href] of [
-    ["/admin/taps", "/admin/taps/new"],
     ["/admin/beverages", "/admin/beverages/new"],
     ["/admin/keg-room/kegs", "/admin/keg-room/kegs/new"],
   ] as const) {
     const main = (await admin.get(path)).split("<main")[1]!;
     assert.equal(main.split(`href="${href}"`).length - 1, 1, path);
   }
+  // The Taps page adds its one link in the browser, which admin-tap-pages.spec.ts counts.
+  const none = await tapList(admin);
+  assert.deepEqual(none.taps, []);
+  assert.notEqual(none.empty.title, "");
+  assert.equal((await newTap(admin)).suggestedNumber, 1);
   const fill = await admin.get("/admin/keg-room/fills/new");
   assert.match(fill, /href="\/admin\/beverages\/new"[^>]*>Add beverage</u);
   assert.match(fill, /href="\/admin\/keg-room\/kegs\/new"[^>]*>Add Keg</u);

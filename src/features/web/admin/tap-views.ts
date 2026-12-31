@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { requireAdminMutation, requireWorkspace } from "../../admin-api/guards.ts";
@@ -12,8 +12,6 @@ import {
   registerAdminAction,
   type AdminActionResult,
 } from "./http.ts";
-
-import { sendAdminShell } from "./shell.ts";
 
 export type TapViewDependencies = Pick<
   WebRouteDependencies,
@@ -121,14 +119,4 @@ export async function readTapAction(
   const input = await readJsonBody(request);
   authorize();
   return { input, ...adminContext(request, dependencies.authService)! };
-}
-
-export function serveTapShell(
-  dependencies: Pick<WebRouteDependencies, "displayService" | "publicShell" | "legacyTapPages"> &
-    Partial<Pick<WebRouteDependencies, "liveUpdates">>,
-  response: ServerResponse,
-): boolean {
-  if (dependencies.legacyTapPages || dependencies.publicShell === undefined) return false;
-  sendAdminShell(dependencies, response);
-  return true;
 }

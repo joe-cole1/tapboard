@@ -12,6 +12,7 @@ import {
   findTapById,
   listTaps,
   registerTapFirstUse,
+  touchTap,
 } from "../taps/repository.ts";
 import { validateTapId } from "../taps/tap-validation.ts";
 import type {
@@ -479,6 +480,7 @@ export class HealthService
       if (overridesEqual(previous?.override, merged)) return merged;
       if (merged === null) deleteHealthTapOverride(this.#database, tapId);
       else upsertHealthTapOverride(this.#database, tapId, merged, iso(at));
+      touchTap(this.#database, tapId, iso(at));
       changedCheckIds = this.evaluateTapInTransaction(
         this.#database,
         tapId,
@@ -511,6 +513,7 @@ export class HealthService
       const previous = readHealthTapOverride(this.#database, tapId);
       if (previous === undefined) return false;
       deleteHealthTapOverride(this.#database, tapId);
+      touchTap(this.#database, tapId, iso(at));
       changedCheckIds = this.evaluateTapInTransaction(
         this.#database,
         tapId,

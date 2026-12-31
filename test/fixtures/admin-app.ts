@@ -43,7 +43,6 @@ export async function adminApp(
   context: TestContext,
   database: DatabaseConnection,
   options: {
-    readonly legacyTapPages?: boolean;
     readonly existingLogin?: { session: string; csrfToken: string };
     readonly secretKey?: string;
     readonly fetchJson?: FetchJson;
@@ -58,7 +57,6 @@ export async function adminApp(
   assert.ok(login.csrfToken);
   let router: Pick<Router, "handle"> | undefined;
   const application = createApplication({
-    legacyTapPages: options.legacyTapPages ?? true,
     config: {
       host: "127.0.0.1",
       port: 0,

@@ -37,6 +37,41 @@ If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
 | **PR 5**   | Deletion Only                           | `refactor/preact-admin` | Remove `eta`, `views/` (113 files), legacy `src/features/web/admin/*` SSR handlers, and legacy `public/js/`. Deletion only—zero behavior changes                                                                                                                                                                                                                                                                                                                                                                                                                                   | Not started                  |
 | **Ship**   | RC Soak, Cutover & Release `v3.0.0`     | `main`                  | Execute Section 5 Cutover Plan (prod DB upgrade rehearsal, 48–72h real tablet+TV soak, off-server backup, Go/No-Go, merge `refactor/preact-admin` → `main`, tag `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                                                                          | Not started                  |
 
+### PR 4.2 Review Follow-Ups
+
+A QC review of `refactor/preact-admin` at `18af5dc` found defects in the shared Admin code that PRs 4.3–4.6 build on. The follow-up change fixed lost updates between devices, session activity, drafts across a lock, reloads during an edit, Scale Check recovery, repeated maintenance, number-field autosave and the Tap tests that still read Eta pages. [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md) records the resulting rules. The rest is deferred to the PR named here. Mark an item done in the PR that delivers it.
+
+**Before or with PR 4.3 (shared pieces that later sections copy):**
+
+- [ ] **Undo:** Eta autosave offered an 8-second Undo, and the Preact Tap forms do not. Restore it once in the shared form. Dropping it needs an owner-approved entry in the parity matrix.
+- [ ] **Field errors:** show each server error beside its field, linked with `aria-describedby`.
+- [ ] **Invalid edits:** an invalid value disappears without a word when the operator opens another page. Say so before leaving.
+- [ ] **Touch targets:** ADR-0009 requires 48px on wall-tablet controls. Admin buttons are 44px, inputs 42px, tabs 40px and switches 24px high.
+- [ ] **Focus outline:** the whole content area is outlined after each full page load. Keep the focus move and drop the outline on that region only.
+- [ ] **Navigation:** the rail takes about 290px above the content on a phone, so collapse it there. Link **Taps** straight to the list instead of a page with one button.
+- [ ] **Alignment:** Home table rows (Tap names sit about 14px low), the breadcrumb indent on tablet and desktop, and spacing on Swap.
+- [ ] **Identity tab:** the telemetry address breaks inside a word, **Move** and **Take off tap** do not line up, and **Save** buttons sit beside fields that save themselves.
+- [ ] **Unlock keypad:** the unlock curtain has no keypad, unlike the sign-in page.
+- [ ] **Scale Check with a keg on it:** the empty step accepted 48.6 lb. Warn when the reading looks like a keg.
+- [ ] **Conflict replies:** return `{ current, revision }` with a stale-revision `409`, as ADR-0009 specifies.
+- [ ] **Phone tag page:** add a retry when its first load fails, and use or remove `idleReturnMinutes` in the session reply.
+- [ ] **Scale step retry:** a step retried after a timeout may report a conflict although it worked (not confirmed). Give the steps an `Idempotency-Key`.
+- [ ] **Notices in the address:** `?notice=` stays in the address, so a refresh shows an old message again.
+
+**Before the hardware soak:**
+
+- [ ] Guest pages request the Admin session on each load and log a `401` in the console. The soak requires zero console errors.
+- [ ] Two new builds within 30 seconds may leave a guest page without live updates (not confirmed, `public/js/public-reload.js`).
+- [ ] Verify real scales, NFC tags, the wall tablet and TV, a screen reader, long live connections and a full BJCP judging round.
+- [ ] Tick the Start Gate boxes in Section 3, or record why they stay open. Confirm that the off-server database copy exists.
+
+**Proposed plan changes (each needs an owner decision):**
+
+- [ ] **Add PR 4.7 before PR 5.** PR 5 cannot be deletion-only yet. Guest tasting still loads `judging-party.js`, `judging.js` and `tasting-party.js`. The new shell uses `preference-bootstrap.js` and `public-reload.js`. `/party/:code/print` renders with Eta and has no owning PR. `src/features/web/admin/` also holds the JSON handlers for the migrated pages, and Add Tap keeps `tap-new.eta` for refused native form posts. PR 4.7 would move these first.
+- [ ] **Hide Insights until `v3.4.0`.** The rail item only leads to Taps, and no `v3.0.0` PR owns the section. Hiding it changes the approved seven-section rail.
+- [ ] **Split PR 4.6.** It is the largest section and comes last. Connectors could ship apart from System, Logs and Equipment.
+- [ ] **Public bundle headroom:** the public client is 46,110 of 50,000 bytes. Moving the guest scripts into it uses some of the rest, so decide on code splitting in PR 4.7.
+
 ### Post-`v3.0.0` Minor Releases (`3.x` from `main`)
 
 | Release                | Scope                                                                 | Key Guardrails                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |

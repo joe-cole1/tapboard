@@ -1,4 +1,4 @@
-import { readTapAction, registerTapView, serveTapShell, tapActionForm } from "./tap-views.ts";
+import { readTapAction, registerTapView, tapActionForm } from "./tap-views.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
@@ -15,7 +15,6 @@ import type { RegisterTagPagesDependencies } from "../contracts.ts";
 import { actor, requestUrl } from "./context.ts";
 import { invalidForm } from "./forms.ts";
 import { registerAdminAction, registerAdminGet } from "./http.ts";
-import { renderAdmin } from "./layout.ts";
 import { kegTag, tapTag } from "./tag-address.ts";
 import { tapPagePath } from "./tap-detail.ts";
 import { measurementText, unitSystemOf } from "./units.ts";
@@ -386,20 +385,9 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
       })),
     };
   }
-  registerAdminGet(dependencies, "/admin/taps/:id/swap", (request, response, context, params) => {
-    const tap = tapService.getTap(params.id ?? "");
-    if (serveTapShell(dependencies, response)) return;
-    const page = view(tap, requestUrl(request).searchParams.get("next"));
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/tap-swap",
-      page.current === null ? "Put a keg on" : "Swap the keg",
-      "/admin/taps",
-      page,
-    );
+  registerAdminGet(dependencies, "/admin/taps/:id/swap", (_request, response, _context, params) => {
+    tapService.getTap(params.id ?? "");
+    sendAdminShell(dependencies, response);
   });
   registerTapView(dependencies, "/api/admin/taps/:id/swap", (params, request) =>
     view(tapService.getTap(params.id!), requestUrl(request).searchParams.get("next")),

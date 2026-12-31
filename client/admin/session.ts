@@ -11,8 +11,13 @@ export class AdminRequestError extends Error {
 }
 
 type MutationMethod = "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** What the operator had typed, by field, with the server's value it was typed over. */
+export type FormDraft = ReadonlyMap<string, { readonly value: string; readonly synced: string }>;
+
 type SessionState = "loading" | "ready" | "switching" | "locked" | "unavailable";
 
+const RELOAD_RETRY_MS = 5_000;
 const eventNames = [
   "tap.updated",
   "fill.updated",
@@ -81,6 +86,8 @@ export class AdminClient {
   readonly generation = signal(0);
   readonly changes = signal(0);
   readonly overviewChanges = signal(0);
+  /** The server runs a newer build than this page. */
+  readonly outdated = signal(false);
   readonly #buildId: string;
   #position: string;
   #session: AdminSession | undefined;
@@ -89,6 +96,9 @@ export class AdminClient {
   #source: EventSource | undefined;
   #reconnect = 0;
   #silence = 0;
+  #reload = 0;
+  #reloadHolds = 0;
+  readonly #drafts = new Map<string, FormDraft>();
 
   constructor(bootstrap: { workspace: Workspace; buildId: string; livePosition: string }) {
     this.workspace.value = bootstrap.workspace;
@@ -142,16 +152,58 @@ export class AdminClient {
   #accept(session: AdminSession): void {
     if (session.workspace !== this.workspace.peek()) {
       this.#clear();
+      this.#drafts.clear();
       this.#position = "";
       this.workspace.value = session.workspace;
     }
     this.#session = session;
     this.state.value = "ready";
     if (session.buildId !== this.#buildId) {
-      window.dispatchEvent(new Event("tapboard:reload"));
+      this.#closeStream();
+      this.offline.value = false;
+      this.outdated.value = true;
+      this.#reloadWhenIdle();
       return;
     }
     this.#openStream();
+  }
+
+  #reloadWhenIdle(): void {
+    window.clearTimeout(this.#reload);
+    if (!this.outdated.peek() || this.#reloadHolds > 0 || this.#drafts.size > 0) return;
+    // The page may refuse a reload soon after the last one, so ask until it happens.
+    this.#reload = window.setTimeout(() => this.#reloadWhenIdle(), RELOAD_RETRY_MS);
+    window.dispatchEvent(new Event("tapboard:reload"));
+  }
+
+  /** Keeps a new build from reloading the page until the returned function is called. */
+  holdReload(): () => void {
+    this.#reloadHolds += 1;
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#reloadHolds -= 1;
+      this.#reloadWhenIdle();
+    };
+  }
+
+  /** A lock removes the page's data, so what was typed waits here, in memory only. */
+  keepDraft(form: string, draft: FormDraft): void {
+    if (draft.size > 0) this.#drafts.set(form, draft);
+  }
+
+  takeDraft(form: string): FormDraft | undefined {
+    const draft = this.#drafts.get(form);
+    this.#drafts.delete(form);
+    return draft;
+  }
+
+  /** Opening another page counts as use. Background refreshes never extend the session. */
+  navigated(): void {
+    this.#drafts.clear();
+    this.#reloadWhenIdle();
+    void this.mutate("/api/admin/session", {}).catch(() => undefined);
   }
 
   #refresh(): Promise<AdminSession> {
@@ -197,6 +249,7 @@ export class AdminClient {
         const current = error.error.current as { workspace?: Workspace } | undefined;
         if (current?.workspace === "live" || current?.workspace === "simulation") {
           this.workspace.value = current.workspace;
+          this.#drafts.clear();
           this.#position = "";
           this.#accept(await attempt());
           return;
@@ -303,7 +356,12 @@ export class AdminClient {
   }
 
   #openStream(): void {
-    if (this.#source !== undefined || this.#reconnect !== 0 || this.state.peek() !== "ready")
+    if (
+      this.#source !== undefined ||
+      this.#reconnect !== 0 ||
+      this.state.peek() !== "ready" ||
+      this.outdated.peek()
+    )
       return;
     const since = this.#position ? "?since=" + encodeURIComponent(this.#position) : "";
     const stream = new EventSource("/api/admin/events" + since);
