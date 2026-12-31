@@ -24,10 +24,9 @@ import { common } from "../../shared/tasting/answers.ts";
 import { judgingFormLimits, revisionRequest } from "./admin/judging.ts";
 import { requestUrl } from "./admin/context.ts";
 import type { JudgingPage, RecoveryPage } from "../../shared/web/party.ts";
-import { DISCUSSION_SPREAD } from "../../shared/judging/scoring.ts";
 import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
-import { evaluationView } from "./judging-view.ts";
+import { guestResult, judgeEditor } from "./judging-view.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
 
 type Dependencies = Pick<
@@ -144,7 +143,7 @@ export function registerUnifiedParties(d: Dependencies) {
       throw new ApplicationError({
         category: "forbidden",
         code: "party.origin",
-        clientMessage: "Open the original party link and try again.",
+        clientMessage: "Open the original link and try again.",
       });
   }
 
@@ -198,13 +197,13 @@ export function registerUnifiedParties(d: Dependencies) {
       cookies(response, code, [[browserCookie, jar, 86_400]]);
     const path = rootPath(code);
     const section =
-      draft.operation === "casual" ||
-      q.get("section") === "casual" ||
-      (!guest.evaluation && guest.scoring !== "open" && guest.casualOpen)
+      !guest.entry ||
+      (guest.hasCasual &&
+        (draft.operation === "casual" ||
+          q.get("section") === "casual" ||
+          (!guest.evaluation && guest.scoring !== "open" && guest.casualOpen)))
         ? "casual"
-        : guest.entry
-          ? "scoring"
-          : "casual";
+        : "scoring";
     const base =
       code + ":" + (guest.participant?.receipt ?? tokenDigest("draft", jar).slice(0, 20));
     const casualDraftKey = "party:" + base + ":casual";
@@ -251,7 +250,7 @@ export function registerUnifiedParties(d: Dependencies) {
     const suggestions = [...new Set([...tinted, ...common])];
     const editor =
       guest.entry &&
-      evaluationView(
+      judgeEditor(
         guest.entry,
         guest.evaluation,
         guest.revision,
@@ -283,18 +282,12 @@ export function registerUnifiedParties(d: Dependencies) {
                   ? scoreDraftKey
                   : null
               : null),
-          title: guest.identity ?? "Tasting party",
+          title: guest.identity ?? (guest.hasCasual ? "Tasting party" : "BJCP judging"),
           partyScope: "party:" + code + ":",
           blocked: guest.blocked,
           receipt: guest.participant && String(guest.participant.receipt).padStart(3, "0"),
           entry: guest.entry && entryView(guest.entry, guest.mystery),
-          editor: editor && {
-            ...editor,
-            judge: editor.judge && {
-              displayName: editor.judge.displayName,
-              status: editor.judge.status,
-            },
-          },
+          editor,
           hasSheet: !!guest.evaluation,
           showScoreForm,
           scoring: guest.scoring,
@@ -307,25 +300,27 @@ export function registerUnifiedParties(d: Dependencies) {
             { key: "operation", value: discussion ? "discussion" : "structured" },
             ...(discussion ? [{ key: "round", value: discussion.roundId }] : []),
           ],
-          casual: {
-            facts,
-            path: path + "/casual",
-            draftKey: casualDraftKey,
-            answerId: draft.id ?? randomUUID(),
-            answered: !!guest.answer,
-            bars: guest.axes.map((key) => ({
-              key,
-              ...TASTING_AXES[key],
-              selected: picks?.stops[key],
-              shown: guest.predictions?.stops[key],
-              style: partyStyleRange(style, key),
-            })),
-            suggestions,
-            picks: picks?.words ?? [],
-            tinted,
-            extra: vocabulary.filter((word) => !suggestions.includes(word)),
-            none: picks?.words?.length === 0,
-          },
+          casual: guest.hasCasual
+            ? {
+                facts,
+                path: path + "/casual",
+                draftKey: casualDraftKey,
+                answerId: draft.id ?? randomUUID(),
+                answered: !!guest.answer,
+                bars: guest.axes.map((key) => ({
+                  key,
+                  ...TASTING_AXES[key],
+                  selected: picks?.stops[key],
+                  shown: guest.predictions?.stops[key],
+                  style: partyStyleRange(style, key),
+                })),
+                suggestions,
+                picks: picks?.words ?? [],
+                tinted,
+                extra: vocabulary.filter((word) => !suggestions.includes(word)),
+                none: picks?.words?.length === 0,
+              }
+            : null,
           comparison: guest.answer
             ? {
                 bars: comparisonBars(guest.axes, guest.answer.choices, guest.group, style),
@@ -334,15 +329,7 @@ export function registerUnifiedParties(d: Dependencies) {
                 approved: guest.phase === "approved",
               }
             : null,
-          result: result && {
-            headline: result.headline,
-            classification: result.classification,
-            count: result.count,
-            consensus: result.consensus,
-            average: result.average,
-            categories: result.categories,
-            wideSpread: result.maximum - result.minimum > DISCUSSION_SPREAD,
-          },
+          result: result && guestResult(result),
           publicationVersion: guest.publicationVersion,
           notice: q.get("saved") === "1" ? "Your evaluation is saved." : null,
         },
@@ -478,7 +465,7 @@ export function registerUnifiedParties(d: Dependencies) {
       return errorPage(
         response,
         503,
-        "The database is busy. Your local draft was kept. Return to the party and retry.",
+        "The database is busy. Your local draft was kept. Go back and try again.",
       );
     }
     const failure = reportFailure(error, { operation: "tasting_party.guest" });

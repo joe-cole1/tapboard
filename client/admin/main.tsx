@@ -6,11 +6,16 @@ import type { Bootstrap } from "../../src/shared/web/bootstrap.ts";
 import { AdminClient, interrupted, requestMessage } from "./session.ts";
 import { PhoneTag } from "./PhoneTag.tsx";
 import { Beverages } from "./Beverages.tsx";
+import { Judging, Tastings } from "./Events.tsx";
 import { Home } from "./Home.tsx";
 import { KegRoom } from "./KegRoom.tsx";
 import { Kegs } from "./Kegs.tsx";
+import { MysteryTaps } from "./MysteryTaps.tsx";
 import { Taps } from "./Taps.tsx";
-import { isAdminPage, withoutMessage } from "./navigation.ts";
+import { TapWars } from "./TapWars.tsx";
+import { PARTIES } from "./TastingParties.tsx";
+import { isAdminPage, isJudgingAddress, isPresentation, withoutMessage } from "./navigation.ts";
+import { dropOldSheets } from "./sheet-drafts.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
 import { AdminLink, primary, secondary } from "./forms.tsx";
 import { PinEntry } from "../shared/components/PinEntry.tsx";
@@ -25,22 +30,29 @@ interface Section {
   Page?: (props: PageProps) => VNode;
   /** Where those pages are, when that is not below the section itself. */
   pagePath?: string;
+  /** The section whose menu item and page of links this one is listed under. */
+  parent?: string;
 }
+
+const EVENTS_PATH = "/admin/sections/events";
 
 const sections: readonly Section[] = [
   { path: "/admin", label: "Home" },
   { path: "/admin/taps", label: "Taps", Page: Taps },
   { path: "/admin/beverages", label: "Beverages", Page: Beverages },
   { path: "/admin/keg-room", label: "Keg Room", Page: KegRoom },
+  { path: EVENTS_PATH, label: "Events", links: [] },
+  { path: "/admin/tastings", label: "Tastings", parent: EVENTS_PATH, Page: Tastings },
   {
-    path: "/admin/sections/events",
-    label: "Events",
-    links: [
-      ["Activities", "/admin/tastings"],
-      ["Tasting Parties", "/admin/tasting-parties"],
-      ["Tap Wars", "/admin/tap-wars"],
-    ],
+    path: "/admin/judging",
+    label: "BJCP Judging",
+    parent: EVENTS_PATH,
+    // Solo scoresheets keep the address from when judging was part of Tastings.
+    pagePath: "/admin/tastings/solo",
+    Page: Judging,
   },
+  { path: "/admin/tap-wars", label: "Tap Wars", parent: EVENTS_PATH, Page: TapWars },
+  { path: "/admin/mystery-taps", label: "Mystery Taps", parent: EVENTS_PATH, Page: MysteryTaps },
   {
     path: "/admin/sections/insights",
     label: "Insights",
@@ -67,12 +79,24 @@ const sections: readonly Section[] = [
   { path: "/admin/sections/sandbox", label: "Sandbox", links: [["Simulator", "/admin/simulator"]] },
 ];
 
-function sectionOf(path: string): Section | undefined {
+function sectionOf(path: string, url: string): Section | undefined {
   if (!isAdminPage(path)) return undefined;
+  if (path.startsWith(PARTIES))
+    return sections.find(
+      (section) => section.Page === (isJudgingAddress(url) ? Judging : Tastings),
+    );
   return sections.findLast(({ path: own, pagePath }) =>
     [own, pagePath].some((start) => path === start || path.startsWith(`${start}/`)),
   );
 }
+
+const childrenOf = (path: string): readonly Section[] =>
+  sections.filter(({ parent }) => parent === path);
+
+const linksOf = ({ path, links }: Section): readonly (readonly [string, string])[] => [
+  ...childrenOf(path).map((child) => [child.label, child.path] as const),
+  ...(links ?? []),
+];
 
 /** Asks before a link, Back or closing the page drops something typed and not saved. */
 function useLeavePrompt(api: AdminClient, url: string) {
@@ -181,6 +205,30 @@ function PinCurtain({ api }: { api: AdminClient }) {
   );
 }
 
+function SectionList({
+  items,
+  current,
+}: {
+  items: readonly Section[];
+  current: Section | undefined;
+}) {
+  return (
+    <ul>
+      {items.map((item) => {
+        const children = childrenOf(item.path);
+        return (
+          <li key={item.path}>
+            <AdminLink href={item.path} current={item === current ? "page" : undefined}>
+              {item.label}
+            </AdminLink>
+            {children.length > 0 && <SectionList items={children} current={current} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function AdminShell({
   api,
   page,
@@ -199,9 +247,10 @@ function AdminShell({
   const generation = api.generation.value;
   const [error, setError] = useState("");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const section = sectionOf(path);
+  const section = sectionOf(path, url);
   const home = section?.path === "/admin";
   const Page = section?.path === path && section.links ? undefined : section?.Page;
+  const isBare = Page !== undefined && isPresentation(path);
   const tag = /^\/(t|k)\/([^/]+)$/u.exec(path);
   const issue = path === initialPath ? page.issue : undefined;
   const title =
@@ -245,69 +294,73 @@ function AdminShell({
 
   return (
     <>
-      <div class="admin-console" inert={state === "locked"}>
+      <div class={isBare ? undefined : "admin-console"} inert={state === "locked"}>
         {state === "ready" ? (
           <>
-            <header class="admin-console-header">
-              <a class="admin-brand" href="/">
-                {siteName}
-              </a>
-              <button
-                type="button"
-                class="button button--secondary button--touch admin-console-menu"
-                aria-expanded={isMenuOpen}
-                aria-controls="admin-sections"
-                onClick={() => setIsMenuOpen(!isMenuOpen)}
-              >
-                Menu
-              </button>
-              <span data-admin-workspace>{workspace === "live" ? "Live" : "Simulation"}</span>
-              <form
-                method="post"
-                action="/admin/logout"
-                onSubmit={(event) => {
-                  const token = api.csrfToken();
-                  if (!token) {
-                    event.preventDefault();
-                    return;
-                  }
-                  // Set the field before the browser serializes the native form.
-                  const field = event.currentTarget.elements.namedItem("_csrf") as HTMLInputElement;
-                  field.value = token;
-                }}
-              >
-                <input type="hidden" name="_csrf" />
-                <button type="submit" class={secondary}>
-                  Log out
-                </button>
-              </form>
-            </header>
-            <nav
-              id="admin-sections"
-              class="admin-console-rail"
-              aria-label="Admin sections"
-              data-open={isMenuOpen}
-              onClick={(event) => {
-                if (event.target instanceof HTMLAnchorElement) setIsMenuOpen(false);
-              }}
-            >
-              <ul>
-                {sections.map((item) => (
-                  <li key={item.path}>
-                    <AdminLink
-                      href={item.path}
-                      current={!issue && item === section ? "page" : undefined}
-                    >
-                      {item.label}
-                    </AdminLink>
-                  </li>
-                ))}
-              </ul>
-            </nav>
+            {!isBare && (
+              <>
+                <header class="admin-console-header">
+                  <a class="admin-brand" href="/">
+                    {siteName}
+                  </a>
+                  <button
+                    type="button"
+                    class="button button--secondary button--touch admin-console-menu"
+                    aria-expanded={isMenuOpen}
+                    aria-controls="admin-sections"
+                    onClick={() => setIsMenuOpen(!isMenuOpen)}
+                  >
+                    Menu
+                  </button>
+                  <span data-admin-workspace>{workspace === "live" ? "Live" : "Simulation"}</span>
+                  <form
+                    method="post"
+                    action="/admin/logout"
+                    onSubmit={(event) => {
+                      const token = api.csrfToken();
+                      if (!token) {
+                        event.preventDefault();
+                        return;
+                      }
+                      // Set the field before the browser serializes the native form.
+                      const field = event.currentTarget.elements.namedItem(
+                        "_csrf",
+                      ) as HTMLInputElement;
+                      field.value = token;
+                    }}
+                  >
+                    <input type="hidden" name="_csrf" />
+                    <button type="submit" class={secondary}>
+                      Log out
+                    </button>
+                  </form>
+                </header>
+                <nav
+                  id="admin-sections"
+                  class="admin-console-rail"
+                  aria-label="Admin sections"
+                  data-open={isMenuOpen}
+                  onClick={(event) => {
+                    if (event.target instanceof HTMLAnchorElement) setIsMenuOpen(false);
+                  }}
+                >
+                  <SectionList
+                    items={sections.filter(({ parent }) => parent === undefined)}
+                    current={issue ? undefined : section}
+                  />
+                </nav>
+              </>
+            )}
             <main
               ref={main}
               id="main-content"
-              class={Page ? "admin-console-main admin-page" : "admin-console-main"}
+              class={
+                isBare
+                  ? "party-page party-presentation"
+                  : Page
+                    ? "admin-console-main admin-page"
+                    : "admin-console-main"
+              }
               tabIndex={-1}
             >
               {api.offline.value && (
@@ -356,7 +409,7 @@ function AdminShell({
                 <>
                   <h1>{title}</h1>
                   <ul class="admin-console-links">
-                    {section?.links?.map(([label, href]) => (
+                    {(section ? linksOf(section) : []).map(([label, href]) => (
                       <li key={href}>
                         <AdminLink class={secondary} href={href}>
                           {label}
@@ -424,6 +477,7 @@ if (root?.dataset.area === "admin" && initial?.textContent) {
   initial.remove();
   root.replaceChildren();
   const api = new AdminClient(bootstrap);
+  dropOldSheets();
   render(
     <LocationProvider scope="/admin">
       <AdminShell

@@ -12,6 +12,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapWars } from "./fixtures/events-views.ts";
 import { filledKeg } from "./fixtures/keg-room-views.ts";
 
 function seed(database: DatabaseConnection) {
@@ -98,7 +99,7 @@ void test("Tap Wars › Mystery Tap saves live for both Taps", async (context) =
       (side) => side.enabled,
     );
 
-  assert.match(form(await admin.get("/admin/tap-wars"), path), /data-autosave="submit"/u);
+  assert.equal((await tapWars(admin)).mystery?.enabled, false);
   const on = await admin.autosave(path, { enabled: "true" });
   assert.equal(on.status, 200);
   assert.deepEqual(on.body.resource, { enabled: true });

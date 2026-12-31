@@ -79,7 +79,7 @@ export function Section({
   );
 }
 
-/** A list's search box and dropdowns. They stay in the address, so a filtered list can be kept. */
+/** A list's search box, dropdowns and dates. They stay in the address, so a filtered list can be kept. */
 export function FilterForm({ filter }: { filter: ListFilter }) {
   const { route } = useLocation();
   return (
@@ -120,6 +120,11 @@ export function FilterForm({ filter }: { filter: ListFilter }) {
               </option>
             ))}
           </select>
+        </Field>
+      ))}
+      {filter.dates.map(({ name, label, value }) => (
+        <Field key={name} label={label}>
+          <input type="date" name={name} defaultValue={value} />
         </Field>
       ))}
       <div class="filter-form__actions">

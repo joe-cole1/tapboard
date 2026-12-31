@@ -4,7 +4,6 @@ import { TapCard } from "../shared/components/TapCard.tsx";
 import {
   ActionForm,
   Badge,
-  Choice,
   danger,
   Field,
   secondary,
@@ -14,6 +13,7 @@ import {
   useAction,
   type FormBindings,
 } from "./forms.tsx";
+import { Choice } from "../shared/components/Choice.tsx";
 import { Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
 import { TapSetupFields } from "./TapForms.tsx";
 

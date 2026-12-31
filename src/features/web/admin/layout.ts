@@ -45,15 +45,29 @@ export const ADMIN_NAV = [
     key: "tastings",
     label: "Tastings",
     href: "/admin/tastings",
-    group: "Activities",
+    group: "Events",
     activePaths: ["/admin/tastings", "/admin/tasting-parties"],
+  },
+  {
+    key: "judging",
+    label: "BJCP Judging",
+    href: "/admin/judging",
+    group: "Events",
+    activePaths: ["/admin/judging"],
   },
   {
     key: "tap-wars",
     label: "Tap Wars",
     href: "/admin/tap-wars",
-    group: "Activities",
+    group: "Events",
     activePaths: ["/admin/tap-wars"],
+  },
+  {
+    key: "mystery-taps",
+    label: "Mystery Taps",
+    href: "/admin/mystery-taps",
+    group: "Events",
+    activePaths: ["/admin/mystery-taps"],
   },
   {
     key: "connections",
@@ -92,7 +106,7 @@ export const ADMIN_NAV = [
   },
 ] as const;
 
-const ADMIN_NAV_GROUPS = ["Overview", "Manage", "Activities", "Configure"] as const;
+const ADMIN_NAV_GROUPS = ["Overview", "Manage", "Events", "Configure"] as const;
 
 /** The Admin menu and the breadcrumb's back link, rendered by `views/partials/admin-nav.eta`. */
 export interface AdminNav {
@@ -171,8 +185,15 @@ const ADMIN_TABS = {
     label: "Tastings",
     items: [
       { label: "Parties", href: "/admin/tastings" },
-      { label: "Solo", href: "/admin/tastings/solo" },
       { label: "History", href: "/admin/tastings/history" },
+    ],
+  },
+  judging: {
+    label: "BJCP Judging",
+    items: [
+      { label: "Sessions", href: "/admin/judging" },
+      { label: "Solo", href: "/admin/judging/solo" },
+      { label: "History", href: "/admin/judging/history" },
     ],
   },
   "keg-room": {

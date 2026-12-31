@@ -1392,10 +1392,6 @@
     block-size: 0.75rem;
   }
 
-  .party-review > .party-bar {
-    margin: 0;
-  }
-
   .party-bar h3,
   .party-bar p {
     margin: 0;
@@ -1404,12 +1400,6 @@
   .party-spread {
     margin: 0;
     padding-inline-start: var(--space-5);
-  }
-
-  .party-reject {
-    display: grid;
-    gap: var(--space-3);
-    justify-items: start;
   }
 
   .party-section[hidden] {
@@ -1456,8 +1446,16 @@
     margin-block: 0;
   }
 
+  /* A page for a screen across the room, so it sits in the middle and its code is large. */
   .party-presentation {
-    max-inline-size: 54rem;
+    display: grid;
+    align-content: center;
+    min-block-size: 100dvh;
+    max-inline-size: 64rem;
+  }
+
+  .party-presentation:focus {
+    outline: none;
   }
 
   .party-presentation h1 {
@@ -1473,7 +1471,8 @@
   }
 
   .party-presentation__join img {
-    inline-size: min(100%, 18rem);
+    inline-size: 24rem;
+    max-inline-size: 100%;
     block-size: auto;
     image-rendering: pixelated;
   }

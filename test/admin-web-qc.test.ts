@@ -1,3 +1,4 @@
+import type { TapWarsView } from "../src/shared/web/admin-tap-wars.ts";
 import type { AdminOverview } from "../src/shared/web/admin.ts";
 import type { BeverageDetailView, BeverageListView } from "../src/shared/web/admin-beverages.ts";
 import type { NewTapView, TapDetailView, TapListView } from "../src/shared/web/admin-taps.ts";
@@ -1207,16 +1208,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.deepEqual([listedTap?.tapNumber, listedTap?.name], [3, "QC Tap"]);
   assert.ok(listedTap?.vessel);
   assert.equal("gasType" in listedTap, false);
-  const tapWarsResponse = await fetch(`${base}/admin/tap-wars`, { headers: getHeaders });
+  const tapWarsResponse = await fetch(`${base}/api/admin/tap-wars/view`, { headers: getHeaders });
   assert.equal(tapWarsResponse.status, 200);
-  const tapWarsHtml = await tapWarsResponse.text();
-  assert.match(tapWarsHtml, /Start a Tap War/);
-  // Fewer than two eligible Taps: the setup note replaces the pair and Start forms, so no
-  // control shows that can't be used (#253).
-  assert.match(tapWarsHtml, /You need two Taps with a Filled Keg/);
-  assert.doesNotMatch(tapWarsHtml, /data-tap-wars-start|data-tap-wars-selector/);
-  assert.match(tapWarsHtml, /href="\/admin\/keg-room"/);
-  assert.match(tapWarsHtml, /href="\/admin\/taps"/);
+  const tapWars = (await tapWarsResponse.json()) as TapWarsView;
+  // Fewer than two eligible Taps: the page shows a setup note instead of the Start form (#253).
+  // tap-wars-mystery.spec.ts reads that note and its links.
+  assert.equal(tapWars.current, null);
+  assert.ok(tapWars.eligible.length < 2);
   // Text stays text in JSON; the browser never reads it as markup.
   assert.equal(identityTap.configuration.gasType, "CO2 & <tag>");
   assert.equal(identityTap.configuration.units.pressure, "kPa");

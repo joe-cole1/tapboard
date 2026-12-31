@@ -1,25 +1,28 @@
-import { openSoloSnapshot, sealSoloSnapshot } from "../../judging/solo-snapshot.ts";
-import { randomUUID } from "node:crypto";
-import { requireUuid, validationError } from "../../../shared/validation.ts";
+import type { IncomingMessage } from "node:http";
+import { CATALOGS } from "../../../shared/judging/catalog.ts";
 import { readEntry } from "../../../shared/judging/entry.ts";
 import { wholePoint } from "../../../shared/judging/scoring.ts";
-import type { JudgingEntry } from "../../../shared/judging/types.ts";
+import type { JudgingSnapshot } from "../../../shared/judging/types.ts";
+import { ApplicationError } from "../../../shared/errors.ts";
+import { requireUuid, validationError } from "../../../shared/validation.ts";
+import type { MovedView } from "../../../shared/web/admin-beverages.ts";
+import type {
+  JudgingSetup,
+  SoloSheetView,
+  SoloStartView,
+} from "../../../shared/web/admin-judging.ts";
+import { missingJudging } from "../../judging/service.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
-import { captureSnapshot, evaluationView, setupView } from "../judging-view.ts";
+import { captureSnapshot, judgeEditor, setupView } from "../judging-view.ts";
 import { requestUrl } from "./context.ts";
-import {
-  registerAdminAction,
-  registerAdminFormPage,
-  registerAdminGet,
-  type AdminPageRequest,
-  type RefusedForm,
-} from "./http.ts";
-import { renderAdmin } from "./layout.ts";
+import { registerAdminGet } from "./http.ts";
+import { timestampLabel } from "./presentation.ts";
+import { sendAdminShell } from "./shell.ts";
+import { registerFormAction, registerView } from "./views.ts";
 
-const root = "/admin/tastings";
-export const soloPath = root + "/solo";
-const evaluate = soloPath + "/:id";
+export const soloPath = "/admin/tastings/solo";
 const start = soloPath + "/start";
+const evaluate = soloPath + "/:id";
 export const judgingFormLimits = { maxBytes: 260_000, maxFields: 150 };
 
 export function revisionRequest(form: Readonly<Record<string, string>>) {
@@ -34,146 +37,173 @@ export function revisionRequest(form: Readonly<Record<string, string>>) {
   };
 }
 
+/** The setup form for a beverage, with the style that its own style name suggests. */
+export function judgingSetup(
+  beverage: { readonly beverageType: string; readonly style: string | null },
+  query: URLSearchParams,
+): JudgingSetup {
+  const format = query.get("format");
+  const { formats, styles, selectedStyle, servings, ...setup } = setupView(
+    beverage.beverageType,
+    beverage.style,
+    format !== null && Object.hasOwn(CATALOGS, format)
+      ? (format as keyof typeof CATALOGS)
+      : undefined,
+    query.get("styleId"),
+  );
+  const label = ({ code, name, kind }: (typeof styles)[number]) =>
+    `${code} · ${name}${kind === "provisional" ? " (provisional)" : ""}`;
+  return {
+    formats,
+    format: setup.format,
+    styles: styles.map((style) => ({ id: style.id, label: label(style) })),
+    style: selectedStyle
+      ? {
+          id: selectedStyle.id,
+          label: label(selectedStyle),
+          declarations: selectedStyle.declarations.map(({ key, label, required, options }) => ({
+            key,
+            label,
+            required,
+            options: options ?? null,
+          })),
+        }
+      : null,
+    servings,
+  };
+}
+
+/** The keg that was judged, and how old the beverage was. */
+export function contextFacts(
+  snapshot: JudgingSnapshot,
+  timeZone: string,
+): SoloSheetView["context"] {
+  const facts: readonly (readonly [string, string | number | null])[] = [
+    ["Recorded", timestampLabel(snapshot.evaluatedAt, timeZone)],
+    ["Filled Keg", snapshot.kegNumber && `Keg ${snapshot.kegNumber}`],
+    ["Tap", snapshot.tapNumber && `Tap ${snapshot.tapNumber}`],
+    ["Days since brewing", snapshot.daysSinceBrew],
+    ["Days since filling", snapshot.daysSinceFill],
+    ["Days since tapping", snapshot.daysSinceTap],
+  ];
+  return facts.flatMap(([label, value]) =>
+    value === null ? [] : [[label, String(value)] as const],
+  );
+}
+
 export function registerAdminJudging(d: WebRouteDependencies) {
   const service = d.judgingService;
 
-  function renderSetup({ request, response, context }: AdminPageRequest, refused?: RefusedForm) {
-    const q = requestUrl(request).searchParams;
-    const beverageId = requireUuid(q.get("beverage") ?? refused?.form.beverage, "beverage");
-    const { effectivePresentation: beverage } = d.beverageService.getBeverage(beverageId);
-    const value = q.get("format") ?? refused?.form.format;
-    const format = value === "beer" || value === "mead" || value === "cider" ? value : undefined;
-    const selected = q.get("styleId") ?? refused?.form.styleId;
-    const assignment = d.tapService
+  /** Null once that Filled Keg is deleted, so a sheet begun before that can still be saved. */
+  function judgedFill(value: string, beverageId: string): string | null {
+    const id = requireUuid(value, "fill");
+    try {
+      if (d.fillService.getFill(id).beverageId === beverageId) return id;
+    } catch (error) {
+      if (error instanceof ApplicationError && error.code === "fill.not_found") return null;
+      throw error;
+    }
+    throw validationError("fill", "Choose a Filled Keg that belongs to this beverage.");
+  }
+
+  function startView(request: IncomingMessage): SoloStartView | MovedView {
+    const query = requestUrl(request).searchParams;
+    const id = requireUuid(query.get("beverage"), "beverage");
+    const { effectivePresentation: beverage } = d.beverageService.getBeverage(id);
+    // A sheet whose save was not confirmed can turn out to be saved.
+    const evaluation = query.get("evaluation");
+    if (evaluation !== null && service.isSaved(requireUuid(evaluation, "evaluation")))
+      return { moved: `${soloPath}/${evaluation}` };
+    const asked = query.get("fill");
+    const onTap = d.tapService
       .listTaps()
-      .filter((tap) => tap.activeAssignment?.beverageId === beverageId);
-    renderAdmin(d, response, request, context, "/admin/judging-setup", "Start judging", root, {
-      start,
-      beverage,
-      beverageId,
-      fillId:
-        q.get("fill") ??
-        refused?.form.fill ??
-        (assignment.length === 1 ? assignment[0]?.activeAssignment?.fillId : "") ??
-        "",
-      setup: setupView(beverage.beverageType, beverage.style, format, selected),
-      casualQuery: q.get("casual") ?? "",
-      casualHref:
-        "/admin/beverages/" +
-        beverageId +
-        "/taste" +
-        (q.get("casual") ? "?" + q.get("casual") : "?start=1"),
-      refused,
-    });
+      .flatMap(({ tapNumber, activeAssignment }) =>
+        activeAssignment?.beverageId === id
+          ? [{ fillId: activeAssignment.fillId, label: `Tap ${tapNumber}` }]
+          : [],
+      );
+    const fillId = asked ?? (onTap.length === 1 ? onTap[0]!.fillId : "");
+    const setup = judgingSetup(beverage, query);
+    return {
+      documentTitle: "Solo scoresheet · BJCP Judging",
+      beverage: { id, name: beverage.name },
+      fillId: fillId ? (judgedFill(fillId, id) ?? "") : "",
+      kegs: onTap.length > 1 ? onTap : [],
+      setup,
+      editor: setup.style
+        ? judgeEditor(
+            readEntry({ format: setup.format, styleId: setup.style.id, serving: "Draft" }),
+          )
+        : null,
+    };
   }
 
-  function firstForm(
-    page: AdminPageRequest,
-    fields: Readonly<Record<string, string>>,
-    refused?: RefusedForm,
-  ) {
-    const { request, response, context } = page;
-    const beverageId = requireUuid(fields.beverage, "beverage");
-    const id = fields.evaluationId
-      ? requireUuid(fields.evaluationId, "evaluationId")
-      : randomUUID();
-    const fillId = fields.fill ? requireUuid(fields.fill, "fill") : null;
-    if (fillId && d.fillService.getFill(fillId).beverageId !== beverageId)
-      throw validationError("fill", "Choose a Filled Keg that belongs to this beverage.");
-    const snapshot =
-      fields.snapshot && fields.signature
-        ? openSoloSnapshot(fields.snapshot, fields.signature, context.sessionToken, id, beverageId)
-        : captureSnapshot(d, beverageId, fillId, readEntry(fields), new Date().toISOString());
-    const entry = snapshot.entry as JudgingEntry;
-    const seal = sealSoloSnapshot(snapshot, context.sessionToken, id, beverageId);
-    const setupFields = [
-      { key: "beverage", value: beverageId },
-      { key: "casual", value: fields.casual ?? "" },
-      { key: "snapshot", value: seal.payload },
-      { key: "signature", value: seal.signature },
-    ];
-    renderAdmin(d, response, request, context, "/admin/judging-sheet", "BJCP Scoring", root, {
-      editor: evaluationView(entry, undefined, undefined, fields),
-      path: soloPath + "/" + id,
-      draftKey: "solo:" + id + ":0",
-      setupFields,
-      beverage: snapshot.name,
-      casualHref: "/admin/beverages/" + beverageId + "/taste?" + (fields.casual || "start=1"),
-      refused,
-    });
+  function sheetView(id: string, request: IncomingMessage): SoloSheetView {
+    const { evaluation, snapshot, history } = service.solo(requireUuid(id, "evaluation"));
+    const entry = snapshot.entry!;
+    const asked = requestUrl(request).searchParams.get("revision");
+    const older =
+      asked === null ? history[0] : history.find(({ revision }) => String(revision) === asked);
+    if (!older) missingJudging();
+    const readout = judgeEditor(entry, evaluation, older);
+    return {
+      documentTitle: `${snapshot.name} · Solo scoresheet`,
+      beverage: { id: evaluation.beverageId, name: snapshot.name },
+      editor: judgeEditor(entry, evaluation, history[0]),
+      older:
+        older === history[0]
+          ? null
+          : {
+              revision: older.revision,
+              scoring: readout.scoring,
+              sheet: readout.sheet,
+              total: readout.total,
+              rank: readout.rank,
+            },
+      history: history.map(({ revision, total }) => ({ revision, total })),
+      saves: history.map(({ submissionId }) => submissionId),
+      context: contextFacts(snapshot, d.displayService.getSettings().timeZone),
+    };
   }
 
-  function existing(page: AdminPageRequest, refused?: RefusedForm) {
-    const { request, response, context, params } = page;
-    const id = requireUuid(params.id, "evaluation");
-    const { evaluation, snapshot, history } = service.solo(id);
-    const entry = snapshot.entry as JudgingEntry;
-    const q = requestUrl(request).searchParams;
-    const revision = q.get("revision");
-    const selected = revision
-      ? history.find((row) => String(row.revision) === revision)
-      : history[0];
-    const path = soloPath + "/" + id;
-    renderAdmin(d, response, request, context, "/admin/judging-sheet", "BJCP Scoring", root, {
-      editor: evaluationView(entry, evaluation, selected, refused?.form),
-      beverage: snapshot.name,
-      path,
-      draftKey: "solo:" + id + ":" + (selected?.revision ?? 0),
-      history,
-      clearDraft:
-        q.get("notice") === "Evaluation saved." && history[0]
-          ? "solo:" + id + ":" + (history[0].revision - 1)
-          : null,
-      previous: !!revision && revision !== String(history[0]?.revision),
-      printHref: path + "/print" + (revision ? "?revision=" + revision : ""),
-      snapshot,
-      setupFields: [{ key: "beverage", value: evaluation.beverageId }],
-      casualHref: "/admin/beverages/" + evaluation.beverageId + "/taste?start=1",
-      startHref: start + "?beverage=" + evaluation.beverageId,
-      refused,
-    });
-  }
-
-  registerAdminGet(d, start, (request, response, context, params) =>
-    renderSetup({ request, response, context, params }),
-  );
-  registerAdminFormPage(d, start + "/sheet", {
-    returnPath: () => soloPath,
-    failure: "The judging setup could not be opened.",
-    readFormOptions: judgingFormLimits,
-    act: (form) => form,
-    page: (form, page) => firstForm(page, form),
+  registerAdminGet(d, start, (_request, response) => sendAdminShell(d, response));
+  registerView(d, `/api${start}/view`, (_params, request) => startView(request));
+  registerAdminGet(d, evaluate, (_request, response, _context, params) => {
+    service.solo(requireUuid(params.id, "evaluation"));
+    sendAdminShell(d, response);
   });
-  registerAdminGet(d, evaluate, (request, response, context, params) =>
-    existing({ request, response, context, params }),
-  );
-  registerAdminAction(
+  registerView(d, `/api${evaluate}/view`, (params, request) => sheetView(params.id!, request));
+  registerFormAction(
     d,
     evaluate,
-    (params) => soloPath + "/" + params.id,
-    (form, context, params) => {
+    (params) => `${soloPath}/${params.id}`,
+    (form, _context, params) => {
       const id = requireUuid(params.id, "evaluation");
       const beverageId = requireUuid(form.beverage, "beverage");
       const input = revisionRequest(form);
-      const snapshot =
-        input.expectedRevision === 0
-          ? openSoloSnapshot(
-              form.snapshot ?? "",
-              form.signature ?? "",
-              context.sessionToken,
-              id,
-              beverageId,
-            )
-          : null;
-      service.saveSolo(id, beverageId, snapshot, input);
+      const fillId = form.fill ? judgedFill(form.fill, beverageId) : null;
+      service.saveSolo(
+        id,
+        beverageId,
+        // The first save records what was judged, and when.
+        input.expectedRevision === 0 && !service.isSaved(id)
+          ? captureSnapshot(d, beverageId, fillId, readEntry(form), new Date().toISOString())
+          : null,
+        input,
+      );
     },
-    "Evaluation saved.",
-    judgingFormLimits,
-    undefined,
-    (page, refused) => {
-      if (refused.form.expectedRevision === "0") {
-        firstForm(page, { ...refused.form, evaluationId: page.params.id! }, refused);
-      } else existing(page, refused);
+    {
+      notice: "Evaluation saved.",
+      apiPath: `/api${evaluate}/actions/save`,
+      form: judgingFormLimits,
+      maxBytes: judgingFormLimits.maxBytes,
+      record: (params) => {
+        const [latest] = service.solo(requireUuid(params.id, "evaluation")).history;
+        return {
+          current: { total: latest!.total, sheet: latest!.sheet },
+          revision: latest!.revision,
+        };
+      },
     },
   );
 }

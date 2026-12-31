@@ -40,6 +40,7 @@ const HEADING_PAGES = [
   "/admin/keg-room/kegs/new",
   "/admin/keg-room/fills/new",
   "/admin/tap-wars",
+  "/admin/mystery-taps",
   "/admin/connections/default",
   "/admin/connections/new",
   "/admin/connections/new/webhook",

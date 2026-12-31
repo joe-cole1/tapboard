@@ -344,6 +344,10 @@ test("a keg is weighed on a free Tap's scale, also after its connection was lost
     await page.goto(`${KEGS}/${id}`);
     await page.getByRole("link", { name: "Weigh this empty keg" }).click();
     expect(streams).toHaveLength(0);
+    await expect(page.getByRole("heading", { name: "Weigh Keg 9307" })).toBeVisible();
+    // Without another free scale, that page follows this one by itself. Count the next page alone.
+    await page.goto("about:blank");
+    streams.length = 0;
     // Any other free scale makes the page ask which one it is.
     await page.goto(`${KEGS}/${id}/weigh?tap=${tapId}`);
     const use = page.getByRole("button", { name: "Use this weight" });

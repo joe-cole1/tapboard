@@ -3,42 +3,16 @@ import type {
   CasualForm,
   CasualPage,
   JudgingPage,
-  PartyComparison,
   RecoveryPage,
 } from "../../src/shared/web/party.ts";
-import { Entry, JudgingForm, JudgingReadout } from "./JudgingForm.tsx";
-
-function capitalize(word: string) {
-  return (word[0]?.toUpperCase() ?? "") + word.slice(1);
-}
-
-function StyleRange({
-  bar,
-}: {
-  readonly bar: {
-    readonly stops: readonly string[];
-    readonly style?: { readonly first: number; readonly last: number } | undefined;
-  };
-}) {
-  const range = bar.style;
-  if (!range) return null;
-  return (
-    <div class="taste-steps taste-range" aria-hidden="true">
-      {bar.stops.map((stop, index) => (
-        <span
-          key={stop}
-          class={
-            index < range.first || index > range.last
-              ? ""
-              : index < range.last
-                ? "taste-range__segment taste-range__segment--join"
-                : "taste-range__segment"
-          }
-        />
-      ))}
-    </div>
-  );
-}
+import { Entry, JudgingForm, JudgingReadout } from "../shared/JudgingForm.tsx";
+import {
+  capitalize,
+  Comparison,
+  Credit,
+  JudgingResult,
+  StyleRange,
+} from "../shared/PartyResult.tsx";
 
 function Casual({
   form,
@@ -184,133 +158,6 @@ function Casual({
   );
 }
 
-function Words({
-  title,
-  words,
-}: {
-  readonly title: string;
-  readonly words: readonly string[] | null | undefined;
-}) {
-  if (!words) return null;
-  return (
-    <div>
-      <h3 class="flavor-profile__title">{title}</h3>
-      {words.length ? (
-        <ul class="flavor-notes">
-          {words.map((word) => (
-            <li key={word}>{capitalize(word)}</li>
-          ))}
-        </ul>
-      ) : (
-        <p>None of these</p>
-      )}
-    </div>
-  );
-}
-
-function Comparison({ bars, group, words, approved }: PartyComparison) {
-  const groupLabel = approved ? "Party result" : "Group median";
-  return (
-    <section class="card party-card party-comparison" aria-labelledby="party-comparison-title">
-      <h2 id="party-comparison-title" class="flavor-profile__title">
-        Your tasting
-      </h2>
-      {group && !approved && <p class="muted">Provisional group results</p>}
-      {bars.length > 0 && (
-        <ul class="taste-legend" aria-label="What the bars show">
-          {bars.some((bar) => bar.choice !== undefined) && (
-            <li class="taste-legend__item">
-              <span class="taste-key taste-brick--chosen" aria-hidden="true" /> Your choice
-            </li>
-          )}
-          {bars.some((bar) => bar.result) && (
-            <li class="taste-legend__item">
-              <span class="taste-key party-group-marker" aria-hidden="true" /> {groupLabel}
-            </li>
-          )}
-          {bars.some((bar) => bar.style) && (
-            <li class="taste-legend__item">
-              <span class="taste-range-key" aria-hidden="true" /> Usual for the style
-            </li>
-          )}
-        </ul>
-      )}
-      {bars.map((bar) => (
-        <section class="flavor-result" key={bar.label}>
-          <div class="taste-line">
-            <h3>{bar.label}</h3>
-            {bar.result && <span class="muted">{bar.result.count} answers</span>}
-          </div>
-          <div class="taste-steps" aria-hidden="true">
-            {bar.stops.map((stop, index) => (
-              <span
-                key={stop}
-                class="taste-brick"
-                data-own-stop={index === bar.choice}
-                data-group-stop={bar.result?.stops.some((value) => value === index) ?? false}
-              />
-            ))}
-          </div>
-          <StyleRange bar={bar} />
-          <div class="taste-line muted">
-            <small>{bar.stops[0]}</small>
-            <small>{bar.stops.at(-1)}</small>
-          </div>
-          <ul class="party-bar-values">
-            {bar.choice !== undefined && (
-              <li>
-                <strong>Your choice</strong> · {bar.stops[bar.choice]}
-              </li>
-            )}
-            {bar.result && (
-              <li>
-                <strong>{groupLabel}</strong> ·{" "}
-                {bar.result.stops.map((stop) => bar.stops[stop]).join(" or ")}
-              </li>
-            )}
-            {bar.style && (
-              <li>
-                <strong>Usual for the style</strong> · {bar.style.label}
-              </li>
-            )}
-          </ul>
-          {bar.result?.spread && (
-            <details class="disclosure">
-              <summary>Show {bar.label} spread</summary>
-              <ul class="party-spread">
-                {bar.result.spread.map((count, index) =>
-                  count ? (
-                    <li key={index}>
-                      {count} of {bar.result?.count} said {bar.stops[index]}
-                    </li>
-                  ) : null,
-                )}
-              </ul>
-            </details>
-          )}
-        </section>
-      ))}
-      <Words title="Your flavor words" words={words} />
-      <Words title="Group flavor words" words={group?.words} />
-    </section>
-  );
-}
-
-function Credit({ source }: { readonly source?: string | undefined }) {
-  const guidelines = "https://www.bjcp.org/bjcp-style-guidelines/";
-  return (
-    <footer class="party-credit">
-      <p class="muted taste-credit">
-        Style reference <a href={source ?? guidelines}>BJCP 2021 Beer Style Guidelines</a>.
-      </p>
-      <p class="muted taste-credit">
-        Used with permission. Copyright 2021, Beer Judge Certification Program, Inc. Current
-        guidelines are available at <a href={guidelines}>bjcp.org</a>.
-      </p>
-    </footer>
-  );
-}
-
 export function Party({ initial }: { readonly initial: CasualPage }) {
   const [party, setParty] = useState(initial);
   const refresh = party.refreshHref;
@@ -405,7 +252,7 @@ export function Party({ initial }: { readonly initial: CasualPage }) {
               </a>
             </div>
           </div>
-          <Comparison {...party.comparison} />
+          <Comparison title="Your tasting" {...party.comparison} />
         </>
       ) : (
         <div class="card party-card">
@@ -455,30 +302,32 @@ export function Judging({ party }: { readonly party: JudgingPage }) {
             )}
             {party.entry && (
               <>
-                <nav class="tabs" aria-label="Evaluation sections">
-                  <ul class="tabs__list">
-                    {(party.scoring === "open" || party.hasSheet) && (
+                {party.casual && (
+                  <nav class="tabs" aria-label="Evaluation sections">
+                    <ul class="tabs__list">
+                      {(party.scoring === "open" || party.hasSheet) && (
+                        <li>
+                          <a
+                            class="tabs__link"
+                            href={path + "?section=scoring"}
+                            aria-current={party.section === "scoring" ? "page" : undefined}
+                          >
+                            BJCP Scoring{party.hasSheet && " · Saved"}
+                          </a>
+                        </li>
+                      )}
                       <li>
                         <a
                           class="tabs__link"
-                          href={path + "?section=scoring"}
-                          aria-current={party.section === "scoring" ? "page" : undefined}
+                          href={path + "?section=casual"}
+                          aria-current={party.section === "casual" ? "page" : undefined}
                         >
-                          BJCP Scoring{party.hasSheet && " · Saved"}
+                          Tasting{party.comparison && " · Saved"}
                         </a>
                       </li>
-                    )}
-                    <li>
-                      <a
-                        class="tabs__link"
-                        href={path + "?section=casual"}
-                        aria-current={party.section === "casual" ? "page" : undefined}
-                      >
-                        Tasting{party.comparison && " · Saved"}
-                      </a>
-                    </li>
-                  </ul>
-                </nav>
+                    </ul>
+                  </nav>
+                )}
                 <Entry entry={party.entry} />
                 {party.scoring === "closed" && !party.hasSheet && <p>Judging is closed.</p>}
               </>
@@ -501,7 +350,7 @@ export function Judging({ party }: { readonly party: JudgingPage }) {
                       </a>
                     </p>
                   )}
-                  <Comparison {...party.comparison} />
+                  <Comparison title="Your tasting" {...party.comparison} />
                 </>
               ) : (
                 <p>Casual voting is closed.</p>
@@ -531,9 +380,7 @@ export function Judging({ party }: { readonly party: JudgingPage }) {
                     </a>
                   </p>
                 </>
-              ) : (
-                <p>Judging is closed.</p>
-              ))
+              ) : null)
             )}
             {party.hasSheet && !party.publicationVersion && (
               <p class="notice">
@@ -543,47 +390,11 @@ export function Judging({ party }: { readonly party: JudgingPage }) {
             {party.hasSheet && !!party.publicationVersion && !result && (
               <p class="notice">Published results are limited to personal sheets here.</p>
             )}
-            {result && (
-              <section class="card party-section" aria-label="Judging result">
-                <p>
-                  <strong>
-                    {result.headline} / 50 · {result.classification}
-                  </strong>
-                </p>
-                <p>
-                  {result.count} accepted {result.count === 1 ? "sheet" : "sheets"}
-                </p>
-                {result.wideSpread && <p>Judges’ scores differ by more than seven points.</p>}
-                <dl>
-                  {result.consensus !== null && (
-                    <>
-                      <dt>Agreed consensus</dt>
-                      <dd>{result.consensus}</dd>
-                    </>
-                  )}
-                  <dt>Arithmetic average</dt>
-                  <dd>{result.average.toFixed(2)}</dd>
-                  {Object.entries(result.categories).map(([key, value]) => {
-                    const category = editor?.scoring.categories.find(
-                      (category) => category.key === key,
-                    );
-                    return (
-                      <div key={key}>
-                        <dt>
-                          {category?.label ??
-                            (key === "overall" ? "Overall Impression" : capitalize(key))}
-                        </dt>
-                        <dd>{value.toFixed(2)}</dd>
-                      </div>
-                    );
-                  })}
-                </dl>
-              </section>
-            )}
+            {result && <JudgingResult result={result} categories={editor?.scoring.categories} />}
             <section class="party-section">
               <p>
                 <a class="text-link" href={path}>
-                  Refresh party
+                  Refresh this page
                 </a>
               </p>
               {party.receipt && (
@@ -643,7 +454,7 @@ export function Recovery({ party }: { readonly party: RecoveryPage }) {
       {party.clearDraft && <span data-clear-draft={party.clearDraft} hidden />}
       {party.landing ? (
         <>
-          <h1>Recover your tasting</h1>
+          <h1>Return to your evaluation</h1>
           <form method="post" action="/party/recover" data-redeem>
             <p role="status" data-redeem-status>
               Opening your private recovery link…
@@ -655,9 +466,7 @@ export function Recovery({ party }: { readonly party: RecoveryPage }) {
         <>
           <h1>Your evaluation is saved</h1>
           <p>Receipt #{party.receipt}</p>
-          <p>
-            Save this private link to return to the tasting or move your session to another device.
-          </p>
+          <p>Save this private link to come back later or to continue on another device.</p>
           <label class="field">
             Private recovery link
             <input data-recovery-link type="text" readOnly value={party.recoveryLink} />
@@ -673,7 +482,7 @@ export function Recovery({ party }: { readonly party: RecoveryPage }) {
             </button>
             {party.path && (
               <a class="button button--primary button--touch" href={party.path}>
-                Return to tasting
+                Return to my evaluation
               </a>
             )}
           </div>

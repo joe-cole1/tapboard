@@ -53,7 +53,6 @@ function Setup({ view, ...bindings }: FormBindings & { view: TasteSetupView }) {
   const [recipe, setRecipe] = useState(view.showRecipe);
   const [style, setStyle] = useState(view.showStyle);
   const [isPublic, setIsPublic] = useState(view.isPublic);
-  const [structured, setStructured] = useState(false);
   return (
     <>
       <form
@@ -69,13 +68,7 @@ function Setup({ view, ...bindings }: FormBindings & { view: TasteSetupView }) {
             ...(style ? { style: "1" } : {}),
             public: flag(isPublic),
           });
-          if (!structured) {
-            route(`${path}/taste?${query.toString()}`);
-            return;
-          }
-          // BJCP scoring has pages of its own.
-          query.set("structured", "1");
-          location.assign(`${path}/taste?${query.toString()}`);
+          route(`${path}/taste?${query.toString()}`);
         }}
       >
         {view.beer && (
@@ -103,9 +96,6 @@ function Setup({ view, ...bindings }: FormBindings & { view: TasteSetupView }) {
           help="Updates the guest Story when this drink is on tap."
         >
           Public tasting
-        </Switch>
-        <Switch checked={structured} onChange={setStructured}>
-          BJCP Scoring
         </Switch>
         <button type="submit" class={primary}>
           Start tasting

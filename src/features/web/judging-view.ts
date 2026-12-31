@@ -8,16 +8,19 @@ import {
   QUALIFICATIONS,
   QUALITY_BANDS,
   COURTESY_MINIMUM,
+  DISCUSSION_SPREAD,
   SCALE_LEVELS,
   SCORESHEETS,
   SERVING_FORMATS,
   classification,
 } from "../../shared/judging/scoring.ts";
+import type { GuestJudgingResult, JudgeEditor } from "../../shared/web/party.ts";
 import type {
   Evaluation,
   JudgingEntry,
   JudgingSnapshot,
   Revision,
+  Statistics,
 } from "../../shared/judging/types.ts";
 
 function elapsedDays(at: string, from: string | null | undefined) {
@@ -111,5 +114,33 @@ export function evaluationView(
     scaleLevels: SCALE_LEVELS,
     bands: QUALITY_BANDS,
     courtesy: COURTESY_MINIMUM,
+  };
+}
+
+/** A sheet for a page's data. It names its judge; the rest of the profile is only for a print. */
+export function judgeEditor(...input: Parameters<typeof evaluationView>): JudgeEditor {
+  const { judge, ...editor } = evaluationView(...input);
+  return { ...editor, judge: judge && { displayName: judge.displayName, status: judge.status } };
+}
+
+/** What guests see of a published result: never one judge's own score. */
+export function guestResult({
+  headline,
+  classification,
+  count,
+  consensus,
+  average,
+  categories,
+  maximum,
+  minimum,
+}: Statistics): GuestJudgingResult {
+  return {
+    headline,
+    classification,
+    count,
+    consensus,
+    average,
+    categories,
+    wideSpread: maximum - minimum > DISCUSSION_SPREAD,
   };
 }

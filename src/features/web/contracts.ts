@@ -270,9 +270,12 @@ export type RegisterTagPagesDependencies = Pick<
 export type RegisterTapWarsPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
+  | "canonicalOrigin"
   | "displayService"
+  | "idempotency"
   | "liveUpdates"
   | "logger"
+  | "publicShell"
   | "publicTapWarsService"
   | "renderer"
   | "router"
@@ -400,7 +403,14 @@ export type RegisterConnectionMutationsDependencies = Pick<
 >;
 export type RegisterTapWarsMutationsDependencies = Pick<
   WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "logger" | "router" | "tapService" | "tapWarsService"
+  | "authService"
+  | "canonicalOrigin"
+  | "idempotency"
+  | "logger"
+  | "publicShell"
+  | "router"
+  | "tapService"
+  | "tapWarsService"
 >;
 export type TapWarMysteryDependencies = Pick<WebRouteDependencies, "tapService" | "tapWarsService">;
 export type RenderTapDetailDependencies = Pick<

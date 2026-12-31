@@ -6,6 +6,36 @@ import type { ActionReply, FormBindings } from "./forms.tsx";
 import { isAdminPage, withoutMessage } from "./navigation.ts";
 import { AdminRequestError, interrupted, requestMessage, type AdminClient } from "./session.ts";
 
+export const EVENTS = { label: "Events", href: "/admin/sections/events" };
+
+/** Opens an address in the console, or as a document of its own when the console has no such page. */
+export function useOpen(): (address: string, isReplaced?: boolean) => void {
+  const { route } = useLocation();
+  return (address, isReplaced = false) => {
+    const { pathname } = new URL(address, location.origin);
+    if (isAdminPage(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);
+    else if (isReplaced) location.replace(address);
+    else location.assign(address);
+  };
+}
+
+/** Runs every five seconds while the page is on screen, and as soon as it is again. */
+export function useWhileShown(run: () => void): void {
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => {
+    const isDue = () => {
+      if (!document.hidden) latest.current();
+    };
+    const timer = window.setInterval(isDue, 5000);
+    document.addEventListener("visibilitychange", isDue);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", isDue);
+    };
+  }, []);
+}
+
 /** What every page of a section gets from the shell. */
 export interface PageProps {
   api: AdminClient;
@@ -59,6 +89,7 @@ export function AdminView<View extends object>({
   heading,
   title = heading,
   isLive = true,
+  follows,
   children,
 }: PageProps & {
   resource: string;
@@ -67,14 +98,16 @@ export function AdminView<View extends object>({
   title?: string;
   /** A page that follows changes made elsewhere. */
   isLive?: boolean;
+  /** Changes that only this page shows. */
+  follows?: { readonly value: number };
   children: (view: View, bindings: FormBindings) => ComponentChildren;
 }) {
-  const { route } = useLocation();
+  const open = useOpen();
   const [view, setView] = useState<View>();
   const [failure, setFailure] = useState<unknown>();
   const [reads, setReads] = useState(0);
   const [reply, setReply] = useState<ActionReply>();
-  const change = isLive ? api.overviewChanges.value + api.changes.value : 0;
+  const change = isLive ? api.overviewChanges.value + api.changes.value + (follows?.value ?? 0) : 0;
   const query = withoutMessage(url).split("?")[1];
   const address = resource + (query === undefined ? "" : "?" + query);
   const documentTitle = (view as { documentTitle?: string } | undefined)?.documentTitle ?? title;
@@ -115,12 +148,6 @@ export function AdminView<View extends object>({
     if (isShown && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, [isShown]);
 
-  function open(address: string, isReplaced = false) {
-    const { pathname } = new URL(address, location.origin);
-    if (isAdminPage(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);
-    else if (isReplaced) location.replace(address);
-    else location.assign(address);
-  }
   const refresh = () => setReads((count) => count + 1);
   const isHere = ({ path: next }: ActionReply) => next === path || next === withoutMessage(url);
   function done(result: ActionReply) {

@@ -22,7 +22,14 @@ test("Admin rail uses browser history, focuses main and hands off to public and 
     "script-src 'self'; style-src 'self'",
   );
   const rail = page.getByRole("navigation", { name: "Admin sections" });
-  await expect(rail.getByRole("link")).toHaveCount(9);
+  // Nine sections, and the pages of Events listed under it.
+  await expect(rail.locator(":scope > ul > li > a")).toHaveCount(9);
+  await expect(rail.locator("ul ul a")).toHaveText([
+    "Tastings",
+    "BJCP Judging",
+    "Tap Wars",
+    "Mystery Taps",
+  ]);
   const taps = rail.getByRole("link", { name: "Taps", exact: true });
   await taps.focus();
   await page.keyboard.press("Enter");

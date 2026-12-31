@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import type { TapConfiguration, TapFormUnits } from "../../src/shared/web/admin-taps.ts";
-import { Choice, Field } from "./forms.tsx";
+import { Field } from "./forms.tsx";
+import { Choice } from "../shared/components/Choice.tsx";
 
 export function TapSetupFields({
   units,

@@ -7,7 +7,6 @@ import {
   AdminLink,
   Badge,
   Breadcrumb,
-  Choice,
   danger,
   Field,
   primary,
@@ -15,6 +14,7 @@ import {
   Toggle,
   type FormBindings,
 } from "./forms.tsx";
+import { Choice } from "../shared/components/Choice.tsx";
 import { Confirmation, Ratings, Section, Tabs } from "./parts.tsx";
 
 type Tab<Name extends BeverageDetailView["tab"]> = FormBindings & {
@@ -760,8 +760,11 @@ function Flavor({ view, base, ...bindings }: Tab<"flavor">) {
           <AdminLink class={secondary} href={`/admin/tasting-parties?beverage=${beverage.id}`}>
             Start tasting party
           </AdminLink>
+          <AdminLink class={secondary} href={`/admin/tastings/solo/start?beverage=${beverage.id}`}>
+            Fill in a BJCP scoresheet
+          </AdminLink>
           <AdminLink class={secondary} href={`/admin/tastings/history?beverage=${beverage.id}`}>
-            Evaluation history
+            Party history
           </AdminLink>
         </div>
       </div>

@@ -67,7 +67,7 @@ export function registerTastings(d: WebRouteDependencies) {
     const tap = tapNumber(query.get("tap") ?? "");
     const fill = assignedTaps(beverage).find((item) => item.tapNumber === tap)?.activeAssignment
       ?.fillId;
-    const setup = new URLSearchParams({ beverage, casual: query.toString() });
+    const setup = new URLSearchParams({ beverage });
     if (fill) setup.set("fill", fill);
     return "/admin/tastings/solo/start?" + setup.toString();
   }

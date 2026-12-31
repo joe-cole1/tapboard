@@ -107,6 +107,7 @@ export async function saveLive(form: Locator, button: string): Promise<void> {
 /** Stops a running Tap War and dismisses its published result, so the next one can start. */
 export async function closeCurrentWar(page: Page): Promise<void> {
   await page.goto("/admin/tap-wars");
+  await waitForAdminView(page);
   const stop = page.getByRole("button", { name: "Stop Tap War" });
   if (await stop.count()) {
     await stop.click();
@@ -116,14 +117,15 @@ export async function closeCurrentWar(page: Page): Promise<void> {
   if (await dismiss.count()) {
     await dismiss.click();
     await expect(page.getByRole("heading", { name: "Start a Tap War" })).toBeVisible();
+    await expect(dismiss).toHaveCount(0);
   }
 }
 
-/** Starts a Tap War between fixture Taps 4 and 5. */
-export async function startWar(page: Page): Promise<void> {
+/** Starts a Tap War, between fixture Taps 4 and 5 unless a test names others. */
+export async function startWar(page: Page, firstTap = 4, secondTap = 5): Promise<void> {
   await page.goto("/admin/tap-wars");
   const selects = page.locator("[data-tap-wars-selector]");
-  for (const [index, tapNumber] of [4, 5].entries()) {
+  for (const [index, tapNumber] of [firstTap, secondTap].entries()) {
     const value = await selects
       .nth(index)
       .locator(`option[data-tap-number="${tapNumber}"]`)
@@ -131,9 +133,11 @@ export async function startWar(page: Page): Promise<void> {
     if (value === null) throw new Error(`Expected fixture Tap ${tapNumber}.`);
     await selects.nth(index).selectOption(value);
   }
-  // Without JavaScript the Start form gets the pair from the previewed page.
-  const update = page.getByRole("button", { name: "Update preview" });
-  if (await update.isVisible()) await update.click();
+  // "What guests see" shows the real banner for the chosen pair before the war starts.
+  const guest = page.locator("[data-tap-wars-guest-preview]");
+  await expect(guest.locator('[data-tap-wars-tap="1"]')).toHaveText(`Tap ${firstTap}`);
+  await expect(guest.locator('[data-tap-wars-tap="2"]')).toHaveText(`Tap ${secondTap}`);
+  await expect(guest.locator("[data-tap-wars-status]")).toHaveText("Tap Wars! Vote below");
   await page.getByRole("button", { name: "Start Tap War" }).click();
   await expect(page.getByRole("heading", { name: "Current Tap War" })).toBeVisible();
 }
@@ -417,3 +421,14 @@ export async function retireTapFixture(page: Page, id: string): Promise<void> {
   });
   expect(response.ok()).toBe(true);
 }
+
+const SCORES = ["Aroma", "Appearance", "Flavor", "Mouthfeel", "Overall Impression"];
+
+/** Gives every category of an open BJCP scoresheet the same score. */
+export async function fillSheet(page: Page, value: string): Promise<void> {
+  for (const name of SCORES) await page.getByRole("slider", { name: `${name} score` }).fill(value);
+  await page.getByLabel("Overall feedback").fill(`Scored ${value} throughout`);
+}
+
+export const submitSheet = (page: Page) =>
+  page.getByRole("button", { name: "Submit evaluation", exact: true }).first().click();

@@ -567,53 +567,6 @@ void test("the Tap Wars banner bar carries each side's title, tap and percentage
   assert.equal(bannerLabel(none, 2), "·");
 });
 
-void test("Admin Tap Wars meters carry each side's share in SVG geometry, not inline styles", () => {
-  for (const { votes, widths } of SPLITS) {
-    const split = tapWarPercentages(votes[0], votes[1]);
-    const html = createRenderer().render("/admin/tap-wars", {
-      page: {
-        title: "Tap Wars",
-        path: "/admin/tap-wars",
-        breadcrumbs: adminBreadcrumbs("/admin/tap-wars", "/admin/tap-wars", "Tap Wars"),
-        csrfToken: "safe",
-        themeColors: ADMIN_THEME_COLORS,
-      },
-      nav: adminNav("/admin/tap-wars", []),
-      tapWars: {
-        current: {
-          id: "00000000-0000-4000-8000-000000000175",
-          status: "active",
-          startedAt: "2026-11-14T12:00:00.000Z",
-          heading: {
-            title: "Current Tap War",
-            eyebrow: "Now accepting votes",
-            started: { datetime: "2026-11-14T12:00:00.000Z", label: "2026-11-14T12:00:00.000Z" },
-            badge: { label: "Voting open" },
-          },
-          totalVotes: votes[0] + votes[1],
-          isTie: split !== null && split.side1 === split.side2,
-          leaderSide: null,
-          competitors: [1, 2].map((side) => ({
-            side,
-            tapNumber: side + 3,
-            adminBeverageTitle: `Admin beverage ${side}`,
-            voteCount: votes[side - 1],
-            percentage: split === null ? null : side === 1 ? split.side1 : split.side2,
-            eligible: true,
-          })),
-        },
-        published: null,
-        publicVisible: null,
-        eligible: [],
-        history: [],
-      },
-    });
-    assertNoInlineStyles(html);
-    assert.deepEqual(meterSegment(html, "data-war-meter", 1), { x: 0, width: widths[0] });
-    assert.deepEqual(meterSegment(html, "data-war-meter", 2), { x: 0, width: widths[1] });
-  }
-});
-
 void test("no view template writes an inline style the CSP would block", async () => {
   const root = new URL("../views/", import.meta.url);
   const files = (await readdir(root, { recursive: true })).filter((file) => file.endsWith(".eta"));

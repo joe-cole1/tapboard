@@ -206,30 +206,32 @@ test("the Tap Wars Mystery switch saves live and redraws what guests see", async
   await closeCurrentWar(page);
   await startWar(page);
   const mystery = page.getByRole("switch", { name: "Mystery Tap for both Taps" });
-  const description = page.locator("#tap-wars-mystery-status");
+  const form = page.locator('form[action$="/actions/mystery"]');
+  const publicTitle = page.locator('[data-war-side="1"] .tap-wars-public-title');
   try {
-    await expect(mystery).toHaveAttribute("aria-checked", "false");
+    await expect(mystery).not.toBeChecked();
     const before = page.url();
     await mystery.click();
-    await expect(mystery).toHaveAttribute("aria-checked", "true");
-    await expect(page.locator("[data-tap-wars-mystery] [data-autosave-status]")).toHaveText(
+    await expect(mystery).toBeChecked();
+    await expect(form.locator("[data-autosave-status]")).toHaveText(
       "Mystery Tap is on for both Tap War Taps.",
     );
-    await expect(description).toContainText("Guests see “Mystery Tap” instead of either beer.");
-    await expect(page.locator('[data-war-public-title="1"]')).toHaveText("Mystery Tap");
+    await expect(form).toContainText("Guests see “Mystery Tap” instead of either beer.");
+    await expect(publicTitle).toHaveText("Public: Mystery Tap");
     expect(page.url()).toBe(before);
 
     await mystery.click();
-    await expect(mystery).toHaveAttribute("aria-checked", "false");
-    await expect(description).toContainText("Guests see both beers.");
-    await expect(page.locator('[data-war-public-title="1"]')).not.toHaveText("Mystery Tap");
+    await expect(mystery).not.toBeChecked();
+    await expect(form).toContainText("Guests see both beers.");
+    await expect(publicTitle).toHaveText("Public: Tap Wars Amber");
     await page.reload();
-    await expect(mystery).toHaveAttribute("aria-checked", "false");
+    await expect(mystery).not.toBeChecked();
   } finally {
     await page.goto("/admin/tap-wars");
-    if ((await mystery.getAttribute("aria-checked")) === "true") {
+    await expect(mystery).toBeVisible();
+    if (await mystery.isChecked()) {
       await mystery.click();
-      await expect(mystery).toHaveAttribute("aria-checked", "false");
+      await expect(mystery).not.toBeChecked();
     }
     await closeCurrentWar(page);
     await context.close();

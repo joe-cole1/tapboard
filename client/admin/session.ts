@@ -86,6 +86,8 @@ export class AdminClient {
   readonly generation = signal(0);
   readonly changes = signal(0);
   readonly overviewChanges = signal(0);
+  /** Votes come often, so only the Tap Wars page reads its data again for them. */
+  readonly tapWarChanges = signal(0);
   /** The server runs a newer build than this page. */
   readonly outdated = signal(false);
   readonly #buildId: string;
@@ -133,6 +135,7 @@ export class AdminClient {
     this.#closeStream();
     this.changes.value = 0;
     this.overviewChanges.value = 0;
+    this.tapWarChanges.value = 0;
     this.generation.value += 1;
   }
 
@@ -432,8 +435,8 @@ export class AdminClient {
           name === "resync"
         )
           this.changes.value += 1;
-        if (name !== "display.updated" && name !== "tap_wars.updated")
-          this.overviewChanges.value += 1;
+        if (name === "tap_wars.updated") this.tapWarChanges.value += 1;
+        else if (name !== "display.updated") this.overviewChanges.value += 1;
       });
     }
   }

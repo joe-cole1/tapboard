@@ -11,7 +11,6 @@ import {
   AdminLink,
   Badge,
   Breadcrumb,
-  Choice,
   danger,
   Field,
   secondary,
@@ -19,6 +18,7 @@ import {
   useAction,
   type FormBindings,
 } from "./forms.tsx";
+import { Choice } from "../shared/components/Choice.tsx";
 import {
   Blockers,
   Confirmation,
