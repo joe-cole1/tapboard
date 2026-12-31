@@ -23,7 +23,7 @@ import { cookieValue } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
 import { sendAdminShell } from "./shell.ts";
 
-export const ADMIN_SECTIONS = ["events", "insights", "display", "hardware", "sandbox"] as const;
+export const ADMIN_SECTIONS = ["events", "insights", "hardware", "sandbox"] as const;
 
 export function registerAdminFoundation(dependencies: WebRouteDependencies): void {
   const { router, authService, canonicalOrigin } = dependencies;
@@ -103,10 +103,11 @@ export function registerAdminFoundation(dependencies: WebRouteDependencies): voi
     sendJson(response, 200, { ...sessionBody(result.csrfToken) });
   });
 
-  // These sections were pages of links before Taps and Beverages had their own menu items.
+  // These sections were pages of links before their menu items led to the pages themselves.
   for (const [section, page] of [
     ["taps", "/admin/taps"],
     ["beers", "/admin/beverages"],
+    ["display", "/admin/display"],
   ] as const) {
     registerAdminGet(dependencies, `/admin/sections/${section}`, (_request, response) => {
       redirect(response, page);

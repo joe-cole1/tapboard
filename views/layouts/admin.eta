@@ -16,7 +16,7 @@
     <% } %>
   </head>
   <% const workspace = it.workspace || it.page.workspace; %>
-  <body class="admin-shell"<% if (workspace) { %> data-workspace-revision="<%= workspace.revision %>" data-workspace-enabled="<%= workspace.enabled %>"<% } %>>
+  <body class="admin-shell admin-palette"<% if (workspace) { %> data-workspace-revision="<%= workspace.revision %>" data-workspace-enabled="<%= workspace.enabled %>"<% } %>>
     <a class="skip-link" href="#main-content">Skip to content</a>
     <% if (workspace?.enabled) { %>
       <%~ include("/partials/simulation-banner") %>

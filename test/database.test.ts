@@ -455,6 +455,7 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 8, name: "independent-judging-publications" },
         { version: 9, name: "open-connector-signal-bindings" },
         { version: 10, name: "admin-idempotency" },
+        { version: 11, name: "tap-display-order" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);

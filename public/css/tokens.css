@@ -111,7 +111,7 @@
   }
   /* Spacing is recomputed in each palette scope so it follows that scope's density. */
   :root,
-  .admin-shell,
+  .admin-palette,
   .display-preview {
     --space-1: calc(0.25rem * var(--density));
     --space-1-5: calc(0.375rem * var(--density));

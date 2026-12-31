@@ -112,8 +112,8 @@ function CardTab({ view, base, action, ...bindings }: DetailProps<"card">) {
           <>
             <p class="muted">
               Each switch saves at once. A value you change here stops following{" "}
-              <AdminLink href="/admin/display/shared">Display › Default theme</AdminLink> until you
-              reset it.
+              <AdminLink href="/admin/display/shared">Display Studio › Default theme</AdminLink>{" "}
+              until you reset it.
             </p>
             <ul class="tap-card-metrics" aria-labelledby="public-card-heading">
               {cardMetrics.map((metric) => (

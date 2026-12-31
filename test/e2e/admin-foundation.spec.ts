@@ -47,6 +47,38 @@ test("Admin rail uses browser history, focuses main and hands off to public and 
   expect(violations).toEqual([]);
 });
 
+test("the public theme changes neither the console's colors nor its font", async ({ page }) => {
+  await signIn(page);
+  const look = () =>
+    page.evaluate(() => {
+      const style = getComputedStyle(document.body);
+      const heading = getComputedStyle(document.querySelector("h1")!);
+      return [style.backgroundColor, style.color, style.fontFamily, heading.fontFamily];
+    });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  const before = await look();
+  for (const [theme, font] of [
+    ["steampunk", "system"],
+    ["light_minimal", "rye"],
+    ["cyberpunk", "bungee"],
+  ] as const) {
+    await page.evaluate(
+      async ([theme, font]) => {
+        const link = document.querySelector<HTMLLinkElement>("[data-display-stylesheet]")!;
+        const href = new URL(link.href);
+        href.searchParams.set("theme", theme);
+        href.searchParams.set("font", font);
+        await new Promise((resolve) => {
+          link.addEventListener("load", resolve, { once: true });
+          link.href = href.href;
+        });
+      },
+      [theme, font] as const,
+    );
+    expect(await look(), theme).toEqual(before);
+  }
+});
+
 test("signed-in phone tags share the Admin stream and retry a stale CSRF token with the same action key", async ({
   page,
 }) => {

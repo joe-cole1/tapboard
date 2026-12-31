@@ -24,6 +24,7 @@ void test("the shell uses the manifest graph and safely round-trips projected JS
       isEntry: true,
       css: ["admin-bbbbbbbb.css"],
     },
+    "client/admin/preview.tsx": { file: "preview-eeeeeeee.js", isEntry: true },
     runtime: { file: "runtime-cccccccc.js", css: ["runtime-cccccccc.css"] },
   };
   const file = join(root, ".vite/manifest.json");

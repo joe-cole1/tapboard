@@ -818,6 +818,8 @@ class FoundationApplication implements Application {
       });
       const tapService = observeDatabaseWrites(rawTapService, {
         createTap: () => publishAllTaps("tap.updated"),
+        moveInDisplayOrder: () => liveUpdates.publish({ name: "display.updated", target: "cards" }),
+        resetDisplayOrder: () => liveUpdates.publish({ name: "display.updated", target: "cards" }),
         updateTap: () => {
           publishAllTaps("tap.updated");
           publishTapWars();
@@ -1452,7 +1454,6 @@ class FoundationApplication implements Application {
           { kind: "js", file: "vessel-renderer.js", path: "js/vessel-renderer.js" },
           { kind: "js", file: "vessel-fill.js", path: "js/vessel-fill.js" },
           { kind: "js", file: "story.js", path: "js/story.js" },
-          { kind: "js", file: "admin-display.js", path: "js/admin-display.js" },
           { kind: "js", file: "admin-preview.js", path: "js/admin-preview.js" },
           { kind: "js", file: "admin-shell.js", path: "js/admin-shell.js" },
           { kind: "js", file: "admin-autosave.js", path: "js/admin-autosave.js" },

@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 10;
+export const CURRENT_SCHEMA_VERSION = 11;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2590,6 +2590,17 @@ CREATE TABLE admin_idempotency (
   PRIMARY KEY (workspace, key)
 );
 CREATE INDEX idx_admin_idempotency_expiry ON admin_idempotency(expires_at);
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 11,
+    name: "tap-display-order",
+    apply(database): undefined {
+      // Without a place of its own, a Tap follows those that have one, by number.
+      database.execute(`
+ALTER TABLE taps ADD COLUMN display_order INTEGER CHECK (display_order IS NULL OR display_order >= 1);
 `);
       return undefined;
     },

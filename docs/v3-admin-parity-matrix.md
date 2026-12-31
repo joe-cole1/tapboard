@@ -81,8 +81,21 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.5 · Display Studio
 
-- `GET /admin/display`, `/admin/display/shared`, `/admin/display/this-display`. `POST /admin/display/{shared,tap-card,bottom-line}`. Preserve shared versus local display state, tapboard name, theme, accent, font, layout, number and remaining selectors, each keg stage in the bottom line, autosave and live preview. Cover empty preview/data, default inheritance, reset, invalid values, local storage restriction and stale or failed save. `POST /admin/system/units` owns shared defaults in PR 4.6 and feeds this preview.
-- Existing preview settings, CSS tokens and draft behavior migrate to the same-origin preview in ADR-0009. No preview polling or SSE. Tap Card detail overrides remain editable from Taps (PR 4.2).
+**Implemented.** `/admin/display`, `/admin/display/shared` and `/admin/display/this-display` keep their addresses, sections and links, and read JSON views under `/api/admin/display/*`. The look, the Tap cards and the bottom line save themselves, each with its own revision. A save of Units on System makes an open Default theme form stale, and the other way round. The old form addresses still answer pages from before the update.
+
+- New: the preview is the guest dashboard at phone, tablet or TV size, on Default theme and This display, and **Tap order** (schema 11) moves the Taps on it.
+- Owner-approved changes:
+  - The console uses Admin's own palette and font again. Since PR 3 it had followed the public theme.
+  - The menu opens `/admin/display`. `/admin/sections/display` leads there.
+  - The heading **Display** is now **Display Studio**.
+  - This display no longer recolors the Admin page. Its preview shows the choice instead.
+  - The preview takes the place of the one sample Tap card, which it still shows when no Tap is on display.
+- Owner-approved drops:
+  - These pages without JavaScript, and the Save buttons that served them.
+  - What was typed in a refused form post of an older page. The new forms keep it.
+- Corrected here: a browser that refuses storage said that a choice was "applied for this visit", but it changed only the Admin page. It now says that the display still uses the default theme.
+- `POST /admin/system/units` stays with System in PR 4.6. Its save is registered in `src/features/web/admin/display.ts`.
+- Coverage lives in [Display Studio](../test/e2e/admin-display.spec.ts) and [live saves](../test/e2e/live-save-settings.spec.ts) browser tests, with [Tap order](../test/tap-display-order.test.ts), [live saves](../test/admin-live-save-settings-web.test.ts) and [System](../test/system-web.test.ts) server tests.
 
 ### PR 4.6 · Hardware & Settings and Sandbox
 

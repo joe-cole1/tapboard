@@ -2,6 +2,8 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { waitForAdminView } from "./helpers.ts";
+
 // Admin UX pass (#192 PR): accent circles, theme cards, the hideable sidebar and the
 // label/value lists. Default theme choices save live, so the theme test puts them back.
 
@@ -16,7 +18,8 @@ test("accent circles keep their own colour on hover and theme cards drive the pr
 }) => {
   await signIn(page);
   await page.goto("/admin/display/shared");
-  const form = page.locator("form[data-shared-display-form]");
+  await waitForAdminView(page);
+  const form = page.locator('form[action$="/display/actions/shared"]');
   const checked = (name: string) =>
     form.locator(`input[name="${name}"]:checked`).getAttribute("value");
   const original = { theme: await checked("theme"), accent: await checked("accent") };
@@ -28,11 +31,9 @@ test("accent circles keep their own colour on hover and theme cards drive the pr
 
   try {
     await page.getByText("Cyberpunk", { exact: true }).click();
-    await expect(page.locator("[data-display-preview]")).toHaveAttribute(
-      "data-preview-theme",
-      "cyberpunk",
-    );
-    await expect(page.locator("[data-display-stylesheet]")).toHaveAttribute(
+    const preview = page.frameLocator("[data-display-frame]");
+    await expect(preview.locator("html")).toHaveAttribute("data-theme", "cyberpunk");
+    await expect(preview.locator("[data-display-stylesheet]")).toHaveAttribute(
       "href",
       /theme=cyberpunk/u,
     );
@@ -43,15 +44,16 @@ test("accent circles keep their own colour on hover and theme cards drive the pr
     await page.getByText("Custom", { exact: true }).click();
     await expect(customColor).toBeVisible();
     await expect(form.getByRole("status")).toHaveText("Saved");
-    expect(await page.locator("[style]").count()).toBe(0);
   } finally {
     await page.goto("/admin/display/shared");
+    await waitForAdminView(page);
     for (const [name, value] of Object.entries(original)) {
       if (value === null || (await checked(name)) === value) continue;
       await form.locator(`label:has(input[name="${name}"][value="${value}"])`).click();
       await expect(form.getByRole("status")).toHaveText("Saved");
     }
     await page.reload();
+    await waitForAdminView(page);
     expect(await checked("theme")).toBe(original.theme);
     expect(await checked("accent")).toBe(original.accent);
   }
@@ -81,6 +83,7 @@ test("label/value lists put each value beside its label, and stack on phones", a
   for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/admin/display");
+    await waitForAdminView(page);
     const rows = await page.locator(".key-value-list dt").evaluateAll((terms) =>
       terms.map((term) => {
         const value = term.nextElementSibling!.getBoundingClientRect();

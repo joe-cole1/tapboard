@@ -496,6 +496,27 @@ export function listTaps(database: DatabaseExecutor): Tap[] {
   return rows.map(mapTapRow);
 }
 
+/** Every Tap that isn't retired, in the order that guests see them, also the hidden ones. */
+export function listTapDisplayOrder(
+  database: DatabaseExecutor,
+): { readonly id: string; readonly display_order: number | null }[] {
+  return database
+    .prepare<[], { id: string; display_order: number | null }>(
+      `SELECT id, display_order FROM taps WHERE retired_at IS NULL
+       ORDER BY display_order IS NULL, display_order, tap_number`,
+    )
+    .all();
+}
+
+/** Gives the listed Taps their places. Every other Tap loses its own. */
+export function writeTapDisplayOrder(database: DatabaseExecutor, tapIds: readonly string[]): void {
+  database.prepare("UPDATE taps SET display_order = NULL").run();
+  const place = database.prepare<[number, string]>(
+    "UPDATE taps SET display_order = ? WHERE id = ?",
+  );
+  for (const [index, id] of tapIds.entries()) place.run(index + 1, id);
+}
+
 export function deleteTapById(database: DatabaseExecutor, id: string): boolean {
   const result = database.prepare<[string]>(`DELETE FROM taps WHERE id = ?`).run(id);
   return result.changes > 0;

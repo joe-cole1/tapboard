@@ -1,17 +1,30 @@
 /** The Admin pages this app shows. Every other address loads its own document. */
 const PAGES = [
   /^\/admin(?:\/overview)?$/u,
-  /^\/admin\/sections\/(?:events|insights|display|hardware|sandbox)$/u,
+  /^\/admin\/sections\/(?:events|insights|hardware|sandbox)$/u,
   /^\/admin\/taps(?:\/[^/]+(?:\/(?:identity|sensors|maintenance|history|swap|scale))?)?$/u,
   /^\/admin\/beverages(?:\/[^/]+(?:\/(?:presentation|usage|recipe|flavor|delete|taste|tastings\/[^/]+))?)?$/u,
   /^\/admin\/keg-room(?:\/fills\/[^/]+|\/kegs(?:\/[^/]+(?:\/weigh)?)?)?$/u,
   /^\/admin\/(?:tap-wars|mystery-taps)$/u,
+  /^\/admin\/display(?:\/(?:shared|this-display))?$/u,
   /^\/admin\/(?:tastings|judging)(?:\/(?:solo|history))?$/u,
   /^\/admin\/tastings\/solo\/[^/]+$/u,
   /^\/admin\/tasting-parties(?:\/[^/]+(?:\/presentation|\/judging(?:\/(?:exclude|restore|sheet)\/[^/]+)?)?)?$/u,
 ];
 
 export const isAdminPage = (path: string): boolean => PAGES.some((page) => page.test(path));
+
+const isDisplayStudio = (path: string): boolean => /^\/admin\/display(?:\/|$)/u.test(path);
+
+/**
+ * Whether this document may show the preview's frame. The server allows frames only in a document
+ * that was loaded at Display Studio, and opening another page of the console keeps the document.
+ */
+export const canFrame = isDisplayStudio(location.pathname);
+
+/** Whether this document can open the page itself. */
+export const opensHere = (path: string): boolean =>
+  isAdminPage(path) && (canFrame || !isDisplayStudio(path));
 
 /** Judging sessions share their addresses with the tasting parties that they came from. */
 export function isJudgingAddress(href: string): boolean {
@@ -27,7 +40,7 @@ export const isPresentation = (path: string): boolean =>
   /^\/admin\/tasting-parties\/[^/]+\/presentation$/u.test(path);
 
 export function linkTarget(href: string): "_top" | undefined {
-  return isAdminPage(href.split(/[?#]/u, 1)[0]!) ? undefined : "_top";
+  return opensHere(href.split(/[?#]/u, 1)[0]!) ? undefined : "_top";
 }
 
 /** An address without the message that the last action left in it. */

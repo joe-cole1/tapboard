@@ -144,8 +144,9 @@
     grid-template-rows: auto auto 1fr;
     grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr);
     min-height: 100vh;
-    background: var(--background);
-    color: var(--text);
+  }
+  /* The rest of the palette is inherited, but the root's font is the public theme's own. */
+  .admin-palette {
     font-family: var(--font-family);
   }
   .admin-shell > .admin-header {
@@ -985,24 +986,9 @@
     border-radius: var(--radius-md);
   }
 
-  /* Display configuration keeps the first decision small and visual. */
-  .display-settings-form {
-    display: grid;
-    gap: var(--space-4);
-    max-width: 48rem;
-  }
-  .display-settings-form > label,
-  .display-settings-form > fieldset {
-    display: grid;
-    gap: var(--space-1-5);
-  }
-  .display-settings-form > label > input,
-  .display-settings-form > label > select {
-    width: 100%;
-  }
   /*
- * Theme, font and accent choices are real radio buttons inside labels, so they work
- * without JavaScript. The radio is visually hidden; its label shows the choice.
+ * Theme, font and accent choices are real radio buttons inside labels. The radio is visually
+ * hidden; its label shows the choice.
  */
   .display-choice {
     display: grid;
@@ -1071,6 +1057,7 @@
   }
   .display-font-preview {
     gap: 0.15rem;
+    min-height: 3rem;
     padding-inline: var(--space-3);
   }
   .display-accent-options {
@@ -1096,20 +1083,13 @@
       0 0 0 2px var(--surface),
       0 0 0 4px var(--text);
   }
-  .display-accent-custom {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    width: fit-content;
-  }
   .display-accent-custom input[type="color"] {
-    width: 3.25rem;
-    min-height: 2.5rem;
+    width: 4rem;
     padding: var(--space-1);
     cursor: pointer;
   }
   /* The colour input is only needed while Custom is chosen. */
-  .display-accent-field:not(:has([data-accent-custom-choice]:checked)) .display-accent-custom {
+  .display-accent-field:not(:has([value="custom"]:checked)) .display-accent-custom {
     display: none;
   }
   .display-font-preview span {
@@ -1177,9 +1157,6 @@
   .display-accent-swatch--custom {
     background: var(--accent-swatch-custom);
   }
-  .display-preview-card {
-    overflow: hidden;
-  }
   /* Default theme editor: preview first on narrow screens, a sticky right column on wide ones. */
   .display-editor {
     display: grid;
@@ -1194,10 +1171,10 @@
   .display-editor__settings > section {
     margin-block: 0;
   }
-  /* Two columns only once the preview column can hold a full-size Tap card. */
+  /* Two columns only once a picture of a TV is still readable in one. */
   @media (min-width: 90rem) {
     .display-editor {
-      grid-template-columns: minmax(0, 1fr) 30rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .display-editor__preview {
       position: sticky;
@@ -1209,6 +1186,43 @@
       grid-column: 1;
       grid-row: 1;
     }
+  }
+  .display-editor__preview .button[aria-pressed="true"] {
+    border-color: var(--accent-strong);
+    box-shadow: inset 0 0 0 2px var(--accent-strong);
+  }
+  .display-order {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-4);
+    padding: 0;
+    list-style: none;
+  }
+  .display-order li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .display-order li > span {
+    flex: 1 1 7rem;
+    overflow-wrap: anywhere;
+  }
+  .display-order .button[aria-disabled="true"] {
+    opacity: 0.5;
+  }
+  .display-screen-space {
+    margin-top: var(--space-4);
+  }
+  .display-screen {
+    margin-inline: auto;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+  }
+  .display-screen iframe {
+    display: block;
+    border: 0;
+    transform-origin: 0 0;
   }
   .display-preview {
     display: grid;

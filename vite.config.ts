@@ -17,7 +17,24 @@ export default defineConfig(({ command }) => ({
     // Entries are loaded by Node's HTML shell, and Vite's polyfill expects Vite HTML inputs.
     modulePreload: { polyfill: false },
     rolldownOptions: {
-      input: { public: "client/public/main.tsx", admin: "client/admin/main.tsx" },
+      input: {
+        public: "client/public/main.tsx",
+        admin: "client/admin/main.tsx",
+        preview: "client/admin/preview.tsx",
+      },
+      output: {
+        // One chunk for what the entries share, with the dashboard that the preview draws too. More
+        // chunks would make the guests' download larger.
+        codeSplitting: {
+          groups: [
+            {
+              name: "shared",
+              test: /node_modules|client\/(?:shared|public\/(?:Dashboard|display))|src\/shared/,
+              minShareCount: 2,
+            },
+          ],
+        },
+      },
     },
   },
   server: {

@@ -94,6 +94,8 @@ function tapSentence(entry: Entry): string | null {
       return `${fillName(facts)} moved from ${tap} to ${facts.targetTapNumber === null ? "a deleted Tap" : `Tap ${facts.targetTapNumber}`}`;
     case "retired":
       return `${tap} retired`;
+    case "display_order_changed":
+      return "Tap order on displays changed";
     default:
       return null;
   }

@@ -32,6 +32,7 @@ import {
   listAdminTapViews,
   listAdminTapPage,
   listPublicTapViews,
+  listTapDisplayOrder,
   listTapFillHistory,
   registerTapFirstUse,
   updateTap,
@@ -39,6 +40,7 @@ import {
   touchTapIfUpdatedAt,
   updateTapName,
   upsertFillMysteryConfig,
+  writeTapDisplayOrder,
 } from "./repository.ts";
 import {
   validateAssignTapInput,
@@ -423,6 +425,47 @@ export class TapService {
 
   listTaps(): readonly AdminTapView[] {
     return listAdminTapViews(this.#database);
+  }
+
+  /** The order in which guests see the Taps. Everything else lists them by number. */
+  getDisplayOrder(): { readonly tapIds: readonly string[]; readonly isCustom: boolean } {
+    const rows = listTapDisplayOrder(this.#database);
+    return {
+      tapIds: rows.map(({ id }) => id),
+      isCustom: rows.some((row) => row.display_order !== null),
+    };
+  }
+
+  /** Moves a Tap one place among all that aren't retired, so a hidden one keeps its place. */
+  moveInDisplayOrder(tapId: string, step: -1 | 1, options: TapActorOptions = {}): void {
+    this.#database.withTransaction(() => {
+      const tapIds = [...this.getDisplayOrder().tapIds];
+      const index = tapIds.indexOf(tapId);
+      const other = tapIds[index + step];
+      if (index < 0 || other === undefined) return;
+      tapIds[index + step] = tapId;
+      tapIds[index] = other;
+      this.#writeDisplayOrder(tapIds, options);
+    });
+  }
+
+  /** Shows the Taps by number again. */
+  resetDisplayOrder(options: TapActorOptions = {}): void {
+    this.#database.withTransaction(() => this.#writeDisplayOrder([], options));
+  }
+
+  #writeDisplayOrder(tapIds: readonly string[], options: TapActorOptions): void {
+    writeTapDisplayOrder(this.#database, tapIds);
+    appendActivity(this.#database, {
+      category: "domain",
+      action: "entity_changed",
+      actorType: options.actorType ?? "admin",
+      ...(options.actorId !== undefined ? { actorId: options.actorId } : {}),
+      ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+      entityType: "tap",
+      details: { change: "display_order_changed" },
+      occurredAt: timestamp(options.now ?? this.#now),
+    });
   }
 
   /** The newest 50 Fills this Tap has served, the current one first. */

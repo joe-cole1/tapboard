@@ -334,7 +334,7 @@ void test("classes defined only by the generated display stylesheet count as def
   const generated = readCheckout(repositoryRoot).generatedStylesheets.flatMap((sheet) =>
     parseStylesheet(sheet.text).flatMap((rule) => selectorClasses(rule.selector)),
   );
-  assert.ok(generated.includes("admin-shell"));
+  assert.ok(generated.includes("admin-palette"));
   assert.ok(generated.includes("display-preview"));
 });
 
@@ -361,7 +361,7 @@ void test("the command reports each violation and exits non-zero", () => {
   };
   try {
     write("public/css/app.css", "@layer components { .card { padding: 0; } }\n");
-    write("views/page.eta", '<div class="card admin-shell"></div>\n');
+    write("views/page.eta", '<div class="card admin-palette"></div>\n');
     const clean = spawnSync(process.execPath, [checker], {
       encoding: "utf8",
       env: { ...process.env, TAPBOARD_CSS_ROOT: root },

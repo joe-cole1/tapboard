@@ -14,7 +14,14 @@ import { MysteryTaps } from "./MysteryTaps.tsx";
 import { Taps } from "./Taps.tsx";
 import { TapWars } from "./TapWars.tsx";
 import { PARTIES } from "./TastingParties.tsx";
-import { isAdminPage, isJudgingAddress, isPresentation, withoutMessage } from "./navigation.ts";
+import {
+  canFrame,
+  isAdminPage,
+  isJudgingAddress,
+  isPresentation,
+  opensHere,
+  withoutMessage,
+} from "./navigation.ts";
 import { dropOldSheets } from "./sheet-drafts.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
 import { AdminLink, primary, secondary } from "./forms.tsx";
@@ -32,6 +39,34 @@ interface Section {
   pagePath?: string;
   /** The section whose menu item and page of links this one is listed under. */
   parent?: string;
+}
+
+/** Loads Display Studio when it is opened, which few visits do. */
+function LazyDisplayStudio(page: PageProps) {
+  const [Loaded, setLoaded] = useState<{ Page: (props: PageProps) => VNode }>();
+  const [isMissing, setIsMissing] = useState(false);
+  useEffect(() => {
+    // Back can lead here in a document that may not show the preview. A new one may.
+    if (!canFrame) location.reload();
+    else
+      void import("./DisplayStudio.tsx")
+        .then(({ DisplayStudio }) => setLoaded({ Page: DisplayStudio }))
+        .catch(() => setIsMissing(true));
+  }, []);
+  if (Loaded) return <Loaded.Page {...page} />;
+  return (
+    <>
+      <h1>Display Studio</h1>
+      {isMissing ? (
+        <AdminProblem
+          issue={{ kind: "unavailable", message: "Display Studio could not be loaded." }}
+          retry={() => location.reload()}
+        />
+      ) : (
+        <p role="status">Loading…</p>
+      )}
+    </>
+  );
 }
 
 const EVENTS_PATH = "/admin/sections/events";
@@ -58,11 +93,7 @@ const sections: readonly Section[] = [
     label: "Insights",
     links: [["Tap history and health", "/admin/taps"]],
   },
-  {
-    path: "/admin/sections/display",
-    label: "Display Studio",
-    links: [["Display settings", "/admin/display"]],
-  },
+  { path: "/admin/display", label: "Display Studio", Page: LazyDisplayStudio },
   {
     path: "/admin/sections/hardware",
     label: "Hardware & Settings",
@@ -113,7 +144,7 @@ function useLeavePrompt(api: AdminClient, url: string) {
         .composedPath()
         .find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
       // Links that load another document ask through `beforeunload`.
-      if (!link?.href || link.target || !isAdminPage(link.pathname)) return;
+      if (!link?.href || link.target || !opensHere(link.pathname)) return;
       if (link.getAttribute("href")!.startsWith("#") || mayLeave(link.href)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -280,6 +311,10 @@ function AdminShell({
       document.title = `${state === "locked" ? "Admin session locked" : title} · ${siteName}`;
     if (state === "ready") main.current?.focus();
   }, [url, state, siteName, title, Page, issue]);
+  // Admin has its own palette. A screen that guests see keeps the public theme.
+  useLayoutEffect(() => {
+    document.body.classList.toggle("admin-palette", !isBare);
+  }, [isBare]);
   useLeavePrompt(api, url);
   useEffect(() => {
     setError("");

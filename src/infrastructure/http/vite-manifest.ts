@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 export const CLIENT_ENTRIES = {
   public: "client/public/main.tsx",
   admin: "client/admin/main.tsx",
+  /** The frame in which Display Studio shows the dashboard. */
+  preview: "client/admin/preview.tsx",
 } as const;
 
 export interface ClientChunk {

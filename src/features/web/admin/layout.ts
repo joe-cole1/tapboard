@@ -78,7 +78,7 @@ export const ADMIN_NAV = [
   },
   {
     key: "display",
-    label: "Display",
+    label: "Display Studio",
     href: "/admin/display",
     group: "Configure",
     activePaths: ["/admin/display"],
@@ -208,14 +208,6 @@ const ADMIN_TABS = {
     items: [
       { label: "Kegs", href: "/admin/keg-room/kegs" },
       { label: "Other equipment", href: "/admin/equipment" },
-    ],
-  },
-  display: {
-    label: "Display",
-    items: [
-      { label: "Overview", href: "/admin/display" },
-      { label: "Default theme", href: "/admin/display/shared" },
-      { label: "This display", href: "/admin/display/this-display" },
     ],
   },
   logs: {

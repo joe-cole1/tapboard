@@ -5,6 +5,9 @@ import { CLIENT_ENTRIES, type ClientBuild } from "../../infrastructure/http/vite
 import type { AdminPage } from "../../shared/web/admin.ts";
 import type { Bootstrap, PublicPage } from "../../shared/web/bootstrap.ts";
 
+/** The preview frame of Display Studio. It draws what the page around it sends. */
+type ShellPage = PublicPage | AdminPage | { readonly page: "preview" };
+
 export interface ShellAssets {
   readonly scripts: readonly string[];
   readonly styles: readonly string[];
@@ -41,7 +44,7 @@ const jsonEscapes: Readonly<Record<string, string>> = {
   "\u2028": "\\u2028",
   "\u2029": "\\u2029",
 };
-export function bootstrapJson(value: Bootstrap<PublicPage | AdminPage>): string {
+export function bootstrapJson(value: Bootstrap<ShellPage>): string {
   return JSON.stringify(value).replace(
     /[<>&\u2028\u2029]/gu,
     (character) => jsonEscapes[character]!,
@@ -60,7 +63,7 @@ interface PageOptions {
   readonly title: string;
   readonly stylesheet: string;
   readonly themeColors?: readonly ThemeColor[];
-  readonly bootstrap: Bootstrap<PublicPage | AdminPage>;
+  readonly bootstrap: Bootstrap<ShellPage>;
 }
 
 export function renderShell(
@@ -72,10 +75,11 @@ export function renderShell(
   const area = admin ? "admin" : "public";
   const party = page === "party" || page === "judging" || page === "recovery";
   const prefs = page === "dashboard" || page === "story";
+  const guest = prefs || page === "preview";
   const styles = [
     "/assets/css/tokens.css",
     "/assets/css/components.css",
-    ...(prefs || admin ? ["/assets/css/dashboard.css"] : []),
+    ...(guest || admin ? ["/assets/css/dashboard.css"] : []),
     ...(admin || page === "login" ? ["/assets/css/admin.css"] : []),
     ...(admin ? ["/assets/css/admin-console.css"] : []),
     ...(page === "judging" || admin ? ["/assets/css/judging.css"] : []),
@@ -120,7 +124,7 @@ export function renderShell(
   <script src="/assets/js/public-reload.js"></script>
   ${assets.scripts.map((src) => `<script type="module" data-${area}-entry src="${html(src)}"></script>`).join("\n  ")}
 </head>
-<body${page === "login" ? ' class="admin-shell"' : ""} data-workspace-enabled="${simulation}">
+<body${page === "login" ? ' class="admin-shell admin-palette"' : admin ? ' class="admin-palette"' : ""} data-workspace-enabled="${simulation}">
   <a class="skip-link" href="#main-content">Skip to content</a>
   <div id="tapboard-root" data-area="${area}"><main id="main-content" tabindex="-1"><p>Enable JavaScript to use Tapboard.</p></main></div>
   <script type="application/json" id="tapboard-bootstrap">${bootstrapJson(bootstrap)}</script>
@@ -130,7 +134,7 @@ export function renderShell(
 
 export interface PublicShell {
   readonly buildId: string;
-  readonly workspace: Bootstrap<PublicPage | AdminPage>["workspace"];
+  readonly workspace: Bootstrap<ShellPage>["workspace"];
   send(
     response: ServerResponse,
     status: number,
@@ -147,6 +151,7 @@ export interface PublicShell {
       readonly livePosition: string;
     },
   ): void;
+  sendPreview(response: ServerResponse, stylesheet: string): void;
 }
 
 export function createPublicShell(
@@ -156,6 +161,7 @@ export function createPublicShell(
 ): PublicShell {
   const assets = shellAssets(build, dev);
   const adminAssets = shellAssets(build, dev, "admin");
+  const previewAssets = shellAssets(build, dev, "preview");
   const buildId = dev ? "development" : (build?.buildId ?? "unbuilt");
   const workspace = simulation ? "simulation" : "live";
   return {
@@ -175,6 +181,17 @@ export function createPublicShell(
         renderShell(adminAssets, {
           ...options,
           bootstrap: { buildId, livePosition, workspace, data },
+        }),
+      );
+    },
+    sendPreview(response, stylesheet) {
+      sendHtml(
+        response,
+        200,
+        renderShell(previewAssets, {
+          title: "Preview",
+          stylesheet,
+          bootstrap: { buildId, livePosition: "", workspace, data: { page: "preview" } },
         }),
       );
     },

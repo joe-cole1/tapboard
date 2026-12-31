@@ -202,17 +202,15 @@ test("both switch hosts submit without JavaScript", async ({ browser }) => {
     await signInForEta(page);
 
     // A checkbox switch saves with its form.
-    await page.goto("/admin/display/shared");
-    const srm = page.getByRole("switch", { name: "SRM", exact: true });
-    const wasShown = await srm.isChecked();
-    await srm.setChecked(!wasShown);
-    await page.getByRole("button", { name: "Save Tap cards" }).click();
-    await page.goto("/admin/display/shared");
-    await expect(srm).toBeChecked({ checked: !wasShown });
-    await srm.setChecked(wasShown);
-    await page.getByRole("button", { name: "Save Tap cards" }).click();
-    await page.goto("/admin/display/shared");
-    await expect(srm).toBeChecked({ checked: wasShown });
+    await page.goto("/admin/system");
+    const temperature = page.getByRole("switch", { name: /^Show serving temperature/u });
+    const wasShown = await temperature.isChecked();
+    for (const shown of [!wasShown, wasShown]) {
+      await temperature.setChecked(shown);
+      await page.getByRole("button", { name: "Save units and time zone" }).click();
+      await page.goto("/admin/system");
+      await expect(temperature).toBeChecked({ checked: shown });
+    }
 
     // A button switch submits its own form.
     await page.goto("/admin/simulator");

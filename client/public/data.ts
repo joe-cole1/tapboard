@@ -71,13 +71,17 @@ export async function refreshDashboard(
         )
       : null,
   ]);
+  const numbers = new Map(dashboard.taps.map((tap) => [tap.id, tap.tapNumber]));
+  // The server knows the place of a Tap that is new here or has another number.
+  if (taps?.some((tap) => tap && numbers.get(tap.id) !== tap.tapNumber))
+    return requestJson(path, signal);
   return {
     ...(taps
       ? {
-          taps: [
-            ...dashboard.taps.filter((tap) => !tapIds.includes(tap.id)),
-            ...taps.filter((tap) => tap !== null),
-          ].sort((left, right) => left.tapNumber - right.tapNumber),
+          taps: dashboard.taps.flatMap((tap) => {
+            const index = tapIds.indexOf(tap.id);
+            return index < 0 ? tap : (taps[index] ?? []);
+          }),
         }
       : {}),
     ...(onDeck ? { onDeck } : {}),
