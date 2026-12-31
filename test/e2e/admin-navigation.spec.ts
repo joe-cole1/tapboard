@@ -4,7 +4,7 @@
 // JavaScript.
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { signIn, waitForTapView } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 async function signInWithoutJavaScript(page: Page): Promise<void> {
@@ -30,7 +30,7 @@ test("Admin has one menu button at every width", async ({ page }) => {
   await signIn(page);
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto("/admin/taps");
+    await page.goto("/admin/system");
     const buttons = page.locator(".admin-header button:visible");
     await expect(buttons).toHaveCount(1);
     await expect(buttons).toHaveAccessibleName("Admin menu");
@@ -49,7 +49,7 @@ test("on a phone the menu button opens the drawer below the header and turns int
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);
-  await page.goto("/admin/taps");
+  await page.goto("/admin/system");
   const menu = page.getByRole("button", { name: "Admin menu", exact: true });
   const sidebar = page.locator("[data-admin-sidebar]");
   const openIcon = menu.locator('[data-menu-icon="open"]');
@@ -159,6 +159,7 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
   ];
   for (const [path, ancestors] of cases) {
     await page.goto(path);
+    await waitForTapView(page);
     const crumbs = await trail(page);
     expect(crumbs[0], path).toEqual(["Admin", "/admin/overview"]);
     expect(crumbs.slice(1, -1), path).toEqual(ancestors);

@@ -5,7 +5,7 @@ import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 import { addWebhook, signIn } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { createTapFixture, retireTapFixture, signInForEta } from "./helpers.ts";
 
 // A device's own JSON, from adding the connection to a mapped reading, as the operator does it.
 
@@ -24,6 +24,7 @@ async function addTap(page: Page, number: number) {
   await page.goto("/admin/taps/new");
   await page.getByLabel("Tap number").fill(String(number));
   await page.getByRole("button", { name: "Add Tap" }).click();
+  await expect(page.getByText("Tap added.")).toBeVisible();
 }
 
 for (const [width, tapNumber] of [
@@ -98,20 +99,24 @@ test.describe("without JavaScript", () => {
 
   test("a mapping is previewed, corrected and saved with plain forms", async ({ page }) => {
     await signInForEta(page);
-    await addTap(page, 63);
-    const webhook = await addWebhook(page, "No script");
-    await webhook.send({ temp: 39.2 });
-    await page.getByRole("link", { name: "Edit mapping" }).click();
-    await row(page, 0).getByLabel("What it is").selectOption({ label: "Temperature, °F" });
-    await row(page, 0).locator("select[name$=_belongs]").selectOption("tap:63");
-    await row(page, 0).getByRole("textbox", { name: "Scale" }).fill("0");
-    await page.getByRole("button", { name: "Save mapping" }).click();
-    await expect(page.getByRole("alert")).toContainText("Not saved.");
-    await row(page, 0).getByRole("textbox", { name: "Scale" }).fill("1");
-    await page.getByRole("button", { name: "Preview" }).click();
-    await expect(row(page, 0).getByText("39.2 → 39.2 °F → Tap 63 temperature")).toBeVisible();
-    await page.getByRole("button", { name: "Save mapping" }).click();
-    await expect(page.getByText("Mapping saved.")).toBeVisible();
+    const fixture = await createTapFixture(page, 93);
+    try {
+      const webhook = await addWebhook(page, "No script");
+      await webhook.send({ temp: 39.2 });
+      await page.getByRole("link", { name: "Edit mapping" }).click();
+      await row(page, 0).getByLabel("What it is").selectOption({ label: "Temperature, °F" });
+      await row(page, 0).locator("select[name$=_belongs]").selectOption("tap:93");
+      await row(page, 0).getByRole("textbox", { name: "Scale" }).fill("0");
+      await page.getByRole("button", { name: "Save mapping" }).click();
+      await expect(page.getByRole("alert")).toContainText("Not saved.");
+      await row(page, 0).getByRole("textbox", { name: "Scale" }).fill("1");
+      await page.getByRole("button", { name: "Preview" }).click();
+      await expect(row(page, 0).getByText("39.2 → 39.2 °F → Tap 93 temperature")).toBeVisible();
+      await page.getByRole("button", { name: "Save mapping" }).click();
+      await expect(page.getByText("Mapping saved.")).toBeVisible();
+    } finally {
+      await retireTapFixture(page, fixture);
+    }
   });
 });
 

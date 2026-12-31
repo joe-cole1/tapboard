@@ -1,3 +1,4 @@
+import { tapLinkTarget } from "./tap-navigation.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AdminTag, TagAction } from "../../src/shared/web/admin.ts";
 import {
@@ -102,7 +103,12 @@ export function PhoneTag({
           {action.label}
         </button>
       ) : (
-        <a class={className} href={action.href!} target="_top" key={action.label}>
+        <a
+          class={className}
+          href={action.href!}
+          target={tapLinkTarget(action.href!)}
+          key={action.label}
+        >
           <span>
             {action.label}
             {action.detail && <small>{action.detail}</small>}
@@ -143,7 +149,7 @@ export function PhoneTag({
               <dt>{label}</dt>
               <dd>
                 {href ? (
-                  <a href={href} target="_top">
+                  <a href={href} target={tapLinkTarget(href)}>
                     {value}
                   </a>
                 ) : (

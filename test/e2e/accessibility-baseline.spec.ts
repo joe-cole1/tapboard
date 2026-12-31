@@ -9,7 +9,7 @@
 // split is visible.
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { closeCurrentWar, signIn, startWar } from "./helpers.ts";
+import { waitForTapView, closeCurrentWar, signIn, startWar } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 const WIDTHS = [1280, 768, 375] as const;
@@ -38,6 +38,7 @@ async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promi
     if (templates.has(template(path))) continue;
     templates.add(template(path));
     const response = await page.goto(path);
+    await waitForTapView(page);
     if (!(response?.headers()["content-type"] ?? "").includes("text/html")) continue;
     if (/^\/admin(?:\/overview)?$/u.test(path))
       await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
@@ -331,6 +332,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       for (const path of await templatePaths(page)) {
         await page.setViewportSize({ width: WIDTHS[0], height: 900 });
         await page.goto(path);
+        await waitForTapView(page);
         if (/^\/admin(?:\/overview)?$/u.test(path))
           await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of WIDTHS) {
@@ -373,6 +375,9 @@ test("Eta Admin without JavaScript has no inert buttons and places the phone men
     for (const path of paths) {
       await page.setViewportSize({ width: 375, height: 800 });
       await page.goto(path);
+      if (/^\/admin\/taps(?:[/?]|$)/u.test(path)) {
+        await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
+      }
       const found = await page.evaluate(() => {
         const issues: string[] = [];
         for (const button of document.querySelectorAll("button[type='button']")) {

@@ -213,9 +213,13 @@ export class AdminClient {
   async mutate<T>(
     path: string,
     input: unknown,
-    { key, method = "POST" }: { key?: string; method?: MutationMethod } = {},
+    {
+      key,
+      method = "POST",
+      signal,
+    }: { key?: string; method?: MutationMethod; signal?: AbortSignal } = {},
   ): Promise<T> {
-    return this.#request<T>(path, method, JSON.stringify(input), key);
+    return this.#request<T>(path, method, JSON.stringify(input), key, signal);
   }
 
   async #request<T>(
@@ -294,6 +298,10 @@ export class AdminClient {
     await this.start();
   }
 
+  async validateStreamSession(): Promise<void> {
+    if (this.state.peek() === "ready") await this.#refresh();
+  }
+
   #openStream(): void {
     if (this.#source !== undefined || this.#reconnect !== 0 || this.state.peek() !== "ready")
       return;
@@ -351,6 +359,7 @@ export class AdminClient {
           name === "tap.updated" ||
           name === "fill.updated" ||
           name === "health.updated" ||
+          name === "display.updated" ||
           name === "resync"
         )
           this.changes.value += 1;

@@ -2,11 +2,15 @@
 import { test, expect, type Page } from "@playwright/test";
 import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
-async function tapDetailTasting(page: Page, tap: number) {
-  // NFC tags require JavaScript. Tap Detail still hosts a native link to the Eta tasting form.
-  await page.goto("/admin/taps");
-  await page.getByRole("link", { name: new RegExp(`^Tap ${tap}\\b`) }).click();
-  return page.getByRole("link", { name: /^Taste this(?: beer)?$/u });
+async function tapTastingLink(page: Page, number: number): Promise<string> {
+  const response = await page.request.get(`/api/admin/tags/tap/${number}`);
+  expect(response.ok()).toBe(true);
+  const tag = (await response.json()) as import("../../src/shared/web/admin.ts").AdminTag;
+  const href = [...tag.actions, ...tag.more].find((action) =>
+    action.href?.includes("/taste?"),
+  )?.href;
+  if (!href) throw new Error(`Expected a tasting link for Tap ${number}.`);
+  return href;
 }
 
 test("blind tasting with no script conceals both recipes and retains a full invalid form", async ({
@@ -25,7 +29,7 @@ test("blind tasting with no script conceals both recipes and retains a full inva
   if (!wasEnabled) await simulation.click();
   let contents: string | undefined;
   for (const tap of [1, 3, 7]) {
-    await (await tapDetailTasting(page, tap)).click();
+    await page.goto(await tapTastingLink(page, tap));
     await page.getByRole("switch", { name: "Show engine predictions" }).uncheck();
     await page.getByRole("button", { name: "Start tasting" }).click();
     await expect(page.locator(".taste-axis")).toHaveCount(6);
@@ -90,11 +94,14 @@ for (const javaScriptEnabled of [false, true]) {
       const wasEnabled = (await simulation.getAttribute("aria-checked")) === "true";
       if (!wasEnabled) await simulation.click();
       try {
-        if (javaScriptEnabled) await page.goto("/t/3");
-        const tasting = javaScriptEnabled
-          ? page.locator('a[href*="/taste?"]').first()
-          : await tapDetailTasting(page, 3);
-        const link = await tasting.getAttribute("href");
+        let link: string | null;
+        if (javaScriptEnabled) {
+          await page.goto("/t/3");
+          link = await page.locator('a[href*="/taste?"]').first().getAttribute("href");
+        } else {
+          link = await tapTastingLink(page, 3);
+        }
+        expect(link).toBeTruthy();
         await page.goto(link + "&recipe=0&style=1");
         const recipe = page.getByRole("switch", { name: "Show engine predictions" });
         const style = page.getByRole("switch", { name: "Show BJCP style" });

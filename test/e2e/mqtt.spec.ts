@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { addBroker, addReadKey, signIn } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { createTapFixture, retireTapFixture, signInForEta } from "./helpers.ts";
 
 // A broker from adding it to a reading and live state, and a program that asks with a read key.
 
@@ -29,14 +29,17 @@ for (const [width, tapNumber, javaScriptEnabled] of [
         if (javaScriptEnabled) await expectNoSidewaysScroll(page);
         await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
       };
-      if (javaScriptEnabled) await signIn(page);
-      else {
+      let fixture: string | undefined;
+      if (javaScriptEnabled) {
+        await signIn(page);
+        await page.goto("/admin/taps/new");
+        await page.getByLabel("Tap number").fill(String(tapNumber));
+        await page.getByRole("button", { name: "Add Tap" }).click();
+        await expect(page.getByText("Tap added.")).toBeVisible();
+      } else {
         await signInForEta(page);
+        fixture = await createTapFixture(page, tapNumber);
       }
-      await page.goto("/admin/taps/new");
-      await page.getByLabel("Tap number").fill(String(tapNumber));
-      await page.getByRole("button", { name: "Add Tap" }).click();
-      await expect(page.getByText("Tap added.")).toBeVisible();
 
       const path = await addBroker(page, `Broker ${tapNumber}`);
       await expect(page.getByText("Nothing to do yet.")).toBeVisible();
@@ -103,11 +106,15 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       await page.getByRole("switch", { name: "Turned on" }).click();
       await expect(page.getByText("Turned off.").first()).toBeVisible();
       // Other specs count the Taps on its display.
-      await page.goto("/admin/taps");
-      await page.getByRole("link", { name: `Open Tap ${tapNumber}`, exact: true }).click();
-      await page.getByRole("link", { name: "Identity", exact: true }).click();
-      await page.locator("summary", { hasText: "Retire Tap" }).click();
-      await page.getByRole("button", { name: "Retire Tap" }).click();
-      await expect(page.getByText(/retired tap/iu).first()).toBeVisible();
+      if (fixture !== undefined) {
+        await retireTapFixture(page, fixture);
+      } else {
+        await page.goto("/admin/taps");
+        await page.getByRole("link", { name: `Open Tap ${tapNumber}`, exact: true }).click();
+        await page.getByRole("link", { name: "Identity", exact: true }).click();
+        await page.locator("summary", { hasText: "Retire Tap" }).click();
+        await page.getByRole("button", { name: "Retire Tap" }).click();
+        await expect(page.getByText(/retired tap/iu).first()).toBeVisible();
+      }
     });
   });

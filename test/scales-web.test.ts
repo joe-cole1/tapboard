@@ -69,7 +69,7 @@ async function taproom(context: TestContext) {
     fillId,
     map,
     /** What the webhook's device sends, three times unless told otherwise. */
-    async garage(w: number, times = 3) {
+    async garage(this: void, w: number, times = 3) {
       for (let index = 0; index < times; index += 1) {
         // A weight below zero is refused as a reading, and still counts for a check.
         const { status } = await admin.request("POST", address, { body: JSON.stringify({ w }) });
@@ -298,4 +298,63 @@ void test("a typical keg fills in its size and weight, marked as an estimate unt
   assert.match(await f.admin.get(`/admin/keg-room/kegs/${id}`), /typical, not weighed/u);
   createKegService(f.database).updateKeg(id, { currentTareG: 4_400, reason: "Weighed" });
   assert.doesNotMatch(await f.admin.get(`/admin/keg-room/kegs/${id}`), /not weighed/u);
+});
+
+void test("Scale Check rejects missing weight and captures from an interrupted check", async (context) => {
+  const { admin, tapId, fillId, garage } = await taproom(context);
+  const tap = tapId(1);
+  await admin.post(`/admin/taps/${tap}/assign`, { fillId });
+  const path = `/api/admin/taps/${tap}/scale`;
+  const view = async () => {
+    const response = await admin.api("GET", path);
+    assert.equal(response.status, 200);
+    return JSON.parse(response.body) as import("../src/shared/web/admin-taps.ts").TapScaleView;
+  };
+  const start = async () => {
+    const before = await view();
+    const response = await admin.api("POST", path + "/start", {
+      on: before.scale!.key,
+      source: before.scale!.sourceId,
+    });
+    assert.equal(response.status, 200, response.body);
+    const after = await view();
+    assert.equal(after.step, "empty");
+    assert.ok(after.tap.pausedAt);
+    return after;
+  };
+  const first = await start();
+  const selection = { on: first.scale!.key, source: first.scale!.sourceId };
+  assert.equal(first.reading?.state, "No reading");
+  const missing = await admin.api("POST", path + "/empty", { ...selection, anyway: "true" });
+  assert.equal(missing.status, 409);
+  assert.equal(
+    (JSON.parse(missing.body) as { error: { code: string } }).error.code,
+    "scales.silent",
+  );
+
+  await garage(0);
+  const empty = await admin.api("POST", path + "/empty", { ...selection, anyway: "true" });
+  assert.equal(empty.status, 200, empty.body);
+  const bookmarked = new URL((JSON.parse(empty.body) as { path: string }).path, "http://localhost");
+  const finished = await admin.api("POST", path + "/done", { pause: first.tap.pausedAt! });
+  assert.equal(finished.status, 200, finished.body);
+  const second = await start();
+  assert.notEqual(second.scale!.key, first.scale!.key);
+  const stale = await admin.api("POST", path + "/known", {
+    ...selection,
+    empty: bookmarked.searchParams.get("empty"),
+    known: "10",
+    units: "us",
+    anyway: "true",
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(
+    (JSON.parse(stale.body) as { error: { code: string } }).error.code,
+    "scales.changed",
+  );
+  assert.equal(
+    (await admin.api("POST", path + "/done", { pause: first.tap.pausedAt! })).status,
+    409,
+  );
+  assert.equal((await view()).tap.pausedAt, second.tap.pausedAt);
 });

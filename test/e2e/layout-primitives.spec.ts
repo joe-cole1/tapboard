@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { signIn, waitForTapView } from "./helpers.ts";
 
 // #181 (PR 2 of 4) and #253: Admin page sections are flat, a .card frames one item and never
 // another card, a card that responds to hover is a link, and every collapsible row is one
@@ -34,6 +34,7 @@ const LIST_PAGES = [
 // The first record link on a list page, so the detail pages are covered too.
 async function firstDetailLink(page: Page, list: string, pattern: RegExp): Promise<string> {
   await page.goto(list);
+  await waitForTapView(page);
   const hrefs = await page
     .locator("main a[href]")
     .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
@@ -126,6 +127,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       ];
       for (const path of pages) {
         await page.goto(path);
+        await waitForTapView(page);
         if (path === "/admin/overview")
           await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of [1280, 768, 375]) {

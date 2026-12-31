@@ -57,11 +57,17 @@ test("on a phone: check a scale, swap a keg and log the cleanings", async ({
   await putOnScale("Nothing");
   // The page follows the scale by itself.
   const reading = page.locator("[data-live-reading]");
-  await expect(reading).toContainText(/^\s*0(?:\.\d+)? lb\s+Steady/u, { timeout: 15_000 });
+  await expect(reading.locator(".scale-reading__weight")).toHaveText(/^0(?:\.\d+)? lb$/u, {
+    timeout: 15_000,
+  });
+  await expect(reading.getByRole("status")).toHaveText("Steady", { timeout: 15_000 });
   await fitsThePhone(page);
   await page.getByRole("button", { name: "The scale is empty" }).click();
   await putOnScale("A 25 lb (11.3 kg) weight");
-  await expect(reading).toContainText(/^\s*25(?:\.0+)? lb\s+Steady/u, { timeout: 15_000 });
+  await expect(reading.locator(".scale-reading__weight")).toHaveText(/^25(?:\.0+)? lb$/u, {
+    timeout: 15_000,
+  });
+  await expect(reading.getByRole("status")).toHaveText("Steady", { timeout: 15_000 });
   await page.getByLabel("It weighs (lb)").fill("25");
   await page.getByRole("button", { name: "Compare" }).click();
   await expect(page.getByRole("heading", { name: "Your scale is right" })).toBeVisible();

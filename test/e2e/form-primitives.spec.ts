@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { signIn, waitForTapView } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 // #181 (PR 3 of 4) and #253: Admin forms use flat fieldsets and one switch. Every checkbox,
@@ -42,6 +42,7 @@ async function detailPages(page: Page): Promise<string[]> {
   const paths: string[] = [];
   for (const [list, pattern] of DETAILS) {
     await page.goto(list);
+    await waitForTapView(page);
     const hrefs = await page
       .locator("main a[href]")
       .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
@@ -106,6 +107,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       await signIn(page);
       for (const path of [...PAGES, ...(await detailPages(page))]) {
         await page.goto(path);
+        await waitForTapView(page);
         const report = await formReport(page);
         expect(report.smallTargets, `${path}: targets under 24px`).toEqual([]);
         expect(report.boxedFieldsets, `${path}: boxed fieldsets`).toEqual([]);
@@ -127,6 +129,7 @@ for (const colorScheme of ["dark", "light"] as const) {
         "/admin/connections/new/webhook",
       ]) {
         await page.goto(path);
+        await waitForTapView(page);
         const switches = await page.locator("main .switch__control").evaluateAll((controls) => {
           const rgb = (colour: string): number[] => {
             const probe = document.createElement("i");

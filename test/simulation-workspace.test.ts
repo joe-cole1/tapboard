@@ -219,9 +219,10 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     assert.match(person.headers.get("location") ?? "", /^\/admin\/connections\?error=/u);
   }
   // A keg that isn't empty is worth a warning before it is kicked.
-  const swap = await (await h.request(`/admin/taps/${sample.tapId}/swap`)).text();
-  assert.match(swap, /About \d+% is left\./u);
-  assert.doesNotMatch(swap, /is empty/u);
+  const swap = (await (await h.request(`/api/admin/taps/${sample.tapId}/swap`)).json()) as {
+    current: { left: string | null } | null;
+  };
+  assert.match(swap.current?.left ?? "", /^\d+%$/u);
   const connections = await (await h.request("/admin/connections")).text();
   assert.match(connections, statusCell("Working"));
   assert.doesNotMatch(connections, /connections\/new/u);

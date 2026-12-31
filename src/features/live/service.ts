@@ -52,6 +52,8 @@ export class LiveUpdateService {
   readonly #unsubscribeSession: () => void;
   readonly #auth: AuthService;
   readonly #adminHub: SseHub<AdminSseContext>;
+  readonly #scaleHub: SseHub<AdminSseContext & { readonly read: () => unknown }>;
+  #scaleTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(authService: AuthService, options: LiveUpdateServiceOptions = {}) {
     this.#onPublished = options.onPublished;
@@ -67,14 +69,22 @@ export class LiveUpdateService {
       ...shared,
       maxClients: options.publicMaxClients ?? 32,
     });
-    this.#adminHub = new SseHub<AdminSseContext>({
+    const admin = {
       ...shared,
       maxClients: options.adminMaxClients ?? 16,
       authRevalidateMs: options.adminRevalidateMs ?? 1_000,
-      authRevalidate: (context) => authService.validateSession(context.sessionToken) !== undefined,
+      authRevalidate: (context: AdminSseContext) =>
+        authService.validateSession(context.sessionToken) !== undefined,
+    };
+    this.#adminHub = new SseHub(admin);
+    this.#scaleHub = new SseHub<AdminSseContext & { readonly read: () => unknown }>({
+      ...admin,
+      heartbeatMs: 0,
     });
     this.#unsubscribeSession = authService.onSessionInvalidated((id) => {
-      this.#adminHub.disconnect((client) => id === undefined || client.sessionId === id);
+      const matches = (client: AdminSseContext) => id === undefined || client.sessionId === id;
+      this.#adminHub.disconnect(matches);
+      this.#scaleHub.disconnect(matches);
     });
   }
 
@@ -121,6 +131,42 @@ export class LiveUpdateService {
     );
   }
 
+  connectAdminScale(response: ServerResponse, sessionToken: string, read: () => unknown): boolean {
+    const session = this.#auth.validateSession(sessionToken);
+    if (session === undefined) return false;
+    const tick = () => ({ name: "scale.reading", value: read(), dirtyKey: "scale.reading" });
+    const connected = this.#scaleHub.connect(
+      response,
+      { isAdmin: true, sessionToken, sessionId: session.id, read },
+      [tick()],
+    );
+    if (connected) {
+      response.once("close", () => {
+        if (this.#scaleHub.stats().clients === 0) this.#stopScaleTicks();
+      });
+    }
+    if (connected && this.#scaleTimer === undefined) {
+      this.#scaleTimer = setInterval(() => {
+        if (this.#scaleHub.stats().clients === 0) {
+          this.#stopScaleTicks();
+        } else {
+          this.#scaleHub.publishEach(({ read: current }) => ({
+            name: "scale.reading",
+            value: current(),
+            dirtyKey: "scale.reading",
+          }));
+        }
+      }, 1_000);
+      this.#scaleTimer.unref();
+    }
+    return connected;
+  }
+
+  #stopScaleTicks(): void {
+    clearInterval(this.#scaleTimer);
+    this.#scaleTimer = undefined;
+  }
+
   #missedSince(since: string | null | undefined): readonly SseEvent[] {
     if (since === null || since === undefined) return [];
     const [run, digits = "", ...rest] = since.split(".", 3);
@@ -165,10 +211,14 @@ export class LiveUpdateService {
     this.#unsubscribeSession();
     this.#publicHub.stop();
     this.#adminHub.stop();
+    this.#scaleHub.stop();
+    this.#stopScaleTicks();
   }
 
   disconnectAll(): void {
     this.#publicHub.disconnectAll();
     this.#adminHub.disconnectAll();
+    this.#scaleHub.disconnectAll();
+    this.#stopScaleTicks();
   }
 }

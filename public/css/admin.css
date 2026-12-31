@@ -332,7 +332,7 @@
   .page-header > p {
     max-width: 43rem;
   }
-  .admin-shell :is(.header-row, .empty-state) h2 {
+  :is(.admin-shell, .admin-console-main) :is(.header-row, .empty-state) h2 {
     font-size: var(--text-title);
   }
   .text-link {

@@ -19,7 +19,11 @@ export function requireAdminOrigin(
 }
 
 export function requireWorkspace(request: IncomingMessage, workspace: Workspace): void {
-  if (request.headers["x-tapboard-workspace"] !== workspace) {
+  assertWorkspace(request.headers["x-tapboard-workspace"], workspace);
+}
+
+export function assertWorkspace(supplied: unknown, workspace: Workspace): void {
+  if (supplied !== workspace) {
     throw new ApplicationError({
       category: "conflict",
       code: "workspace.mismatch",

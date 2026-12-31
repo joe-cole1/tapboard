@@ -3,6 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
+  waitForTapView,
   addAddress,
   addBroker,
   addEquipment,
@@ -124,6 +125,7 @@ for (const width of [768, 1024, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     for (const path of [...TABLE_PAGES, ...(await mappedPages(page))]) {
       await page.goto(path);
+      await waitForTapView(page);
       if (path === "/admin/overview")
         await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
       expect.soft(await brokenCells(page), `${path} at ${width}px`).toEqual([]);
@@ -142,6 +144,7 @@ test("every Admin section heading has the same size", async ({ page }) => {
   const sizes = new Map<string, string[]>();
   for (const path of [...HEADING_PAGES, ...(await mappedPages(page))]) {
     await page.goto(path);
+    await waitForTapView(page);
     if (path === "/admin/overview")
       await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
     const headings = await page.locator("main h2:not(.sr-only)").evaluateAll((nodes) =>

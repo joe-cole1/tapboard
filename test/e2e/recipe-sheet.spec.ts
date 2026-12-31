@@ -1,13 +1,28 @@
 /// <reference lib="dom" />
 import { expect, test, type Page } from "@playwright/test";
 
-import { saveLive } from "./helpers.ts";
+import { adminMutationHeaders, saveLive } from "./helpers.ts";
+import type { TapDetailView } from "../../src/shared/web/admin-taps.ts";
 import type { PublicStoryView } from "../../src/shared/story/types.ts";
 
 async function noOverflow(page: Page) {
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
   ).toBe(true);
+}
+
+async function mysterySettings(page: Page, tapId: string) {
+  const response = await page.request.get(`/api/admin/taps/${tapId}/view`);
+  expect(response.ok()).toBe(true);
+  const view = (await response.json()) as TapDetailView;
+  if (view.tab !== "card" || !view.tap.assignment.active || !view.tap.assignment.mystery)
+    throw new Error("Expected an assigned Tap with Mystery settings.");
+  return {
+    updatedAt: view.tap.identity.updatedAt,
+    fillId: view.tap.assignment.active.fillId,
+    enabled: view.tap.assignment.mystery.enabled,
+    reveals: view.tap.assignment.revealSwitches,
+  };
 }
 
 // This test operates only the disposable Playwright database, including its Simulation copy.
@@ -22,20 +37,23 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
   await admin.goto("/admin/simulator");
   const toggle = admin.getByRole("switch", { name: "Enable simulation" });
   const wasSimulation = (await toggle.getAttribute("aria-checked")) === "true";
-  if (!wasSimulation) await toggle.click();
-  const dashboard = (await (await admin.request.get("/api/public/dashboard")).json()) as {
-    taps: { id: string; title: string; storyPath: string | null }[];
-  };
-  const tap = dashboard.taps.find((row) => row.title === "Oktoberfest")!;
-  expect(tap?.storyPath).toBeTruthy();
-  const guest = await browser.newContext();
-  const page = await guest.newPage();
-  const api = `/api/public/taps/${tap.id}/story`;
-  const source = ((await (await page.request.get(api)).json()) as PublicStoryView).recipes!
-    .sources[0]!.sheet!;
-  expect(source.summary.abv).toBe(6.3);
-  expect(source.measurements.og).toBe(1.05);
+  let guest: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+  let restoreMystery: (() => Promise<void>) | undefined;
   try {
+    if (!wasSimulation) await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+    const dashboard = (await (await admin.request.get("/api/public/dashboard")).json()) as {
+      taps: { id: string; title: string; storyPath: string | null }[];
+    };
+    const tap = dashboard.taps.find((row) => row.title === "Oktoberfest")!;
+    expect(tap?.storyPath).toBeTruthy();
+    guest = await browser.newContext();
+    const page = await guest.newPage();
+    const api = `/api/public/taps/${tap.id}/story`;
+    const source = ((await (await page.request.get(api)).json()) as PublicStoryView).recipes!
+      .sources[0]!.sheet!;
+    expect(source.summary.abv).toBe(6.3);
+    expect(source.measurements.og).toBe(1.05);
     for (const theme of ["modern_dark", "light_minimal"]) {
       for (const unitSystem of ["metric", "us"]) {
         await page.goto(tap.storyPath!);
@@ -135,10 +153,36 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
       await fresh.close();
     }
 
+    const original = await mysterySettings(admin, tap.id);
+    restoreMystery = async () => {
+      const current = await mysterySettings(admin, tap.id);
+      expect(current.fillId).toBe(original.fillId);
+      const restored = await admin.request.post(`/api/admin/taps/${tap.id}/actions/mystery`, {
+        headers: await adminMutationHeaders(admin),
+        data: {
+          updatedAt: current.updatedAt,
+          current: original.fillId,
+          enabled: String(original.enabled),
+          ...Object.fromEntries(
+            original.reveals.map(({ name, checked }) => [name, String(checked)]),
+          ),
+        },
+      });
+      expect(restored.ok()).toBe(true);
+    };
+
     await admin.goto(`/admin/taps/${tap.id}`);
+    const form = admin.locator('form[action$="/mystery"]');
+    const saveMystery = async () => {
+      await saveLive(form, "Save Mystery settings");
+      await expect(form.locator("[data-autosave-status]")).toHaveAttribute(
+        "data-autosave-state",
+        "saved",
+      );
+    };
     await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).check();
     await admin.getByRole("switch", { name: "Recipe", exact: true }).check();
-    await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
+    await saveMystery();
     await expect(page.locator("[data-recipe-sheet] h3")).toHaveText("Mystery Tap");
     const redacted = (await (await page.request.get(api)).json()) as PublicStoryView;
     expect(redacted.title).toBe("Mystery Tap");
@@ -157,26 +201,34 @@ test("guests can read a responsive recipe sheet with units, print layout and ind
     ).not.toContainText("6.3%");
     await expect(page.locator("[data-recipe-sheet]")).not.toContainText("Oktoberfest");
     await admin.getByRole("switch", { name: "ABV", exact: true }).check();
-    await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
+    await saveMystery();
     await expect(page.getByRole("region", { name: "Recipe targets", exact: true })).toContainText(
       "6.3%",
     );
     const revealed = (await (await page.request.get(api)).json()) as PublicStoryView;
     expect(revealed.recipes!.sources[0]!.sheet!.summary.og).toBeNull();
     await admin.getByRole("switch", { name: "Recipe", exact: true }).uncheck();
-    await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
+    await saveMystery();
     await expect(page.locator("[data-recipe-sheet]")).toHaveCount(0);
     await expect(page.getByRole("link", { name: "View recipe", exact: true })).toHaveCount(0);
   } finally {
-    await admin.goto(`/admin/taps/${tap.id}`);
-    await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).uncheck();
-    await admin.getByRole("switch", { name: "Recipe", exact: true }).uncheck();
-    await admin.getByRole("switch", { name: "ABV", exact: true }).uncheck();
-    await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
-    if (!wasSimulation) {
-      await admin.goto("/admin/simulator");
-      await admin.getByRole("switch", { name: "Enable simulation", exact: true }).click();
+    try {
+      await restoreMystery?.();
+    } finally {
+      try {
+        if (!wasSimulation) {
+          const headers = await adminMutationHeaders(admin);
+          if (headers["x-tapboard-workspace"] === "simulation") {
+            const exited = await admin.request.post("/api/admin/workspace", {
+              headers,
+              data: { workspace: "live" },
+            });
+            expect(exited.ok()).toBe(true);
+          }
+        }
+      } finally {
+        await guest?.close();
+      }
     }
-    await guest.close();
   }
 });
