@@ -5,7 +5,7 @@ const PAUSE_MS = 400;
 
 /** Whether a field no longer holds what the page was sent with. */
 const isEdited = (field) => {
-  if (field instanceof HTMLSelectElement) {
+  if (field.type === "select-one") {
     const sent = [...field.options].findIndex(({ defaultSelected }) => defaultSelected);
     return field.selectedIndex !== Math.max(sent, 0);
   }
