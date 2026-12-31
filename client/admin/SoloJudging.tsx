@@ -158,7 +158,8 @@ function Start({
 }: FormBindings & { view: SoloStartView; url: string; choose: (url: string) => void }) {
   const [isReady, setIsReady] = useState(false);
   const open = useOpen();
-  const { beverage, setup, editor, fillId } = view;
+  const { beverage, setup, editor, kegs } = view;
+  const [fillId, setFillId] = useState(view.fillId);
   const query = new URLSearchParams(url.split("?")[1]);
   const evaluation = query.get("evaluation");
   const kept = evaluation === null ? undefined : readDraft(`${sheetKey(evaluation)}:0`);
@@ -211,6 +212,18 @@ function Start({
             choose(next);
           }}
         />
+        {kegs.length > 0 && (
+          <Field label="Poured from">
+            <select value={fillId} onChange={(event) => setFillId(event.currentTarget.value)}>
+              <option value="">Not recorded</option>
+              {kegs.map((keg) => (
+                <option key={keg.fillId} value={keg.fillId}>
+                  {keg.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         {setup.style && <EntryFields setup={setup} />}
         <div class="form-actions">
           <button class={primary} type="submit" disabled={!isReady}>
@@ -258,6 +271,7 @@ function FirstSheet({
         editor={{ ...editor, entry }}
         action={`/api${SOLO}/${evaluation}/actions/save`}
         draft={sheetKey(evaluation)}
+        saves={[]}
         fields={fields}
       />
     </>
@@ -324,6 +338,7 @@ function Saved({ view, path, ...bindings }: FormBindings & { view: SoloSheetView
           editor={editor}
           action={`/api${path}/actions/save`}
           draft={sheetKey(id)}
+          saves={view.saves}
           fields={{ beverage: beverage.id }}
         />
       )}

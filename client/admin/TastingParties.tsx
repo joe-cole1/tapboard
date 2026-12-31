@@ -79,7 +79,9 @@ function Start({
       </header>
       <p>
         Guests join with a link or QR code.{" "}
-        {judging ? "Scoring stays open until you close it." : "Voting closes after 24 hours."}
+        {judging
+          ? "Scoring closes when you close it, or after 24 hours."
+          : "Voting closes after 24 hours."}
       </p>
       {view.isInsecure && (
         <p class="warning">

@@ -23,7 +23,7 @@ import {
 } from "./forms.tsx";
 import { JudgingSheet } from "./JudgingSheet.tsx";
 import { Section } from "./parts.tsx";
-import { openDraft } from "./sheet-drafts.ts";
+import { hasDraft } from "./sheet-drafts.ts";
 import {
   api,
   JUDGING,
@@ -240,7 +240,7 @@ function HostSheet({ view, path, ...bindings }: SessionProps) {
   const { entry, isOpen, host } = view.judging!;
   const editor = host!.editor!;
   const draft = sheetKey(path);
-  const isKept = openDraft(draft, editor.revision) !== undefined;
+  const isKept = hasDraft(draft, editor.revision, host!.saves);
   return (
     <>
       <Entry entry={entry} />
@@ -256,6 +256,7 @@ function HostSheet({ view, path, ...bindings }: SessionProps) {
           editor={editor}
           action={`${api(path)}/actions/score`}
           draft={draft}
+          saves={host!.saves}
           saved={saved}
         />
       ) : (
@@ -271,13 +272,13 @@ function Scoring({ judging, ...props }: SessionProps & { judging: Judging }) {
   const { host, isOpen, review } = judging;
   const { view, path } = props;
   if (!isOpen) return null;
-  const isKept = host !== null && openDraft(sheetKey(path), host.revision) !== undefined;
+  const isKept = host !== null && hasDraft(sheetKey(path), host.revision, host.saves);
   return (
     <Section
       class="party-section"
       id="session-scoring-title"
       title="Scoring"
-      intro={`${view.participants.length} ${view.participants.length === 1 ? "participant" : "participants"} so far. Judges can join until you close scoring.`}
+      intro={`${view.participants.length} ${view.participants.length === 1 ? "participant" : "participants"} so far. Scoring closes when you close it, or 24 hours after the start.`}
     >
       {!review && (
         <p class="notice">

@@ -5,6 +5,7 @@ import { secondary, useAction, type ActionReply, type FormBindings } from "./for
 import { actionKey } from "./session.ts";
 import {
   openDraft,
+  readDraft,
   readProfile,
   removeDraft,
   sentAs,
@@ -23,6 +24,8 @@ type SheetProps = Omit<FormBindings, "done"> & {
   action: string;
   /** Names this sheet on the device. The revision it starts from is added to it. */
   draft: string;
+  /** The submissions that the server stored for this sheet. */
+  saves: readonly string[];
   /** What is sent along with the sheet itself. */
   fields?: Readonly<Record<string, string>>;
 };
@@ -67,10 +70,11 @@ function Sheet({
   open,
   action,
   draft: name,
+  saves,
   fields,
 }: SheetProps & { latest: number | undefined; open: () => void }) {
   const key = `${name}:${editor.revision}`;
-  const [kept] = useState(() => openDraft(name, editor.revision));
+  const [kept] = useState(() => openDraft(name, editor.revision, saves));
   const [start] = useState(() => {
     const profile = readProfile();
     const hasProfile = Object.keys(profile).length > 0;
@@ -100,6 +104,7 @@ function Sheet({
     id: kept?.submissionId ?? actionKey(),
     sent: kept?.sent,
   });
+  const submitted = useRef("");
   const isLost = useRef(false);
   const release = useRef<(() => void) | undefined>(undefined);
 
@@ -115,7 +120,19 @@ function Sheet({
       return saved(reply);
     },
     acknowledged() {
-      forget();
+      // The device has every edit, also when a lock took the page away in the meantime.
+      const latest = readDraft(key);
+      if (latest === undefined || JSON.stringify(latest.values) === submitted.current) {
+        forget();
+        return;
+      }
+      // Something was typed after it was sent. It opens again as a change to what was saved.
+      submission.current = { id: actionKey(), sent: undefined };
+      writeDraft(key, {
+        at: latest.at,
+        values: latest.values,
+        submissionId: submission.current.id,
+      });
     },
   });
 
@@ -172,6 +189,7 @@ function Sheet({
     if (submission.current.sent !== undefined && submission.current.sent !== sent)
       submission.current.id = actionKey();
     submission.current.sent = sent;
+    submitted.current = JSON.stringify(values);
     keep(values);
     void status.submit(action, {
       ...values,

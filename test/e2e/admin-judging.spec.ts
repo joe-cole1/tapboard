@@ -204,6 +204,43 @@ test("a late scoresheet never changes the review that a host is reading, or a St
   }
 });
 
+test("the host can leave an unfinished scoresheet for the one saved on another device", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  const name = "Two Tablets Tripel";
+  const id = await createBeverageFixture(page, { name });
+  const second = await browser.newContext();
+  try {
+    await startSession(page, id);
+    const sheet = `${page.url()}?host=1`;
+    await page.goto(sheet);
+    const aroma = page.getByRole("slider", { name: "Aroma score" });
+    await page.getByLabel("Display name").fill("Host Hank");
+    await aroma.fill("2");
+
+    const tablet = await second.newPage();
+    await signIn(tablet);
+    await tablet.goto(sheet);
+    await tablet.getByLabel("Display name").fill("Host Hank");
+    await fillSheet(tablet, "3");
+    await submitSheet(tablet);
+    await expect(tablet.getByText("Evaluation saved.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Show the latest" }).click({ timeout: 15_000 });
+    await expect(aroma).toHaveValue("2");
+    await page.getByRole("button", { name: "Open revision 1 instead" }).click();
+    await expect(aroma).toHaveValue("3");
+    await page.reload();
+    await expect(aroma).toHaveValue("3");
+    await expect(page.getByText("What you filled in before is back.")).toHaveCount(0);
+  } finally {
+    await second.close();
+    await deleteBeverageFixture(page, id, name);
+  }
+});
+
 test("a session ends for one guest or for all of them, after a confirmation", async ({
   page,
   browser,

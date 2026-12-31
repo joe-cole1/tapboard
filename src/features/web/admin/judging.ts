@@ -3,6 +3,7 @@ import { CATALOGS } from "../../../shared/judging/catalog.ts";
 import { readEntry } from "../../../shared/judging/entry.ts";
 import { wholePoint } from "../../../shared/judging/scoring.ts";
 import type { JudgingSnapshot } from "../../../shared/judging/types.ts";
+import { ApplicationError } from "../../../shared/errors.ts";
 import { requireUuid, validationError } from "../../../shared/validation.ts";
 import type { MovedView } from "../../../shared/web/admin-beverages.ts";
 import type {
@@ -93,10 +94,16 @@ export function contextFacts(
 export function registerAdminJudging(d: WebRouteDependencies) {
   const service = d.judgingService;
 
-  function requireFill(fillId: string, beverageId: string): string {
-    if (d.fillService.getFill(fillId).beverageId !== beverageId)
-      throw validationError("fill", "Choose a Filled Keg that belongs to this beverage.");
-    return fillId;
+  /** Null once that Filled Keg is deleted, so a sheet begun before that can still be saved. */
+  function judgedFill(value: string, beverageId: string): string | null {
+    const id = requireUuid(value, "fill");
+    try {
+      if (d.fillService.getFill(id).beverageId === beverageId) return id;
+    } catch (error) {
+      if (error instanceof ApplicationError && error.code === "fill.not_found") return null;
+      throw error;
+    }
+    throw validationError("fill", "Choose a Filled Keg that belongs to this beverage.");
   }
 
   function startView(request: IncomingMessage): SoloStartView | MovedView {
@@ -110,15 +117,18 @@ export function registerAdminJudging(d: WebRouteDependencies) {
     const asked = query.get("fill");
     const onTap = d.tapService
       .listTaps()
-      .flatMap(({ activeAssignment }) =>
-        activeAssignment?.beverageId === id ? [activeAssignment.fillId] : [],
+      .flatMap(({ tapNumber, activeAssignment }) =>
+        activeAssignment?.beverageId === id
+          ? [{ fillId: activeAssignment.fillId, label: `Tap ${tapNumber}` }]
+          : [],
       );
-    const fillId = asked ?? (onTap.length === 1 ? onTap[0]! : "");
+    const fillId = asked ?? (onTap.length === 1 ? onTap[0]!.fillId : "");
     const setup = judgingSetup(beverage, query);
     return {
       documentTitle: "Solo scoresheet · BJCP Judging",
       beverage: { id, name: beverage.name },
-      fillId: fillId && requireFill(requireUuid(fillId, "fill"), id),
+      fillId: fillId ? (judgedFill(fillId, id) ?? "") : "",
+      kegs: onTap.length > 1 ? onTap : [],
       setup,
       editor: setup.style
         ? judgeEditor(
@@ -151,6 +161,7 @@ export function registerAdminJudging(d: WebRouteDependencies) {
               rank: readout.rank,
             },
       history: history.map(({ revision, total }) => ({ revision, total })),
+      saves: history.map(({ submissionId }) => submissionId),
       context: contextFacts(snapshot, d.displayService.getSettings().timeZone),
     };
   }
@@ -170,7 +181,7 @@ export function registerAdminJudging(d: WebRouteDependencies) {
       const id = requireUuid(params.id, "evaluation");
       const beverageId = requireUuid(form.beverage, "beverage");
       const input = revisionRequest(form);
-      const fillId = form.fill ? requireFill(requireUuid(form.fill, "fill"), beverageId) : null;
+      const fillId = form.fill ? judgedFill(form.fill, beverageId) : null;
       service.saveSolo(
         id,
         beverageId,

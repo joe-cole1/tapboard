@@ -147,12 +147,45 @@ test("a solo scoresheet never replaces an open sheet, and a lost answer never sa
     await fillSheet(page, "1");
     await submitSheet(page);
     await expect(page.getByText("Revision 2 was saved elsewhere.")).toBeVisible();
+    // The refused sheet is still there after a reload.
+    await page.reload();
+    await expect(page.getByText("What you filled in before is back.")).toBeVisible();
+    await expect(page.locator("[data-progress]")).toHaveText(
+      "5 / 50 · 5 of 5 scored · Problematic",
+    );
+    // A third revision, so there is something to choose between again.
+    await other.getByRole("slider", { name: "Aroma score" }).fill("4");
+    await submitSheet(other);
+    await expect(other.getByText("Saved · 16 / 50 · Fair")).toBeVisible();
+    await submitSheet(page);
+    await expect(page.getByText("Revision 3 was saved elsewhere.")).toBeVisible();
     await expect(page.locator("[data-progress]")).toHaveText(
       "5 / 50 · 5 of 5 scored · Problematic",
     );
     await page.getByRole("button", { name: "Save this one after it" }).click();
     await expect(page.getByText("Saved · 5 / 50 · Problematic")).toBeVisible();
     await expect(page.getByText("was saved elsewhere")).toHaveCount(0);
+
+    // What is typed while a save is on its way is not part of it, and stays.
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route("**/actions/save", async (route) => {
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    });
+    const feedback = page.locator('textarea[name="observation.overall"]');
+    await feedback.fill("Sent.");
+    await submitSheet(page);
+    await feedback.fill("Sent. Typed later.");
+    answer();
+    await expect(page.getByText("Revision 5 · 5 / 50")).toBeAttached();
+    await expect(feedback).toHaveValue("Sent. Typed later.");
+    await expect(page.getByText("This sheet is kept on this device")).toBeVisible();
+    await page.unroute("**/actions/save");
+    await submitSheet(page);
+    await expect(page.getByText("Revision 6 · 5 / 50")).toBeAttached();
+    await expect(page.getByText("kept on this device")).toHaveCount(0);
 
     // Both sheets stay in the history, and an older one can only be read.
     await page.getByText("Revision history").click();

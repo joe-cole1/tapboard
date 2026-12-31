@@ -89,14 +89,25 @@ export function writeProfile(profile: Fields | null): void {
   else write(PROFILE, profile);
 }
 
-export interface UnfinishedSheet {
-  id: string;
-  at: number;
-  values: Fields;
+/** The save arrived after all, although its answer did not. `saves` has the stored submissions. */
+const hasArrived = (draft: SheetDraft, over: number, saves: readonly string[]): boolean =>
+  saves.includes(draft.submissionId) && draft.sent === sentAs(over, draft.values);
+
+/** Whether `openDraft` would find something. It changes nothing, so an open sheet keeps its own. */
+export function hasDraft(sheet: string, revision: number, saves: readonly string[]): boolean {
+  for (let over = 0; over <= revision; over += 1) {
+    const found = readDraft(`${sheet}:${over}`);
+    if (found && !hasArrived(found, over, saves)) return true;
+  }
+  return false;
 }
 
 /** What was typed over a revision, whether or not it is the latest one by now. */
-export function openDraft(sheet: string, revision: number): SheetDraft | undefined {
+export function openDraft(
+  sheet: string,
+  revision: number,
+  saves: readonly string[],
+): SheetDraft | undefined {
   let draft: SheetDraft | undefined;
   for (let older = 0; older <= revision; older += 1) {
     const key = `${sheet}:${older}`;
@@ -104,8 +115,7 @@ export function openDraft(sheet: string, revision: number): SheetDraft | undefin
     if (older === revision) return found ?? draft;
     if (found === undefined) continue;
     remove(key);
-    // The save arrived after all, although its answer did not.
-    if (found.sent === sentAs(older, found.values)) continue;
+    if (hasArrived(found, older, saves)) continue;
     draft = { at: found.at, values: found.values, submissionId: actionKey() };
     write(`${sheet}:${revision}`, draft);
   }

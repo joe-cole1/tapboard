@@ -215,6 +215,7 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
           ? {
               revision: host.hostRevision?.revision ?? 0,
               canScore: host.canHostScore,
+              saves: host.hostSaves,
               editor:
                 query.get("host") === "1" ? judgeEditor(entry, host.host, host.hostRevision) : null,
             }

@@ -17,6 +17,7 @@ import {
   eventsViewPath,
   mysteryTaps,
   partyPage,
+  partyPresentation,
   partyStart,
   soloSheet,
   soloStart,
@@ -365,6 +366,62 @@ void test("a solo scoresheet records its keg at the first save, keeps revisions,
   assert.equal((await soloSheet(admin, id)).editor.total, 33);
 });
 
+void test("a solo scoresheet asks which Tap poured it, and outlives its Filled Keg", async (context) => {
+  const { database, fills, taps, fill, onTap } = services();
+  const first = onTap(1, "Twice Tapped");
+  const beverage = first.beer.beverageId;
+  const second = fills.createFill({
+    beverageId: beverage,
+    kegId: createKegService(database).createKeg({ kegNumber: 40, capacityMl: 19_000 }).id,
+  });
+  taps.assignFill(taps.createTap({ tapNumber: 4 }).id, { fillId: second.id });
+  const other = fill("Another Beer");
+  const admin = await adminApp(context, database);
+  const query = `beverage=${beverage}&format=beer&styleId=18B`;
+  const asked = await soloStart(admin, query);
+  assert.equal(asked.fillId, "");
+  assert.deepEqual(asked.kegs, [
+    { fillId: first.beer.id, label: "Tap 1" },
+    { fillId: second.id, label: "Tap 4" },
+  ]);
+  assert.equal((await soloStart(admin, `${query}&fill=${second.id}`)).fillId, second.id);
+
+  const save = (fill: string) => {
+    const id = randomUUID();
+    const fields = {
+      beverage,
+      fill,
+      format: "beer",
+      styleId: "18B",
+      serving: "Draft",
+      submissionId: randomUUID() as string,
+      expectedRevision: "0",
+      ...sheetFields(),
+    };
+    return admin
+      .api("POST", `/api/admin/tastings/solo/${id}/actions/save`, fields, {
+        "idempotency-key": randomUUID(),
+      })
+      .then(async ({ status }) => ({
+        status,
+        view: status === 200 ? await soloSheet(admin, id) : null,
+        submissionId: fields.submissionId,
+      }));
+  };
+  const onFour = await save(second.id);
+  assert.ok(onFour.view!.context.some(([label, value]) => label === "Tap" && value === "Tap 4"));
+  // The page can tell a save whose answer was lost from one that never arrived.
+  assert.deepEqual(onFour.view!.saves, [onFour.submissionId]);
+
+  await fills.kickFill(second.id, {});
+  fills.deleteFill(second.id, { confirmation: "Twice Tapped — Keg 40" });
+  assert.equal((await soloStart(admin, `${query}&fill=${second.id}`)).fillId, "");
+  const late = await save(second.id);
+  assert.equal(late.status, 200);
+  assert.ok(late.view!.context.every(([label]) => label !== "Tap" && label !== "Filled Keg"));
+  assert.equal((await save(other.id)).status, 400);
+});
+
 void test("a party starts, closes and is approved once, however often it is asked", async (context) => {
   const { database, onTap } = services();
   const porter = onTap(1, "Party Porter");
@@ -453,6 +510,26 @@ void test("a party starts, closes and is approved once, however often it is aske
   assert.equal(approved.badge.label, "Approved");
   assert.match(approved.review?.outcome?.href ?? "", /\/tastings\//u);
   assert.equal(approved.review?.canReject, false);
+
+  // One that ends without an answer is still a tasting party, on its screen and for guests.
+  const lager = onTap(2, "Lonely Lager").beer;
+  const lonely = await twice("/actions/start", {
+    beverage: lager.beverageId,
+    fill: lager.id,
+    retention: "timed",
+    retentionDays: "30",
+    id: randomUUID(),
+  });
+  const lonelyId = lonely.path.split("/").at(-1)!;
+  await twice(`/${lonelyId}/actions/end`, {});
+  const screen = await partyPresentation(admin, lonely.path);
+  assert.equal(screen.backHref, lonely.path);
+  assert.doesNotMatch(JSON.stringify(screen), /judging/iu);
+  const guests = await admin.request(
+    "GET",
+    `/party/${new PartyRepository(database).get(lonelyId)!.code}`,
+  );
+  assert.match(guests.body, /"title":"Tasting party"/u);
 });
 
 void test("watching a party never extends the Admin session", async (context) => {

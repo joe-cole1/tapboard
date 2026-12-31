@@ -297,6 +297,8 @@ export class PartyJudgingService {
       round,
       publication,
       casualCount,
+      // Before tastings and judging were separate, a party could have both.
+      hasCasual: session.scoring === "disabled" || !party.endedAt || casualCount > 0,
       identity: mysteryAllowsIdentity && (session.blind ? final : party.showBeer),
       flavor: this.#parties.allowsFlavor(party),
     };
@@ -363,8 +365,7 @@ export class PartyJudgingService {
         participant: p ? { receipt: p.receipt, id: p.id } : null,
         blocked: !!(credential && !p) || !!session.revokedAt,
         casualOpen: !party.endedAt && !session.revokedAt,
-        // A party from before tastings and judging were separate can have both.
-        hasCasual: !party.endedAt || shown.casualCount > 0,
+        hasCasual: shown.hasCasual,
         scoring: session.scoring,
         canScore: !session.revokedAt && this.#canScore(context, evaluation),
         evaluation,
@@ -549,11 +550,11 @@ export class PartyJudgingService {
       return {
         session: ctx.session,
         party: ctx.party,
-        // A party from before tastings and judging were separate can have both.
-        hasCasual: !ctx.party.endedAt || shown.casualCount > 0,
+        hasCasual: shown.hasCasual,
         guarded,
         host,
         hostRevision: host ? this.#repo.latest(host.id) : undefined,
+        hostSaves: host ? this.#repo.history(host.id).map(({ submissionId }) => submissionId) : [],
         canHostScore: !!ctx.session.hostJudging && this.#canScore(ctx, host),
         rows,
         participants,
@@ -588,7 +589,7 @@ export class PartyJudgingService {
       return {
         open: !votingClosed(ctx.party, ctx.session),
         casualOpen: !ctx.party.endedAt,
-        hasCasual: !ctx.party.endedAt || shown.casualCount > 0,
+        hasCasual: shown.hasCasual,
         /** Nothing is left for the host to decide. */
         isDecided:
           (!!ctx.party.decision || shown.casualCount === 0) && ctx.session.decision !== "pending",

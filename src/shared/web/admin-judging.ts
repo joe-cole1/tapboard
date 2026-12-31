@@ -27,6 +27,8 @@ export interface SoloStartView {
   readonly documentTitle: string;
   readonly beverage: { readonly id: string; readonly name: string };
   readonly fillId: string;
+  /** To choose from while more than one Tap pours the beverage. */
+  readonly kegs: readonly { readonly fillId: string; readonly label: string }[];
   readonly setup: JudgingSetup;
   /** Once a style is chosen. Its entry has no details yet. */
   readonly editor: JudgeEditor | null;
@@ -44,6 +46,8 @@ export interface SoloSheetView {
   /** The revision in the address, when that is not the latest one. */
   readonly older: (SheetReadout & { readonly revision: number }) | null;
   readonly history: readonly { readonly revision: number; readonly total: number }[];
+  /** The submissions that were stored. */
+  readonly saves: readonly string[];
   readonly context: readonly (readonly [string, string])[];
 }
 
@@ -113,6 +117,8 @@ export interface JudgingSessionView {
     readonly host: {
       readonly revision: number;
       readonly canScore: boolean;
+      /** The submissions of the host's own scoresheet that were stored. */
+      readonly saves: readonly string[];
       /** Only while `?host=1` asks for the scoresheet. */
       readonly editor: JudgeEditor | null;
     } | null;
