@@ -1,11 +1,11 @@
 import { calendarDate } from "../../../shared/time-zone.ts";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { IncomingMessage } from "node:http";
 import { reportFailure } from "../../../infrastructure/diagnostics.ts";
 import { tapDeletionConfirmationLabel, type TapService } from "../../taps/service.ts";
 import type { AdminTapView } from "../../taps/types.ts";
 import { DETECTOR_CONFIG_FIELDS } from "../../../shared/telemetry/detector-config.ts";
 import { HEALTH_CHECK_IDS } from "../../health/types.ts";
-import { type AdminContext, requestUrl } from "./context.ts";
+import { requestUrl } from "./context.ts";
 import {
   safeDashboardTap,
   safeMysteryPreview,
@@ -29,10 +29,8 @@ import {
   type AdminConfigFieldPresentation,
 } from "./health-presentation.ts";
 import { tapDeletionBlockers, tapRetireBlockers } from "./blockers.ts";
-import { renderAdmin } from "./layout.ts";
-import { serveTapShell } from "./tap-views.ts";
 import { tagAddress } from "./tag-address.ts";
-import { SENSOR_FIELDS, sensorJobs } from "./tap-sensors.ts";
+import { sensorJobs } from "./tap-sensors.ts";
 import { presentActivityItems } from "./logs.ts";
 import { timestampLabel, type PageHeader } from "./presentation.ts";
 import { measurementInput, unitLabel, unitSystemOf, type UnitSystem } from "./units.ts";
@@ -62,32 +60,6 @@ const END_REASON_LABELS: Readonly<Record<string, string>> = {
 };
 
 type Report = (operation: string, error: unknown) => void;
-
-export function renderTapDetail(
-  dependencies: RenderTapDetailDependencies,
-  request: IncomingMessage,
-  response: ServerResponse,
-  context: AdminContext,
-  params: Readonly<Record<string, string>>,
-  tab: TapTab,
-) {
-  if (dependencies.publicShell !== undefined && !dependencies.legacyTapPages) {
-    dependencies.tapService.getTap(params.id ?? "");
-    serveTapShell(dependencies, response);
-    return;
-  }
-  const page = tapDetailView(dependencies, request, params.id ?? "", tab);
-  renderAdmin(
-    dependencies,
-    response,
-    request,
-    context,
-    "/admin/tap-detail",
-    tab === "card" ? page.header.title : TAP_TABS.find((item) => item.id === tab)!.label,
-    "/admin/taps",
-    page,
-  );
-}
 
 export function tapDetailView(
   dependencies: RenderTapDetailDependencies,
@@ -529,26 +501,15 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
       authoritySummary,
       pressureLabel,
       jobs,
-      autosaveFields: SENSOR_FIELDS.join(","),
     },
     detector: {
       scale,
       groups: detectorGroups,
-      autosaveFields: [
-        "units",
-        ...detectorFields.map((field) => `detector.${String(field.name)}`),
-      ].join(","),
     },
     health: {
       overview: healthOverview,
       warnings,
       sections: healthSections,
-      autosaveFields: [
-        "units",
-        ...healthSections.flatMap((section) =>
-          section.fields.map((field) => `health.${section.id}.${field.name}`),
-        ),
-      ].join(","),
     },
   };
 }

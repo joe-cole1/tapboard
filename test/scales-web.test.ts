@@ -6,6 +6,7 @@ import { createMachineKeyService } from "../src/features/machine-keys/service.ts
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapScale, tapTab } from "./fixtures/tap-views.ts";
 
 const LB = 453.59237;
 const message = (location: string, kind: "notice" | "error") =>
@@ -189,7 +190,7 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   const before = await card();
   assert.notEqual(before.fillPercent, null);
 
-  assert.match(await f.admin.get(page), /Start the check/u);
+  assert.equal((await tapScale(f.admin, page)).step, "start");
   assert.match(
     message(await f.admin.post(`${page}/empty`, {}), "error")!,
     /Start the check first/u,
@@ -197,15 +198,16 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   await f.admin.post(`${page}/start`, {});
   assert.equal((await card()).health, "degraded");
   assert.match(await f.admin.get("/api/admin/overview"), /Scale is being checked/u);
-  assert.match(await f.admin.get(`/admin/taps/${tap}/sensors`), /Finish the check/u);
+  assert.equal((await tapTab(f.admin, tap, "sensors")).tap.identity.levelPaused, true);
 
   // Empty, this scale says −0.8 kg, and 20 lb weighs 8 kg on it.
   await f.garage(-0.8);
-  assert.match(await f.admin.get(page), /Steady/u);
-  const key = /name="on" value="([^"]+)"/u.exec(await f.admin.get(page))![1]!;
+  const emptied = await tapScale(f.admin, page);
+  assert.equal(emptied.reading?.state, "Steady");
+  const { key } = emptied.scale!;
   const known = await f.admin.post(`${page}/empty`, { on: key });
   assert.match(known, /empty=-0\.8/u);
-  assert.match(await f.admin.get(known), /2\. Put the known weight/u);
+  assert.equal((await tapScale(f.admin, known)).step, "known");
   assert.match(
     message(
       await f.admin.post(`${page}/known`, { on: key, empty: "-0.8", known: "20", units: "us" }),
@@ -221,7 +223,9 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
     known: "20",
     units: "us",
   });
-  assert.match(await f.admin.get(result), /Your scale is off/u);
+  const wrong = await tapScale(f.admin, result);
+  assert.equal(wrong.step, "result");
+  assert.equal(wrong.result?.isRight, false);
   const params = new URL(result, "http://x").searchParams;
   const corrected = await f.admin.post(`${page}/correct`, {
     on: key,
@@ -231,9 +235,9 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   });
   assert.match(corrected, /saved=1/u);
   await f.garage(8);
-  const verify = await f.admin.get(corrected);
-  assert.match(verify, /20 lb/u);
-  assert.match(verify, /That is right/u);
+  const verify = await tapScale(f.admin, corrected);
+  assert.equal(verify.step, "verify");
+  assert.equal(verify.reading?.weight, "20 lb");
   assert.match(
     message(await f.admin.post(`${page}/empty`, { on: key }), "error")!,
     /changed since/u,
@@ -254,7 +258,7 @@ void test("a mapping edited during a check, or a device with its own calibration
   const f = await taproom(context);
   const page = `/admin/taps/${f.tapId(1)}/scale`;
   await f.garage(1);
-  const key = /name="on" value="([^"]+)"/u.exec(await f.admin.get(page))![1]!;
+  const { key } = (await tapScale(f.admin, page)).scale!;
   await f.map("2");
   assert.match(
     message(
@@ -267,10 +271,11 @@ void test("a mapping edited during a check, or a device with its own calibration
 
   const bench = `/admin/taps/${f.tapId(2)}/scale`;
   await f.bench(500, 500, 500);
-  const benchKey = /name="on" value="([^"]+)"/u.exec(await f.admin.get(bench))![1]!;
+  const benchKey = (await tapScale(f.admin, bench)).scale!.key;
   await f.admin.post(`${bench}/empty`, { on: benchKey });
   await f.bench(9_500, 9_500, 9_500);
-  const result = await f.admin.get(
+  const { result } = await tapScale(
+    f.admin,
     await f.admin.post(`${bench}/known`, {
       on: benchKey,
       empty: "500",
@@ -278,9 +283,9 @@ void test("a mapping edited during a check, or a device with its own calibration
       units: "metric",
     }),
   );
-  assert.match(result, /converts its own numbers/u);
-  assert.match(result, /1\.1111/u);
-  assert.doesNotMatch(result, /Save the correction/u);
+  // A device that converts its own numbers has no mapping to correct, only a factor to apply.
+  assert.equal(result?.before, null);
+  assert.equal(result.factor.toFixed(4), "1.1111");
 });
 
 void test("a typical keg fills in its size and weight, marked as an estimate until it is weighed", async (context) => {

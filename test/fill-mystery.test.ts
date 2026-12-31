@@ -27,6 +27,7 @@ import {
 import { ADMIN_CSRF_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapTab } from "./fixtures/tap-views.ts";
 
 const SECRET = "Zanzibar Secret Stout";
 const SECRET_STYLE = "Clandestine Imperial Stout";
@@ -145,10 +146,11 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
   const page = `/admin/keg-room/fills/${beer.id}`;
   const action = `/admin/fills/${beer.id}/mystery`;
 
-  assert.match(
-    await admin.get(`/admin/taps/${tap.id}/identity`),
-    /<input[^>]*type="checkbox"[^>]*name="mystery" value="true"/u,
-  );
+  const waiting = async () =>
+    (await tapTab(admin, tap.id, "identity")).tap.assignableFills.map(({ label }) => label);
+  // The page offers the switch with the kegs it can put on; admin-tap-pages.spec.ts reads it.
+  assert.equal((await waiting()).length, 1);
+  assert.doesNotMatch((await waiting())[0]!, /mystery/u);
   const html = await admin.get(page);
   assert.ok(
     html.indexOf(`action="${action}"`) > 0 &&
@@ -162,10 +164,7 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body.resource, { mystery: true });
   assert.equal(taps.getFillMystery(beer.id).enabled, true);
-  assert.match(
-    await admin.get(`/admin/taps/${tap.id}/identity`),
-    new RegExp(`${SECRET}[^<]*\\(mystery\\)</option>`, "u"),
-  );
+  assert.match((await waiting())[0]!, new RegExp(`${SECRET}.*\\(mystery\\)$`, "u"));
   assert.equal((await admin.autosave(action, { mystery: "maybe" })).status, 422);
   // Without JavaScript the same switch posts the opposite value.
   await admin.post(action, { mystery: "false" });

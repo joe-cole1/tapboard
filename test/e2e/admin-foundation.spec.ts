@@ -105,6 +105,8 @@ test("Sandbox switches workspace in place and rejects an old workspace mutation"
 }) => {
   test.setTimeout(45_000);
   await signIn(page);
+  // Home opens its own stream, which must not count below.
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   const streams: string[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/api/admin/events") streams.push(request.url());

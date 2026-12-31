@@ -1,12 +1,7 @@
 import { parseSessionCookie } from "../../../infrastructure/http/security/cookie.ts";
 import { reportFailure } from "../../../infrastructure/diagnostics.ts";
 import { assertWorkspace } from "../../admin-api/guards.ts";
-import {
-  registerTapFormAction,
-  registerTapView,
-  requireTapViewSession,
-  serveTapShell,
-} from "./tap-views.ts";
+import { registerTapFormAction, registerTapView, requireTapViewSession } from "./tap-views.ts";
 import type { DisplaySettingsService } from "../../display/service.ts";
 import type { Scale } from "../../scales/service.ts";
 import {
@@ -21,6 +16,7 @@ import { actor, cookieValue, requestUrl } from "./context.ts";
 import { invalidForm } from "./forms.ts";
 import { registerAdminAction, registerAdminGet } from "./http.ts";
 import { renderAdmin } from "./layout.ts";
+import { sendAdminShell } from "./shell.ts";
 import { tapPagePath } from "./tap-detail.ts";
 import {
   formUnitSystem,
@@ -373,20 +369,14 @@ function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void 
     );
   }
 
-  registerAdminGet(dependencies, "/admin/taps/:id/scale", (request, response, context, params) => {
-    const tap = tapService.getTap(params.id ?? "");
-    if (serveTapShell(dependencies, response)) return;
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/tap-scale",
-      "Check the scale",
-      "/admin/taps",
-      view(tap, requestUrl(request).searchParams),
-    );
-  });
+  registerAdminGet(
+    dependencies,
+    "/admin/taps/:id/scale",
+    (_request, response, _context, params) => {
+      tapService.getTap(params.id ?? "");
+      sendAdminShell(dependencies, response);
+    },
+  );
   registerTapView(dependencies, "/api/admin/taps/:id/scale", (params, request) =>
     view(tapService.getTap(params.id!), requestUrl(request).searchParams),
   );

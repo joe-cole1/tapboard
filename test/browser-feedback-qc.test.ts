@@ -14,6 +14,7 @@ import { createDisplaySettingsService } from "../src/features/display/service.ts
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
+import type { TapDetailView } from "../src/shared/web/admin-taps.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { Router } from "../src/infrastructure/http/router.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
@@ -379,7 +380,6 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
   createDisplaySettingsService(database).setTapCardOverride(tap.id, { showIbu: false });
   let router: Pick<Router, "handle"> | undefined;
   const application = createApplication({
-    legacyTapPages: true,
     config: {
       host: "127.0.0.1",
       port: 0,
@@ -419,20 +419,16 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
     await route.handle(input as IncomingMessage, response as unknown as ServerResponse);
     return response;
   }
-  const detail = await request(`/admin/taps/${tap.id}`);
+  const detail = await request(`/api/admin/taps/${tap.id}/view`);
   assert.equal(detail.status, 200);
-  const detailHtml = detail.chunks.join("");
-  // Kick keg sits with the assignment on the Identity tab.
-  const identity = await request(`/admin/taps/${tap.id}/identity`);
-  assert.equal(identity.status, 200);
-  assert.match(identity.chunks.join(""), /name="confirmKick" value="true" required/u);
-  // This Tap hides IBU, so its switch is off, flipping it shows IBU, and a reset is offered.
-  assert.match(
-    detailHtml,
-    /name="showIbu" value="show" \/><button[^>]*aria-checked="false"[\s\S]*?IBU <small[^>]*>This Tap only<\/small>/u,
+  const card = JSON.parse(detail.chunks.join("")) as Extract<TapDetailView, { tab: "card" }>;
+  // This Tap hides IBU, so its switch is off, and a reset to the Display default is offered.
+  // admin-tap-pages.spec.ts reads the Kick confirmation and the reset on the page.
+  assert.deepEqual(
+    card.tap.cardMetrics.find(({ field }) => field === "showIbu"),
+    { field: "showIbu", label: "IBU", shown: false, overridden: true, displayDefault: true },
   );
-  assert.match(detailHtml, /aria-label="Reset IBU to Display default"/u);
-  assert.match(detailHtml, /class="display-preview tap-public-preview__frame"/u);
+  assert.ok(card.tap.publicPreview);
   const events = await request("/api/public/events");
   events.chunks.length = 0;
   const featured = await request(`/admin/fills/${fill.id}/featured`, { featured: "true" });

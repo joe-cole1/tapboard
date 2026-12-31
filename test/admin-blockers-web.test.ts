@@ -17,6 +17,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapTab } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
 function seed(database: DatabaseConnection) {
@@ -144,7 +145,7 @@ void test("blocker lines put the permanent reason first and always name the way 
   );
 });
 
-void test("Tap deletion and retiring show a linked blocker or the inline copy-then-type form", async (context) => {
+void test("Tap deletion and retiring are offered, or blocked with a link to the way forward", async (context) => {
   const database = openDatabase(":memory:");
   const { taps, fill } = seed(database);
   const spare = taps.createTap({ tapNumber: 1, name: "Spare" });
@@ -153,57 +154,46 @@ void test("Tap deletion and retiring show a linked blocker or the inline copy-th
   taps.assignFill(used.id, { fillId: onTap.id });
   const admin = await adminApp(context, database);
 
-  const spareHtml = await admin.get(`/admin/taps/${spare.id}/identity`);
-  assert.deepEqual(blockers(spareHtml), []);
-  const spareDelete = section(spareHtml, "tap-delete-heading");
-  assert.match(
-    spareDelete,
-    /<label for="tap-delete-[^"]+-confirmation">Type "<span [^>]*>Tap 1 — Spare<\/span>"<span class="sr-only"> to confirm<\/span><\/label>/u,
-  );
-  assert.match(
-    spareDelete,
-    /<button [^>]*data-copy-target="[^"]+"[^>]*aria-label="Copy Tap 1 — Spare"[^>]*hidden>/u,
-  );
-  assert.match(spareDelete, /action="\/admin\/taps\/[^"]+\/delete"/u);
-  assert.doesNotMatch(spareDelete, /readonly/u);
-  assert.match(section(spareHtml, "lifecycle-heading"), /<summary>Retire Tap<\/summary>/u);
+  const identity = async (id: string) => (await tapTab(admin, id, "identity")).tap;
+  const lines = (list: readonly { text: string; linkLabel: string; href: string }[]) =>
+    list.map(({ text, linkLabel, href }) => ({ text: `${text} ${linkLabel}`, href }));
+
+  // Nothing blocks a Tap that never poured, so the page offers both forms.
+  const { tap: spareTap } = await tapTab(admin, spare.id, "identity");
+  assert.deepEqual(spareTap.blockers, { retire: [], delete: [] });
+  assert.equal(spareTap.identity.confirmationLabel, "Tap 1 — Spare");
+  assert.equal(spareTap.lifecycle.isRetired, false);
 
   // A Filled Keg on tap blocks retiring (fixable: Assignment) and deleting (permanent: it has
   // served, so the alternative is retiring once the keg is off).
-  const usedHtml = await admin.get(`/admin/taps/${used.id}/identity`);
-  assert.match(
-    section(usedHtml, "assignment-heading"),
-    new RegExp(
-      `<a class="button[^"]*" href="/admin/keg-room/fills/${onTap.id}">Open Filled Keg</a>`,
-      "u",
-    ),
+  const usedTap = await identity(used.id);
+  assert.deepEqual(
+    usedTap.assignment.actions.find(({ label }) => label === "Open Filled Keg"),
+    { label: "Open Filled Keg", href: `/admin/keg-room/fills/${onTap.id}` },
   );
-  assert.deepEqual(blockers(section(usedHtml, "lifecycle-heading")), [
+  assert.deepEqual(lines(usedTap.blockers.retire), [
     {
-      text: "Tap 2 has a Filled Keg on it, so it can't be retired yet. Take it off tap →",
+      text: "Tap 2 has a Filled Keg on it, so it can't be retired yet. Take it off tap",
       href: "#assignment",
     },
   ]);
-  const usedDelete = section(usedHtml, "tap-delete-heading");
-  assert.equal(blockers(usedDelete)[0]?.href, "#assignment");
-  assert.match(blockers(usedDelete)[0]!.text, /^Tap 2 has served beer, so it can't be deleted\./u);
-  assert.doesNotMatch(usedDelete, /<form/u);
-  assert.match(usedHtml, /<section id="assignment" /u);
+  assert.equal(usedTap.blockers.delete[0]?.href, "#assignment");
+  assert.match(
+    usedTap.blockers.delete[0].text,
+    /^Tap 2 has served beer, so it can't be deleted\./u,
+  );
 
   taps.unassign(used.id);
-  const offHtml = await admin.get(`/admin/taps/${used.id}/identity`);
-  assert.deepEqual(blockers(section(offHtml, "tap-delete-heading")), [
+  assert.deepEqual(lines((await identity(used.id)).blockers.delete), [
     {
-      text: "Tap 2 has served beer, so it can't be deleted. Retire it instead →",
+      text: "Tap 2 has served beer, so it can't be deleted. Retire it instead",
       href: "#lifecycle",
     },
   ]);
-  assert.match(offHtml, /<section id="lifecycle" /u);
 
   taps.retireTap(used.id, {});
-  const retiredHtml = await admin.get(`/admin/taps/${used.id}/identity`);
   assert.equal(
-    blockers(section(retiredHtml, "tap-delete-heading"))[0]?.href,
+    (await identity(used.id)).blockers.delete[0]?.href,
     `/admin/taps/${used.id}/history`,
   );
 });

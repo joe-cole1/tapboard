@@ -67,6 +67,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
 - HTML shell responses always send `Cache-Control: no-store`.
 - Server computes a deterministic `buildId` from the SHA-256 of Vite's `manifest.json` at startup, embeds it in bootstrap JSON, and emits it on SSE connect (`hello` event).
 - On `buildId` mismatch, clients schedule a clean `window.location.reload()` when idle (no active wizard/form edit or active weighing lock; TVs reload immediately).
+- **Admin holds (PR 4.2 follow-up):** an edited form and a paused Scale Check each hold the reload through `AdminClient.holdReload()`. While one is held, Admin closes its live stream, says that Tapboard was updated and offers **Reload now**. The reload runs when the last hold ends or the operator opens another page. Every later section uses the same hold.
 - Clients listen for `vite:preloadError` / chunk script load failures and execute a loop-guarded single hard reload (throttled via `sessionStorage` timestamp so an offline server cannot cause a reload loop).
 
 ### 4. Preserved 4-Layer CSS System, `@layer` Ordering, and Complete Production CSP
@@ -115,7 +116,14 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - Server tracks open Admin SSE streams by session ID and **actively closes** them on session expiry, logout, or PIN change.
   - Because `EventSource` does not expose HTTP `401`, on any SSE `onerror` the Admin client probes `GET /api/admin/session` before backing off.
   - `apiClient` coalesces concurrent `401` responses into **one** inline PIN re-unlock modal. On `403` (`csrf.invalid`), it refreshes `GET /api/admin/session` once and retries cleanly.
+  - **Session activity (PR 4.2 follow-up):** saves and opening another Admin page extend the inactivity deadline. The client reports navigation with `POST /api/admin/session`. GET views and live refreshes never extend it, so an unattended tablet still locks.
   - When locked, the PIN overlay renders as a **fully opaque curtain** covering/unmounting Admin data (`inert` background) so guests standing near the wall tablet cannot read Mystery tap names or Admin settings.
+  - **Drafts across a lock (PR 4.2 follow-up):** the lock removes the page, and typed values wait in that tab's memory only. After the PIN they return to the same form as unsaved edits. Opening another page, switching workspace or reloading discards them.
+- **Concurrent Edits (PR 4.2 follow-up):**
+  - Every save of a Tap setting moves the Tap's `updatedAt` revision, whichever feature stores it, and a form sends the revision it was merged with. The server refuses an older one with `409`.
+  - A form merges each field three ways: what it last synced, what the server has now, and what the control holds. An untouched field follows the server. An edited field stays. When both changed the same field, the form pauses autosave, shows the other value and lets the operator save or keep the other change.
+  - A refused autosave merges the newer view and retries once the fields no longer conflict. PRs 4.3–4.6 reuse `client/admin/form-fields.ts` and the shared form.
+  - The `409` replies do not carry `{ current, revision }` yet. The client reads the view again instead. The [follow-up list](../v3-preact-roadmap.md#pr-42-review-follow-ups) tracks the difference.
 - **Idempotency Keys on Non-Idempotent Mutations:**
   - Kick, Swap, Undo, Create Fill/Keg/Beverage/Tap, Manual Pour, Line/Keg Cleaned, and BJCP Publish require an `Idempotency-Key` header (client-generated UUID per user action). Server stores `(workspace, key, request_hash, status, response_json)` in a bounded SQLite table (short TTL, e.g., 10 min) so timed-out retries never double-kick or create duplicate fills.
 - **Live / Simulation Workspace Isolation:**
@@ -123,7 +131,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - Every `/api/admin/*` mutation includes `X-Tapboard-Workspace: live | simulation`. Server rejects any mismatch with `409 Conflict` (`workspace.mismatch`).
 - **SSE Connection Budget:**
   - At most **1** persistent `/api/admin/events` stream per Admin tab.
-  - The dedicated live scale tick stream (`/api/admin/scales/events`) opens **only** while Weighing or Live Scale Diagnostics views are mounted and closes immediately on unmount.
+  - The dedicated live scale tick stream (`/api/admin/scales/events`) opens **only** while Weighing or Live Scale Diagnostics views are mounted and closes immediately on unmount. It reopens by itself after an error, or after ten seconds without a tick (the server ticks every second), so a server restart never leaves an old weight on screen.
   - Preview iframes open **0** SSE streams.
 
 ### 6. Physical `src/shared/` Purity & Three-Way TypeScript 7 Split

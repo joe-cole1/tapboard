@@ -10,20 +10,23 @@ import {
   type FormBindings,
 } from "./TapForms.tsx";
 
+const RECONNECT_MS = 1_500;
+/** The server sends a reading every second, so a quiet stream is a lost one. */
+const SILENCE_MS = 10_000;
+
 export function TapScale({
   view,
   action,
-  reload,
   ...bindings
 }: FormBindings & {
   view: TapScaleView;
   action: string;
-  reload: () => void;
 }) {
-  const { api } = bindings;
+  const { api, refresh } = bindings;
   const { tap, scale, step, result } = view;
   const [tick, setTick] = useState<{ key: string; reading: ScaleReadout | null }>();
   const [lost, setLost] = useState(false);
+  const [connection, setConnection] = useState(0);
   const workspace = api.workspace.value;
   const live = scale !== null && (step === "empty" || step === "known" || step === "verify");
   const source = scale?.sourceId;
@@ -31,28 +34,54 @@ export function TapScale({
   const known = step === "verify" ? view.knownG : null;
   const reading = tick && tick.key === key ? tick.reading : view.reading;
 
+  useEffect(() => (tap.paused ? api.holdReload() : undefined), [api, tap.paused]);
+
   useEffect(() => {
     if (!live || !source || !key) return;
     const query = new URLSearchParams({ tap: tap.id, source, on: key, workspace });
     if (known !== null) query.set("known", String(known));
     const stream = new EventSource("/api/admin/scales/events?" + query.toString());
-    const close = () => stream.close();
+    let timer = 0;
+    let closed = false;
+    const close = () => {
+      closed = true;
+      window.clearTimeout(timer);
+      stream.close();
+    };
+    // A refused or silent stream never comes back by itself, so open another one.
+    const reconnect = () => {
+      if (closed) return;
+      window.clearTimeout(timer);
+      stream.close();
+      setLost(true);
+      void api
+        .validateStreamSession()
+        .catch(() => undefined)
+        .finally(() => {
+          if (!closed)
+            timer = window.setTimeout(() => setConnection((count) => count + 1), RECONNECT_MS);
+        });
+    };
+    const heard = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(reconnect, SILENCE_MS);
+    };
+    heard();
     const resume = (event: PageTransitionEvent) => {
-      if (event.persisted) reload();
+      if (event.persisted) refresh();
     };
     stream.addEventListener("scale.reading", (event: MessageEvent<string>) => {
+      if (closed) return;
+      heard();
       const value = JSON.parse(event.data) as { reading: ScaleReadout | null };
       setTick({ key, reading: value.reading });
       setLost(false);
       if (value.reading === null) {
         close();
-        reload();
+        refresh();
       }
     });
-    stream.addEventListener("error", () => {
-      setLost(true);
-      void api.validateStreamSession().catch(() => undefined);
-    });
+    stream.addEventListener("error", reconnect);
     window.addEventListener("pagehide", close);
     window.addEventListener("pageshow", resume);
     return () => {
@@ -60,7 +89,7 @@ export function TapScale({
       window.removeEventListener("pagehide", close);
       window.removeEventListener("pageshow", resume);
     };
-  }, [api, live, source, key, workspace, tap.id, known]);
+  }, [api, live, source, key, workspace, tap.id, known, connection]);
 
   const fields = { source: source ?? "", on: key ?? "" };
   const currentReading = lost ? null : reading;

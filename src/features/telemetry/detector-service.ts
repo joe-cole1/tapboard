@@ -20,6 +20,7 @@ import {
   findTapById,
   listActiveAssignments,
   setLevelPausedAt,
+  touchTap,
 } from "../taps/repository.ts";
 import type {
   AssignmentClosedContext,
@@ -706,6 +707,7 @@ export class DetectorService
       const epoch = readOpenTelemetryEpochForTap(this.#database, tapId);
       if (epoch !== undefined && !detectorConfigsEqual(oldEffective.config, nextEffective.config))
         this.#transition(this.#database, epoch, "detector_config_changed", at);
+      touchTap(this.#database, tapId, iso(at));
       this.#configurationActivity("tap_detector_override", tapId, at, actorOptions);
       return updated;
     });
@@ -722,6 +724,7 @@ export class DetectorService
       const epoch = readOpenTelemetryEpochForTap(this.#database, tapId);
       if (epoch !== undefined && !detectorConfigsEqual(oldEffective.config, nextEffective.config))
         this.#transition(this.#database, epoch, "detector_config_changed", at);
+      touchTap(this.#database, tapId, iso(at));
       this.#configurationActivity("tap_detector_override", tapId, at, actorOptions);
       return true;
     });

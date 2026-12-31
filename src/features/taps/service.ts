@@ -34,6 +34,7 @@ import {
   listTapFillHistory,
   registerTapFirstUse,
   updateTap,
+  touchTap,
   touchTapIfUpdatedAt,
   updateTapName,
   upsertFillMysteryConfig,
@@ -483,7 +484,8 @@ export class TapService {
         "Tap assignment extensions",
       );
     const assignment = findActiveAssignmentByFillId(this.#database, fillId);
-    if (assignment)
+    if (assignment) {
+      touchTap(this.#database, assignment.tapId, nowIso);
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentMysteryChanged?.(this.#database, {
           assignmentId: assignment.id,
@@ -492,6 +494,7 @@ export class TapService {
         }),
         "Tap assignment extensions",
       );
+    }
     return { config, changed: true };
   }
 

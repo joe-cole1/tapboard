@@ -21,6 +21,7 @@ import {
 } from "../src/features/web/admin/activity-sentences.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapTab } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
 const NO_FACTS: SystemActivityFacts = {
@@ -493,7 +494,8 @@ void test("Logs and Tap History name the records, and links only lead to records
     logs.find((row) => row.includes("Keg 7 deleted"))!,
     /href=/u,
   );
-  const history = rows(await admin.get(`/admin/taps/${tap.id}/history`)).map(text);
+  const { activity } = (await tapTab(admin, tap.id, "history")).tap.history;
+  const history = activity!.items.map(({ sentence }) => sentence);
   assert.deepEqual(history.sort(), ["Spare Porter (Keg 6) put on Tap 2", "Tap 2 added"]);
 });
 

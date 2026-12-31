@@ -4,6 +4,7 @@ import { TapCard } from "../shared/components/TapCard.tsx";
 import {
   ActionForm,
   Badge,
+  Choice,
   secondary,
   TapBreadcrumb,
   TapLink,
@@ -416,7 +417,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                   action={action + "/move"}
                   fields={fields}
                   label="Move"
-                  formClass="form tap-assignment-action"
+                  class="form tap-assignment-action"
                   submitClass={secondary}
                 >
                   <label class="field">
@@ -438,7 +439,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                 action={action + "/unassign"}
                 fields={fields}
                 label="Take off tap"
-                formClass="form tap-assignment-action"
+                class="form tap-assignment-action"
                 submitClass={secondary}
               >
                 <p class="muted">Returns the Filled Keg to the Keg Room as Available.</p>
@@ -602,13 +603,13 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
                     <select name={choice.name}>
                       <option value="">None</option>
                       {job.options.map((source) => (
-                        <option
+                        <Choice
                           key={source.id}
                           value={source.id}
                           selected={source.id === choice.value}
                         >
                           {source.name}
-                        </option>
+                        </Choice>
                       ))}
                     </select>
                   </label>
@@ -734,15 +735,15 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
                           <span>{field.label}</span>
                           {typeof field.effective === "boolean" ? (
                             <select name={name} aria-describedby={help}>
-                              <option value="" selected={value === ""}>
+                              <Choice value="" selected={value === ""}>
                                 Default ({field.effective ? "on" : "off"})
-                              </option>
-                              <option value="true" selected={value === "true"}>
+                              </Choice>
+                              <Choice value="true" selected={value === "true"}>
                                 On
-                              </option>
-                              <option value="false" selected={value === "false"}>
+                              </Choice>
+                              <Choice value="false" selected={value === "false"}>
                                 Off
-                              </option>
+                              </Choice>
                             </select>
                           ) : (
                             <input

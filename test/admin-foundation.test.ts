@@ -170,3 +170,27 @@ void test("the idempotency store preserves existing replies when full and admits
     database.close();
   }
 });
+
+void test("moving around Admin keeps the session, while views that refresh on their own do not", async (t) => {
+  const database = openDatabase(":memory:");
+  const app = await adminApp(t, database);
+  const expiry = () =>
+    database.prepare<[], { at: string }>("SELECT expires_at AS at FROM admin_sessions").get()!.at;
+  // Last used half an hour less a minute ago, so the session ends for inactivity in a minute.
+  const soon = new Date(Date.now() + 60_000).toISOString();
+  const used = new Date(Date.now() - 29 * 60_000).toISOString();
+  database
+    .prepare<[string, string, string]>(
+      "UPDATE admin_sessions SET created_at = ?, last_used_at = ?, expires_at = ?",
+    )
+    .run(used, used, soon);
+  for (const path of ["/api/admin/session", "/api/admin/overview", "/api/admin/taps/views/list"])
+    assert.equal((await app.api("GET", path)).status, 200);
+  assert.equal(expiry(), soon);
+  const wrong = await app.api("POST", "/api/admin/session", {}, { "x-csrf-token": "wrong" });
+  assert.equal(wrong.status, 403);
+  assert.equal((await app.request("POST", "/api/admin/session")).status, 401);
+  assert.equal(expiry(), soon);
+  assert.equal((await app.api("POST", "/api/admin/session", {})).status, 200);
+  assert.ok(expiry() > soon);
+});

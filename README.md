@@ -1,6 +1,6 @@
 # Tapboard
 
-Tapboard is a self-hosted taproom display for one homebrewing household. It shows what is on tap, detects pours from keg-scale and flow-meter telemetry, forecasts when each keg runs out, syncs recipes from Brewfather or imports them from recipe files, gives recipe-based flavor guidance, and raises health incidents that can be sent to Home Assistant or any webhook. It can read sensors from an MQTT broker and send its state there. It runs as one Node 24 process with SQLite and server-rendered pages: `/` is the public dashboard and `/admin` is the PIN-protected Admin. Pages work without JavaScript, and Home Assistant, Brewfather, an MQTT broker, and every destination are optional.
+Tapboard is a self-hosted taproom display for one homebrewing household. It shows what is on tap, detects pours from keg-scale and flow-meter telemetry, forecasts when each keg runs out, syncs recipes from Brewfather or imports them from recipe files, gives recipe-based flavor guidance, and raises health incidents that can be sent to Home Assistant or any webhook. It can read sensors from an MQTT broker and send its state there. It runs as one Node 24 process with SQLite: `/` is the public dashboard and `/admin` is the PIN-protected Admin. Pages need JavaScript. Home Assistant, Brewfather, an MQTT broker, and every destination are optional.
 
 ## Quick start
 
