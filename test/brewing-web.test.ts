@@ -9,6 +9,7 @@ import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { beverageList, beverageTab } from "./fixtures/beverage-views.ts";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -59,8 +60,7 @@ async function taproom(context: TestContext) {
       });
     },
     brewing: async (id: string, values: Record<string, string>) => {
-      const page = await admin.get(`/admin/beverages/${id}`);
-      const revision = /name="brewingRevision" value="([^"]*)"/u.exec(page)![1]!;
+      const { revision } = (await beverageTab(admin, id, "info")).brewing;
       return admin.post(`/admin/beverages/${id}/brewing`, { brewingRevision: revision, ...values });
     },
   };
@@ -70,8 +70,9 @@ const ALL = ["showOnDeck", "showConditioning", "showColdCrashing", "showFermenti
 
 void test("batches are chosen by name, several at once, with a mystery among them", async (context) => {
   const { admin, database, line, show, idOf } = await taproom(context);
-  const before = await admin.get("/admin/beverages");
-  for (const name of ["Lager Royale", "Velvet Stout", "Old Ale"]) assert.ok(before.includes(name));
+  const offered = async () =>
+    (await beverageList(admin)).coming!.candidates.map(({ name }) => name).sort();
+  assert.deepEqual(await offered(), ["Lager Royale", "Old Ale", "Velvet Stout"]);
 
   assert.match(await admin.post("/admin/beverages/brewfather/link", {}), /error=/u);
   assert.match(
@@ -84,10 +85,13 @@ void test("batches are chosen by name, several at once, with a mystery among the
     }),
     /notice=3/u,
   );
-  const page = await admin.get("/admin/beverages");
-  assert.match(page, /Ready to keg[\s\S]*Old Ale[\s\S]*Fill a keg/u);
-  assert.match(page, /Lager Royale[\s\S]*Fermenting is switched off on the display/u);
-  assert.ok(!page.includes('value="fake-lager"'), "an added batch isn't offered again");
+  const { brewing, readyToKeg } = (await beverageList(admin)).coming!;
+  assert.deepEqual(readyToKeg, [{ beverageId: idOf("Old Ale"), name: "Old Ale" }]);
+  assert.match(
+    brewing.find(({ name }) => name === "Lager Royale")?.display ?? "",
+    /Fermenting is switched off on the display/u,
+  );
+  assert.deepEqual(await offered(), [], "an added batch isn't offered again");
 
   assert.deepEqual(await line(), { items: [], brewing: [] });
   await show(...ALL);
@@ -141,7 +145,11 @@ void test("hidden, mystery and switched-off batches are nowhere guests can look"
   assert.match(await brewing(idOf("Velvet Stout"), { hidden: "true" }), /notice=/u);
   for (const pattern of [...secret, /Velvet Stout/u])
     assert.doesNotMatch(await publicText(), pattern);
-  assert.match(await admin.get("/admin/beverages"), /Velvet Stout[\s\S]*Hidden from guests/u);
+  assert.match(
+    (await beverageList(admin)).coming!.brewing.find(({ name }) => name === "Velvet Stout")
+      ?.display ?? "",
+    /Hidden from guests/u,
+  );
 
   await brewing(idOf("Velvet Stout"), {});
   assert.match(await publicText(), /Velvet Stout/u);

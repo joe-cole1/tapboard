@@ -1,4 +1,5 @@
 import type { AdminOverview } from "../src/shared/web/admin.ts";
+import type { BeverageDetailView, BeverageListView } from "../src/shared/web/admin-beverages.ts";
 import type { NewTapView, TapDetailView, TapListView } from "../src/shared/web/admin-taps.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -800,10 +801,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     delete paginatedKegService.listAdminPage;
   }
 
-  for (const [path, heading] of [
-    ["/admin/beverages", "Beverages"],
-    ["/admin/kegs", "Kegs"],
-  ] as const) {
+  for (const [path, heading] of [["/admin/kegs", "Kegs"]] as const) {
     const response = await fetch(`${base}${path}`, { headers: getHeaders });
     assert.equal(response.status, 200, path);
     const html = await response.text();
@@ -1149,49 +1147,43 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     assert.equal(response.headers.get("location"), destination);
   }
 
-  const beverageResponse = await fetch(`${base}/admin/beverages`, { headers: getHeaders });
-  const beverageHtml = await beverageResponse.text();
-  assert.match(beverageHtml, /All beverages/);
-  assert.match(beverageHtml, /QC Custom Beverage/);
-  assert.match(beverageHtml, /In use/);
-  assert.match(beverageHtml, /href="\/admin\/beverages\/beverage-qc"/);
-  assert.match(beverageHtml, /href="\/admin\/beverages\/new"/);
-  assert.doesNotMatch(beverageHtml, new RegExp(rawSourceSecret));
-
-  const newBeverageHtml = await (
-    await fetch(`${base}/admin/beverages/new`, { headers: getHeaders })
-  ).text();
-  assert.match(newBeverageHtml, /<h1>Add beverage<\/h1>/);
-  assert.match(newBeverageHtml, /action="\/admin\/beverages\/create"/);
+  const beverageView = async <T>(path: string) => {
+    const response = await fetch(`${base}/api/admin/beverages/${path}`, { headers: getHeaders });
+    assert.equal(response.status, 200, path);
+    return (await response.json()) as T;
+  };
+  const beverageList = await beverageView<BeverageListView>("views/list");
+  assert.ok(beverageList.beverages.some(({ id }) => id === "beverage-qc"));
+  assert.ok(beverageList.beverages.some(({ name }) => name === "QC Custom Beverage"));
+  assert.doesNotMatch(JSON.stringify(beverageList), new RegExp(rawSourceSecret));
 
   // The linked Beverage's tabs: Info, Presentation (the overrides and the colour), Delete.
-  const beverageTab = async (tab: string) => {
-    const response = await fetch(`${base}/admin/beverages/${LINKED_BEVERAGE_ID}${tab}`, {
-      headers: getHeaders,
-    });
-    assert.equal(response.status, 200, tab);
-    return response.text();
-  };
-  const infoHtml = await beverageTab("");
-  assert.match(infoHtml, /Brewfather link/);
-  assert.match(infoHtml, /Last updated <time datetime=/);
-  const presentationHtml = await beverageTab("/presentation");
-  assert.match(presentationHtml, /From recipe:<\/strong> Source Style/);
-  assert.match(presentationHtml, /The recipe.{1,6}s value/);
-  assert.match(presentationHtml, /Set BJCP tasting style/);
-  assert.match(presentationHtml, /Your value/);
-  assert.match(presentationHtml, /From recipe:<\/strong> 5\.4%/);
+  const beverageTab = <Tab extends BeverageDetailView["tab"]>(tab: Tab) =>
+    beverageView<Extract<BeverageDetailView, { tab: Tab }>>(
+      `${LINKED_BEVERAGE_ID}/view${tab === "info" ? "" : `/${tab}`}`,
+    );
+  const info = await beverageTab("info");
+  assert.equal(info.beverage.linked, true);
+  assert.equal(info.beverage.updatedAtLabel, "Aug 1, 2026, 12:00 AM UTC");
+  const presentation = await beverageTab("presentation");
+  const override = (name: string) => presentation.overrides?.find(({ field }) => field === name);
+  assert.equal(override("style")?.source, "Source Style");
+  assert.equal(override("abv")?.source, "5.4%");
+  assert.deepEqual(
+    [presentation.styleChoice?.selected, presentation.styleChoice?.automatic],
+    [null, null],
+  );
   // The colour shows its effective value, which follows Brewfather until overridden.
-  assert.match(presentationHtml, /type="color" name="displayColor" value="#D97706"/);
-  assert.match(presentationHtml, /data-colour-source[^>]*>From Brewfather</);
-  assert.match(presentationHtml, /name="updatedAt"/);
-  const deleteHtml = await beverageTab("/delete");
-  assert.match(deleteHtml, /name="confirmationName"/);
-  for (const detailHtml of [infoHtml, presentationHtml, deleteHtml]) {
-    assert.match(detailHtml, /&lt;script&gt;/);
-    assert.equal(detailHtml.toLowerCase().includes("<script>"), false);
+  assert.equal(presentation.colourPicker.colour, "#D97706");
+  assert.equal(presentation.colourPicker.colourLabels.inherited, "From Brewfather");
+  assert.equal(presentation.colourPicker.colourOverridden, false);
+  const deletion = await beverageTab("delete");
+  assert.equal(deletion.name, info.header.title);
+  // Text stays text in JSON; the browser never reads it as markup.
+  assert.match(info.header.title, /<script>/);
+  for (const view of [info, presentation, deletion]) {
     for (const secret of [rawSourceSecret, recipeSecret, sensorySecret, "secret-fill-glass"])
-      assert.doesNotMatch(detailHtml, new RegExp(secret));
+      assert.doesNotMatch(JSON.stringify(view), new RegExp(secret));
   }
 
   const kegDetailHtml = await (

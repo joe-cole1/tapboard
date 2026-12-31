@@ -13,6 +13,7 @@ import { filterForm, timestampLabel } from "../src/features/web/admin/presentati
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { beverageList, newBeverage } from "./fixtures/beverage-views.ts";
 import { tapList } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
@@ -65,9 +66,10 @@ void test("stored beverage types read as words in selects and text", async (cont
   assert.equal(beverageTypeLabel("kombucha"), "Kombucha");
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const html = await admin.get("/admin/beverages/new");
-  assert.match(html, /<option value="kombucha">Kombucha<\/option>/u);
-  assert.doesNotMatch(html, /name="alcohol"|Alcohol warmth/u);
+  assert.deepEqual(
+    (await newBeverage(admin)).beverageTypes.find(({ value }) => value === "kombucha"),
+    { value: "kombucha", label: "Kombucha" },
+  );
 });
 
 void test("a filter form offers Clear only while filtered and marks the current choice", () => {
@@ -95,7 +97,6 @@ void test("every list filter renders one Apply button and the same form", async 
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   for (const path of [
-    "/admin/beverages",
     "/admin/keg-room",
     "/admin/keg-room/kegs",
     "/admin/logs",
@@ -111,7 +112,10 @@ void test("every list filter renders one Apply button and the same form", async 
       '<button class="button button--secondary button--small" type="submit">Apply</button>',
     ]);
   }
-  // The Taps page builds its form from the same filter; admin-tap-pages.spec.ts reads it.
+  // The Preact pages build their form from the same filter; admin-tap-pages.spec.ts reads it.
+  const beverages = (await beverageList(admin)).filter;
+  assert.deepEqual([beverages.action, beverages.clearHref], ["/admin/beverages", null]);
+  assert.equal((await beverageList(admin, "?q=ipa")).filter.clearHref, "/admin/beverages");
   assert.equal((await tapList(admin)).filter.clearHref, null);
   const retired = (await tapList(admin, "?state=retired")).filter;
   assert.equal(retired.clearHref, "/admin/taps");
@@ -153,7 +157,7 @@ void test("Admin and public pages carry the favicon and theme-color, and the ico
 void test("sidebar group labels are not headings, so each page's <h1> comes first", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const html = await admin.get("/admin/beverages");
+  const html = await admin.get("/admin/keg-room/kegs");
   const headings = [...html.matchAll(/<h([1-6])\b/gu)].map((match) => match[1]);
   assert.equal(headings[0], "1");
   assert.equal(headings.filter((level) => level === "1").length, 1);

@@ -37,6 +37,8 @@ export interface FormBindings {
   revision: { current: Revision | undefined };
   api: AdminClient;
   saved: (reply: ActionReply) => void | Promise<void>;
+  /** Like `saved`, for a form that can leave the page with its save. The page says what it did. */
+  done: (reply: ActionReply) => void;
   /** Reads the page's data again. */
   refresh: () => void;
 }
@@ -115,7 +117,7 @@ export function useAction({
   acknowledged,
   stale,
   settled,
-}: FormBindings & {
+}: Omit<FormBindings, "done"> & {
   /** One request was stored, even if a newer edit already waits behind it. */
   acknowledged?: (fields: Readonly<Record<string, string>>) => void;
   /** The request was based on an older record than the server's. */
@@ -127,6 +129,7 @@ export function useAction({
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Readonly<Record<string, string>>>({});
   const [notice, setNotice] = useState("");
+  const [isConflict, setIsConflict] = useState(false);
   const active = useRef(false);
   const unmounted = useRef(false);
   const retry = useRef<{ identity: string; key: string } | undefined>(undefined);
@@ -150,6 +153,7 @@ export function useAction({
   function clearError() {
     setError("");
     setFieldErrors({});
+    setIsConflict(false);
   }
 
   async function submit(action: string, fields: Record<string, string>, coalesce = false) {
@@ -222,6 +226,7 @@ export function useAction({
       setError(requestMessage(failure));
       if (!(failure instanceof AdminRequestError)) return;
       setFieldErrors(failure.error.fields ?? {});
+      setIsConflict(failure.status === 409);
       if (failure.status === 409 && failure.error.revision !== undefined) {
         stale?.();
         refresh();
@@ -235,7 +240,7 @@ export function useAction({
       release();
     }
   }
-  return { pending, notice, error, fieldErrors, submit, clearError };
+  return { pending, notice, error, fieldErrors, isConflict, submit, clearError };
 }
 
 const isNumber = (target: EventTarget | null): target is HTMLInputElement =>
@@ -244,6 +249,7 @@ const isNumber = (target: EventTarget | null): target is HTMLInputElement =>
 export function ActionForm({
   api,
   saved,
+  done,
   revision,
   refresh,
   action,
@@ -257,6 +263,8 @@ export function ActionForm({
   after,
   acknowledge,
   confirm,
+  conflictHelp,
+  leaves = false,
 }: FormBindings & {
   action: string;
   label: string;
@@ -270,6 +278,10 @@ export function ActionForm({
   /** A switch the operator turns on for one save only, such as accepting what it breaks. */
   acknowledge?: string;
   confirm?: string | undefined;
+  /** What to do when the save lost to a newer record. */
+  conflictHelp?: ComponentChildren;
+  /** The save can take this form off the page, so the page says what it did. */
+  leaves?: boolean;
 }) {
   const element = useRef<HTMLFormElement>(null);
   /** The server's last rendered value of each field, and the value the form last agreed on. */
@@ -298,7 +310,7 @@ export function ActionForm({
     revision,
     refresh,
     async saved(reply) {
-      await saved(reply);
+      await (leaves ? done : saved)(reply);
       const form = element.current;
       if (!form) return;
       if (!autosave) startOver(form);
@@ -462,7 +474,10 @@ export function ActionForm({
   });
 
   useEffect(() => {
-    if (!autosave) element.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+    if (!autosave)
+      element.current
+        ?.querySelector<HTMLElement>('[aria-invalid="true"], [data-group-error]')
+        ?.focus();
   }, [status.fieldErrors]);
 
   function capture(form: HTMLFormElement): Record<string, string> {
@@ -588,7 +603,7 @@ export function ActionForm({
           aria-live="polite"
           tabIndex={-1}
         >
-          {autosave && status.pending ? "Saving…" : status.notice}
+          {autosave && status.pending ? "Saving…" : !leaves && status.notice}
         </output>
         {undo && (
           <button
@@ -605,6 +620,7 @@ export function ActionForm({
           {status.error}
         </p>
       )}
+      {status.isConflict && conflictHelp}
     </form>
   );
 }
@@ -615,6 +631,16 @@ function FieldError({ id, children }: { id: string; children: ComponentChildren 
       {children}
     </small>
   );
+}
+
+/** What the server refused about a group of controls, such as the words of a tasting. */
+export function GroupError({ name, id }: { name: string; id?: string }) {
+  const error = useFieldError(name);
+  return error ? (
+    <p class="field__error" id={id} tabIndex={-1} data-group-error>
+      {error}
+    </p>
+  ) : null;
 }
 
 /** One labelled control, with its help and what the server refused about it. */

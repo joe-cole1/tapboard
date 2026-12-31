@@ -4,7 +4,7 @@
 // JavaScript.
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn, waitForTapView } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 async function signInWithoutJavaScript(page: Page): Promise<void> {
@@ -159,7 +159,7 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
   ];
   for (const [path, ancestors] of cases) {
     await page.goto(path);
-    await waitForTapView(page);
+    await waitForAdminView(page);
     const crumbs = await trail(page);
     expect(crumbs[0], path).toEqual(["Admin", "/admin/overview"]);
     expect(crumbs.slice(1, -1), path).toEqual(ancestors);

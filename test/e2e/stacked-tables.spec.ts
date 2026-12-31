@@ -2,7 +2,7 @@
 
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
-import { signIn, waitForTapView } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
 import { signInForEta, signIn as signInPage } from "./helpers.ts";
 
 // #181 (PR 4 of 4) and #253: tables never scroll sideways. Below the width a table needs, each
@@ -181,7 +181,7 @@ async function detailPages(page: Page): Promise<string[]> {
   const found: string[] = [];
   for (const [list, pattern] of DETAILS) {
     await page.goto(list);
-    await waitForTapView(page);
+    await waitForAdminView(page);
     const hrefs = await page
       .locator("main a[href]")
       .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
@@ -207,7 +207,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       const openLinkPages = new Set<string>();
       for (const path of pages) {
         await page.goto(path);
-        await waitForTapView(page);
+        await waitForAdminView(page);
         if (path === "/admin/overview")
           await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of WIDTHS) {
@@ -252,7 +252,7 @@ test("Taps, Kegs and Keg Room stack below 60rem, and also beside the sidebar on 
   const stacked = async (path: string, width: number): Promise<boolean[]> => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(path);
-    await waitForTapView(page);
+    await waitForAdminView(page);
     return page
       .locator("main table tbody tr:first-child")
       .evaluateAll((rows) => rows.map((row) => getComputedStyle(row).display === "grid"));

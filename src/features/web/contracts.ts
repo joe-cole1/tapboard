@@ -174,7 +174,11 @@ export type RegisterBeveragePagesDependencies = Pick<
   | "router"
   | "storyService"
   | "ratingsService"
->;
+  | "publicShell"
+  | "idempotency"
+  | "canonicalOrigin"
+> &
+  Partial<Pick<WebRouteDependencies, "liveUpdates">>;
 export type RegisterKegRoomPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
@@ -318,8 +322,8 @@ export type RegisterBeverageMutationsDependencies = Pick<
   | "fillService"
   | "logger"
   | "router"
-  | "displayService"
-  | "renderer"
+  | "publicShell"
+  | "idempotency"
 >;
 export type RegisterKegRoomMutationsDependencies = Pick<
   WebRouteDependencies,

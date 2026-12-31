@@ -8,8 +8,6 @@ import { adminApp } from "./fixtures/admin-app.ts";
 /** The value a refused page's text field comes back with. */
 const typed = (page: string, name: string): string | undefined =>
   new RegExp(`<input[^>]*name="${name}"[^>]*?value="([^"]*)"`, "u").exec(page)?.[1];
-const chosen = (page: string, value: string): boolean =>
-  new RegExp(`<option value="${value}" selected`, "u").test(page);
 
 void test("a refused Add form comes back with everything typed, in the units it was typed in", async (context) => {
   const database = openDatabase(":memory:");
@@ -30,7 +28,9 @@ void test("a refused Add form comes back with everything typed, in the units it 
     ["1", "Dented", "2.5", "9"],
   );
 
-  const beverage = await admin.submit("/admin/beverages/create", {
+  // An older page's form post leads to the Add page with the reason. The page's own form keeps what
+  // was typed, which admin-beverage-pages.spec.ts covers.
+  const typedBeverage = {
     name: "Typed Cider",
     beverageType: "cider",
     og: "3",
@@ -40,17 +40,16 @@ void test("a refused Add form comes back with everything typed, in the units it 
     displayColor: "#123456",
     description: "Crisp",
     recipeJson: '{"notes":"kept"}',
-  });
-  assert.equal(beverage.status, 400);
-  assert.match(beverage.body, /role="alert">Original gravity must be between 0\.5 and 2\./u);
-  assert.ok(chosen(beverage.body, "cider"));
-  assert.deepEqual(
-    ["name", "og", "srmExact", "displayColor"].map((name) => typed(beverage.body, name)),
-    ["Typed Cider", "3", "7.5", "#123456"],
+  };
+  assert.equal(
+    decodeURIComponent(await admin.post("/admin/beverages/create", typedBeverage)),
+    "/admin/beverages/new?error=Original gravity must be between 0.5 and 2.",
   );
-  assert.match(beverage.body, /name="displayColorCustom"[^>]*checked/u);
-  assert.match(beverage.body, /Crisp<\/textarea>/u);
-  assert.match(beverage.body, /kept/u);
+  const beverage = await admin.api("POST", "/api/admin/beverages/actions/create", typedBeverage);
+  assert.equal(beverage.status, 400);
+  assert.deepEqual((JSON.parse(beverage.body) as { error: { fields?: unknown } }).error.fields, {
+    og: "Original gravity must be between 0.5 and 2.",
+  });
   assert.equal(
     database.prepare<[], { n: number }>("SELECT count(*) AS n FROM beverages").get()!.n,
     0,

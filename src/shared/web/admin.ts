@@ -56,6 +56,49 @@ export interface ActionLink {
   readonly href: string;
 }
 
+/** Why a permanent action can't run, and where that is fixed. */
+export interface Blocker {
+  readonly text: string;
+  readonly href: string;
+  readonly linkLabel: string;
+}
+
+export interface PageTabs {
+  readonly label: string;
+  readonly items: readonly (ActionLink & { readonly current: boolean })[];
+}
+
+/** How guests rated a drink, with what they gave it while its name was hidden apart. */
+export interface RatingsTable {
+  hasBlind: boolean;
+  rows: readonly { label: string; named: number; blind: number }[];
+}
+
+export interface ListFilter {
+  readonly action: string;
+  readonly label: string;
+  readonly search: { readonly value: string; readonly placeholder: string } | null;
+  readonly selects: readonly {
+    readonly name: string;
+    readonly label: string;
+    readonly options: readonly {
+      readonly value: string;
+      readonly label: string;
+      readonly selected: boolean;
+    }[];
+  }[];
+  /** The unfiltered list, while a search or filter is applied. */
+  readonly clearHref: string | null;
+}
+
+export interface ListPagination {
+  readonly total: number;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly previousHref: string | null;
+  readonly nextHref: string | null;
+}
+
 export interface AdminOverviewLink {
   readonly title: string;
   readonly href: string;

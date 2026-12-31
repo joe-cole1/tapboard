@@ -17,6 +17,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { beverageTab } from "./fixtures/beverage-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
@@ -214,12 +215,12 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   ]);
   assert.doesNotMatch(activeDelete, /<form/u);
 
-  const beverageHtml = await admin.get(`/admin/beverages/${active.beverageId}/delete`);
-  const beverageDelete = section(beverageHtml, "delete-heading");
-  assert.match(beverageDelete, /This also deletes 1 Filled Keg with its pours and ratings\./u);
-  assert.doesNotMatch(beverageDelete, /fills: 1|beverages: 1/u);
-  assert.match(beverageDelete, /class="confirm-prompt__value">Sentence Stout</u);
-  assert.match(beverageDelete, /name="confirmationName"/u);
+  const beverageDelete = await beverageTab(admin, active.beverageId, "delete");
+  assert.equal(
+    beverageDelete.impact,
+    "This also deletes 1 Filled Keg with its pours and ratings. Private evaluations for this beverage are also deleted.",
+  );
+  assert.equal(beverageDelete.name, "Sentence Stout");
 
   const kegHtml = await admin.get(`/admin/keg-room/kegs/${active.kegId}`);
   const activeKegDelete = section(kegHtml, "delete-keg");
@@ -232,10 +233,6 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   assert.doesNotMatch(activeKegDelete, /<form/u);
   assert.match(
     section(kegHtml, "keg-fill-history"),
-    /<a class="button[^"]*" href="\/admin\/keg-room">Keg Room<\/a>/u,
-  );
-  assert.match(
-    section(await admin.get(`/admin/beverages/${active.beverageId}/usage`), "fill-heading"),
     /<a class="button[^"]*" href="\/admin\/keg-room">Keg Room<\/a>/u,
   );
 

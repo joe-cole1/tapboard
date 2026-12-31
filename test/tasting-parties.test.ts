@@ -25,6 +25,7 @@ import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { PublicStoryView } from "../src/shared/story/types.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { beverageTab } from "./fixtures/beverage-views.ts";
 
 const host = "/admin/tasting-parties";
 const origin = "http://127.0.0.1:3000";
@@ -191,8 +192,7 @@ void test("party answers skip untouched bars, validate the shared vocabulary and
 
 void test("guest HTML independently gates identity and predictions, with no Admin or party JSON exposure", async (context) => {
   const { admin, beverage, tap, start, guestPost, repository } = await fixture(context);
-  const flavor = await admin.get("/admin/beverages/" + beverage.id + "/flavor");
-  assert.match(flavor, /Start tasting party/u);
+  assert.equal((await beverageTab(admin, beverage.id, "flavor")).beer, true);
   for (const predictions of ["0", "1"]) {
     for (const identity of ["0", "1"]) {
       const party = start(predictions, identity);
@@ -624,7 +624,7 @@ void test("reject requires confirmation and deletion warnings count retained or 
   assert.equal(repository.get(party.id)?.totals?.responses, 1);
   assert.equal(tastingRepo.count(), 0);
   assert.match(
-    await admin.get("/admin/beverages/" + beverage.id + "/delete"),
+    (await beverageTab(admin, beverage.id, "delete")).impact,
     /deletes 1 tasting party and their answers/u,
   );
   beverages.deleteBeverage(beverage.id, { confirmationName: "Fixture Oktoberfest" });

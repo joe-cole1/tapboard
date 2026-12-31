@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
+import type { ReadFormOptions } from "../../../infrastructure/http/form.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError, isApplicationError, type StaleRecord } from "../../../shared/errors.ts";
 import { requireAdminMutation, requireWorkspace } from "../../admin-api/guards.ts";
@@ -24,11 +25,11 @@ type Params = Readonly<Record<string, string>>;
 export function registerView(
   dependencies: ViewDependencies,
   path: string,
-  view: (params: Params, request: IncomingMessage) => object,
+  view: (params: Params, request: IncomingMessage, sessionId: string) => object,
 ): void {
   dependencies.router.get(path, (request, response, params) => {
-    requireViewSession(dependencies, request);
-    sendJson(response, 200, { ...view(params, request) });
+    const { id } = requireViewSession(dependencies, request);
+    sendJson(response, 200, { ...view(params, request, id) });
   });
 }
 
@@ -52,6 +53,10 @@ interface FormActionOptions {
   /** The record the form was read from, for a save that was based on an older revision of it. */
   record?: (params: Params) => StaleRecord;
   apiPath?: string;
+  /** Limits of the form post, for a form with many fields or a long document. */
+  form?: ReadFormOptions;
+  /** The largest JSON body, when it is not an autosave's own. */
+  maxBytes?: number;
 }
 
 /** Answers a save that lost to another device's with the record it lost to. */
@@ -106,12 +111,16 @@ export function registerFormAction(
     returnPath,
     handler,
     options.notice,
-    {},
+    options.form,
     options.autosave,
   );
   const apiPath = options.apiPath ?? "/api" + path.replace(/\/([^/]+)$/u, "/actions/$1");
   dependencies.router.post(apiPath, async (request, response, params) => {
-    const context = await readAction(dependencies, request, options.autosave?.maxBytes);
+    const context = await readAction(
+      dependencies,
+      request,
+      options.autosave?.maxBytes ?? options.maxBytes,
+    );
     const form = actionForm(context.input);
     const reply = (result: AdminActionResult | void) => ({
       status: 200,
@@ -155,7 +164,10 @@ export async function readAction(
       dependencies.publicShell?.workspace ?? "live",
     );
   authorize();
-  const input = await readJsonBody(request, maxBytes === undefined ? {} : { maxBytes });
+  const input = await readJsonBody(
+    request,
+    maxBytes === undefined ? {} : { maxBytes, maxBytesCeiling: maxBytes },
+  );
   authorize();
   return { input, ...adminContext(request, dependencies.authService)! };
 }

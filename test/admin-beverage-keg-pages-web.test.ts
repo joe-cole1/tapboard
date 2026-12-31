@@ -10,6 +10,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { beverageTab, newBeverage } from "./fixtures/beverage-views.ts";
 
 function services(database: DatabaseConnection) {
   return {
@@ -68,24 +69,22 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
     ["/delete", "Delete"],
   ] as const;
   for (const [path, label] of tabs) {
-    const html = await admin.get(`${base}${path}`);
-    assert.match(html, new RegExp(`href="${base}${path}" aria-current="page">${label}<`, "u"));
-    // Sub-tabs put the Beverage in the breadcrumb, linked to its first tab.
-    if (path !== "")
-      assert.match(html, new RegExp(`<a href="${base}">Tabbed Pale</a>`, "u"), label);
+    const view = await beverageTab(admin, id, path === "" ? "info" : (path.slice(1) as "usage"));
+    assert.deepEqual(
+      view.tabs.items.map((tab) => [tab.href, tab.label, tab.current]),
+      tabs.map(([href, name]) => [`${base}${href}`, name, name === label]),
+    );
+    assert.equal(view.header.title, "Tabbed Pale");
   }
 
-  // Presentation is open, never collapsed, and holds the colour picker.
-  const presentation = await admin.get(`${base}/presentation`);
-  assert.doesNotMatch(presentation, /class="disclosure"/u);
-  assert.match(presentation, /name="description"/u);
-  assert.match(presentation, /type="radio" name="srm" value="4" checked/u);
-  assert.match(presentation, /data-colour-source[^>]*>Matches SRM</u);
-  assert.match(presentation, /data-colour-reset hidden/u);
-  // Info holds identity; SRM, glass and description moved to Presentation.
-  const info = await admin.get(base);
-  assert.match(info, /name="abv"/u);
-  assert.doesNotMatch(info, /name="srm"|name="description"/u);
+  // Presentation holds the colour picker. admin-beverage-pages.spec.ts reads each tab's fields.
+  const { colourPicker } = await beverageTab(admin, id, "presentation");
+  assert.deepEqual(
+    colourPicker.swatches.filter(({ selected }) => selected).map(({ value }) => value),
+    ["4"],
+  );
+  assert.equal(colourPicker.colourOverridden, false);
+  assert.equal(colourPicker.colourLabels.inherited, "Matches SRM");
 
   const back = (location: string, tab: string) =>
     assert.match(location, new RegExp(`^${base}${tab}\\?(notice|error)=`, "u"), tab);
@@ -93,20 +92,22 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
   back(await admin.post(`${base}/update`, { description: "Hazy." }), "/presentation");
   back(await admin.post(`${base}/update`, { srm: "exact", srmExact: "7.5" }), "/presentation");
   back(await admin.post(`${base}/update`, { displayColor: "" }), "/presentation");
-  assert.match(await admin.get(base + "/flavor"), /Taste this/u);
   back(await admin.post(`${base}/recipe`, { recipeJson: "" }), "/recipe");
   back(await admin.post(`${base}/create-fill`, { kegId: "" }), "/usage");
   // A refused deletion stays on Delete; a deletion goes back to the list.
-  back(await admin.post(`${base}/delete`, { confirmationName: "Wrong" }), "/delete");
+  const updatedAt = beverages.getBeverage(id).beverage.updatedAt;
+  back(await admin.post(`${base}/delete`, { updatedAt, confirmationName: "Wrong" }), "/delete");
   assert.match(
-    await admin.post(`${base}/delete`, { confirmationName: "Tabbed Pale" }),
+    await admin.post(`${base}/delete`, { updatedAt, confirmationName: "Tabbed Pale" }),
     /^\/admin\/beverages\?notice=/u,
   );
 
   // Unlinking a Brewfather beverage returns to its Info tab.
   const linked = linkedBeverage(database);
   assert.match(
-    await admin.post(`/admin/beverages/${linked.beverage.id}/unlink`, {}),
+    await admin.post(`/admin/beverages/${linked.beverage.id}/unlink`, {
+      updatedAt: linked.beverage.updatedAt,
+    }),
     new RegExp(`^/admin/beverages/${linked.beverage.id}\\?notice=`, "u"),
   );
 });
@@ -200,8 +201,6 @@ void test("Beverage settings save live: identity, the colour picker, and the rec
   assert.match(stalePostRecipe, /\?error=.*changed/u);
   assert.equal(beverages.getBeverage(id).customRecipe, undefined);
 
-  assert.doesNotMatch(await admin.get(path("flavor")), /name="malt"/u);
-
   // The custom recipe saves live, beyond the usual 16 KiB JSON limit, and rejects bad JSON.
   const recipe = {
     notes: "n".repeat(4_000),
@@ -236,11 +235,13 @@ void test("a linked Beverage's colour picker overrides and resets Brewfather's S
   const revision = () => beverages.getBeverage(id).beverage.updatedAt;
   const overrides = () => beverages.getBeverage(id).presentationOverrides;
 
-  const html = await admin.get(path);
-  assert.match(html, /data-colour-source[^>]*>From Brewfather</u);
-  assert.match(html, /data-srm-reset hidden/u);
-  // SRM and colour moved from the overrides form to the picker.
-  assert.doesNotMatch(html, /name="srmMode"><option/u);
+  const { colourPicker, overrides: rows } = await beverageTab(admin, id, "presentation");
+  assert.equal(colourPicker.colourLabels.inherited, "From Brewfather");
+  assert.deepEqual([colourPicker.srmOverridden, colourPicker.colourOverridden], [false, false]);
+  // The picker, not the overrides form, holds SRM and colour.
+  const fields = (rows ?? []).map(({ field }): string => field);
+  assert.ok(fields.includes("fillGlass"));
+  assert.ok(!fields.includes("srm") && !fields.includes("displayColor"));
 
   // A swatch overrides SRM without a mode; the picker's reset posts the mode alone.
   const srm = await admin.autosave(path, { updatedAt: revision(), srm: "9" });
@@ -283,9 +284,9 @@ void test("New Beverage reads SRM from the swatches and a colour only when its s
     beverages.listBeverages().find((item) => item.effectivePresentation.name === name)!
       .effectivePresentation;
 
-  const form = await admin.get("/admin/beverages/new");
-  assert.match(form, /name="displayColorCustom"/u);
-  assert.doesNotMatch(form, /type="radio" name="srm" value="[0-9]+" checked/u);
+  const { colourPicker } = await newBeverage(admin);
+  assert.deepEqual([colourPicker.linked, colourPicker.exactSelected], [false, false]);
+  assert.ok(colourPicker.swatches.every(({ selected }) => !selected));
 
   await admin.post("/admin/beverages/create", {
     name: "Swatch Stout",

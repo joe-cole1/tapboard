@@ -1,8 +1,13 @@
 /// <reference lib="dom" />
 
 import { devices, expect, test, type Page } from "@playwright/test";
-import type { AdminSession } from "../../src/shared/web/admin.ts";
-import { adminMutationHeaders, createTapFixture, retireTapFixture, signIn } from "./helpers.ts";
+import {
+  adminMutationHeaders,
+  createTapFixture,
+  logOut,
+  retireTapFixture,
+  signIn,
+} from "./helpers.ts";
 
 async function savedNotes(page: Page, id: string): Promise<unknown> {
   const response = await page.request.get(`/api/admin/taps/${id}`);
@@ -241,12 +246,7 @@ test("everything to press on an Admin page is at least 48px high", async ({ page
 
 test("the lock screen has the sign-in keypad", async ({ page }) => {
   await signIn(page);
-  const session = (await (await page.request.get("/api/admin/session")).json()) as AdminSession;
-  await page.request.post("/admin/logout", {
-    form: { _csrf: session.csrfToken },
-    headers: { origin: new URL(page.url()).origin },
-    maxRedirects: 0,
-  });
+  await logOut(page);
   const curtain = page.getByRole("dialog", { name: "Admin session locked" });
   await expect(curtain).toBeVisible();
   const press = async (pin: string) => {

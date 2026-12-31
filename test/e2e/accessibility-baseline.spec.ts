@@ -9,7 +9,7 @@
 // split is visible.
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { waitForTapView, closeCurrentWar, signIn, startWar } from "./helpers.ts";
+import { waitForAdminView, closeCurrentWar, signIn, startWar } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 const WIDTHS = [1280, 768, 375] as const;
@@ -38,7 +38,7 @@ async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promi
     if (templates.has(template(path))) continue;
     templates.add(template(path));
     const response = await page.goto(path);
-    await waitForTapView(page);
+    await waitForAdminView(page);
     if (!(response?.headers()["content-type"] ?? "").includes("text/html")) continue;
     if (/^\/admin(?:\/overview)?$/u.test(path))
       await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
@@ -332,7 +332,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       for (const path of await templatePaths(page)) {
         await page.setViewportSize({ width: WIDTHS[0], height: 900 });
         await page.goto(path);
-        await waitForTapView(page);
+        await waitForAdminView(page);
         if (/^\/admin(?:\/overview)?$/u.test(path))
           await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of WIDTHS) {

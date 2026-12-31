@@ -134,7 +134,6 @@ export interface PageHeader {
   readonly title: string;
   /** Live save replaces the title with this field of the saved resource. */
   readonly titleField?: string;
-  readonly colourCue?: string;
   readonly badge?: StatusBadge;
   readonly intro?: string;
   /** A link that ends the intro sentence. */

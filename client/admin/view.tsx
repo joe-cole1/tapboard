@@ -15,22 +15,28 @@ export interface PageProps {
 }
 
 /**
- * What the last action said, from the address it led to. It leaves the address at once, so
- * loading the page again does not say it twice.
+ * What the last action said, from the page itself or from the address it led to. It leaves the
+ * address at once, so loading the page again does not say it twice.
  */
-export function Messages() {
-  const [{ notice, error }] = useState(() => {
+export function Messages({ reply }: { reply?: ActionReply | undefined }) {
+  const [arrived] = useState(() => {
     const query = new URLSearchParams(location.search);
     return { notice: query.get("notice"), error: query.get("error") };
   });
+  const { notice, error } = reply ?? arrived;
+  const message = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (notice !== null || error !== null)
+    if (arrived.notice !== null || arrived.error !== null)
       history.replaceState(history.state, "", withoutMessage(location.href) + location.hash);
   }, []);
+  // The button that was pressed left the page, so the focus moves to what it did.
+  useEffect(() => {
+    if (reply) message.current?.focus();
+  }, [reply]);
   return (
     <>
       {notice && (
-        <p class="notice" role="status">
+        <p ref={message} class="notice" role="status" tabIndex={-1}>
           {notice.slice(0, 240)}
         </p>
       )}
@@ -67,6 +73,7 @@ export function AdminView<View extends object>({
   const [view, setView] = useState<View>();
   const [failure, setFailure] = useState<unknown>();
   const [reads, setReads] = useState(0);
+  const [reply, setReply] = useState<ActionReply>();
   const change = isLive ? api.overviewChanges.value + api.changes.value : 0;
   const query = withoutMessage(url).split("?")[1];
   const address = resource + (query === undefined ? "" : "?" + query);
@@ -81,8 +88,12 @@ export function AdminView<View extends object>({
     const timer = window.setTimeout(
       () => {
         void api
-          .get<View>(address, controller.signal)
+          .get<View | { moved: string }>(address, controller.signal)
           .then((result) => {
+            if ("moved" in result) {
+              open(result.moved, true);
+              return;
+            }
             setView(result);
             setFailure(undefined);
           })
@@ -98,19 +109,27 @@ export function AdminView<View extends object>({
     };
   }, [api, address, change, reads]);
 
+  function open(address: string, isReplaced = false) {
+    const { pathname } = new URL(address, location.origin);
+    if (isAdminPage(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);
+    else if (isReplaced) location.replace(address);
+    else location.assign(address);
+  }
   const refresh = () => setReads((count) => count + 1);
+  const isHere = ({ path: next }: ActionReply) => next === path || next === withoutMessage(url);
+  function done(result: ActionReply) {
+    if (isHere(result)) setReply(result);
+    saved(result);
+  }
   function saved(reply: ActionReply) {
-    if (reply.path === path || reply.path === withoutMessage(url)) {
+    if (isHere(reply)) {
       refresh();
       return;
     }
     const destination = new URL(reply.path, location.origin);
     const message = reply.error ?? reply.notice;
     if (message) destination.searchParams.set(reply.error ? "error" : "notice", message);
-    const next = destination.pathname + destination.search;
-    if (isAdminPage(destination.pathname) || /^\/[tk]\/\d+$/u.test(destination.pathname))
-      route(next);
-    else location.assign(next);
+    open(destination.pathname + destination.search);
   }
 
   const revision = useRef<FormBindings["revision"]["current"]>(undefined);
@@ -139,13 +158,13 @@ export function AdminView<View extends object>({
   }
   return (
     <>
-      <Messages />
+      <Messages reply={reply} />
       {failure && (
         <p class="warning" role="status">
           {requestMessage(failure)}
         </p>
       )}
-      {children(view, { api, saved, revision, refresh })}
+      {children(view, { api, saved, done, revision, refresh })}
     </>
   );
 }

@@ -257,8 +257,8 @@ if (shell) {
     return copied;
   };
 
-  // Recipe and mapping import: a file picker that fills the form's textarea. Without JavaScript
-  // the operator pastes the file text; the server path is the same url-encoded form.
+  // Mapping import: a file picker that fills the form's textarea. Without JavaScript the operator
+  // pastes the file text; the server path is the same url-encoded form.
   document.querySelectorAll("[data-file-import]").forEach((form) => {
     const picker = form.querySelector("[data-file-import-picker]");
     const input = form.querySelector("[data-file-import-input]");
@@ -269,23 +269,12 @@ if (shell) {
     input.addEventListener("change", async () => {
       const file = input.files?.[0];
       if (!file) return;
-      const limit = Number(form.dataset.fileImportMax) || 1_048_576;
-      if (file.size > limit) {
-        if (status) status.textContent = `That file is larger than ${limit / 1_048_576} MiB.`;
+      if (file.size > 1_048_576) {
+        if (status) status.textContent = "That file is larger than 1 MiB.";
         input.value = "";
         return;
       }
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      // BeerXML files may declare a legacy encoding such as ISO-8859-1.
-      const head = new TextDecoder("latin1").decode(bytes.subarray(0, 200));
-      const declared = /^\s*<\?xml[^>]*encoding=["']([A-Za-z0-9_-]+)["']/u.exec(head)?.[1];
-      let text;
-      try {
-        text = new TextDecoder(declared || "utf-8").decode(bytes);
-      } catch {
-        text = new TextDecoder("utf-8").decode(bytes);
-      }
-      area.value = text;
+      area.value = await file.text();
       if (status) status.textContent = `${file.name} is ready to import.`;
     });
   });

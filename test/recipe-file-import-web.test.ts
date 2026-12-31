@@ -18,6 +18,7 @@ import {
   ADMIN_CSRF_COOKIE,
   ADMIN_SESSION_COOKIE,
 } from "../src/infrastructure/http/security/cookie.ts";
+import type { BeverageRecipeTab } from "../src/shared/web/admin-beverages.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
 
 const ORIGIN = "http://tapboard.test";
@@ -161,8 +162,11 @@ const count = (f: Fixture, table: string) =>
 void test("Admin imports a BeerXML file with no Brewfather account; Story shows the recipe sheet and flavor guidance", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const before = await page(f, `/admin/beverages/${f.beverageId}/recipe`, browser.cookie);
-  assert.ok(before.includes(`/admin/beverages/${f.beverageId}/recipe-import`));
+  const recipeTab = async () =>
+    JSON.parse(
+      await page(f, `/api/admin/beverages/${f.beverageId}/view/recipe`, browser.cookie),
+    ) as BeverageRecipeTab;
+  assert.equal((await recipeTab()).recipeImport, "available");
   assert.deepEqual((await story(f)).recipes, { custom: null, sources: [] });
 
   // Open displays learn about the import through the public SSE stream. The startup
@@ -204,12 +208,11 @@ void test("Admin imports a BeerXML file with no Brewfather account; Story shows 
   );
   events.abort();
 
-  const after = await page(f, `/admin/beverages/${f.beverageId}/recipe`, browser.cookie);
-  assert.ok(after.includes("Imported BeerXML recipe"));
-  assert.ok(after.includes("Centennial"));
+  const after = await recipeTab();
+  assert.equal(after.recipeImport, "imported", "import is one-time");
   assert.ok(
-    !after.includes(`/admin/beverages/${f.beverageId}/recipe-import`),
-    "import is one-time",
+    after.sourceRecipes[0]?.ingredients.some(({ name }) => name === "Centennial"),
+    JSON.stringify(after.sourceRecipes),
   );
 
   const json = await story(f);

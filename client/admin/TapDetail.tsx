@@ -1,5 +1,5 @@
-import { useRef, useState } from "preact/hooks";
-import type { TapDetailView, TapIdentityTab } from "../../src/shared/web/admin-taps.ts";
+import { useRef } from "preact/hooks";
+import type { TapDetailView } from "../../src/shared/web/admin-taps.ts";
 import { TapCard } from "../shared/components/TapCard.tsx";
 import {
   ActionForm,
@@ -13,6 +13,7 @@ import {
   useAction,
   type FormBindings,
 } from "./forms.tsx";
+import { Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
 import { TapSetupFields } from "./TapForms.tsx";
 
 const TAPS = { label: "Taps", href: "/admin/taps" };
@@ -38,21 +39,7 @@ export function TapDetail({ view, ...bindings }: FormBindings & { view: TapDetai
         <h1 data-tap-view>{view.header.title}</h1>
         <Badge badge={view.header.badge} />
       </header>
-      <nav class="tabs" aria-label={`${view.tabs.label} pages`}>
-        <ul class="tabs__list">
-          {view.tabs.items.map((item) => (
-            <li key={item.href}>
-              <a
-                class="tabs__link"
-                href={item.href}
-                aria-current={item.current ? "page" : undefined}
-              >
-                {item.label}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <Tabs tabs={view.tabs} />
       {identity.levelPaused && (
         <p class="warning">
           This Tap's scale is being checked, so its level is paused.{" "}
@@ -240,31 +227,6 @@ function KegLink({
   );
 }
 
-function Copy({ value, label = "Copy" }: { value: string; label?: string }) {
-  const [notice, setNotice] = useState("");
-  if (!navigator.clipboard) return null;
-  return (
-    <>
-      <button
-        type="button"
-        class={secondary}
-        aria-label={label}
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(value)
-            .then(() => setNotice("Copied"))
-            .catch(() => setNotice("Select the text to copy it."))
-        }
-      >
-        Copy
-      </button>
-      <output data-copy-status aria-live="polite">
-        {notice}
-      </output>
-    </>
-  );
-}
-
 function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) {
   const { tap } = view;
   const { assignment, blockers, configuration, identity, lifecycle } = tap;
@@ -282,19 +244,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
         submitClass="button button--danger button--touch"
       >
         {method === "delete" && (
-          <div class="field">
-            <div class="confirm-prompt">
-              <label for="tap-delete-confirmation">
-                Type "<span class="confirm-prompt__value">{identity.confirmationLabel}</span>" to
-                confirm
-              </label>
-              <Copy
-                value={identity.confirmationLabel}
-                label={`Copy ${identity.confirmationLabel}`}
-              />
-            </div>
-            <input id="tap-delete-confirmation" name="confirmation" autoComplete="off" required />
-          </div>
+          <Confirmation name="confirmation" value={identity.confirmationLabel} />
         )}
         <Field label="Reason">
           <input name="reason" maxLength={255} />
@@ -525,21 +475,6 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
         </section>
       )}
     </>
-  );
-}
-
-function Blockers({ items }: { items: TapIdentityTab["blockers"]["retire"] }) {
-  return (
-    <ul class="blocker-list">
-      {items.map((item) => (
-        <li key={item.text}>
-          {item.text}{" "}
-          <AdminLink href={item.href}>
-            {item.linkLabel} <span aria-hidden="true">→</span>
-          </AdminLink>
-        </li>
-      ))}
-    </ul>
   );
 }
 

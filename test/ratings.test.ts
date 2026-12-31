@@ -9,6 +9,7 @@ import { RatingsService } from "../src/features/ratings/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { beverageTab } from "./fixtures/beverage-views.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
 
@@ -206,11 +207,15 @@ void test("the operator sees and clears the ratings of a keg", async (context) =
     ["Good", "0"],
     ["Love it", "2"],
   ]);
-  assert.deepEqual(cells(await admin.get(`/admin/beverages/${beverage.id}/usage`)), [
-    ["Not for me", "0", "0"],
-    ["Good", "0", "1"],
-    ["Love it", "2", "0"],
-  ]);
+  const usage = await beverageTab(admin, beverage.id, "usage");
+  assert.deepEqual(usage.ratings, {
+    hasBlind: true,
+    rows: [
+      { label: "Not for me", named: 0, blind: 0 },
+      { label: "Good", named: 0, blind: 1 },
+      { label: "Love it", named: 2, blind: 0 },
+    ],
+  });
 
   const clear = `/admin/fills/${fill.id}/ratings/clear`;
   const signedOut = await admin.request("POST", clear, {

@@ -5,6 +5,7 @@ import type { AdminPage } from "../../src/shared/web/admin.ts";
 import type { Bootstrap } from "../../src/shared/web/bootstrap.ts";
 import { AdminClient, interrupted, requestMessage } from "./session.ts";
 import { PhoneTag } from "./PhoneTag.tsx";
+import { Beverages } from "./Beverages.tsx";
 import { Home } from "./Home.tsx";
 import { Taps } from "./Taps.tsx";
 import { isAdminPage, withoutMessage } from "./navigation.ts";
@@ -25,7 +26,7 @@ interface Section {
 const sections: readonly Section[] = [
   { path: "/admin", label: "Home" },
   { path: "/admin/taps", label: "Taps", Page: Taps },
-  { path: "/admin/beverages", label: "Beverages" },
+  { path: "/admin/beverages", label: "Beverages", Page: Beverages },
   { path: "/admin/keg-room", label: "Keg Room" },
   {
     path: "/admin/sections/events",

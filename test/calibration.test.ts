@@ -13,6 +13,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { calibration } from "./fixtures/beverage-views.ts";
 
 const tastedAt = "2026-11-01T00:00:00.000Z";
 const later = "2026-11-02T00:00:00.000Z";
@@ -252,11 +253,14 @@ void test("Calibration is Admin-only and renders counts and percentages with no 
   const path = "/admin/beverages/calibration";
   assert.equal((await admin.request("GET", path)).status, 303);
   assert.equal((await admin.request("POST", path)).status, 405);
-  assert.match(await admin.get("/admin/beverages"), /href="\/admin\/beverages\/calibration"/u);
-  assert.match(await admin.get(path), /No calibration answers yet/u);
+  const view = `/api/admin/beverages/views/calibration`;
+  assert.equal((await admin.request("GET", view)).status, 401);
+  const empty = await calibration(admin);
+  assert.deepEqual([empty.hasTastings, empty.hasEligibleAnswers], [false, false]);
   const cider = service.createCustomBeverage({ name: "Cider", beverageType: "cider" });
   taste(db, cider.beverage.id, { body: row("blind", 4, 2) });
-  assert.match(await admin.get(path), /none has an eligible beer answer/u);
+  const ciderOnly = await calibration(admin);
+  assert.deepEqual([ciderOnly.hasTastings, ciderOnly.hasEligibleAnswers], [true, false]);
   for (let i = 0; i < 10; i++) {
     const { beverage } = service.createCustomBeverage({
       name: `Beer ${i}`,
@@ -267,15 +271,15 @@ void test("Calibration is Admin-only and renders counts and percentages with no 
   }
   const repo = new TastingRepository(db);
   const count = repo.count();
-  const report = await admin.get(path);
-  const blind = report.match(/id="calibration-blind"[\s\S]*?<\/section>/u)![0];
-  assert.match(blind, /9 beers<\/strong>\s*· 1 more needed/u);
-  assert.match(blind, /10 exact \(100%\)/u);
-  assert.equal([...blind.matchAll(/\(\d+%\)/gu)].length, 1);
-  const overall = report.match(/id="calibration-all"[\s\S]*?<\/section>/u)![0];
-  assert.match(overall, /10 exact \(100%\)/u);
-  assert.match(overall, /0 exact \(0%\)/u);
-  assert.match(report, /1 beer without a current estimate/u);
-  assert.doesNotMatch(report, /Private calibration fixture note|citrus/u);
+  const report = await calibration(admin);
+  assert.equal(report.hasEligibleAnswers, true);
+  const bar = (axis: TastingAxis) => report.bars.find((item) => item.axis === axis)!;
+  // admin-beverage-pages.spec.ts reads the percentages, which need ten beers.
+  const { today, whenTasted, allWhenTasted } = bar("bitterness");
+  assert.deepEqual([today.n, today.missingEstimate], [9, 1]);
+  assert.deepEqual([whenTasted.n, whenTasted.exact], [10, 10]);
+  assert.deepEqual([allWhenTasted.n, allWhenTasted.exact], [10, 10]);
+  assert.deepEqual([bar("body").allWhenTasted.n, bar("body").allWhenTasted.exact], [10, 0]);
+  assert.doesNotMatch(JSON.stringify(report), /Private calibration fixture note|citrus/u);
   assert.equal(repo.count(), count);
 });

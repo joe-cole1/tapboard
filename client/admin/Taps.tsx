@@ -1,4 +1,3 @@
-import { useLocation } from "preact-iso";
 import type {
   NewTapView,
   TapDetailView,
@@ -12,12 +11,12 @@ import {
   AdminLink,
   Badge,
   Breadcrumb,
-  Field,
   primary,
   secondary,
   Toggle,
   type FormBindings,
 } from "./forms.tsx";
+import { FilterForm, Pagination } from "./parts.tsx";
 import { TapSetupFields } from "./TapForms.tsx";
 import { TapDetail } from "./TapDetail.tsx";
 import { TapScale } from "./TapScale.tsx";
@@ -68,7 +67,6 @@ export function Taps(page: PageProps) {
 }
 
 function TapList({ view }: { view: TapListView }) {
-  const { route } = useLocation();
   return (
     <>
       <Breadcrumb title="Taps" />
@@ -85,53 +83,7 @@ function TapList({ view }: { view: TapListView }) {
       <p>
         {view.pagination.total} {view.pagination.total === 1 ? "Tap" : "Taps"}
       </p>
-      <form
-        class="form filter-form"
-        role="search"
-        aria-label="Filter Taps"
-        method="get"
-        action={LIST}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const query = new URLSearchParams();
-          for (const [name, value] of new FormData(event.currentTarget)) {
-            if (typeof value === "string" && value && !(name === "state" && value === "all"))
-              query.set(name, value);
-          }
-          route(query.size ? LIST + "?" + query.toString() : LIST);
-        }}
-      >
-        <Field label="Search">
-          <input
-            type="search"
-            name="q"
-            maxLength={80}
-            defaultValue={view.filter.search?.value}
-            placeholder={view.filter.search?.placeholder}
-          />
-        </Field>
-        {view.filter.selects.map(({ name, label, options }) => (
-          <Field key={name} label={label}>
-            <select name={name}>
-              {options.map((option) => (
-                <option key={option.value} value={option.value} selected={option.selected}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-        ))}
-        <div class="filter-form__actions">
-          <button class={secondary} type="submit">
-            Apply
-          </button>
-          {view.filter.clearHref && (
-            <AdminLink class={secondary} href={view.filter.clearHref}>
-              Clear
-            </AdminLink>
-          )}
-        </div>
-      </form>
+      <FilterForm filter={view.filter} />
       {view.taps.length === 0 ? (
         <section class="empty-state">
           <h2>{view.empty.title}</h2>
@@ -216,23 +168,7 @@ function TapList({ view }: { view: TapListView }) {
           </tbody>
         </table>
       )}
-      {view.pagination.pageCount > 1 && (
-        <nav class="pagination" aria-label="Tap pages">
-          {view.pagination.previousHref && (
-            <AdminLink class={secondary} href={view.pagination.previousHref}>
-              Previous
-            </AdminLink>
-          )}
-          <span>
-            Page {view.pagination.page} of {view.pagination.pageCount}
-          </span>
-          {view.pagination.nextHref && (
-            <AdminLink class={secondary} href={view.pagination.nextHref}>
-              Next
-            </AdminLink>
-          )}
-        </nav>
-      )}
+      <Pagination label="Tap pages" pages={view.pagination} />
     </>
   );
 }

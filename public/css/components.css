@@ -1040,11 +1040,12 @@
     gap: var(--space-5);
     max-inline-size: none;
   }
-  .taste-setup > .button--primary {
+  .taste-setup > .form-actions > .button--primary {
     inline-size: 100%;
     max-inline-size: 28rem;
   }
-  .taste-form > .button--primary {
+  .taste-form > .button--primary,
+  .taste-form > .form-actions > .button--primary {
     inline-size: 100%;
     max-inline-size: 28rem;
     min-block-size: 3.25rem;

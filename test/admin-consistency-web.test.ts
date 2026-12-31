@@ -19,7 +19,9 @@ import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
 import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import { NOT_ON_SCREEN } from "./fixtures/screen-words.ts";
-import { newTap, tapList, tapTab, tapViewPath } from "./fixtures/tap-views.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
+import { beverageList, beverageTab, tasteForm } from "./fixtures/beverage-views.ts";
+import { newTap, tapList, tapTab } from "./fixtures/tap-views.ts";
 
 /** The text a reader sees or hears: element text, labels, titles and placeholders. */
 function visibleText(html: string): string {
@@ -293,10 +295,10 @@ void test("each page's title names the record, the section and the site", async 
       ) as AdminTag;
       assert.equal(tag.documentTitle, title, path);
       assert.equal(tag.header.title, h1, path);
-    } else if (tapViewPath(path) !== null) {
-      // The list and Add Tap name themselves in the browser; admin-tap-pages.spec.ts reads those,
-      // and the heading of every other Tap page.
-      const view = JSON.parse(await room.admin.get(tapViewPath(path)!)) as {
+    } else if (adminViewPath(path) !== null) {
+      // Lists and Add pages name themselves in the browser. admin-tap-pages.spec.ts and
+      // admin-beverage-pages.spec.ts read those, and the heading of every other Preact page.
+      const view = JSON.parse(await room.admin.get(adminViewPath(path)!)) as {
         documentTitle?: string;
         header?: { title: string };
       };
@@ -316,8 +318,8 @@ void test("no page shows internal words, British spelling or metric field labels
   const room = await taproom(context, openDatabase(":memory:"));
   const found: string[] = [];
   for (const [path] of pages(room)) {
-    const view = tapViewPath(path);
-    // admin-tap-pages.spec.ts reads the words that the browser adds to a Tap's JSON.
+    const view = adminViewPath(path);
+    // admin-tap-pages.spec.ts and admin-beverage-pages.spec.ts read the words the browser adds.
     const text =
       view === null
         ? visibleText(await room.admin.get(path))
@@ -336,8 +338,9 @@ void test("no page shows internal words, British spelling or metric field labels
 void test("each page has at most one main button, and Log out is never it", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   for (const [path] of pages(room)) {
-    // The Preact pages are checked in admin-foundation.spec.ts and admin-tap-pages.spec.ts.
-    if (/^\/(t|k)\//u.test(path) || tapViewPath(path) !== null) continue;
+    // The Preact pages are checked in admin-foundation.spec.ts, admin-tap-pages.spec.ts and
+    // admin-beverage-pages.spec.ts.
+    if (/^\/(t|k)\//u.test(path) || adminViewPath(path) !== null) continue;
     const html = await room.admin.get(path);
     // The Tap Wars page previews the public banner, whose results dialog opens over the page.
     const page = html.replace(/<dialog[\s\S]*?<\/dialog>/gu, "");
@@ -439,14 +442,13 @@ void test("a Keg Room filter shows only its own section", async (context) => {
 
 void test("an empty list offers one way to add its first record", async (context) => {
   const admin = await adminApp(context, openDatabase(":memory:"));
-  for (const [path, href] of [
-    ["/admin/beverages", "/admin/beverages/new"],
-    ["/admin/keg-room/kegs", "/admin/keg-room/kegs/new"],
-  ] as const) {
-    const main = (await admin.get(path)).split("<main")[1]!;
-    assert.equal(main.split(`href="${href}"`).length - 1, 1, path);
-  }
-  // The Taps page adds its one link in the browser, which admin-tap-pages.spec.ts counts.
+  const kegs = (await admin.get("/admin/keg-room/kegs")).split("<main")[1]!;
+  assert.equal(kegs.split('href="/admin/keg-room/kegs/new"').length - 1, 1);
+  // The Preact pages add their one link in the browser. admin-tap-pages.spec.ts and
+  // admin-beverage-pages.spec.ts count it.
+  const beverages = await beverageList(admin);
+  assert.deepEqual(beverages.beverages, []);
+  assert.notEqual(beverages.empty.title, "");
   const none = await tapList(admin);
   assert.deepEqual(none.taps, []);
   assert.notEqual(none.empty.title, "");
@@ -482,9 +484,8 @@ void test("Story's title names the beer, and never a hidden one", async (context
 void test("Flavor explains its estimates without the flavor model's own names", async (context) => {
   const database = openDatabase(":memory:");
   const room = await taproom(context, database);
-  const text = visibleText(
-    await room.admin.get(`/admin/beverages/${room.porter.beverage.id}/flavor`),
-  );
+  const { details, profile } = await beverageTab(room.admin, room.porter.beverage.id, "flavor");
+  const text = shownStrings([details, profile]).join(" | ");
   for (const words of ["Original gravity", "1.050", "Malts and sugars", "Recipe target"])
     assert.match(text, new RegExp(words, "u"));
   assert.doesNotMatch(
@@ -534,8 +535,8 @@ void test("Flavor selects legacy values on the five-stop scale without changing 
   const beverages = createBeverageService(database);
   const id = room.porter.beverage.id;
   beverages.updateSensoryOverrides(id, { bitterness: 7.3 });
-  const html = await room.admin.get(`/admin/beverages/${id}/taste?start=1&recipe=1`);
-  assert.match(html, /name="bitterness" value="3" checked/u);
+  const form = await tasteForm(room.admin, `/admin/beverages/${id}/taste?start=1&recipe=1`);
+  assert.equal(form.bars.find(({ key }) => key === "bitterness")?.selected, 3);
   assert.equal(beverages.getBeverage(id).sensoryOverrides?.bitterness, 7.3);
 });
 
@@ -567,11 +568,8 @@ void test("the help beside a setting says what the setting really does", async (
 void test("a custom recipe saves back from its editor unchanged", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   const path = `/admin/beverages/${room.porter.beverage.id}`;
-  const editor = async () => {
-    const page = await room.admin.get(`${path}/recipe`);
-    const field = /<textarea name="recipeJson"[^>]*>([\s\S]*?)<\/textarea>/u.exec(page)![1]!;
-    return field.replaceAll("&quot;", '"').replaceAll("&amp;", "&");
-  };
+  const editor = async () =>
+    (await beverageTab(room.admin, room.porter.beverage.id, "recipe")).customRecipeJson!;
   const before = await editor();
   assert.match(before, /Irish moss/u);
   const saved = await room.admin.autosave(`${path}/recipe`, {
