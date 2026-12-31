@@ -224,6 +224,7 @@ function fixture(
   const dependencies = {
     tapService: {
       listTaps: () => [tap],
+      getDisplayOrder: () => ({ tapIds: [tap.id], isCustom: false }),
       getTap: (id: unknown) => {
         if (id === TAP_ID) return tap;
         throw new ApplicationError({

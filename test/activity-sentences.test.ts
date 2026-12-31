@@ -153,6 +153,7 @@ const CASES: readonly (readonly [string, string, string | null, Partial<SystemAc
   ["Porter (Keg 6) deleted", "deletion", "fill", FILL],
   ["A deleted Filled Keg kicked", "transition", "fill", { transition: "kicked" }],
   ["On Deck order changed", "entity_changed", "fill", { change: "on_deck_reordered", count: 3 }],
+  ["Tap order on displays changed", "entity_changed", "tap", { change: "display_order_changed" }],
   ["Porter (Keg 6) featured", "configuration_changed", "fill", { ...FILL, featured: true }],
   ["Porter added", "entity_changed", "beverage", { change: "created", beverageName: "Porter" }],
   [

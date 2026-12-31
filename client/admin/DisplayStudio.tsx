@@ -20,6 +20,7 @@ import {
   Field,
   secondary,
   Toggle,
+  useAction,
   type FormBindings,
 } from "./forms.tsx";
 import { Section, Tabs } from "./parts.tsx";
@@ -289,6 +290,7 @@ function DefaultTheme({ view, ...bindings }: FormBindings & { view: DefaultTheme
               </Field>
             </ActionForm>
           </Section>
+          <TapOrder order={view.tapOrder} {...bindings} />
           <Section
             id="bottom-line-heading"
             title="Bottom line"
@@ -322,6 +324,82 @@ function DefaultTheme({ view, ...bindings }: FormBindings & { view: DefaultTheme
         </div>
       </div>
     </>
+  );
+}
+
+function TapOrder({ order, ...bindings }: FormBindings & { order: DefaultThemeView["tapOrder"] }) {
+  const revision = useRef<FormBindings["revision"]["current"]>(undefined);
+  const status = useAction({ ...bindings, revision });
+  const pressed = useRef<HTMLButtonElement | null>(null);
+  // Moving a row takes the focus from the button that was pressed.
+  useLayoutEffect(() => {
+    pressed.current?.focus();
+    pressed.current = null;
+  }, [order.revision]);
+  const send = (fields: Record<string, string>) =>
+    void status.submit(`${ACTIONS}/tap-order`, { updatedAt: order.revision, ...fields });
+  const steps = [
+    ["up", 0],
+    ["down", order.taps.length - 1],
+  ] as const;
+
+  return (
+    <Section
+      id="tap-order-heading"
+      title="Tap order"
+      intro="The order on the display. Admin, phone tags and your devices keep going by number."
+    >
+      {order.taps.length === 0 ? (
+        <p class="muted">There are no Taps yet.</p>
+      ) : (
+        <ol class="display-order">
+          {order.taps.map((tap, index) => (
+            <li key={tap.id}>
+              <span>
+                {tap.label}
+                {tap.isHidden && <small class="muted"> Hidden</small>}
+              </span>
+              <div class="cluster">
+                {steps.map(([direction, end]) => (
+                  <button
+                    key={direction}
+                    type="button"
+                    class={secondary}
+                    aria-disabled={status.pending || index === end}
+                    onClick={(event) => {
+                      if (index === end) return;
+                      pressed.current = event.currentTarget;
+                      send({ tapId: tap.id, direction });
+                    }}
+                  >
+                    Move {direction}
+                    <span class="sr-only"> {tap.label}</span>
+                  </button>
+                ))}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {order.isCustom && (
+        <button
+          type="button"
+          class={secondary}
+          aria-disabled={status.pending}
+          onClick={() => send({ direction: "number" })}
+        >
+          Use number order
+        </button>
+      )}
+      <output class="autosave-status" aria-live="polite">
+        {status.notice}
+      </output>
+      {status.error && (
+        <p class="error" role="alert">
+          {status.error}
+        </p>
+      )}
+    </Section>
   );
 }
 

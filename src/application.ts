@@ -818,6 +818,8 @@ class FoundationApplication implements Application {
       });
       const tapService = observeDatabaseWrites(rawTapService, {
         createTap: () => publishAllTaps("tap.updated"),
+        moveInDisplayOrder: () => liveUpdates.publish({ name: "display.updated", target: "cards" }),
+        resetDisplayOrder: () => liveUpdates.publish({ name: "display.updated", target: "cards" }),
         updateTap: () => {
           publishAllTaps("tap.updated");
           publishTapWars();

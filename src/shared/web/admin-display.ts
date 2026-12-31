@@ -63,6 +63,18 @@ export interface DefaultThemeView extends DisplayStudioView {
   };
   readonly tapCards: Omit<TapCardDisplaySettings, "updatedAt">;
   readonly bottomLine: Omit<BottomLineSettings, "updatedAt">;
+  readonly tapOrder: {
+    /** The order itself, so a move made on an older one is refused. */
+    readonly revision: string;
+    /** The Taps have places of their own, instead of standing by number. */
+    readonly isCustom: boolean;
+    readonly taps: readonly {
+      readonly id: string;
+      readonly label: string;
+      /** It is off the display, and has this place when it returns. */
+      readonly isHidden: boolean;
+    }[];
+  };
 }
 
 /** The preview frame can draw now. */

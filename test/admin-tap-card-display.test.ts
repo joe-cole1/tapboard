@@ -188,6 +188,7 @@ void test(TEST_NAME, async (context) => {
     kegService: {},
     fillService: { listFills: () => [] },
     tapService: {
+      getDisplayOrder: () => ({ tapIds: [TAP_ID], isCustom: false }),
       listTaps: () => [
         {
           id: TAP_ID,

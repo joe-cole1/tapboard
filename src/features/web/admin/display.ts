@@ -1,5 +1,5 @@
 import { redirect } from "../../../infrastructure/http/html.ts";
-import { isApplicationError } from "../../../shared/errors.ts";
+import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
 import type {
   DefaultThemeView,
   DisplayStudioView,
@@ -91,9 +91,27 @@ export function registerDisplayPages(dependencies: WebRouteDependencies): void {
       look: { revision: look.revision, ...safeDisplayResource(look) },
       tapCards: { revision: tapCards.revision, ...safeTapCardResource(tapCards) },
       bottomLine: { revision: bottomLine.revision, ...safeBottomLineResource(bottomLine) },
+      tapOrder: tapOrder(dependencies),
     };
   });
   registerView(dependencies, "/api/admin/display/this-display/view", studio);
+}
+
+function tapOrder({ tapService }: WebRouteDependencies): DefaultThemeView["tapOrder"] {
+  const { tapIds, isCustom } = tapService.getDisplayOrder();
+  const taps = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
+  return {
+    revision: tapIds.join(),
+    isCustom,
+    taps: tapIds.map((id) => {
+      const { tapNumber, name, enabled } = taps.get(id)!;
+      return {
+        id,
+        label: `Tap ${tapNumber}${name === null ? "" : ` · ${name}`}`,
+        isHidden: !enabled,
+      };
+    }),
+  };
 }
 
 /**
@@ -307,6 +325,38 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
           return { current: safeBottomLineResource(current), revision: current.revision };
         },
         validationFields: validationFieldsFor(bottomLineFields),
+      },
+    },
+  );
+  registerFormAction(
+    dependencies,
+    `${DISPLAY}/tap-order`,
+    SHARED,
+    (form, context) => {
+      if (form.updatedAt !== tapOrder(dependencies).revision)
+        throw new ApplicationError({
+          category: "conflict",
+          code: "display.tap_order_stale",
+          clientMessage:
+            "The Taps or their order changed on another device. This is the order now, so try again.",
+        });
+      if (form.direction === "number") {
+        dependencies.tapService.resetDisplayOrder(actor(context));
+      } else {
+        if (form.direction !== "up" && form.direction !== "down")
+          invalidForm("Choose where to move the Tap.");
+        dependencies.tapService.moveInDisplayOrder(
+          form.tapId ?? "",
+          form.direction === "up" ? -1 : 1,
+          actor(context),
+        );
+      }
+    },
+    {
+      notice: "Tap order saved.",
+      record: () => {
+        const { revision, ...record } = tapOrder(dependencies);
+        return { current: record, revision };
       },
     },
   );

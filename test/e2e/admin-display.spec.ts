@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { DISPLAY_THEMES } from "../../src/shared/display/types.ts";
 import type { DefaultThemeView } from "../../src/shared/web/admin-display.ts";
@@ -403,5 +403,84 @@ test("Live and Simulation have their own choices, also when the workspace change
     await rail.getByRole("link", { name: "Sandbox" }).click();
     await page.getByRole("button", { name: "Return to Live" }).click();
     await expect(workspace).toHaveText("Live", { timeout: 20_000 });
+  }
+});
+
+test("Tap order moves with the buttons, follows on every screen and refuses an older one", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  const guests = await browser.newContext();
+  const guest = await guests.newPage();
+  const other = await secondDevice(browser);
+  const numbers = (cards: Locator) =>
+    cards.evaluateAll((all) => all.map((card) => Number((card as HTMLElement).dataset.tapNumber)));
+  const onScreen = () => numbers(guest.locator("[data-tap-id]"));
+  const drawn = () => numbers(preview(page).locator("[data-tap-id]"));
+  const reset = page.getByRole("button", { name: "Use number order" });
+  try {
+    await guest.goto("/");
+    await expect.poll(onScreen).toEqual([1, 2, 3, 4, 5, 6]);
+    await openShared(page);
+    const rows = page.locator(".display-order li");
+    const up = rows.filter({ hasText: "Tap 3" }).getByRole("button", { name: /^Move up/u });
+    await expect(reset).toHaveCount(0);
+    await expect(rows.first().getByRole("button", { name: /^Move up/u })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    // The button stays under the finger or the keyboard while its row moves.
+    await up.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(onScreen).toEqual([1, 3, 2, 4, 5, 6]);
+    await expect.poll(drawn).toEqual([1, 3, 2, 4, 5, 6]);
+    await expect(up).toBeFocused();
+    await expect(up).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("Enter");
+    await expect.poll(onScreen).toEqual([3, 1, 2, 4, 5, 6]);
+    await expect(page.getByText("Tap order saved.")).toBeVisible();
+
+    // The other device doesn't hear of the next move before it makes its own.
+    await openShared(other);
+    const { promise: late, resolve: hear } = Promise.withResolvers<void>();
+    await other.route(VIEW, async (route) => {
+      await late;
+      await route.continue();
+    });
+    await rows
+      .filter({ hasText: "Tap 6" })
+      .getByRole("button", { name: /^Move up/u })
+      .click();
+    await expect.poll(onScreen).toEqual([3, 1, 2, 4, 6, 5]);
+    const theirs = other.locator(".display-order li");
+    await theirs
+      .filter({ hasText: "Tap 2" })
+      .getByRole("button", { name: /^Move down/u })
+      .click();
+    await expect(other.getByRole("alert")).toContainText("changed on another device");
+    hear();
+    await expect(theirs.nth(4)).toContainText("Tap 6");
+    expect(await onScreen()).toEqual([3, 1, 2, 4, 6, 5]);
+
+    // Admin and phone tags keep the numbers.
+    await open(other, "/admin/taps");
+    const listed = await other
+      .locator("tr[data-tap-id] a:first-of-type")
+      .evaluateAll((links) =>
+        links.flatMap((link) => /Tap (\d+)/u.exec(link.textContent)?.slice(1).map(Number) ?? []),
+      );
+    expect(listed.length).toBeGreaterThan(5);
+    expect(listed).toEqual([...listed].sort((left, right) => left - right));
+    await reset.click();
+    await expect.poll(onScreen).toEqual([1, 2, 3, 4, 5, 6]);
+    await expect(reset).toHaveCount(0);
+  } finally {
+    if (await reset.count()) {
+      await reset.click();
+      await expect(reset).toHaveCount(0);
+    }
+    await guests.close();
+    await other.context().close();
   }
 });

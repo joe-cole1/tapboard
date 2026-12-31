@@ -445,11 +445,17 @@ export class PublicStoryService {
   }
 
   listCards(): readonly PublicTapCardView[] {
-    return this.#dependencies.tapService
-      .listTaps()
-      .filter((tap) => tap.enabled && !tap.isRetired)
-      .sort((left, right) => left.tapNumber - right.tapNumber)
-      .map((tap) => this.#cardForContext(this.#contextForTap(tap.id)));
+    const { tapService } = this.#dependencies;
+    const shown = new Set(
+      tapService
+        .listTaps()
+        .filter((tap) => tap.enabled)
+        .map(({ id }) => id),
+    );
+    return tapService
+      .getDisplayOrder()
+      .tapIds.filter((id) => shown.has(id))
+      .map((id) => this.#cardForContext(this.#contextForTap(id)));
   }
 
   getCard(tapId: string): PublicTapCardView | undefined {

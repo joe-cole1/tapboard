@@ -304,6 +304,8 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["POST", "/api/admin/display/actions/tap-card"],
   ["POST", "/admin/display/bottom-line"],
   ["POST", "/api/admin/display/actions/bottom-line"],
+  ["POST", "/admin/display/tap-order"],
+  ["POST", "/api/admin/display/actions/tap-order"],
   ["POST", "/admin/beverages/:id/presentation"],
   ["POST", "/api/admin/beverages/:id/actions/presentation"],
   ["POST", "/admin/beverages/create"],
