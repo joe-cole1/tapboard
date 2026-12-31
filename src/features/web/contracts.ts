@@ -35,6 +35,8 @@ import type { SystemService } from "../system/index.ts";
 export interface WebRouteDependencies {
   readonly idempotency?: import("../admin-api/idempotency.ts").AdminIdempotency;
   readonly publicShell?: import("./shell.ts").PublicShell;
+  /** Exercise the transitional Eta Tap templates in the HTTP test fixture. */
+  readonly legacyTapPages?: boolean;
   readonly partyJudgingService: import("../judging/party-service.ts").PartyJudgingService;
   readonly judgingService: import("../judging/service.ts").JudgingService;
   readonly tastingService: import("../tasting/service.ts").TastingService;
@@ -195,6 +197,9 @@ export type RegisterKegRoomPagesDependencies = Pick<
 export type RegisterTapPagesDependencies = Pick<
   WebRouteDependencies,
   | "tastingService"
+  | "legacyTapPages"
+  | "publicShell"
+  | "idempotency"
   | "authService"
   | "canonicalOrigin"
   | "dashboardService"
@@ -209,9 +214,14 @@ export type RegisterTapPagesDependencies = Pick<
   | "systemService"
   | "tapService"
   | "telemetryService"
->;
+> &
+  Partial<Pick<WebRouteDependencies, "liveUpdates">>;
 export type RegisterScalePagesDependencies = Pick<
   WebRouteDependencies,
+  | "legacyTapPages"
+  | "publicShell"
+  | "idempotency"
+  | "liveUpdates"
   | "authService"
   | "canonicalOrigin"
   | "displayService"
@@ -227,6 +237,7 @@ export type RegisterTagPagesDependencies = Pick<
   WebRouteDependencies,
   | "tastingService"
   | "authService"
+  | "legacyTapPages"
   | "publicShell"
   | "idempotency"
   | "liveUpdates"
@@ -332,6 +343,8 @@ export type RegisterKegRoomMutationsDependencies = Pick<
 >;
 export type RegisterTapMutationsDependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
+  | "idempotency"
   | "authService"
   | "canonicalOrigin"
   | "detectorService"
@@ -370,6 +383,8 @@ export type RegisterTapWarsMutationsDependencies = Pick<
 export type TapWarMysteryDependencies = Pick<WebRouteDependencies, "tapService" | "tapWarsService">;
 export type RenderTapDetailDependencies = Pick<
   WebRouteDependencies,
+  | "legacyTapPages"
+  | "publicShell"
   | "canonicalOrigin"
   | "dashboardService"
   | "detectorService"
@@ -382,7 +397,8 @@ export type RenderTapDetailDependencies = Pick<
   | "systemService"
   | "tapService"
   | "telemetryService"
->;
+> &
+  Partial<Pick<WebRouteDependencies, "liveUpdates">>;
 export type RequireSystemServiceDependencies = Pick<WebRouteDependencies, "systemService">;
 export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageService">;
 export type ConnectionStateDependencies = Pick<WebRouteDependencies, "displayService">;

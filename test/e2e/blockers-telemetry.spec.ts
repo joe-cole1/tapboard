@@ -14,35 +14,29 @@ async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Pag
   return page;
 }
 
+test("Tap deletion confirms inline and can copy the exact name", async ({ browser }) => {
+  const page = await signIn(browser, true);
+  await page.goto("/admin/taps");
+  await page.getByRole("link", { name: "Open Tap 6 — Fixture Tap 6" }).click();
+  await page.getByRole("link", { name: "Identity", exact: true }).click();
+  const deletion = page.locator("section", {
+    has: page.getByRole("heading", { name: "Delete Tap" }),
+  });
+  const value = "Tap 6 — Fixture Tap 6";
+  const input = deletion.getByRole("textbox", { name: `Type "${value}" to confirm` });
+  await expect(input).toBeVisible();
+  await expect(deletion.locator(".confirm-prompt__value")).toHaveText(value);
+  await expect(deletion.locator("input[readonly]")).toHaveCount(0);
+  const copy = deletion.getByRole("button", { name: `Copy ${value}` });
+  await copy.click();
+  await expect(deletion.locator("[data-copy-status]")).toHaveText("Copied");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(value);
+  await expect(input).toHaveValue("");
+  await page.context().close();
+});
+
 for (const javaScriptEnabled of [true, false]) {
   const mode = javaScriptEnabled ? "on" : "off";
-
-  test(`Tap deletion confirms inline, with a copy icon only when it works (JavaScript ${mode})`, async ({
-    browser,
-  }) => {
-    const page = await signIn(browser, javaScriptEnabled);
-    await page.goto("/admin/taps");
-    await page.getByRole("link", { name: "Open Tap 6 — Fixture Tap 6" }).click();
-    await page.getByRole("link", { name: "Identity", exact: true }).click();
-    const deletion = page.locator("section", {
-      has: page.getByRole("heading", { name: "Delete Tap" }),
-    });
-    const value = "Tap 6 — Fixture Tap 6";
-    const input = deletion.getByRole("textbox", { name: `Type "${value}" to confirm` });
-    await expect(input).toBeVisible();
-    await expect(deletion.locator(".confirm-prompt__value")).toHaveText(value);
-    await expect(deletion.locator("input[readonly]")).toHaveCount(0);
-    const copy = deletion.getByRole("button", { name: `Copy ${value}` });
-    if (javaScriptEnabled) {
-      await copy.click();
-      await expect(deletion.locator("[data-copy-status]")).toHaveText("Copied");
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(value);
-      await expect(input).toHaveValue("");
-    } else {
-      await expect(copy).toBeHidden();
-    }
-    await page.context().close();
-  });
 
   test(`a blocked action links to its fix, and Add connection opens a page (JavaScript ${mode})`, async ({
     browser,

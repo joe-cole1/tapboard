@@ -60,7 +60,7 @@ test("accent circles keep their own colour on hover and theme cards drive the pr
 test("the menu button collapses the sidebar on desktop and brings it back", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await signIn(page);
-  await page.goto("/admin/taps");
+  await page.goto("/admin/system");
   const sidebar = page.locator("[data-admin-sidebar]");
   const menu = page.getByRole("button", { name: "Admin menu", exact: true });
   await expect(menu).toHaveAttribute("aria-expanded", "true");
@@ -69,7 +69,7 @@ test("the menu button collapses the sidebar on desktop and brings it back", asyn
   await expect(menu).toHaveAttribute("aria-expanded", "false");
   await expect(menu).toBeFocused();
   // The choice is remembered across pages.
-  await page.goto("/admin/taps");
+  await page.goto("/admin/system");
   await expect(sidebar).toBeHidden();
   await menu.click();
   await expect(sidebar).toBeVisible();

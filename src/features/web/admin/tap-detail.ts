@@ -19,15 +19,18 @@ import {
   configValueText,
   DETECTOR_FIELD_PRESENTATION,
   DETECTOR_GROUPS,
+  healthCheckPresentation,
   humanizeAdminIdentifier,
   scaleDetectionPresentation,
 } from "./detector-presentation.ts";
 import {
   HEALTH_SECTION_PRESENTATION,
+  healthReasonLabel,
   type AdminConfigFieldPresentation,
 } from "./health-presentation.ts";
 import { tapDeletionBlockers, tapRetireBlockers } from "./blockers.ts";
 import { renderAdmin } from "./layout.ts";
+import { serveTapShell } from "./tap-views.ts";
 import { tagAddress } from "./tag-address.ts";
 import { SENSOR_FIELDS, sensorJobs } from "./tap-sensors.ts";
 import { presentActivityItems } from "./logs.ts";
@@ -68,7 +71,30 @@ export function renderTapDetail(
   params: Readonly<Record<string, string>>,
   tab: TapTab,
 ) {
-  const id = params.id ?? "";
+  if (dependencies.publicShell !== undefined && !dependencies.legacyTapPages) {
+    dependencies.tapService.getTap(params.id ?? "");
+    serveTapShell(dependencies, response);
+    return;
+  }
+  const page = tapDetailView(dependencies, request, params.id ?? "", tab);
+  renderAdmin(
+    dependencies,
+    response,
+    request,
+    context,
+    "/admin/tap-detail",
+    tab === "card" ? page.header.title : TAP_TABS.find((item) => item.id === tab)!.label,
+    "/admin/taps",
+    page,
+  );
+}
+
+export function tapDetailView(
+  dependencies: RenderTapDetailDependencies,
+  request: IncomingMessage,
+  id: string,
+  tab: TapTab,
+) {
   const tap = dependencies.tapService.getTap(id);
   const report: Report = (operation, error) =>
     reportFailure(error, {
@@ -89,60 +115,51 @@ export function renderTapDetail(
             ? maintenanceTab(dependencies, tap, report)
             : historyTab(dependencies, tap, request, report);
 
-  renderAdmin(
-    dependencies,
-    response,
-    request,
-    context,
-    "/admin/tap-detail",
-    tab === "card" ? tapTitle : current.label,
-    "/admin/taps",
-    {
-      tab,
-      documentTitle: `Tap ${tap.tapNumber} · ${current.label}`,
-      header: tapPageHeader(tap),
-      taste: tap.activeAssignment
-        ? {
-            href:
-              "/admin/beverages/" + tap.activeAssignment.beverageId + "/taste?tap=" + tap.tapNumber,
-            label: tap.activeAssignment.beverageType === "beer" ? "Taste this beer" : "Taste this",
-          }
-        : null,
-      tabs: {
-        label: tapTitle,
-        items: TAP_TABS.map((item) => ({
-          label: item.label,
-          href: tapPagePath(tap.id, item.id),
-          current: item.id === tab,
-        })),
-      },
-      ...(tab === "card"
-        ? {}
-        : { breadcrumbParents: [{ label: tapTitle, href: tapPagePath(tap.id, "card") }] }),
-      tap: {
-        identity: {
-          id: tap.id,
-          tapNumber: tap.tapNumber,
-          name: tap.name,
-          createdAt: tap.createdAt,
-          levelPaused: tap.levelPausedAt !== null,
-          tagAddress: tagAddress(dependencies.canonicalOrigin, "tap", tap.tapNumber),
-          updatedAt: tap.updatedAt,
-          updatedAtLabel: timestampLabel(tap.updatedAt, timeZone),
-          confirmationLabel: tapDeletionConfirmationLabel(tap),
-        },
-        lifecycle: {
-          enabled: tap.enabled,
-          isRetired: tap.isRetired,
-          firstUsedAt: tap.firstUsedAt,
-          firstUsedAtLabel: timestampLabel(tap.firstUsedAt, timeZone),
-          retiredAt: tap.retiredAt,
-        },
-        ...tabData,
-      },
-      includeDashboardStyles: tab === "card",
+  return {
+    tab,
+    documentTitle: `Tap ${tap.tapNumber} · ${current.label}`,
+    header: tapPageHeader(tap),
+    taste: tap.activeAssignment
+      ? {
+          href:
+            "/admin/beverages/" + tap.activeAssignment.beverageId + "/taste?tap=" + tap.tapNumber,
+          label: tap.activeAssignment.beverageType === "beer" ? "Taste this beer" : "Taste this",
+        }
+      : null,
+    tabs: {
+      label: tapTitle,
+      items: TAP_TABS.map((item) => ({
+        label: item.label,
+        href: tapPagePath(tap.id, item.id),
+        current: item.id === tab,
+      })),
     },
-  );
+    ...(tab === "card"
+      ? {}
+      : { breadcrumbParents: [{ label: tapTitle, href: tapPagePath(tap.id, "card") }] }),
+    tap: {
+      identity: {
+        id: tap.id,
+        tapNumber: tap.tapNumber,
+        name: tap.name,
+        createdAt: tap.createdAt,
+        levelPaused: tap.levelPausedAt !== null,
+        tagAddress: tagAddress(dependencies.canonicalOrigin, "tap", tap.tapNumber),
+        updatedAt: tap.updatedAt,
+        updatedAtLabel: timestampLabel(tap.updatedAt, timeZone),
+        confirmationLabel: tapDeletionConfirmationLabel(tap),
+      },
+      lifecycle: {
+        enabled: tap.enabled,
+        isRetired: tap.isRetired,
+        firstUsedAt: tap.firstUsedAt,
+        firstUsedAtLabel: timestampLabel(tap.firstUsedAt, timeZone),
+        retiredAt: tap.retiredAt,
+      },
+      ...tabData,
+    },
+    includeDashboardStyles: tab === "card",
+  };
 }
 
 /** What a Mystery Tap can reveal to guests, in the order the switches show. */
@@ -210,12 +227,10 @@ function cardTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView, r
   } catch (error) {
     report("admin.tap.tap_card", error);
   }
-  let displayDefaults: Record<string, unknown> = { unitSystem: "us", remainingMode: "percent" };
+  let displayDefaults: ReturnType<typeof dependencies.dashboardService.getDisplayDefaults> | null =
+    null;
   try {
-    displayDefaults = dependencies.dashboardService.getDisplayDefaults() as unknown as Record<
-      string,
-      unknown
-    >;
+    displayDefaults = dependencies.dashboardService.getDisplayDefaults();
   } catch (error) {
     report("admin.tap.display_defaults", error);
     // Keep the deterministic preview fallback for small service doubles.
@@ -255,7 +270,7 @@ function identityTab(dependencies: RenderTapDetailDependencies, tap: AdminTapVie
   const { timeZone } = display;
   const unitSystem = unitSystemOf(display);
   const assignment = tap.activeAssignment ?? null;
-  let assignableFills: readonly Record<string, unknown>[] = [];
+  let assignableFills: readonly { id: string; label: string }[] = [];
   try {
     const fillsById = new Map<
       string,
@@ -410,7 +425,14 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
     pressureLabel = "Unavailable";
   }
 
-  let detectorFields: readonly Record<string, unknown>[] = [];
+  let detectorFields: readonly {
+    name: string;
+    group: string;
+    label: string;
+    help: string;
+    override: ReturnType<typeof configInput>;
+    placeholder: string;
+  }[] = [];
   let scale: ReturnType<typeof scaleDetectionPresentation> | null = null;
   try {
     const detection = dependencies.detectorService.scaleDetection(id);
@@ -448,6 +470,19 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
   } catch (error) {
     report("admin.tap.health_config", error);
     healthConfig = null;
+  }
+  let warnings: readonly { id: string; label: string; reason: string }[] = [];
+  try {
+    warnings = dependencies.healthService
+      .getAdminDetail(id)
+      .openIncidents.filter((incident) => incident.acknowledgedAtMs === null)
+      .map((incident) => ({
+        id: incident.id,
+        label: healthCheckPresentation(incident.checkId).title,
+        reason: healthReasonLabel(incident.openReason) ?? "Needs attention",
+      }));
+  } catch (error) {
+    report("admin.tap.health_incidents", error);
   }
   const healthOverview = tapHealth(dependencies.healthService, tap, dependencies.logger);
   const healthSections =
@@ -506,6 +541,7 @@ function sensorsTab(dependencies: RenderTapDetailDependencies, tap: AdminTapView
     },
     health: {
       overview: healthOverview,
+      warnings,
       sections: healthSections,
       autosaveFields: [
         "units",
@@ -524,7 +560,7 @@ function maintenanceTab(
   report: Report,
 ) {
   const { timeZone } = dependencies.displayService.getSettings();
-  let records: readonly Record<string, unknown>[] = [];
+  let records: readonly { typeLabel: string; performedAt: string; performedAtLabel: string }[] = [];
   try {
     records = dependencies.healthService
       .getAdminMaintenancePage(tap.id, { limit: 25 })
@@ -552,7 +588,11 @@ function historyTab(
 ) {
   const display = dependencies.displayService.getSettings();
   const { timeZone } = display;
-  let fills: readonly Record<string, unknown>[] = [];
+  let fills: readonly (ReturnType<TapService["listFillHistory"]>[number] & {
+    assignedAtLabel: string;
+    endedAtLabel: string | null;
+    endLabel: string;
+  })[] = [];
   try {
     fills = dependencies.tapService.listFillHistory(tap.id).map((entry) => ({
       ...entry,
@@ -566,7 +606,11 @@ function historyTab(
   } catch (error) {
     report("admin.tap.fill_history", error);
   }
-  let activity: Record<string, unknown> | null = null;
+  let activity: {
+    items: ReturnType<typeof presentActivityItems>;
+    hasCursor: boolean;
+    nextHref: string | null;
+  } | null = null;
   const cursor = requestUrl(request).searchParams.get("cursor");
   try {
     if (dependencies.systemService !== undefined) {

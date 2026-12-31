@@ -379,6 +379,7 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
   createDisplaySettingsService(database).setTapCardOverride(tap.id, { showIbu: false });
   let router: Pick<Router, "handle"> | undefined;
   const application = createApplication({
+    legacyTapPages: true,
     config: {
       host: "127.0.0.1",
       port: 0,

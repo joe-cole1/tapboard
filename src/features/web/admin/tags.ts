@@ -1,3 +1,4 @@
+import { readTapAction, registerTapView, serveTapShell, tapActionForm } from "./tap-views.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
@@ -161,10 +162,7 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
   const idempotency =
     dependencies.idempotency ??
     new AdminIdempotency(dependencies.database, dependencies.publicShell?.workspace ?? "live");
-  dependencies.router.get("/api/admin/tags/tap/:number", (request, response, params) => {
-    requireSession(request, dependencies.authService, false);
-    sendJson(response, 200, { ...tag(params.number) });
-  });
+  registerTapView(dependencies, "/api/admin/tags/tap/:number", (params) => tag(params.number));
   const clean = (lines: unknown, tapId: string, by: { actorType: "admin"; sessionId: string }) => {
     const all = lines === "all";
     const { logged } = dependencies.maintenanceService.logLines(
@@ -343,8 +341,7 @@ function registerKegTag(dependencies: RegisterTagPagesDependencies): void {
 function registerSwap(dependencies: RegisterTagPagesDependencies): void {
   const { fillService, kegService, storyService, tapService } = dependencies;
 
-  registerAdminGet(dependencies, "/admin/taps/:id/swap", (request, response, context, params) => {
-    const tap = tapService.getTap(params.id ?? "");
+  function view(tap: AdminTapView, asked: string | null) {
     const fillId = tap.activeAssignment?.fillId ?? null;
     const current = fillId === null ? null : fillService.getFill(fillId);
     const waiting = fillService
@@ -360,75 +357,108 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
     // Tapboard can be wrong about a nearly empty keg, so only a clear rest is worth a warning.
     const left =
       percent !== null && Math.round(percent) > LOW_PERCENT ? `${Math.round(percent)}%` : null;
-    const asked = requestUrl(request).searchParams.get("next");
     const chosen =
       waiting.find((fill) => fill.id === asked) ?? waiting.find((fill) => fill.state === "on_deck");
+    return {
+      documentTitle: `${current === null ? "Put a keg on" : "Swap the keg"} · Tap ${tap.tapNumber}`,
+      breadcrumbParents: [{ label: tapLabel(tap), href: tapPagePath(tap.id, "card") }],
+      tap: {
+        label: tapLabel(tap),
+        retired: tap.isRetired,
+        action: swapPath(tap.id),
+        back: tapTag(tap.tapNumber),
+      },
+      current:
+        current === null
+          ? null
+          : {
+              id: current.id,
+              label: fillLabel(current),
+              left,
+              takeOffHref: tapPagePath(tap.id, "identity"),
+              weighHref: `/admin/keg-room/kegs/${kegService.getKeg(current.kegId).keg.id}/weigh`,
+            },
+      waiting: waiting.map((fill) => ({
+        id: fill.id,
+        label: fillLabel(fill),
+        onDeck: fill.state === "on_deck",
+        chosen: fill.id === chosen?.id,
+      })),
+    };
+  }
+  registerAdminGet(dependencies, "/admin/taps/:id/swap", (request, response, context, params) => {
+    const tap = tapService.getTap(params.id ?? "");
+    if (serveTapShell(dependencies, response)) return;
+    const page = view(tap, requestUrl(request).searchParams.get("next"));
     renderAdmin(
       dependencies,
       response,
       request,
       context,
       "/admin/tap-swap",
-      current === null ? "Put a keg on" : "Swap the keg",
+      page.current === null ? "Put a keg on" : "Swap the keg",
       "/admin/taps",
-      {
-        documentTitle: `${current === null ? "Put a keg on" : "Swap the keg"} · Tap ${tap.tapNumber}`,
-        breadcrumbParents: [{ label: tapLabel(tap), href: tapPagePath(tap.id, "card") }],
-        tap: {
-          label: tapLabel(tap),
-          retired: tap.isRetired,
-          action: swapPath(tap.id),
-          back: tapTag(tap.tapNumber),
-        },
-        current:
-          current === null
-            ? null
-            : {
-                id: current.id,
-                label: fillLabel(current),
-                left,
-                takeOffHref: tapPagePath(tap.id, "identity"),
-                weighHref: `/admin/keg-room/kegs/${kegService.getKeg(current.kegId).keg.id}/weigh`,
-              },
-        waiting: waiting.map((fill) => ({
-          id: fill.id,
-          label: fillLabel(fill),
-          onDeck: fill.state === "on_deck",
-          chosen: fill.id === chosen?.id,
-        })),
-      },
+      page,
     );
   });
+  registerTapView(dependencies, "/api/admin/taps/:id/swap", (params, request) =>
+    view(tapService.getTap(params.id!), requestUrl(request).searchParams.get("next")),
+  );
+
+  const swap = async (
+    form: Readonly<Record<string, string>>,
+    sessionId: string,
+    tapId: string,
+    record?: (body: { path: string; notice: string }) => void,
+  ) => {
+    const expectedFillId = form.current ? form.current : null;
+    const nextFillId = form.next === "none" ? null : (form.next ?? "");
+    if (nextFillId === "" || (nextFillId === null && expectedFillId === null))
+      invalidForm("Choose the keg that goes on.");
+    if (expectedFillId !== null && form.confirmKick !== "true")
+      invalidForm("Confirm that you want to kick this keg.");
+    let reply: { path: string; notice: string } | undefined;
+    await swapKeg(
+      dependencies,
+      tapId,
+      {
+        expectedFillId,
+        nextFillId,
+        lineCleaned: form.lineCleaned === "true",
+        mystery: form.mystery === "true",
+      },
+      { sessionId },
+      () => {
+        reply = {
+          path: tapTag(tapService.getTap(tapId).tapNumber),
+          notice:
+            nextFillId === null
+              ? "Keg kicked. The Tap is empty."
+              : `${fillLabel(fillService.getFill(nextFillId))} is on the Tap.`,
+        };
+        record?.(reply);
+      },
+    );
+    return reply!;
+  };
 
   registerAdminAction(
     dependencies,
     "/admin/taps/:id/swap",
     (params) => swapPath(params.id ?? ""),
-    async (form, context, params) => {
-      const expectedFillId = form.current ? form.current : null;
-      const nextFillId = form.next === "none" ? null : (form.next ?? "");
-      if (nextFillId === "" || (nextFillId === null && expectedFillId === null))
-        invalidForm("Choose the keg that goes on.");
-      if (expectedFillId !== null && form.confirmKick !== "true")
-        invalidForm("Confirm that you want to kick this keg.");
-      await swapKeg(
-        dependencies,
-        params.id!,
-        {
-          expectedFillId,
-          nextFillId,
-          lineCleaned: form.lineCleaned === "true",
-          mystery: form.mystery === "true",
-        },
-        { sessionId: context.session.id },
-      );
-      return {
-        path: tapTag(tapService.getTap(params.id!).tapNumber),
-        notice:
-          nextFillId === null
-            ? "Keg kicked. The Tap is empty."
-            : `${fillLabel(fillService.getFill(nextFillId))} is on the Tap.`,
-      };
-    },
+    (form, context, params) => swap(form, context.session.id, params.id!),
   );
+  dependencies.router.post("/api/admin/taps/:id/swap", async (request, response, params) => {
+    const { input, session } = await readTapAction(dependencies, request);
+    const form = tapActionForm(input);
+    const idempotency = dependencies.idempotency;
+    const reply = (body: { path: string; notice: string }) => ({ status: 200, body });
+    const result =
+      idempotency === undefined
+        ? reply(await swap(form, session.id, params.id!))
+        : await idempotency.runWithFollowUp(request, form, async (record) =>
+            reply(await swap(form, session.id, params.id!, (body) => record(reply(body)))),
+          );
+    sendJson(response, result.status, result.body);
+  });
 }

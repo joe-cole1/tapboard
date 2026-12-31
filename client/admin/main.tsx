@@ -6,6 +6,8 @@ import type { Bootstrap } from "../../src/shared/web/bootstrap.ts";
 import { AdminClient, interrupted, requestMessage } from "./session.ts";
 import { PhoneTag } from "./PhoneTag.tsx";
 import { Home } from "./Home.tsx";
+import { Taps } from "./Taps.tsx";
+import { isTapPage, tapLinkTarget } from "./tap-navigation.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
 
 const sections = [
@@ -132,7 +134,8 @@ function AdminShell({
   page: AdminPage;
   initialPath: string;
 }) {
-  const { path, url } = useLocation();
+  const { path: route, url } = useLocation();
+  const path = route.replace(/\/+$/u, "");
   const { siteName } = page;
   const main = useRef<HTMLElement>(null);
   const state = api.state.value;
@@ -141,6 +144,7 @@ function AdminShell({
   const [error, setError] = useState("");
   const section = sections.find((item) => item.path === path);
   const home = path === "/admin" || path === "/admin/overview";
+  const taps = isTapPage(path);
   const tag = /^\/(t|k)\/([^/]+)$/u.exec(path);
   const issue = path === initialPath ? page.issue : undefined;
   const title =
@@ -150,7 +154,10 @@ function AdminShell({
         ? "Page not found"
         : home
           ? "Home"
-          : (section?.label ?? (tag?.[1] === "t" ? "Tap tag" : tag ? "Keg tag" : "Page not found"));
+          : taps
+            ? "Taps"
+            : (section?.label ??
+              (tag?.[1] === "t" ? "Tap tag" : tag ? "Keg tag" : "Page not found"));
 
   useEffect(() => {
     void api.start();
@@ -211,7 +218,12 @@ function AdminShell({
                     <a
                       href={href}
                       aria-current={
-                        !issue && (href === "/admin" ? home : path === href) ? "page" : undefined
+                        !issue &&
+                        (href === "/admin"
+                          ? home
+                          : path === href || (taps && href === "/admin/sections/taps"))
+                          ? "page"
+                          : undefined
                       }
                     >
                       {label}
@@ -220,13 +232,18 @@ function AdminShell({
                 ))}
               </ul>
             </nav>
-            <main ref={main} id="main-content" class="admin-console-main" tabIndex={-1}>
+            <main
+              ref={main}
+              id="main-content"
+              class={taps ? "admin-console-main admin-page" : "admin-console-main"}
+              tabIndex={-1}
+            >
               {api.offline.value && (
                 <p class="notice" role="status">
                   Reconnecting to live updates…
                 </p>
               )}
-              {issue || (!home && !section && !tag) ? (
+              {issue || (!home && !section && !tag && !taps) ? (
                 <>
                   <h1>{title}</h1>
                   <AdminProblem
@@ -236,9 +253,17 @@ function AdminShell({
                 </>
               ) : home ? (
                 <Home key={generation} api={api} url={url} />
+              ) : taps ? (
+                <Taps
+                  key={`${generation}:${url}`}
+                  api={api}
+                  path={path}
+                  url={url}
+                  siteName={siteName}
+                />
               ) : tag ? (
                 <PhoneTag
-                  key={`${generation}:${path}`}
+                  key={`${generation}:${url}`}
                   api={api}
                   kind={tag[1] === "t" ? "tap" : "keg"}
                   number={tag[2]!}
@@ -255,7 +280,7 @@ function AdminShell({
                           <a
                             class="button button--secondary button--touch"
                             href={href}
-                            target="_top"
+                            target={tapLinkTarget(href)}
                           >
                             {label}
                           </a>

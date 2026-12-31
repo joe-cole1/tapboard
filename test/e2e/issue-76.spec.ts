@@ -13,29 +13,12 @@ async function login(page: Page, options: { readonly manualSubmit?: boolean } = 
   await expect(page).toHaveURL(/\/admin$/u);
 }
 
-async function openTapNameForm(page: Page, waitForAutosave = true): Promise<Locator> {
+async function openTapNameForm(page: Page): Promise<Locator> {
   const form = page.locator("form[data-tap-name-form]");
-  // The name lives on the Tap page's Identity tab.
   if ((await form.count()) === 0)
     await page.getByRole("link", { name: "Identity", exact: true }).click();
-  if (waitForAutosave) {
-    await expect(form).toHaveAttribute("data-autosave-initialized", "true");
-  }
+  await expect(form).toHaveAttribute("data-autosave-initialized", "true");
   return form;
-}
-
-async function saveTapName(
-  page: Page,
-  name: string,
-  options: { readonly waitForAutosave?: boolean } = {},
-): Promise<void> {
-  const waitForAutosave = options.waitForAutosave ?? true;
-  const form = await openTapNameForm(page, waitForAutosave);
-  await form.getByLabel("Tap name").fill(name);
-  await saveLive(form, "Save name");
-  if (waitForAutosave) {
-    await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
-  }
 }
 
 async function saveSharedTapboardName(page: Page, name: string): Promise<void> {
@@ -115,7 +98,6 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
     ["beverages", "/admin/beverages"],
     ["kegs", "/admin/keg-room"],
     ["fills", "/admin/keg-room"],
-    ["taps", "/admin/taps"],
     ["tap-wars", "/admin/tap-wars"],
     ["display", "/admin/display"],
     ["system", "/admin/system"],
@@ -134,10 +116,8 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("tbk_");
   await page.goto("/admin/taps");
-  const firstTap = page.getByRole("table", { name: "Taps" }).locator("tbody tr").first();
-  await firstTap.getByRole("link", { name: /^Open Tap /u }).click();
-  await saveTapName(page, "Normal form Tap", { waitForAutosave: false });
-  await expect(page.getByRole("heading", { name: /Normal form Tap/u })).toBeVisible();
+  await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
+  await page.goto("/admin/system");
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
   await page.goto("/admin");
@@ -227,7 +207,7 @@ test("mobile Admin navigation is modal while open and Beverage rows have a safe 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await login(page);
-  await page.goto("/admin/taps");
+  await page.goto("/admin/system");
 
   const sidebar = page.locator("[data-admin-sidebar]");
   await expect(sidebar).toHaveJSProperty("inert", true);
@@ -813,6 +793,7 @@ test("six cards remain collision-free at supported display sizes and more than s
   await page.getByLabel("Tap number").fill("7");
   await page.getByLabel("Name").fill("Seventh Tap");
   await page.getByRole("button", { name: "Add Tap" }).click();
+  await expect(page.getByText("Tap added.")).toBeVisible();
   await page.goto("/");
   await expect(page.locator("[data-tap-id]")).toHaveCount(7);
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -980,11 +961,11 @@ test("failed targeted updates recover through bounded snapshots and preserve car
   const tap2Id = await tap2.getAttribute("data-tap-id");
   expect(tap2Id).not.toBeNull();
   await admin.goto(`/admin/taps/${tap2Id!}/identity`);
-  await admin.locator('select[name="enabled"]').selectOption("false");
   const notPublic = publicPage.waitForResponse(
     (response) =>
       response.url().endsWith(`/api/public/dashboard/taps/${tap2Id}`) && response.status() === 404,
   );
+  await admin.locator('select[name="enabled"]').selectOption("false");
   await saveLive(
     admin.locator('form[action$="/update"]').filter({ has: admin.getByLabel("On the display") }),
     "Save Tap details",

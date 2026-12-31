@@ -75,7 +75,7 @@ export function renderShell(
   const styles = [
     "/assets/css/tokens.css",
     "/assets/css/components.css",
-    ...(prefs ? ["/assets/css/dashboard.css"] : []),
+    ...(prefs || admin ? ["/assets/css/dashboard.css"] : []),
     ...(admin || page === "login" ? ["/assets/css/admin.css"] : []),
     ...(admin ? ["/assets/css/admin-console.css"] : []),
     ...(page === "judging" ? ["/assets/css/judging.css"] : []),

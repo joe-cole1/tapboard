@@ -1,3 +1,4 @@
+import { tapLinkTarget } from "./tap-navigation.ts";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type {
@@ -26,7 +27,7 @@ function Counts({ counts }: { counts: readonly AdminOverviewCount[] }) {
   return (
     <div class="auto-grid auto-grid--xs">
       {counts.map(({ label, value, href }) => (
-        <a class="card card--link" href={href} target="_top" key={href}>
+        <a class="card card--link" href={href} target={tapLinkTarget(href)} key={href}>
           <span class="card__label">{label}</span>
           <strong class="card__value">{value}</strong>
         </a>
@@ -52,7 +53,7 @@ function HomeSection({
     <section class="admin-home-section" aria-labelledby={id}>
       <div class="header-row">
         <h2 id={id}>{title}</h2>
-        <a class="button button--secondary button--touch" href={href} target="_top">
+        <a class="button button--secondary button--touch" href={href} target={tapLinkTarget(href)}>
           {link}
         </a>
       </div>
@@ -71,7 +72,7 @@ function Overview({ view }: { view: AdminOverview }) {
             {view.attention.map(({ title, href, badge, checksLabel }) => (
               <li key={href}>
                 <Badge badge={badge} />
-                <a class="admin-home-row-link" href={href} target="_top">
+                <a class="admin-home-row-link" href={href} target={tapLinkTarget(href)}>
                   <strong>{title}</strong>
                 </a>
                 {checksLabel && <span class="muted">{checksLabel}</span>}
@@ -89,7 +90,7 @@ function Overview({ view }: { view: AdminOverview }) {
         {view.taps.length === 0 ? (
           <div class="empty-state">
             <p>No Taps yet.</p>
-            <a class="button button--secondary button--touch" href="/admin/taps/new" target="_top">
+            <a class="button button--secondary button--touch" href="/admin/taps/new">
               Add Tap
             </a>
           </div>
@@ -106,7 +107,7 @@ function Overview({ view }: { view: AdminOverview }) {
               {view.taps.map(({ title, href, assignmentLabel, badge }) => (
                 <tr key={href}>
                   <th scope="row">
-                    <a class="admin-home-row-link" href={href} target="_top">
+                    <a class="admin-home-row-link" href={href} target={tapLinkTarget(href)}>
                       {title}
                     </a>
                   </th>

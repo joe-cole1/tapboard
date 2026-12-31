@@ -306,9 +306,14 @@ void test("Admin fill, log and Tap History pages show dates in the display time 
   assert.match(logs, /, \d{1,2}:\d{2} [AP]M EST<\/time>/u);
   assert.doesNotMatch(logs, /[AP]M UTC</u);
 
-  const history = await f.admin(`/admin/taps/${f.tapId}/history`);
-  assert.match(history, /<th scope="col">Time<\/th>/u);
-  assert.match(history, /[AP]M EST</u);
+  const history = JSON.parse(
+    await f.admin(`/api/admin/taps/${f.tapId}/view/history`),
+  ) as import("../src/shared/web/admin-taps.ts").TapDetailView;
+  assert.equal(history.tab, "history");
+  assert.ok(history.tap.history.activity?.items.length);
+  assert.ok(
+    history.tap.history.activity.items.some((item) => /[AP]M EST$/u.test(item.occurredAtLabel)),
+  );
 
   const storyPath = `/taps/${f.tapId}/story`;
   const story = await f.admin(storyPath);

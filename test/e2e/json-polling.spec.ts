@@ -3,7 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { addAddress, signIn } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { createTapFixture, signInForEta } from "./helpers.ts";
 
 // A device's address, from adding it to a mapped reading, as the operator does it.
 
@@ -23,13 +23,16 @@ for (const [width, tapNumber, javaScriptEnabled] of [
     test.use({ javaScriptEnabled, viewport: { width, height: 900 } });
 
     test("an address is added, mapped, tested and changed", async ({ page }, info) => {
-      if (javaScriptEnabled) await signIn(page);
-      else {
+      if (javaScriptEnabled) {
+        await signIn(page);
+        await page.goto("/admin/taps/new");
+        await page.getByLabel("Tap number").fill(String(tapNumber));
+        await page.getByRole("button", { name: "Add Tap" }).click();
+        await expect(page.getByText("Tap added.")).toBeVisible();
+      } else {
         await signInForEta(page);
+        await createTapFixture(page, tapNumber);
       }
-      await page.goto("/admin/taps/new");
-      await page.getByLabel("Tap number").fill(String(tapNumber));
-      await page.getByRole("button", { name: "Add Tap" }).click();
 
       await page.goto("/admin/connections/new/json-polling");
       await page.screenshot({ path: info.outputPath("add.png"), fullPage: true });

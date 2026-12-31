@@ -32,12 +32,9 @@ test("Admin rail uses browser history, focuses main and hands off to public and 
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   await rail.getByRole("link", { name: "Taps", exact: true }).click();
-  await Promise.all([
-    page.waitForEvent("framenavigated", (frame) => frame === page.mainFrame()),
-    page.getByRole("link", { name: "Manage taps" }).click(),
-  ]);
+  await page.getByRole("link", { name: "Manage taps" }).click();
   await expect(page).toHaveURL(/\/admin\/taps$/u);
-  await page.getByRole("link", { name: "Admin Console" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Taps");
   await expect(rail).toBeVisible();
   await page.getByRole("banner").getByRole("link").click();
   await expect(page.locator('[data-area="public"] h1')).toBeVisible();

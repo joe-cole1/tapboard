@@ -159,6 +159,13 @@ export class SseHub<C extends SseClientContext = SseClientContext> {
     const frame = eventFrame(name, value, options.id);
     for (const client of [...this.#clients]) this.#send(client, frame, options.dirtyKey);
   }
+  publishEach(event: (context: C) => SseEvent): void {
+    for (const client of this.#clients) {
+      const { name, value, id, dirtyKey } = event(client.context);
+      this.#send(client, eventFrame(name, value, id), dirtyKey);
+    }
+  }
+
   stats(): SseHubStats {
     let queuedEvents = 0;
     let queuedBytes = 0;

@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { signInForEta, signIn as signInPage } from "./helpers.ts";
+import { waitForTapView, signInForEta, signIn as signInPage } from "./helpers.ts";
 
 // Admin list pages once printed a table's first column over the next one, scrolled the whole
 // page sideways at phone width, and let the Keg Room's Apply button cover its Sort select.
@@ -146,6 +146,7 @@ for (const javaScriptEnabled of [true, false]) {
       for (const path of listPages) {
         const response = await page.goto(path);
         expect(response?.status(), path).toBe(200);
+        if (javaScriptEnabled) await waitForTapView(page);
         expect.soft(await cellOverflows(page), `${path} at ${width}px: cell overflow`).toEqual([]);
         expect.soft(await overlappingControls(page), `${path} at ${width}px: overlap`).toEqual([]);
         expect.soft(await controlsOutsideLabels(page), `${path} at ${width}px: inputs`).toEqual([]);
@@ -160,7 +161,7 @@ for (const javaScriptEnabled of [true, false]) {
     const page = await signIn(browser, javaScriptEnabled);
     await page.setViewportSize({ width: 375, height: 812 });
     // Visit one page of every route shape reachable from Admin links (ids collapse to :id).
-    const queue = [javaScriptEnabled ? "/admin" : "/admin/taps"];
+    const queue = [javaScriptEnabled ? "/admin" : "/admin/system"];
     const seen = new Set<string>(queue);
     const overflowing: string[] = [];
     while (queue.length > 0) {
@@ -168,6 +169,7 @@ for (const javaScriptEnabled of [true, false]) {
       const response = await page.goto(href);
       // Broken links are not a layout defect (the System page's health link is tracked in #178).
       if (response?.status() !== 200) continue;
+      if (javaScriptEnabled) await waitForTapView(page);
       if (href === "/admin" || href === "/admin/overview") {
         if (javaScriptEnabled)
           await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();

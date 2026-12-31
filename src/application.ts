@@ -371,6 +371,7 @@ export interface CreateApplicationOptions {
   readonly openDatabase?: DatabaseOpener;
   readonly createRenderer?: RendererFactory;
   readonly createHttpServer?: HttpServerFactory;
+  readonly legacyTapPages?: boolean;
   /** Inject a fake outbound runtime for deterministic tests/E2E. */
   readonly createOutboundRuntime?: OutboundRuntimeFactory;
   /** Inject only the transport router while retaining the real worker. */
@@ -396,6 +397,7 @@ class FoundationApplication implements Application {
   readonly #openDatabase: DatabaseOpener;
   readonly #createRenderer: RendererFactory;
   readonly #createHttpServer: HttpServerFactory;
+  readonly #legacyTapPages: boolean;
   readonly #createOutboundRuntime: OutboundRuntimeFactory;
   readonly #outboundTransportRouter: OutboundTransportRouter | undefined;
   readonly #fetchJson: FetchJson | undefined;
@@ -424,6 +426,7 @@ class FoundationApplication implements Application {
     this.#logger = options.logger ?? createLogger();
     this.#openDatabase = options.openDatabase ?? openDatabase;
     this.#createRenderer = options.createRenderer ?? createRenderer;
+    this.#legacyTapPages = options.legacyTapPages ?? false;
     this.#createHttpServer =
       options.createHttpServer ?? ((serverOptions) => new HttpServer(serverOptions));
     this.#createOutboundRuntime = options.createOutboundRuntime ?? createDefaultOutboundRuntime;
@@ -1316,6 +1319,7 @@ class FoundationApplication implements Application {
       );
       registerWebRoutes({
         publicShell,
+        legacyTapPages: this.#legacyTapPages,
         idempotency,
         judgingService: new JudgingService(this.#database),
         partyJudgingService,
