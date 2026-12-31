@@ -30,6 +30,8 @@ test("two hosts run one tasting party, and a decision made elsewhere never chang
   browser,
   context,
 }) => {
+  // It waits for three refreshes, five seconds apart.
+  test.setTimeout(60_000);
   await signIn(page);
   const name = "Two Hosts Tripel";
   const id = await createBeverageFixture(page, { name });
@@ -146,6 +148,8 @@ test("the presentation fills the screen, follows the guests and shows only the a
   browser,
   context,
 }) => {
+  // It waits for three refreshes, five seconds apart.
+  test.setTimeout(60_000);
   await signIn(page);
   const name = "Presented Porter";
   const id = await createBeverageFixture(page, { name });

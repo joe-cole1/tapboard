@@ -260,10 +260,19 @@ test("an unfinished sheet from an older revision never replaces the newer unfini
     await other.reload();
     await expect(other.getByText("What you filled in before is back.")).toBeVisible();
     await expect(aroma).toHaveValue("8");
-    // The older one is still on the device, and comes back once the newer one is out of the way.
+    // Saving or discarding the newer one settles the older one too. It never comes back over it.
     other.on("dialog", (dialog) => void dialog.accept());
     await other.getByRole("button", { name: "Discard" }).click();
-    await expect(aroma).toHaveValue("1");
+    await expect(aroma).toHaveValue("3");
+    await page.getByRole("slider", { name: "Aroma score" }).fill("2");
+    await aroma.fill("8");
+    await submitSheet(other);
+    await expect(other.getByText("Saved · 20 / 50 · Fair")).toBeVisible();
+    await expect(aroma).toHaveValue("8");
+    await other.reload();
+    await expect(other.getByText("Saved · 20 / 50 · Fair")).toBeVisible();
+    await expect(aroma).toHaveValue("8");
+    await expect(other.getByText("What you filled in before is back.")).toHaveCount(0);
   } finally {
     await deleteBeverageFixture(page, id, name);
   }

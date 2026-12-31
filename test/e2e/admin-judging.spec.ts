@@ -112,6 +112,8 @@ test("a late scoresheet never changes the review that a host is reading, or a St
   browser,
   context,
 }) => {
+  // It waits for three refreshes, five seconds apart.
+  test.setTimeout(60_000);
   await signIn(page);
   const name = "Reviewed Rauchbier";
   const id = await createBeverageFixture(page, { name });
@@ -181,6 +183,8 @@ test("a late scoresheet never changes the review that a host is reading, or a St
     await other.getByRole("switch", { name: "Confirm exclusion" }).check();
     await other.getByRole("button", { name: "Exclude scoresheet" }).click();
     await expect(other.getByText("Scoresheet excluded.")).toBeVisible();
+    // Left open in front, it would slow every click on this host's page.
+    await other.close();
     await expect(changed).toBeVisible({ timeout: 15_000 });
     await expect(offer).toBeVisible();
     await main.getByRole("switch", { name: "Publish this score for the beverage" }).check();

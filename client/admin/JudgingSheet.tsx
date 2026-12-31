@@ -137,7 +137,7 @@ function Sheet({
   });
 
   function forget() {
-    removeDraft(key);
+    removeDraft(name, editor.revision);
     isLost.current = false;
     setIsKept(false);
     release.current?.();

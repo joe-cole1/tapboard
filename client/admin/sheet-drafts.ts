@@ -78,7 +78,11 @@ export function readDraft(key: string): SheetDraft | undefined {
 }
 
 export const writeDraft = (key: string, draft: SheetDraft): boolean => write(key, draft);
-export const removeDraft = remove;
+
+/** Saving or discarding a sheet also settles those from older revisions, or they would replace it. */
+export function removeDraft(sheet: string, revision: number): void {
+  for (let over = 0; over <= revision; over += 1) remove(`${sheet}:${over}`);
+}
 
 export function readProfile(): Fields {
   const profile = read(PROFILE);
@@ -94,36 +98,37 @@ export function writeProfile(profile: Fields | null): void {
 const hasArrived = (draft: SheetDraft, over: number, saves: readonly string[]): boolean =>
   saves.includes(draft.submissionId) && draft.sent === sentAs(over, draft.values);
 
-/** Whether `openDraft` would find something. It changes nothing, so an open sheet keeps its own. */
-export function hasDraft(sheet: string, revision: number, saves: readonly string[]): boolean {
-  for (let over = 0; over <= revision; over += 1) {
-    const found = readDraft(`${sheet}:${over}`);
-    if (found && !hasArrived(found, over, saves)) return true;
+/** What was typed over the latest revision, or else over the one nearest to it. */
+function nearestDraft(sheet: string, revision: number, saves: readonly string[]) {
+  for (let over = revision; over >= 0; over -= 1) {
+    const draft = readDraft(`${sheet}:${over}`);
+    if (draft) return { over, draft, isSaved: hasArrived(draft, over, saves) };
   }
-  return false;
+  return undefined;
 }
 
-/**
- * What was typed over the latest revision, or else over the one nearest to it. Any older sheet
- * stays on the device until this one is saved or discarded.
- */
+/** Whether `openDraft` would find something. It changes nothing, so an open sheet keeps its own. */
+export function hasDraft(sheet: string, revision: number, saves: readonly string[]): boolean {
+  return nearestDraft(sheet, revision, saves)?.isSaved === false;
+}
+
+/** The sheet to go on with. One from an older revision becomes a change to the latest one. */
 export function openDraft(
   sheet: string,
   revision: number,
   saves: readonly string[],
 ): SheetDraft | undefined {
-  for (let over = revision; over >= 0; over -= 1) {
-    const key = `${sheet}:${over}`;
-    const found = readDraft(key);
-    if (found === undefined) continue;
-    if (over === revision) return found;
-    remove(key);
-    if (hasArrived(found, over, saves)) continue;
-    const draft = { at: found.at, values: found.values, submissionId: actionKey() };
-    write(`${sheet}:${revision}`, draft);
-    return draft;
+  const found = nearestDraft(sheet, revision, saves);
+  if (found === undefined) return undefined;
+  if (found.isSaved) {
+    removeDraft(sheet, found.over);
+    return undefined;
   }
-  return undefined;
+  if (found.over === revision) return found.draft;
+  remove(`${sheet}:${found.over}`);
+  const draft = { at: found.draft.at, values: found.draft.values, submissionId: actionKey() };
+  write(`${sheet}:${revision}`, draft);
+  return draft;
 }
 
 export const sentAs = (revision: number, values: Fields): string =>

@@ -218,7 +218,7 @@ function Unfinished({ beverages }: { beverages: NonNullable<EventListView["bever
                 class={danger}
                 onClick={() => {
                   if (!window.confirm(`Discard the unfinished scoresheet for ${name}?`)) return;
-                  removeDraft(`solo:${id}:0`);
+                  removeDraft(`solo:${id}`, 0);
                   setSheets(unfinishedSheets());
                 }}
               >
