@@ -153,7 +153,7 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
         ["Add connection", "/admin/connections/new"],
       ],
     ],
-    ["/admin/display/shared", [["Display", "/admin/display"]]],
+    ["/admin/display/shared", [["Display Studio", "/admin/display"]]],
     ["/admin/logs/sessions", [["Logs", "/admin/logs"]]],
     ["/admin/simulator", []],
   ];
@@ -195,11 +195,11 @@ test("tabs are real links that mark the current page, with and without JavaScrip
       for (const [start, section, tab, url] of [
         ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
         ["/admin/equipment", "Equipment", "Kegs", /\/admin\/keg-room\/kegs$/u],
-        ["/admin/display", "Display", "This display", /\/admin\/display\/this-display$/u],
+        ["/admin/display", "Display Studio", "This display", /\/admin\/display\/this-display$/u],
         ["/admin/logs", "Logs", "Retention", /\/admin\/logs\/retention$/u],
       ] as const) {
-        // Keg Room and Kegs are Preact pages, which need JavaScript.
-        if (!javaScriptEnabled && (start === "/admin/keg-room" || tab === "Kegs")) continue;
+        // Keg Room, Kegs and Display Studio are Preact pages, which need JavaScript.
+        if (!javaScriptEnabled && (/keg-room|display/u.test(start) || tab === "Kegs")) continue;
         await page.goto(start);
         const tabs = page.getByRole("navigation", { name: `${section} pages`, exact: true });
         await tabs.getByRole("link", { name: tab, exact: true }).click();

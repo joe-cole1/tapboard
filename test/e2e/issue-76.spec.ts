@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
 
 import { refreshMeasuredTap, saveLive } from "./helpers.ts";
 import { adminMutationHeaders, signInForEta, waitForAdminView } from "./helpers.ts";
@@ -23,7 +23,7 @@ async function openTapNameForm(page: Page): Promise<Locator> {
 
 async function saveSharedTapboardName(page: Page, name: string): Promise<void> {
   await page.goto("/admin/display/shared");
-  const form = page.locator("form[data-shared-display-form]");
+  const form = page.locator('form[action$="/display/actions/shared"]');
   await form.getByLabel("Tapboard name").fill(name);
   await saveLive(form, "Save default theme");
 }
@@ -96,7 +96,6 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   for (const [route, activeHref] of [
     ["integrations", "/admin/connections"],
     ["equipment", "/admin/equipment"],
-    ["display", "/admin/display"],
     ["system", "/admin/system"],
     ["logs", "/admin/logs"],
     ["simulator", "/admin/simulator"],
@@ -113,7 +112,15 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("tbk_");
   // The Preact pages, also at their old addresses, ask for JavaScript.
-  for (const route of ["taps", "beverages", "fills", "kegs", "tap-wars", "mystery-taps"]) {
+  for (const route of [
+    "taps",
+    "beverages",
+    "fills",
+    "kegs",
+    "tap-wars",
+    "mystery-taps",
+    "display",
+  ]) {
     await page.goto(`/admin/${route}`);
     await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
   }
@@ -748,7 +755,7 @@ test("shared changes update inherited fields but retain explicit local overrides
   await admin.getByLabel("Tapboard name").fill("Shared renamed Tapboard");
   await admin.getByText("Cyberpunk", { exact: true }).click();
   await admin.getByText("Blue", { exact: true }).click();
-  await saveLive(admin.locator("form[data-shared-display-form]"), "Save default theme");
+  await saveLive(admin.locator('form[action$="/display/actions/shared"]'), "Save default theme");
   await expect(display.locator("html")).toHaveAttribute("data-theme", "warm_pub");
   await expect(display.locator("html")).toHaveAttribute("data-accent", "blue");
   await expect(display.locator(".public-header h1")).toHaveText("Shared renamed Tapboard");
@@ -1041,25 +1048,30 @@ test("this display's local choices keep every font card and reset to the shared 
 }) => {
   await login(page);
   await page.goto("/admin/display/this-display");
-  const link = page.locator("link[data-display-stylesheet]");
-  const params = async () =>
+  // The console keeps its own look. The preview is the page guests get in this browser.
+  const params = async (page: Page | FrameLocator) =>
     Object.fromEntries(
-      new URL((await link.getAttribute("href")) ?? "", "http://tapboard.local").searchParams,
+      new URL(
+        (await page.locator("link[data-display-stylesheet]").getAttribute("href")) ?? "",
+        "http://tapboard.local",
+      ).searchParams,
     );
-  const shared = await params();
-  expect(shared.font).toBe("all");
+  await expect.poll(async () => (await params(page)).font).toBe("all");
+  const console = await params(page);
+  const preview = page.frameLocator("[data-display-frame]");
+  await expect(preview.locator("[data-tap-id]").first()).toBeVisible();
+  const shared = await params(preview);
   const theme = shared.theme === "warm_pub" ? "cyberpunk" : "warm_pub";
 
   // The radios are visually hidden; choose by clicking the card, as a person does.
   await page.locator(`label:has(> input[name="theme"][value="${theme}"])`).click();
   await page.locator('label:has(> input[name="font"][value="rye"])').click();
   await expect(page.locator(`input[name="theme"][value="${theme}"]`)).toBeChecked();
-  await expect.poll(params).toMatchObject({ theme, font: "all" });
+  await expect.poll(() => params(preview)).toMatchObject({ theme, font: "rye" });
+  expect(await params(page)).toEqual(console);
 
   await page.getByRole("button", { name: "Reset to default theme" }).click();
-  await expect.poll(params).toMatchObject({
-    theme: shared.theme,
-    accent: shared.accent,
-    font: "all",
-  });
+  await expect(page.locator('input[name="theme"][value=""]')).toBeChecked();
+  await expect.poll(() => params(preview)).toEqual(shared);
+  expect(await params(page)).toEqual(console);
 });

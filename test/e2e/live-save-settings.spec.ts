@@ -238,131 +238,153 @@ test("the Tap Wars Mystery switch saves live and redraws what guests see", async
   }
 });
 
+const SHARED_FORM = 'form[action$="/display/actions/shared"]';
+
 /** The radio card for `value` in a Display choice group (the radio itself is visually hidden). */
 function choice(page: Page, name: string, value: string) {
-  return page.locator(
-    `form[data-shared-display-form] label:has(input[name="${name}"][value="${value}"])`,
-  );
+  return page.locator(`${SHARED_FORM} label:has(input[name="${name}"][value="${value}"])`);
 }
 
 async function checkedValue(page: Page, name: string): Promise<string> {
   return page
-    .locator(`form[data-shared-display-form] input[name="${name}"]:checked`)
+    .locator(`${SHARED_FORM} input[name="${name}"]:checked`)
     .getAttribute("value") as Promise<string>;
 }
 
-/** Waits for the server redraw of the Display preview that follows a live save. */
-function previewRedraw(page: Page) {
-  return page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname === "/admin/display/shared",
-  );
+async function openDefaultTheme(page: Page): Promise<void> {
+  await page.goto("/admin/display/shared");
+  await waitForAdminView(page);
 }
 
-for (const javaScriptEnabled of [true, false]) {
-  const mode = javaScriptEnabled ? "with JavaScript" : "without JavaScript";
+const preview = (page: Page) => page.frameLocator("[data-display-frame]");
 
-  test(`Display Default theme saves ${mode} and the preview and public page follow`, async ({
-    browser,
-  }) => {
-    const { context, page } = await adminPage(browser, javaScriptEnabled);
-    await page.goto("/admin/display/shared");
-    const form = page.locator("form[data-shared-display-form]");
-    const save = form.getByRole("button", { name: "Save default theme" });
-    const originalTheme = await checkedValue(page, "theme");
-    const theme = originalTheme === "warm_pub" ? "cyberpunk" : "warm_pub";
-    try {
-      if (javaScriptEnabled) await expect(save).toBeHidden();
-      else await expect(save).toBeVisible();
-      const redraw = javaScriptEnabled ? previewRedraw(page) : undefined;
-      await choice(page, "theme", theme).click();
+test("Display Default theme saves live and the preview and public page follow", async ({
+  browser,
+}) => {
+  const { context, page } = await adminPage(browser, true);
+  await openDefaultTheme(page);
+  const form = page.locator(SHARED_FORM);
+  const originalTheme = await checkedValue(page, "theme");
+  const theme = originalTheme === "warm_pub" ? "cyberpunk" : "warm_pub";
+  try {
+    await expect(form.getByRole("button", { name: "Save default theme" })).toBeHidden();
+    await choice(page, "theme", theme).click();
+    await saveLive(form, "Save default theme");
+    await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
+    await expect(page).toHaveURL(/\/admin\/display\/shared$/u);
+    await expect(preview(page).locator("html")).toHaveAttribute("data-theme", theme);
+    const guest = await context.newPage();
+    await guest.goto("/");
+    await expect(guest.locator("html")).toHaveAttribute("data-theme", theme);
+    await guest.close();
+    await openDefaultTheme(page);
+    expect(await checkedValue(page, "theme")).toBe(theme);
+  } finally {
+    await openDefaultTheme(page);
+    if ((await checkedValue(page, "theme")) !== originalTheme) {
+      await choice(page, "theme", originalTheme).click();
       await saveLive(form, "Save default theme");
-      if (javaScriptEnabled) {
-        await redraw;
-        await expect(form.getByRole("status")).toHaveText("Saved");
-        await expect(page).toHaveURL(/\/admin\/display\/shared$/u);
-      } else await expect(page).toHaveURL(/\/admin\/display\/shared\?notice=/u);
-      await expect(page.locator("[data-display-preview]")).toHaveAttribute(
-        "data-preview-theme",
-        theme,
-      );
-      const guest = await context.newPage();
-      await guest.goto("/");
-      await expect(guest.locator("html")).toHaveAttribute("data-theme", theme);
-      await guest.close();
-      await page.goto("/admin/display/shared");
-      expect(await checkedValue(page, "theme")).toBe(theme);
-    } finally {
-      await page.goto("/admin/display/shared");
-      if ((await checkedValue(page, "theme")) !== originalTheme) {
-        await choice(page, "theme", originalTheme).click();
-        await saveLive(form, "Save default theme");
-        await page.goto("/admin/display/shared");
-        expect(await checkedValue(page, "theme")).toBe(originalTheme);
-      }
-      await context.close();
+      await openDefaultTheme(page);
+      expect(await checkedValue(page, "theme")).toBe(originalTheme);
     }
-  });
+    await context.close();
+  }
+});
 
-  test(`Display Tap-card metrics save ${mode} and the preview follows`, async ({ browser }) => {
-    const { context, page } = await adminPage(browser, javaScriptEnabled);
-    await page.goto("/admin/display/shared");
-    const form = page.locator('form[action="/admin/display/tap-card"]');
-    const srm = form.getByRole("switch", { name: "SRM", exact: true });
-    const previewSrm = page.locator('[data-display-preview] [data-metric-key="srm"]');
-    const wasShown = await srm.isChecked();
-    try {
-      await page.setViewportSize({ width: 1280, height: 500 });
-      await srm.scrollIntoViewIfNeeded();
-      const scrolled = await page.evaluate(() => window.scrollY);
-      const redraw = javaScriptEnabled ? previewRedraw(page) : undefined;
-      await srm.setChecked(!wasShown);
+test("Display Tap-card metrics save live and the preview follows", async ({ browser }) => {
+  const { context, page } = await adminPage(browser, true);
+  await openDefaultTheme(page);
+  const form = page.locator('form[action$="/display/actions/tap-card"]');
+  const srm = form.getByRole("switch", { name: "SRM", exact: true });
+  // The fixture beers have no SRM, so ABV shows that the preview follows.
+  const abv = form.getByRole("switch", { name: "ABV", exact: true });
+  const previewCard = preview(page).locator('[data-tap-number="4"]');
+  const wasShown = await srm.isChecked();
+  await expect(abv).toBeChecked();
+  await expect(previewCard).toContainText("5.0%");
+  try {
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await srm.scrollIntoViewIfNeeded();
+    const scrolled = await page.evaluate(() => window.scrollY);
+    await srm.setChecked(!wasShown);
+    await saveLive(form, "Save Tap cards");
+    await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+    await expect(page).toHaveURL(/\/admin\/display\/shared$/u);
+    await abv.setChecked(false);
+    await expect(previewCard).not.toContainText("5.0%");
+    await openDefaultTheme(page);
+    await expect(srm).toBeChecked({ checked: !wasShown });
+    await expect(abv).not.toBeChecked();
+    await expect(previewCard).toContainText("Fixture style");
+    await expect(previewCard).not.toContainText("5.0%");
+  } finally {
+    await openDefaultTheme(page);
+    for (const [control, shown] of [
+      [srm, wasShown],
+      [abv, true],
+    ] as const) {
+      if ((await control.isChecked()) === shown) continue;
+      await control.setChecked(shown);
       await saveLive(form, "Save Tap cards");
-      if (javaScriptEnabled) {
-        await redraw;
-        await expect(form.getByRole("status")).toHaveText("Saved");
-        expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
-        await expect(page).toHaveURL(/\/admin\/display\/shared$/u);
-      } else await expect(page).toHaveURL(/\/admin\/display\/shared\?notice=/u);
-      await expect(previewSrm).toHaveCount(wasShown ? 0 : 1);
-      await page.goto("/admin/display/shared");
-      await expect(srm).toBeChecked({ checked: !wasShown });
-      await expect(previewSrm).toHaveCount(wasShown ? 0 : 1);
-    } finally {
-      await page.goto("/admin/display/shared");
-      if ((await srm.isChecked()) !== wasShown) {
-        await srm.setChecked(wasShown);
-        await saveLive(form, "Save Tap cards");
-        await page.goto("/admin/display/shared");
-        await expect(srm).toBeChecked({ checked: wasShown });
-      }
-      await context.close();
     }
-  });
-}
+    await openDefaultTheme(page);
+    await expect(srm).toBeChecked({ checked: wasShown });
+    await expect(abv).toBeChecked();
+    await context.close();
+  }
+});
 
-test("a Units save on System makes an open Default theme form stale", async ({ browser }) => {
+test("a Units save on System and a Default theme save each make the other form stale", async ({
+  browser,
+}) => {
   const { context, page } = await adminPage(browser, true);
   const system = await context.newPage();
-  await page.goto("/admin/display/shared");
-  const form = page.locator("form[data-shared-display-form]");
+  await openDefaultTheme(page);
+  const form = page.locator(SHARED_FORM);
   const originalTheme = await checkedValue(page, "theme");
   const theme = originalTheme === "warm_pub" ? "cyberpunk" : "warm_pub";
   await system.goto("/admin/system");
   const units = system.locator('form[action="/admin/system/units"]');
   const unitSystem = units.getByLabel("Units");
   const originalUnits = await unitSystem.inputValue();
+  const otherUnits = originalUnits === "us" ? "metric" : "us";
+  const { promise: late, resolve: hear } = Promise.withResolvers<void>();
+  const status: number[] = [];
+  page.on("response", (response) => {
+    if (response.url().endsWith("/display/actions/shared")) status.push(response.status());
+  });
   try {
-    await unitSystem.selectOption(originalUnits === "us" ? "metric" : "us");
+    // The page hears of the save too late, so its next one is based on an older revision. The
+    // server refuses it, and the form sends it again, because Units are none of its fields.
+    await page.route("**/api/admin/display/shared/view", async (route) => {
+      await late;
+      await route.continue();
+    });
+    await unitSystem.selectOption(otherUnits);
     await saveLive(units, "Save units and time zone");
     await choice(page, "theme", theme).click();
-    await expect(form.getByRole("status")).toHaveText(
+    await expect.poll(() => status).toEqual([409]);
+    hear();
+    await expect.poll(() => status).toEqual([409, 200]);
+    await openDefaultTheme(page);
+    expect(await checkedValue(page, "theme")).toBe(theme);
+    await expect(form.getByRole("alert")).toHaveCount(0);
+
+    // System was opened before that save.
+    await unitSystem.selectOption(originalUnits);
+    await expect(units.getByRole("status")).toHaveText(
       "Conflict — reload to review the current value",
     );
-    await page.reload();
-    expect(await checkedValue(page, "theme")).toBe(originalTheme);
+    await system.reload();
+    await expect(unitSystem).toHaveValue(otherUnits);
   } finally {
+    hear();
+    await openDefaultTheme(page);
+    if ((await checkedValue(page, "theme")) !== originalTheme) {
+      await choice(page, "theme", originalTheme).click();
+      await saveLive(form, "Save default theme");
+    }
     await system.goto("/admin/system");
     if ((await unitSystem.inputValue()) !== originalUnits) {
       await unitSystem.selectOption(originalUnits);

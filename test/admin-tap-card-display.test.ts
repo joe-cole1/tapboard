@@ -1,3 +1,4 @@
+import type { DefaultThemeView } from "../src/shared/web/admin-display.ts";
 import type { TapDetailView, TapListView } from "../src/shared/web/admin-taps.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -155,6 +156,7 @@ void test(TEST_NAME, async (context) => {
           : undefined,
     },
     dashboardService: {
+      getDashboard: () => ({ taps: [] }),
       getTap: () => ({
         id: "private-card-id",
         tapNumber: 1,
@@ -278,14 +280,19 @@ void test(TEST_NAME, async (context) => {
   const cookie = `tapboard_admin_session=${SESSION_TOKEN}; tapboard_admin_csrf=${CSRF_TOKEN}`;
   const headers = { cookie };
 
-  const displayResponse = await fetch(`${base}/admin/display/shared`, { headers });
+  // live-save-settings.spec.ts changes these settings on the page.
+  const displayResponse = await fetch(`${base}/api/admin/display/shared/view`, { headers });
   assert.equal(displayResponse.status, 200);
-  const displayHtml = await displayResponse.text();
-  assert.match(displayHtml, /Tap cards/);
-  assert.match(displayHtml, /name="showAbv"[^>]*checked/);
-  assert.match(displayHtml, /name="showSrm"/);
-  assert.match(displayHtml, /Beer left/);
-  assert.match(displayHtml, /A Tap can choose its own on its page/);
+  const { tapCards } = (await displayResponse.json()) as DefaultThemeView;
+  assert.deepEqual(tapCards, {
+    revision: 1,
+    showAbv: true,
+    showIbu: true,
+    showOg: true,
+    showFg: true,
+    showSrm: false,
+    remainingMode: "percent",
+  });
 
   const tapsResponse = await fetch(`${base}/api/admin/taps/views/list`, { headers });
   assert.equal(tapsResponse.status, 200);

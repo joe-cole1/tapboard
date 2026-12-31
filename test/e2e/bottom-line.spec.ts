@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
 import { signIn as signInPage } from "./helpers.ts";
 
 const BEERXML = readFileSync(
@@ -30,13 +30,14 @@ async function layout(page: Page) {
 /** Turns the groups on that are named, and the others off, and waits for each save. */
 async function show(page: Page, groups: readonly string[]): Promise<void> {
   await page.goto("/admin/display/shared");
+  await waitForAdminView(page);
   for (const group of ["On Deck", "Conditioning", "Cold crashing", "Fermenting"]) {
     const control = page.getByRole("switch", { name: group, exact: true });
     if ((await control.isChecked()) === groups.includes(group)) continue;
     const saved = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
-        response.url().endsWith("/admin/display/bottom-line"),
+        response.url().endsWith("/api/admin/display/actions/bottom-line"),
     );
     await control.click();
     expect((await saved).ok()).toBe(true);

@@ -9,6 +9,7 @@ import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { defaultTheme } from "./fixtures/display-views.ts";
 import { beverageList, beverageTab } from "./fixtures/beverage-views.ts";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -50,12 +51,9 @@ async function taproom(context: TestContext) {
       };
     },
     show: async (...groups: string[]) => {
-      const page = await admin.get("/admin/display/shared");
-      const revision = /bottom-line-form[\s\S]*?name="expectedRevision" value="(\d+)"/u.exec(
-        page,
-      )![1]!;
+      const { bottomLine } = await defaultTheme(admin);
       return admin.post("/admin/display/bottom-line", {
-        expectedRevision: revision,
+        expectedRevision: String(bottomLine.revision),
         ...Object.fromEntries(groups.map((group) => [group, "true"])),
       });
     },
@@ -200,8 +198,5 @@ void test("an outdated switch or brewing form is refused", async (context) => {
     showOnDeck: "false",
   });
   assert.equal(refused.status, 409);
-  assert.match(
-    await admin.get("/admin/display/shared"),
-    /name="showOnDeck"\s+value="true" checked/u,
-  );
+  assert.equal((await defaultTheme(admin)).bottomLine.showOnDeck, true);
 });

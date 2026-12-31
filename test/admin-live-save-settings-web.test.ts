@@ -12,6 +12,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { defaultTheme } from "./fixtures/display-views.ts";
 import { tapWars } from "./fixtures/events-views.ts";
 import { filledKeg } from "./fixtures/keg-room-views.ts";
 
@@ -325,12 +326,9 @@ void test("Display › Default theme saves live, keeps System's units and shares
   });
   assert.equal(units.status, 200);
 
-  const theme = form(await admin.get(path), path);
-  assert.match(theme, /data-autosave="blur"/u);
-  assert.match(theme, /data-autosave-revision="expectedRevision"/u);
-  assert.match(theme, /data-autosave-fallback>Save default theme/u);
-  const revision = inputValue(theme, "expectedRevision");
-  assert.equal(revision, String(units.body.revision));
+  const { look } = await defaultTheme(admin);
+  assert.equal(look.revision, units.body.revision);
+  const revision = String(look.revision);
   const values = {
     expectedRevision: revision,
     tapboardName: "Live Board",
@@ -353,9 +351,15 @@ void test("Display › Default theme saves live, keeps System's units and shares
     layoutMode: "rotation",
   });
   assert.notEqual(String(saved.body.revision), revision);
-  const after = await admin.get(path);
-  assert.equal(inputValue(form(after, path), "expectedRevision"), String(saved.body.revision));
-  assert.match(after, /data-preview-theme="warm_pub" data-preview-accent="#3a7bd5"/u);
+  const after = await defaultTheme(admin);
+  assert.deepEqual(after.look, {
+    revision: saved.body.revision,
+    ...(saved.body.resource as object),
+  });
+  // The preview draws these settings, the ones guests get.
+  assert.equal(after.dashboard.sharedDisplay.theme, "warm_pub");
+  assert.equal(after.dashboard.sharedDisplay.accent, "#3a7bd5");
+  assert.match(after.stylesheet, /accent=%233a7bd5&font=all$/u);
   assert.match(await admin.get("/"), /data-theme="warm_pub"[^>]*data-accent="#3a7bd5"/u);
   // Units and serving temperature stay as System set them.
   const system = await admin.get("/admin/system");
@@ -378,7 +382,7 @@ void test("Display › Default theme saves live, keeps System's units and shares
   });
   assert.equal(blank.status, 422);
   assert.deepEqual(blank.body.fields, { tapboardName: "Enter a Tapboard name." });
-  assert.match(await admin.get(path), /name="tapboardName" value="Live Board"/u);
+  assert.equal((await defaultTheme(admin)).look.tapboardName, "Live Board");
 
   // A Units save on System moves the shared revision, so this page's next save is stale.
   const moved = await admin.autosave("/admin/system/units", {
@@ -395,9 +399,20 @@ void test("Display › Default theme saves live, keeps System's units and shares
   assert.equal(stale.status, 409);
   assert.equal(stale.body.revision, moved.body.revision);
   assert.deepEqual(stale.body.current, saved.body.resource);
-  assert.match(await admin.get(path), /data-preview-theme="warm_pub"/u);
+  assert.equal((await defaultTheme(admin)).look.theme, "warm_pub");
 
-  // Without JavaScript the same form posts and lands back on the page.
+  // The page names the revision as every form of the console does, and gets both back.
+  const conflict = await admin.api("POST", "/api/admin/display/actions/shared", {
+    ...values,
+    expectedRevision: undefined,
+    updatedAt: current,
+  });
+  assert.equal(conflict.status, 409);
+  const { error } = JSON.parse(conflict.body) as { error: { current: unknown; revision: unknown } };
+  assert.deepEqual(error.current, saved.body.resource);
+  assert.equal(error.revision, moved.body.revision);
+
+  // A page from before the update posts the form and lands back on the page.
   assert.match(
     await admin.post(path, {
       ...values,
@@ -409,16 +424,18 @@ void test("Display › Default theme saves live, keeps System's units and shares
   assert.match(await admin.get("/"), /data-accent="blue"/u);
 });
 
-void test("Display › Tap-card metrics save live and redraw the preview", async (context) => {
+void test("Display › Tap-card metrics save live and the preview shows them", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const path = "/admin/display/tap-card";
-  const page = await admin.get("/admin/display/shared");
-  const metrics = form(page, path);
-  assert.match(metrics, /data-autosave="blur"/u);
-  assert.match(metrics, /data-autosave-fallback>Save Tap cards/u);
-  assert.doesNotMatch(page, /data-metric-key="srm"/u);
-  const revision = inputValue(metrics, "expectedRevision");
+  // No Tap is on display, so the preview shows a sample card.
+  const shown = async () => {
+    const { dashboard, isSample } = await defaultTheme(admin);
+    assert.equal(isSample, true);
+    return dashboard.taps[0]!.metrics.map(({ key }) => key);
+  };
+  assert.ok(!(await shown()).includes("srm"));
+  const revision = String((await defaultTheme(admin)).tapCards.revision);
   const values = {
     expectedRevision: revision,
     showAbv: "true",
@@ -440,12 +457,12 @@ void test("Display › Tap-card metrics save live and redraw the preview", async
     remainingMode: "pints",
   });
   assert.notEqual(String(saved.body.revision), revision);
-  // The page the preview redraws from shows the saved metrics.
-  const after = await admin.get("/admin/display/shared");
-  assert.match(after, /data-metric-key="srm"/u);
-  assert.doesNotMatch(after, /data-metric-key="ibu"/u);
-  assert.match(after, /name="showSrm" value="true" checked/u);
-  assert.match(after, /<option value="pints" selected>/u);
+  assert.ok((await shown()).includes("srm"));
+  assert.ok(!(await shown()).includes("ibu"));
+  assert.deepEqual((await defaultTheme(admin)).tapCards, {
+    revision: saved.body.revision,
+    ...(saved.body.resource as object),
+  });
 
   const current = String(saved.body.revision);
   const invalid = await admin.autosave(path, {
@@ -460,10 +477,10 @@ void test("Display › Tap-card metrics save live and redraw the preview", async
   assert.equal(stale.status, 409);
   assert.deepEqual(stale.body.current, saved.body.resource);
   assert.equal(stale.body.revision, saved.body.revision);
-  assert.match(await admin.get("/admin/display/shared"), /data-metric-key="srm"/u);
+  assert.ok((await shown()).includes("srm"));
 
-  // Without JavaScript an unchecked switch posts nothing and saves as hidden.
+  // On a page from before the update an unchecked switch posts nothing and saves as hidden.
   const { showSrm: _hidden, ...withoutSrm } = values;
   assert.match(await admin.post(path, { ...withoutSrm, expectedRevision: current }), /notice=/u);
-  assert.doesNotMatch(await admin.get("/admin/display/shared"), /data-metric-key="srm"/u);
+  assert.ok(!(await shown()).includes("srm"));
 });

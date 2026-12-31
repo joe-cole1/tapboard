@@ -3,17 +3,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import { AdminProblem } from "./AdminProblem.tsx";
 import type { ActionReply, FormBindings } from "./forms.tsx";
-import { isAdminPage, withoutMessage } from "./navigation.ts";
+import { opensHere, withoutMessage } from "./navigation.ts";
 import { AdminRequestError, interrupted, requestMessage, type AdminClient } from "./session.ts";
 
 export const EVENTS = { label: "Events", href: "/admin/sections/events" };
 
-/** Opens an address in the console, or as a document of its own when the console has no such page. */
+/** Opens an address in the console, or as a document of its own when this document can't show it. */
 export function useOpen(): (address: string, isReplaced?: boolean) => void {
   const { route } = useLocation();
   return (address, isReplaced = false) => {
     const { pathname } = new URL(address, location.origin);
-    if (isAdminPage(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);
+    if (opensHere(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);
     else if (isReplaced) location.replace(address);
     else location.assign(address);
   };

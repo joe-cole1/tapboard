@@ -23,6 +23,7 @@ import { ADMIN_SESSION_COOKIE } from "../src/infrastructure/http/security/cookie
 import { createLogger } from "../src/infrastructure/logging.ts";
 import { isTimeZone } from "../src/shared/time-zone.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { defaultTheme } from "./fixtures/display-views.ts";
 
 const NEW_YORK = "America/New_York";
 const ORIGIN = "http://tapboard.test";
@@ -192,9 +193,9 @@ void test("System › Units and readouts saves the time zone live and without Ja
   assert.equal(readDisplaySettings(database).unitSystem, "metric");
 
   // A Default theme save, which posts no zone, keeps it.
-  const theme = await admin.get("/admin/display/shared");
+  const { look } = await defaultTheme(admin);
   await admin.post("/admin/display/shared", {
-    expectedRevision: inputValue(theme, "expectedRevision"),
+    expectedRevision: String(look.revision),
     tapboardName: "Zone Board",
     theme: "warm_pub",
     font: "system",

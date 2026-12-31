@@ -186,7 +186,14 @@ void test("moving around Admin keeps the session, while views that refresh on th
     .run(used, used, soon);
   for (const path of ["/api/admin/session", "/api/admin/overview", "/api/admin/taps/views/list"])
     assert.equal((await app.api("GET", path)).status, 200);
+  // Display Studio's preview loads by itself, too.
+  const preview = await app.api("GET", "/admin/display/preview");
+  assert.equal(preview.status, 200);
+  assert.match(preview.body, /"data":\{"page":"preview"\}/u);
   assert.equal(expiry(), soon);
+  const signedOut = await app.request("GET", "/admin/display/preview");
+  assert.equal(signedOut.status, 303);
+  assert.equal(signedOut.location, "/admin/display/shared");
   const wrong = await app.api("POST", "/api/admin/session", {}, { "x-csrf-token": "wrong" });
   assert.equal(wrong.status, 403);
   assert.equal((await app.request("POST", "/api/admin/session")).status, 401);

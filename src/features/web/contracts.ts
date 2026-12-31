@@ -282,10 +282,6 @@ export type RegisterTapWarsPagesDependencies = Pick<
   | "tapService"
   | "tapWarsService"
 >;
-export type RegisterDisplayPagesDependencies = Pick<
-  WebRouteDependencies,
-  "authService" | "displayService" | "logger" | "renderer" | "router"
->;
 export type RegisterSystemPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
@@ -324,10 +320,6 @@ export type RegisterSystemMutationsDependencies = Pick<
   | "systemService"
   | "tastingService"
   | "partyJudgingService"
->;
-export type RegisterDisplayMutationsDependencies = Pick<
-  WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "displayService" | "logger" | "router"
 >;
 export type RegisterBeverageMutationsDependencies = Pick<
   WebRouteDependencies,

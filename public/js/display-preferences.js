@@ -120,8 +120,7 @@ export function stylesheetHref(values = {}) {
   };
   const theme = readValue("theme");
   const accent = readValue("accent");
-  // A page that loads every font face (the Admin display pages' font cards) keeps them all.
-  const font = rendered?.get("font") === "all" ? "all" : readValue("font");
+  const font = readValue("font");
   // The server's link carries the stylesheet version, so it is never repeated here.
   const version = rendered?.get("v");
   if (!version || !theme || !accent || !font) return undefined;
@@ -150,31 +149,6 @@ export function apply(overrides = read()) {
   }
   syncStylesheet(valid);
   document.dispatchEvent(new CustomEvent("tapboard:display-preferences", { detail: valid }));
-}
-
-export function write(overrides) {
-  const valid = validateOverrides(overrides);
-  if (valid === undefined) return false;
-  const serialized = JSON.stringify({ version: 1, overrides: valid });
-  if (serialized.length > 2048) return false;
-  let persisted = false;
-  try {
-    localStorage.setItem(KEY, serialized);
-    persisted = true;
-  } catch {
-    // A denied or full storage area must not break the display.
-  }
-  apply(valid);
-  return persisted;
-}
-
-export function reset() {
-  try {
-    localStorage.removeItem(KEY);
-  } catch {
-    // Shared defaults remain available when storage is denied.
-  }
-  apply({});
 }
 
 window.addEventListener("storage", (event) => {

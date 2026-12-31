@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import type { DefaultThemeView, DisplaySummaryView } from "../src/shared/web/admin-display.ts";
+import { displayViewPath } from "./fixtures/display-views.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -663,6 +665,13 @@ function mainContent(html: string): string {
   return main;
 }
 
+const viewReader =
+  <View>(path: string) =>
+  async (f: Fixture, browser: AdminBrowser): Promise<View> =>
+    (await (await get(f, displayViewPath(path)!, browser)).json()) as View;
+const displaySummary = viewReader<DisplaySummaryView>("/admin/display");
+const defaultTheme = viewReader<DefaultThemeView>("/admin/display/shared");
+
 void test("System saves units and serving temperature without touching the default theme", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
@@ -678,8 +687,7 @@ void test("System saves units and serving temperature without touching the defau
   const refreshed = await (await get(f, "/admin/system", browser)).text();
   assert.match(refreshed, /<option value="metric" selected>/u);
   assert.match(refreshed, /name="showServingTemperature" value="true" checked/u);
-  const display = await (await get(f, "/admin/display", browser)).text();
-  assert.match(display, /<dt>Theme<\/dt><dd>Modern Dark<\/dd>/u);
+  assert.equal((await displaySummary(f, browser)).theme, "Modern Dark");
 
   // A stale revision is refused and keeps the saved values.
   assertRejected(
@@ -710,7 +718,7 @@ void test("Default theme autosave leaves units and serving temperature to System
     },
     browser,
   );
-  const page = await (await get(f, "/admin/display/shared", browser)).text();
+  const { look } = await defaultTheme(f, browser);
   const autosaved = await fetch(`${f.base}/admin/display/shared`, {
     method: "POST",
     redirect: "manual",
@@ -723,7 +731,7 @@ void test("Default theme autosave leaves units and serving temperature to System
       origin: ORIGIN,
     },
     body: JSON.stringify({
-      expectedRevision: inputValue(page, "expectedRevision"),
+      expectedRevision: String(look.revision),
       tapboardName: "Autosaved Tapboard",
       theme: "warm_pub",
       font: "rye",
@@ -735,10 +743,7 @@ void test("Default theme autosave leaves units and serving temperature to System
   const after = await (await get(f, "/admin/system", browser)).text();
   assert.match(after, /<option value="metric" selected>/u);
   assert.match(after, /name="showServingTemperature" value="true" checked/u);
-  assert.match(
-    await (await get(f, "/admin/display", browser)).text(),
-    /<dt>Theme<\/dt><dd>Warm Pub<\/dd>/u,
-  );
+  assert.equal((await displaySummary(f, browser)).theme, "Warm Pub");
 });
 
 void test("Default theme saves a custom accent and leaves units to System", async (context) => {
@@ -755,19 +760,18 @@ void test("Default theme saves a custom accent and leaves units to System", asyn
     browser,
   );
 
-  const page = await (await get(f, "/admin/display/shared", browser)).text();
-  // Every theme, font and accent choice is a real radio, so the page works without JavaScript.
-  assert.match(page, /type="radio" name="theme" value="warm_pub"/u);
-  assert.match(page, /type="radio" name="font" value="rye"/u);
-  assert.match(page, /type="radio" name="accent" value="custom"/u);
-  assert.doesNotMatch(mainContent(page), /type="button"/u);
-  assert.doesNotMatch(page, /name="unitSystem"/u);
+  // Every choice is on the page (admin-display.spec.ts), and Units stay on System.
+  const view = await defaultTheme(f, browser);
+  assert.ok(view.themes.some(({ value }) => value === "warm_pub"));
+  assert.ok(view.fonts.some(({ value }) => value === "rye"));
+  assert.ok(view.accents.every(({ value }) => value !== "custom"));
+  assert.equal("unitSystem" in view.look, false);
 
   const saved = await post(
     f,
     "/admin/display/shared",
     {
-      expectedRevision: inputValue(page, "expectedRevision"),
+      expectedRevision: String(view.look.revision),
       tapboardName: "Tapboard",
       theme: "warm_pub",
       font: "rye",
@@ -780,10 +784,12 @@ void test("Default theme saves a custom accent and leaves units to System", asyn
   const redirect = location(saved);
   assert.equal(redirect.pathname, "/admin/display/shared");
   assert.ok(redirect.searchParams.has("notice"));
-  const display = await (await get(f, "/admin/display", browser)).text();
-  assert.match(display, /<dt>Theme<\/dt><dd>Warm Pub<\/dd>/u);
-  assert.match(display, /<dt>Accent color<\/dt><dd>#3a7bd5<\/dd>/u);
-  assert.match(display, /<dt>Font<\/dt><dd>Rye<\/dd>/u);
+  assert.deepEqual(await displaySummary(f, browser), {
+    tapboardName: "Tapboard",
+    theme: "Warm Pub",
+    accent: "#3a7bd5",
+    font: "Rye",
+  });
   assert.match(
     await (await get(f, "/admin/system", browser)).text(),
     /<option value="metric" selected>/u,
