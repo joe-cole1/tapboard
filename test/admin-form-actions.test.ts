@@ -70,6 +70,7 @@ void test("the menu's former link pages lead to their sections", async (t) => {
   const admin = await adminApp(t, openDatabase(":memory:"));
   assert.equal(await admin.redirect("/admin/sections/taps"), "/admin/taps");
   assert.equal(await admin.redirect("/admin/sections/beers"), "/admin/beverages");
+  assert.equal(await admin.redirect("/admin/sections/display"), "/admin/display");
 });
 
 void test("a one-time action that is sent again answers as it did the first time", async (t) => {

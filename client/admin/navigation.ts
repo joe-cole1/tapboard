@@ -1,7 +1,7 @@
 /** The Admin pages this app shows. Every other address loads its own document. */
 const PAGES = [
   /^\/admin(?:\/overview)?$/u,
-  /^\/admin\/sections\/(?:events|insights|display|hardware|sandbox)$/u,
+  /^\/admin\/sections\/(?:events|insights|hardware|sandbox)$/u,
   /^\/admin\/taps(?:\/[^/]+(?:\/(?:identity|sensors|maintenance|history|swap|scale))?)?$/u,
   /^\/admin\/beverages(?:\/[^/]+(?:\/(?:presentation|usage|recipe|flavor|delete|taste|tastings\/[^/]+))?)?$/u,
   /^\/admin\/keg-room(?:\/fills\/[^/]+|\/kegs(?:\/[^/]+(?:\/weigh)?)?)?$/u,

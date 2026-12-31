@@ -120,7 +120,7 @@ export function renderShell(
   <script src="/assets/js/public-reload.js"></script>
   ${assets.scripts.map((src) => `<script type="module" data-${area}-entry src="${html(src)}"></script>`).join("\n  ")}
 </head>
-<body${page === "login" ? ' class="admin-shell"' : ""} data-workspace-enabled="${simulation}">
+<body${page === "login" ? ' class="admin-shell admin-palette"' : admin ? ' class="admin-palette"' : ""} data-workspace-enabled="${simulation}">
   <a class="skip-link" href="#main-content">Skip to content</a>
   <div id="tapboard-root" data-area="${area}"><main id="main-content" tabindex="-1"><p>Enable JavaScript to use Tapboard.</p></main></div>
   <script type="application/json" id="tapboard-bootstrap">${bootstrapJson(bootstrap)}</script>

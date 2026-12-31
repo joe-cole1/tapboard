@@ -58,11 +58,7 @@ const sections: readonly Section[] = [
     label: "Insights",
     links: [["Tap history and health", "/admin/taps"]],
   },
-  {
-    path: "/admin/sections/display",
-    label: "Display Studio",
-    links: [["Display settings", "/admin/display"]],
-  },
+  { path: "/admin/display", label: "Display Studio" },
   {
     path: "/admin/sections/hardware",
     label: "Hardware & Settings",
@@ -280,6 +276,10 @@ function AdminShell({
       document.title = `${state === "locked" ? "Admin session locked" : title} · ${siteName}`;
     if (state === "ready") main.current?.focus();
   }, [url, state, siteName, title, Page, issue]);
+  // Admin has its own palette. A screen that guests see keeps the public theme.
+  useLayoutEffect(() => {
+    document.body.classList.toggle("admin-palette", !isBare);
+  }, [isBare]);
   useLeavePrompt(api, url);
   useEffect(() => {
     setError("");
