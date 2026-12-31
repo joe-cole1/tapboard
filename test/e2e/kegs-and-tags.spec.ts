@@ -85,7 +85,7 @@ test("on a phone: check a scale, swap a keg and log the cleanings", async ({
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Swap", exact: true }).click();
   await expect(page.getByText(/^Hefeweizen \(Keg \d+\) is on the Tap\.$/u)).toBeVisible();
-  await expect(page).toHaveURL(/\/t\/1\?/u);
+  await expect(page).toHaveURL(/\/t\/1$/u);
 
   // The same button for a guest first asks for the PIN, and then opens the keg.
   await page.goto("/admin/keg-room/kegs");
