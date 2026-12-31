@@ -118,7 +118,10 @@ void test("a move based on an older order is refused and answers with the order 
   const { revision } = (await defaultTheme(admin)).tapOrder;
   const move = { updatedAt: revision, tapId: two, direction: "up" };
   const key = { "idempotency-key": "10000000-0000-4000-8000-000000000000" };
-  assert.equal((await admin.api("POST", ACTION, move, key)).status, 200);
+  const moved = await admin.api("POST", ACTION, move, key);
+  assert.equal(moved.status, 200);
+  // A quick second move starts from this answer, before the page has the new order.
+  assert.equal((JSON.parse(moved.body) as { revision: string }).revision, [two, one].join());
   // The same press sent again, because its answer was lost, moves nothing twice.
   assert.equal((await admin.api("POST", ACTION, move, key)).status, 200);
   assert.deepEqual(taps.getDisplayOrder().tapIds, [two, one]);

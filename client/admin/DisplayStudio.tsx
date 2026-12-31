@@ -129,12 +129,23 @@ function Summary({ view }: { view: DisplaySummaryView }) {
   );
 }
 
-/** Loads every font for the font cards, and follows an accent that was saved. */
-function useStylesheet(href: string) {
-  useLayoutEffect(() => {
-    const link = document.querySelector<HTMLLinkElement>("[data-display-stylesheet]");
-    if (link && link.getAttribute("href") !== href) link.href = href;
-  }, [href]);
+const showStylesheet = (href: string) => {
+  const link = document.querySelector<HTMLLinkElement>("[data-display-stylesheet]");
+  if (link && link.getAttribute("href") !== href) link.href = href;
+};
+
+/**
+ * Loads every font for the font cards, and follows an accent that was saved. The document stays
+ * open for other pages, and some of them show the public look, so they get the chosen font back.
+ */
+function useStylesheet({ stylesheet, dashboard }: DisplayStudioView) {
+  const chosen = useRef("");
+  chosen.current = stylesheet.replace(
+    "font=all",
+    `font=${encodeURIComponent(dashboard.sharedDisplay.font)}`,
+  );
+  useLayoutEffect(() => showStylesheet(stylesheet), [stylesheet]);
+  useLayoutEffect(() => () => showStylesheet(chosen.current), []);
 }
 
 function LayoutOptions({ selected }: { selected: string }) {
@@ -185,7 +196,7 @@ function DefaultTheme({ view, ...bindings }: FormBindings & { view: DefaultTheme
   // Another accent keeps the custom color, so Undo has it back.
   const customColor = useRef(look.accentCustom);
   customColor.current = look.accentCustom ?? customColor.current;
-  useStylesheet(view.stylesheet);
+  useStylesheet(view);
 
   return (
     <>
@@ -329,7 +340,18 @@ function DefaultTheme({ view, ...bindings }: FormBindings & { view: DefaultTheme
 
 function TapOrder({ order, ...bindings }: FormBindings & { order: DefaultThemeView["tapOrder"] }) {
   const revision = useRef<FormBindings["revision"]["current"]>(undefined);
-  const status = useAction({ ...bindings, revision });
+  const status = useAction({
+    ...bindings,
+    revision,
+    stale: () => {
+      revision.current = undefined;
+    },
+  });
+  // A quick second move builds on the first one's answer. An order can come back later, so what
+  // was acknowledged counts only until the page shows it.
+  useLayoutEffect(() => {
+    if (revision.current?.acknowledged === order.revision) revision.current = undefined;
+  }, [order]);
   const pressed = useRef<HTMLButtonElement | null>(null);
   // Moving a row takes the focus from the button that was pressed.
   useLayoutEffect(() => {
@@ -425,7 +447,7 @@ function ThisDisplay({ view, storageKey }: { view: DisplayStudioView; storageKey
   const [message, setMessage] = useState("");
   /** Counts the times the form starts over with other choices than those picked in it. */
   const [round, setRound] = useState(0);
-  useStylesheet(view.stylesheet);
+  useStylesheet(view);
 
   function startOver() {
     setChoices(readPreferences(storageKey));

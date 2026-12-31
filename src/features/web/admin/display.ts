@@ -351,9 +351,9 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
           actor(context),
         );
       }
+      return { notice: "Tap order saved.", revision: tapOrder(dependencies).revision };
     },
     {
-      notice: "Tap order saved.",
       record: () => {
         const { revision, ...record } = tapOrder(dependencies);
         return { current: record, revision };

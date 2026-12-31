@@ -484,3 +484,65 @@ test("Tap order moves with the buttons, follows on every screen and refuses an o
     await other.context().close();
   }
 });
+
+test("A second move starts from the first one's answer, also after the order came back", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await openShared(page);
+  const other = await secondDevice(browser);
+  await openShared(other);
+  const reset = page.getByRole("button", { name: "Use number order" });
+  const rows = page.locator(".display-order li");
+  const moveOn = (host: Page, tap: string, direction: "up" | "down") =>
+    host
+      .locator(".display-order li")
+      .filter({ hasText: tap })
+      .getByRole("button", { name: new RegExp(`^Move ${direction}`, "u") })
+      .click();
+  try {
+    // The page doesn't get the new order until both moves were made.
+    const { promise: late, resolve: show } = Promise.withResolvers<void>();
+    await page.route(VIEW, async (route) => {
+      await late;
+      await route.continue();
+    });
+    for (let move = 0; move < 2; move += 1) {
+      const answered = page.waitForResponse((response) => response.url().endsWith("/tap-order"));
+      await moveOn(page, "Tap 6", "up");
+      expect((await answered).status()).toBe(200);
+      await expect(page.getByText("Tap order saved.")).toBeVisible();
+    }
+    show();
+    await expect(rows.nth(3)).toContainText("Tap 6");
+    await page.unroute(VIEW);
+
+    await moveOn(page, "Tap 6", "up");
+    await expect(rows.nth(2)).toContainText("Tap 6");
+    await moveOn(page, "Tap 6", "down");
+    await expect(rows.nth(3)).toContainText("Tap 6");
+    await expect(other.locator(".display-order li").nth(3)).toContainText("Tap 6");
+    await moveOn(other, "Tap 6", "up");
+    await expect(rows.nth(2)).toContainText("Tap 6");
+    await moveOn(page, "Tap 6", "up");
+    await expect(rows.nth(1)).toContainText("Tap 6");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  } finally {
+    await reset.click();
+    await expect(reset).toHaveCount(0);
+    await other.context().close();
+  }
+});
+
+test("Pages with the public look keep the chosen font after Default theme was open", async ({
+  page,
+}) => {
+  await signIn(page);
+  await openShared(page);
+  const stylesheet = page.locator("[data-display-stylesheet]");
+  await expect(stylesheet).toHaveAttribute("href", /font=all/u);
+  await page.getByRole("link", { name: "Taps", exact: true }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Taps" })).toBeVisible();
+  await expect(stylesheet).toHaveAttribute("href", /font=(?!all)[^&]+/u);
+});
