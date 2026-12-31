@@ -246,7 +246,6 @@ test("an expired Home session removes Admin data until PIN re-entry", async ({ p
   const pin = curtain.getByLabel("Admin PIN");
   await expect(pin).toBeFocused();
   await pin.fill("1234");
-  await curtain.getByRole("button", { name: "Unlock" }).click();
   await expect(curtain).toHaveCount(0);
   await expect(privateBeer).toBeVisible();
 });

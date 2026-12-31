@@ -1,14 +1,15 @@
-import { tapLinkTarget } from "./tap-navigation.ts";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import type {
   AdminOverview,
-  AdminOverviewBadge,
   AdminOverviewCount,
   AdminPageIssue,
 } from "../../src/shared/web/admin.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
+import { AdminLink, Badge, secondary } from "./forms.tsx";
+import { linkTarget } from "./navigation.ts";
 import { AdminRequestError, interrupted, requestMessage, type AdminClient } from "./session.ts";
+import { Messages } from "./view.tsx";
 
 const healthMessages = {
   empty: "",
@@ -19,15 +20,11 @@ const healthMessages = {
   unavailable: "Some Tap health reports are unavailable.",
 } satisfies Record<AdminOverview["health"], string>;
 
-function Badge({ badge }: { badge: AdminOverviewBadge }) {
-  return <span class={badge.tone ? `badge badge--${badge.tone}` : "badge"}>{badge.label}</span>;
-}
-
 function Counts({ counts }: { counts: readonly AdminOverviewCount[] }) {
   return (
     <div class="auto-grid auto-grid--xs">
       {counts.map(({ label, value, href }) => (
-        <a class="card card--link" href={href} target={tapLinkTarget(href)} key={href}>
+        <a class="card card--link" href={href} target={linkTarget(href)} key={href}>
           <span class="card__label">{label}</span>
           <strong class="card__value">{value}</strong>
         </a>
@@ -53,9 +50,9 @@ function HomeSection({
     <section class="admin-home-section" aria-labelledby={id}>
       <div class="header-row">
         <h2 id={id}>{title}</h2>
-        <a class="button button--secondary button--touch" href={href} target={tapLinkTarget(href)}>
+        <AdminLink class={secondary} href={href}>
           {link}
-        </a>
+        </AdminLink>
       </div>
       {children}
     </section>
@@ -72,7 +69,7 @@ function Overview({ view }: { view: AdminOverview }) {
             {view.attention.map(({ title, href, badge, checksLabel }) => (
               <li key={href}>
                 <Badge badge={badge} />
-                <a class="admin-home-row-link" href={href} target={tapLinkTarget(href)}>
+                <a class="admin-home-row-link" href={href} target={linkTarget(href)}>
                   <strong>{title}</strong>
                 </a>
                 {checksLabel && <span class="muted">{checksLabel}</span>}
@@ -90,9 +87,9 @@ function Overview({ view }: { view: AdminOverview }) {
         {view.taps.length === 0 ? (
           <div class="empty-state">
             <p>No Taps yet.</p>
-            <a class="button button--secondary button--touch" href="/admin/taps/new">
+            <AdminLink class={secondary} href="/admin/taps/new">
               Add Tap
-            </a>
+            </AdminLink>
           </div>
         ) : (
           <table class="table" aria-labelledby="tap-summary-heading">
@@ -107,7 +104,7 @@ function Overview({ view }: { view: AdminOverview }) {
               {view.taps.map(({ title, href, assignmentLabel, badge }) => (
                 <tr key={href}>
                   <th scope="row">
-                    <a class="admin-home-row-link" href={href} target={tapLinkTarget(href)}>
+                    <a class="admin-home-row-link" href={href} target={linkTarget(href)}>
                       {title}
                     </a>
                   </th>
@@ -146,13 +143,10 @@ function Overview({ view }: { view: AdminOverview }) {
   );
 }
 
-export function Home({ api, url }: { api: AdminClient; url: string }) {
+export function Home({ api }: { api: AdminClient }) {
   const [view, setView] = useState<AdminOverview>();
   const [issue, setIssue] = useState<AdminPageIssue>();
   const [retried, retry] = useState(0);
-  const query = new URL(url, location.origin).searchParams;
-  const notice = query.get("notice")?.slice(0, 240);
-  const error = query.get("error")?.slice(0, 240);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -202,16 +196,7 @@ export function Home({ api, url }: { api: AdminClient; url: string }) {
     <>
       <h1>Home</h1>
       <p>What is on tap, and anything that needs a look.</p>
-      {notice && (
-        <p class="notice" role="status">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <p class="error" role="alert">
-          {error}
-        </p>
-      )}
+      <Messages />
       {!view && !issue && <p role="status">Loading Home…</p>}
       {issue && (
         <AdminProblem

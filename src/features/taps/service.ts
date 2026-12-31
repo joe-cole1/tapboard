@@ -251,7 +251,7 @@ export class TapService {
             category: "validation",
             code: "validation.telemetry_impact_acknowledgement_required",
             clientMessage:
-              "Changing tap number alters the telemetry endpoint path (/api/v1/telemetry/taps/{tapNumber}). Set acknowledgeTelemetryEndpointImpact to true to confirm.",
+              "A new Tap number changes the address its devices send readings to. Confirm that your devices will use the new one.",
             details: {
               field: "acknowledgeTelemetryEndpointImpact",
               currentTapNumber: existing.tapNumber,

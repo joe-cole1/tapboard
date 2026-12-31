@@ -82,6 +82,11 @@ export function checkEmptyWeight(keg: {
   return Math.abs(keg.weightG - keg.savedG) > ASK_ABOVE_G ? "ask" : "ok";
 }
 
+/** Even a small keg weighs more than this empty, so a scale showing it may not be empty. */
+const LIGHTEST_KEG_G = 2_500;
+
+export const couldBeKeg = (weightG: number): boolean => weightG >= LIGHTEST_KEG_G;
+
 /** A lighter known weight says little about a scale that carries a full keg. */
 export const LIGHT_KNOWN_WEIGHT_G = 10 * G_PER_LB;
 

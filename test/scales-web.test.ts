@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 
 import { createKegService } from "../src/features/kegs/service.ts";
@@ -362,4 +363,53 @@ void test("Scale Check rejects missing weight and captures from an interrupted c
     409,
   );
   assert.equal((await view()).tap.pausedAt, second.tap.pausedAt);
+});
+
+void test("a check step that is sent again after a timeout answers as it did the first time", async (context) => {
+  const { admin, tapId, fillId, garage } = await taproom(context);
+  const tap = tapId(1);
+  await admin.post(`/admin/taps/${tap}/assign`, { fillId });
+  const page = `/admin/taps/${tap}/scale`;
+  const step = async (name: string, values: Record<string, string>) => {
+    const key = { "idempotency-key": randomUUID() };
+    const send = () => admin.api("POST", `/api${page}/${name}`, values, key);
+    const first = await send();
+    assert.equal(first.status, 200, first.body);
+    assert.deepEqual(await send(), first, name);
+    return new URL((JSON.parse(first.body) as { path: string }).path, "http://x").searchParams;
+  };
+  const scale = async () => (await tapScale(admin, page)).scale!;
+  await step("start", { on: (await scale()).key });
+  const on = (await scale()).key;
+  await garage(0);
+  const empty = (await step("empty", { on })).get("empty")!;
+  await garage(8);
+  const known = await step("known", { on, empty, known: "10", units: "metric" });
+  // Both of these change what a second run would be checked against.
+  await step("correct", {
+    on,
+    empty,
+    loaded: known.get("loaded")!,
+    known: known.get("known")!,
+  });
+  await step("done", { pause: (await tapScale(admin, page)).tap.pausedAt! });
+});
+
+void test("a scale that shows a keg's weight counts as empty only when the operator says so", async (context) => {
+  const { admin, tapId, garage } = await taproom(context);
+  const page = `/admin/taps/${tapId(1)}/scale`;
+  await garage(22);
+  const { reading, scale } = await tapScale(admin, page);
+  assert.equal(reading?.couldBeKeg, true);
+  const refused = await admin.api("POST", `/api${page}/empty`, { on: scale!.key });
+  assert.equal(refused.status, 400);
+  const { error } = JSON.parse(refused.body) as { error: { fields: Record<string, string> } };
+  assert.match(error.fields.nothingOn!, /as heavy as a keg/u);
+  const confirmed = await admin.api("POST", `/api${page}/empty`, {
+    on: scale!.key,
+    nothingOn: "true",
+  });
+  assert.equal(confirmed.status, 200, confirmed.body);
+  await garage(0.4);
+  assert.equal((await tapScale(admin, page)).reading?.couldBeKeg, false);
 });

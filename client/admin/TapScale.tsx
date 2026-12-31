@@ -4,11 +4,12 @@ import {
   ActionForm,
   Badge,
   secondary,
-  TapBreadcrumb,
-  TapLink,
+  Breadcrumb,
+  Field,
+  AdminLink,
   Toggle,
   type FormBindings,
-} from "./TapForms.tsx";
+} from "./forms.tsx";
 
 const RECONNECT_MS = 1_500;
 /** The server sends a reading every second, so a quiet stream is a lost one. */
@@ -113,7 +114,7 @@ export function TapScale({
 
   return (
     <>
-      <TapBreadcrumb
+      <Breadcrumb
         title="Check the scale"
         parents={[{ label: "Taps", href: "/admin/taps" }, ...view.breadcrumbParents]}
       />
@@ -152,9 +153,9 @@ export function TapScale({
         <section class="empty-state">
           <h2>No scale to check</h2>
           <p>This Tap has no selected scale that sends its whole weight.</p>
-          <TapLink class={secondary} href={tap.href}>
+          <AdminLink class={secondary} href={tap.href}>
             Back to the sensors
-          </TapLink>
+          </AdminLink>
         </section>
       )}
       {step === "start" && (
@@ -170,9 +171,9 @@ export function TapScale({
             fields={fields}
             label="Start the check"
             after={
-              <TapLink class={secondary} href={tap.href}>
+              <AdminLink class={secondary} href={tap.href}>
                 Cancel
-              </TapLink>
+              </AdminLink>
             }
           />
         </section>
@@ -188,6 +189,17 @@ export function TapScale({
             label="The scale is empty"
             disabled={currentReading === null || currentReading.state === "No reading"}
           >
+            {currentReading?.couldBeKeg && (
+              <>
+                <p class="warning">
+                  That is as heavy as a keg. Lift everything off first, or this check will set the
+                  scale wrong.
+                </p>
+                <Toggle name="nothingOn" required>
+                  Nothing is on the scale. It is just wrong.
+                </Toggle>
+              </>
+            )}
             <Toggle name="anyway">Use it anyway, if it never gets steady</Toggle>
           </ActionForm>
         </section>
@@ -206,8 +218,7 @@ export function TapScale({
             label="Compare"
             disabled={currentReading === null || currentReading.state === "No reading"}
           >
-            <label class="field">
-              It weighs ({view.units.weight}){" "}
+            <Field label={`It weighs (${view.units.weight})`}>
               <input
                 name="known"
                 type="number"
@@ -216,7 +227,7 @@ export function TapScale({
                 inputMode="decimal"
                 required
               />
-            </label>
+            </Field>
             <Toggle name="anyway">Use it anyway, if it never gets steady</Toggle>
           </ActionForm>
         </section>
@@ -273,7 +284,7 @@ export function TapScale({
                     factor, divide instead.
                   </li>
                   <li>
-                    <TapLink href={view.startOverHref}>Check it again</TapLink>.
+                    <AdminLink href={view.startOverHref}>Check it again</AdminLink>.
                   </li>
                 </ol>
               </>
@@ -298,9 +309,9 @@ export function TapScale({
             after={
               step !== "empty" &&
               step !== "none" && (
-                <TapLink class={secondary} href={view.startOverHref}>
+                <AdminLink class={secondary} href={view.startOverHref}>
                   Start over
-                </TapLink>
+                </AdminLink>
               )
             }
           >

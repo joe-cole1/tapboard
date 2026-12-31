@@ -1,11 +1,7 @@
 import type { VesselGeometryDescriptor } from "../story/types.ts";
+import type { ActionLink, AdminBadge } from "./admin.ts";
 import type { DisplayUnitSystem } from "../display/types.ts";
 import type { PublicDisplayDefaultsView, PublicTapCardView } from "./dashboard.ts";
-
-export interface TapBadge {
-  label: string;
-  tone: string;
-}
 
 interface KegReference {
   kegId: string | null;
@@ -28,8 +24,8 @@ export interface TapListView {
     kegLabel: string | null;
     tastingReminder: string | null;
     remaining: string;
-    healthBadge: TapBadge;
-    statusBadge: TapBadge;
+    healthBadge: AdminBadge;
+    statusBadge: AdminBadge;
     vessel: {
       graphic: VesselGeometryDescriptor;
       accessibleLabel: string;
@@ -68,14 +64,9 @@ export interface NewTapView {
   suggestedNumber: number;
 }
 
-export interface ActionLink {
-  label: string;
-  href: string;
-}
-
 export interface TapDetailCommon {
   documentTitle: string;
-  header: { title: string; badge: TapBadge };
+  header: { title: string; badge: AdminBadge };
   taste: ActionLink | null;
   tabs: { label: string; items: readonly (ActionLink & { current: boolean })[] };
   breadcrumbParents?: readonly ActionLink[];
@@ -169,7 +160,7 @@ export interface TapSensorsTab {
   };
   health: {
     overview: {
-      badge: TapBadge;
+      badge: AdminBadge;
       checks: readonly { label: string; stateLabel: string; reasonLabel: string | null }[];
     };
     warnings: readonly { id: string; label: string; reason: string }[];
@@ -235,6 +226,8 @@ export interface ScaleReadout {
   state: string;
   tone: string;
   detail: string | null;
+  /** Heavy enough for a keg to be standing on it. */
+  couldBeKeg?: boolean;
 }
 
 export interface TapScaleView {

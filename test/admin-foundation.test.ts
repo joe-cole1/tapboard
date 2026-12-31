@@ -24,7 +24,7 @@ void test("Admin session and mutations enforce the canonical protection and erro
   const signedIn = JSON.parse(session.body) as AdminSession;
   assert.equal(signedIn.authenticated, true);
   assert.equal(signedIn.workspace, "live");
-  assert.ok(Number.isFinite(signedIn.idleReturnMinutes));
+  assert.equal("idleReturnMinutes" in signedIn, false);
   assert.match(signedIn.csrfToken, /^[\w-]{43}$/u);
   assert.ok(signedIn.buildId);
   const input = { kegNumber: 444, capacityMl: 19000, currentTareG: 4500 };

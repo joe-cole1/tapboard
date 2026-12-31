@@ -14,7 +14,7 @@ async function login(page: Page, options: { readonly manualSubmit?: boolean } = 
 }
 
 async function openTapNameForm(page: Page): Promise<Locator> {
-  const form = page.locator("form[data-tap-name-form]");
+  const form = page.locator("form:has(input[name='name'])");
   if ((await form.count()) === 0)
     await page.getByRole("link", { name: "Identity", exact: true }).click();
   await expect(form).toHaveAttribute("data-autosave-initialized", "true");

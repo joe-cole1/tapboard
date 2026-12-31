@@ -29,7 +29,6 @@ async function logOut(page: Page): Promise<void> {
 async function unlock(page: Page): Promise<void> {
   const curtain = page.getByRole("dialog", { name: "Admin session locked" });
   await curtain.getByLabel("Admin PIN").fill("1234");
-  await curtain.getByRole("button", { name: "Unlock" }).click();
   await expect(curtain).toHaveCount(0);
 }
 

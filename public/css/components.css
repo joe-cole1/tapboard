@@ -158,12 +158,8 @@
     color: var(--text);
     font-weight: var(--weight-strong);
   }
-  /*
-   * The one visually hidden definition. The PIN field shares it once the keypad script runs;
-   * without JavaScript it stays visible, so it can't carry the class.
-   */
-  .sr-only,
-  .admin-shell--js [data-pin-input] {
+  /* The one visually hidden definition. */
+  .sr-only {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -471,6 +467,11 @@
     color: var(--muted);
     font-size: var(--text-small);
     line-height: 1.35;
+  }
+  .field__error {
+    display: block;
+    color: var(--danger);
+    font-size: var(--text-small);
   }
   .fieldset {
     display: grid;

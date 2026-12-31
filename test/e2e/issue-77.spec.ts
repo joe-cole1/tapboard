@@ -257,7 +257,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   const adminRow = admin.locator(`tr[data-tap-id="${tapId}"]`);
   await adminRow.getByRole("link", { name: /^Open Tap /u }).click();
   await admin.getByRole("link", { name: "Identity", exact: true }).click();
-  const nameForm = admin.locator("form[data-tap-name-form]");
+  const nameForm = admin.locator("form:has(input[name='name'])");
   await expect(nameForm).toHaveAttribute("data-autosave-initialized", "true");
   await admin.getByLabel("Tap name").fill("Dynamic article preview tap");
   const publicTapRefresh = page.waitForRequest(

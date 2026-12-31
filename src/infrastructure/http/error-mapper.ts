@@ -36,17 +36,23 @@ export function sendHttpError(
   if (canonical || !isApplicationError(error)) {
     const details = isApplicationError(error) ? error.details : undefined;
     const field = details?.field;
+    // The shared validators give one message for every field and keep the rule in the reason.
+    const fieldMessage =
+      report.code === "validation.invalid_value" && typeof details?.reason === "string"
+        ? `This ${details.reason}.`
+        : report.message;
     const retryAfterSeconds = details?.retryAfterSeconds;
     const revision = details?.revision;
     const payload: ApiError = {
       code: report.code,
       message: report.message,
-      ...(typeof field === "string" ? { fields: { [field]: report.message } } : {}),
+      ...(typeof field === "string" ? { fields: { [field]: fieldMessage } } : {}),
       ...(typeof retryAfterSeconds === "number" ? { retryAfterSeconds } : {}),
       ...(typeof revision === "number" ? { revision } : {}),
       ...(details?.workspace === "live" || details?.workspace === "simulation"
         ? { current: { workspace: details.workspace } }
         : {}),
+      ...(isApplicationError(error) ? error.stale : undefined),
     };
     sendJson(
       response,

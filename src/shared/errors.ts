@@ -29,11 +29,18 @@ export function redactSafeErrorDetails(details: SafeErrorDetails): SafeErrorDeta
   );
 }
 
+/** The record as it is now, for a save that was based on an older revision of it. */
+export interface StaleRecord {
+  readonly current: unknown;
+  readonly revision: string | number;
+}
+
 export interface ApplicationErrorOptions {
   readonly category: ApplicationErrorCategory;
   readonly code: string;
   readonly clientMessage: string;
   readonly details?: SafeErrorDetails;
+  readonly stale?: StaleRecord;
   readonly cause?: unknown;
 }
 
@@ -42,6 +49,7 @@ export class ApplicationError extends Error {
   readonly code: string;
   readonly clientMessage: string;
   readonly details?: SafeErrorDetails;
+  readonly stale?: StaleRecord;
 
   constructor(options: ApplicationErrorOptions) {
     super(options.clientMessage, { cause: options.cause });
@@ -51,6 +59,9 @@ export class ApplicationError extends Error {
     this.clientMessage = options.clientMessage;
     if (options.details !== undefined) {
       this.details = options.details;
+    }
+    if (options.stale !== undefined) {
+      this.stale = options.stale;
     }
   }
 }

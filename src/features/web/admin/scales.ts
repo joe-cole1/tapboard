@@ -1,11 +1,12 @@
 import { parseSessionCookie } from "../../../infrastructure/http/security/cookie.ts";
 import { reportFailure } from "../../../infrastructure/diagnostics.ts";
 import { assertWorkspace } from "../../admin-api/guards.ts";
-import { registerTapFormAction, registerTapView, requireTapViewSession } from "./tap-views.ts";
+import { registerFormAction, registerView, requireViewSession } from "./views.ts";
 import type { DisplaySettingsService } from "../../display/service.ts";
 import type { Scale } from "../../scales/service.ts";
 import {
   checkEmptyWeight,
+  couldBeKeg,
   LIGHT_KNOWN_WEIGHT_G,
   steadyWithin,
   type ScaleReading,
@@ -75,6 +76,7 @@ function liveReading(reading: ScaleReading, system: UnitSystem, offFromG?: numbe
   const off = offFromG === undefined ? null : reading.value - offFromG;
   return {
     weight: measurementText("weight", reading.value, system),
+    couldBeKeg: couldBeKeg(reading.value),
     ...(reading.state === "steady"
       ? { tone: "healthy", state: "Steady" }
       : { tone: "muted", state: "Not steady yet" }),
@@ -377,12 +379,12 @@ function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void 
       sendAdminShell(dependencies, response);
     },
   );
-  registerTapView(dependencies, "/api/admin/taps/:id/scale", (params, request) =>
+  registerView(dependencies, "/api/admin/taps/:id/scale", (params, request) =>
     view(tapService.getTap(params.id!), requestUrl(request).searchParams),
   );
 
   dependencies.router.get("/api/admin/scales/events", (request, response) => {
-    requireTapViewSession(dependencies, request);
+    requireViewSession(dependencies, request);
     const query = requestUrl(request).searchParams;
     assertWorkspace(query.get("workspace"), dependencies.publicShell?.workspace ?? "live");
     const tap = tapService.getTap(query.get("tap") ?? "");
@@ -425,11 +427,15 @@ function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void 
   const selected = (form: Params) => (form.source ? { source: form.source } : {});
   const post = (
     step: string,
-    handler: Parameters<typeof registerTapFormAction>[3],
+    handler: Parameters<typeof registerFormAction>[3],
     returnPath: (params: Params, form: Params) => string = (params, form) =>
       withQuery(scalePath(params.id ?? ""), selected(form)),
+    validate?: (form: Params, params: Params) => void,
   ): void =>
-    registerTapFormAction(dependencies, `/admin/taps/:id/scale/${step}`, returnPath, handler);
+    registerFormAction(dependencies, `/admin/taps/:id/scale/${step}`, returnPath, handler, {
+      apiPath: `/api/admin/taps/:id/scale/${step}`,
+      ...(validate === undefined ? {} : { validate }),
+    });
 
   post("start", (form, context, params) => {
     const scale = scaleService.forTap(params.id!, form.source || undefined);
@@ -444,6 +450,12 @@ function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void 
   post("empty", (form, _context, params) => {
     const scale = scaleFor(params.id!, form.on, form.source);
     const reading = usableReading(scaleService.readInput(scale), form);
+    const shown = scaleService.weigh(scale);
+    if (shown.state !== "silent" && couldBeKeg(shown.value) && form.nothingOn !== "true")
+      return invalidForm(
+        "That is as heavy as a keg. Take everything off the scale, or confirm that nothing is on it.",
+        "nothingOn",
+      );
     return {
       path: withQuery(scalePath(params.id!), {
         ...selected(form),
@@ -510,10 +522,8 @@ function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void 
     };
   });
 
-  registerTapFormAction(
-    dependencies,
-    "/admin/taps/:id/scale/done",
-    (params) => scalePath(params.id ?? ""),
+  post(
+    "done",
     (_form, context, params) => {
       const wasPaused = tapService.getTap(params.id!).levelPausedAt !== null;
       scaleService.finish(params.id!, actor(context));
@@ -524,12 +534,11 @@ function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void 
           : "Scale check finished.",
       };
     },
-    {
-      validate: (form, params) => {
-        if (form.pause !== (tapService.getTap(params.id!).levelPausedAt ?? "")) {
-          throw conflict("scales.changed", "This scale check changed. Reopen it before finishing.");
-        }
-      },
+    undefined,
+    (form, params) => {
+      if (form.pause !== (tapService.getTap(params.id!).levelPausedAt ?? "")) {
+        throw conflict("scales.changed", "This scale check changed. Reopen it before finishing.");
+      }
     },
   );
 }

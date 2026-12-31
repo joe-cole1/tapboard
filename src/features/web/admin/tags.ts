@@ -1,4 +1,4 @@
-import { readTapAction, registerTapView, tapActionForm } from "./tap-views.ts";
+import { readAction, registerView, actionForm } from "./views.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
@@ -161,7 +161,7 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
   const idempotency =
     dependencies.idempotency ??
     new AdminIdempotency(dependencies.database, dependencies.publicShell?.workspace ?? "live");
-  registerTapView(dependencies, "/api/admin/tags/tap/:number", (params) => tag(params.number));
+  registerView(dependencies, "/api/admin/tags/tap/:number", (params) => tag(params.number));
   const clean = (lines: unknown, tapId: string, by: { actorType: "admin"; sessionId: string }) => {
     const all = lines === "all";
     const { logged } = dependencies.maintenanceService.logLines(
@@ -389,7 +389,7 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
     tapService.getTap(params.id ?? "");
     sendAdminShell(dependencies, response);
   });
-  registerTapView(dependencies, "/api/admin/taps/:id/swap", (params, request) =>
+  registerView(dependencies, "/api/admin/taps/:id/swap", (params, request) =>
     view(tapService.getTap(params.id!), requestUrl(request).searchParams.get("next")),
   );
 
@@ -437,8 +437,8 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
     (form, context, params) => swap(form, context.session.id, params.id!),
   );
   dependencies.router.post("/api/admin/taps/:id/swap", async (request, response, params) => {
-    const { input, session } = await readTapAction(dependencies, request);
-    const form = tapActionForm(input);
+    const { input, session } = await readAction(dependencies, request);
+    const form = actionForm(input);
     const idempotency = dependencies.idempotency;
     const reply = (body: { path: string; notice: string }) => ({ status: 200, body });
     const result =

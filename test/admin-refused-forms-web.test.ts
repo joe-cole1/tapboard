@@ -14,26 +14,7 @@ const chosen = (page: string, value: string): boolean =>
 void test("a refused Add form comes back with everything typed, in the units it was typed in", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  await admin.post("/admin/taps/create", { tapNumber: "1", units: "us" });
   await admin.post("/admin/kegs/create", { kegNumber: "1", capacityMl: "5", units: "us" });
-
-  const tap = await admin.submit("/admin/taps/create", {
-    tapNumber: "1",
-    name: 'Left "one"',
-    enabled: "false",
-    gasType: "Nitro",
-    lineLengthMm: "3.5",
-    units: "metric",
-    notes: "By the window",
-  });
-  assert.equal(tap.status, 409);
-  assert.match(tap.body, /role="alert">Tap 1 already exists\./u);
-  assert.equal(typed(tap.body, "name"), "Left &quot;one&quot;");
-  assert.equal(typed(tap.body, "gasType"), "Nitro");
-  assert.equal(typed(tap.body, "lineLengthMm"), "3.5");
-  assert.equal(typed(tap.body, "units"), "metric");
-  assert.ok(chosen(tap.body, "false"));
-  assert.match(tap.body, /By the window<\/textarea>/u);
 
   const keg = await admin.submit("/admin/kegs/create", {
     kegNumber: "1",

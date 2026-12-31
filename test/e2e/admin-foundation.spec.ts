@@ -22,7 +22,7 @@ test("Admin rail uses browser history, focuses main and hands off to public and 
     "script-src 'self'; style-src 'self'",
   );
   const rail = page.getByRole("navigation", { name: "Admin sections" });
-  await expect(rail.getByRole("link")).toHaveCount(8);
+  await expect(rail.getByRole("link")).toHaveCount(9);
   const taps = rail.getByRole("link", { name: "Taps", exact: true });
   await taps.focus();
   await page.keyboard.press("Enter");
@@ -32,7 +32,6 @@ test("Admin rail uses browser history, focuses main and hands off to public and 
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   await rail.getByRole("link", { name: "Taps", exact: true }).click();
-  await page.getByRole("link", { name: "Manage taps" }).click();
   await expect(page).toHaveURL(/\/admin\/taps$/u);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Taps");
   await expect(rail).toBeVisible();
@@ -95,7 +94,6 @@ test("logout closes the stream, locks a tag once and removes its Admin-only data
   await page.keyboard.press("Escape");
   await expect(curtain).toBeVisible();
   await curtain.getByLabel("Admin PIN").fill("1234");
-  await curtain.getByRole("button", { name: "Unlock" }).click();
   await expect(curtain).toHaveCount(0);
   await expect(page.getByText(/Measured fixture beer/u)).toBeVisible();
 });

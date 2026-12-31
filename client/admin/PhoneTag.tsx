@@ -1,4 +1,3 @@
-import { tapLinkTarget } from "./tap-navigation.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AdminTag, TagAction } from "../../src/shared/web/admin.ts";
 import {
@@ -8,6 +7,8 @@ import {
   requestMessage,
   type AdminClient,
 } from "./session.ts";
+import { AdminLink, primary, secondary } from "./forms.tsx";
+import { Messages } from "./view.tsx";
 
 export function PhoneTag({
   api,
@@ -23,9 +24,10 @@ export function PhoneTag({
   change: number;
 }) {
   const [tag, setTag] = useState<AdminTag>();
-  const query = new URLSearchParams(location.search);
-  const [notice, setNotice] = useState(query.get("notice")?.slice(0, 240) ?? "");
-  const [error, setError] = useState(query.get("error")?.slice(0, 240) ?? "");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  /** The page's own data could not be read. An action's error keeps the page. */
+  const [unread, setUnread] = useState("");
   const [pending, setPending] = useState(false);
   const [reload, setReload] = useState(0);
   const retry = useRef<
@@ -43,10 +45,12 @@ export function PhoneTag({
         void api
           .get<AdminTag>(path)
           .then((view) => {
-            if (active) setTag(view);
+            if (!active) return;
+            setTag(view);
+            setUnread("");
           })
           .catch((failure: unknown) => {
-            if (active && !interrupted(failure)) setError(requestMessage(failure));
+            if (active && !interrupted(failure)) setUnread(requestMessage(failure));
           });
       },
       tag === undefined ? 0 : 250,
@@ -84,12 +88,9 @@ export function PhoneTag({
     }
   }
 
-  function controls(actions: readonly TagAction[], primary: boolean) {
+  function controls(actions: readonly TagAction[], isMain: boolean) {
     return actions.map((action, index) => {
-      const className =
-        primary && index === 0
-          ? "button button--primary button--touch"
-          : "button button--secondary button--touch";
+      const className = isMain && index === 0 ? primary : secondary;
       return action.post !== undefined ? (
         <button
           type="button"
@@ -103,17 +104,12 @@ export function PhoneTag({
           {action.label}
         </button>
       ) : (
-        <a
-          class={className}
-          href={action.href!}
-          target={tapLinkTarget(action.href!)}
-          key={action.label}
-        >
+        <AdminLink class={className} href={action.href!} key={action.label}>
           <span>
             {action.label}
             {action.detail && <small>{action.detail}</small>}
           </span>
-        </a>
+        </AdminLink>
       );
     });
   }
@@ -122,6 +118,17 @@ export function PhoneTag({
     <>
       <h1>{tag?.header.title ?? (kind === "tap" ? "Tap tag" : "Keg tag")}</h1>
       {tag?.header.intro && <p>{tag.header.intro}</p>}
+      <Messages />
+      {unread && (
+        <>
+          <p class="error" role="alert">
+            {unread}
+          </p>
+          <button class={secondary} type="button" onClick={() => setReload((value) => value + 1)}>
+            Try again
+          </button>
+        </>
+      )}
       {notice && (
         <p class="notice" role="status">
           {notice}
@@ -133,29 +140,17 @@ export function PhoneTag({
         </p>
       )}
       {retry.current && (
-        <button
-          class="button button--secondary button--touch"
-          type="button"
-          onClick={() => void submit(retry.current!)}
-        >
+        <button class={secondary} type="button" onClick={() => void submit(retry.current!)}>
           Retry action
         </button>
       )}
-      {tag === undefined && !error && <p role="status">Loading tag…</p>}
+      {tag === undefined && !unread && <p role="status">Loading tag…</p>}
       {tag?.facts.length ? (
         <dl class="key-value-list">
           {tag.facts.map(({ label, value, href }) => (
             <div key={label}>
               <dt>{label}</dt>
-              <dd>
-                {href ? (
-                  <a href={href} target={tapLinkTarget(href)}>
-                    {value}
-                  </a>
-                ) : (
-                  value
-                )}
-              </dd>
+              <dd>{href ? <AdminLink href={href}>{value}</AdminLink> : value}</dd>
             </div>
           ))}
         </dl>
