@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import type { GuestJudgingResult, PartyComparison } from "../../src/shared/web/party.ts";
 
 export function capitalize(word: string) {
@@ -170,9 +171,12 @@ export function Credit({ source }: { readonly source?: string | undefined }) {
 export function JudgingResult({
   result,
   categories,
+  children,
 }: {
   readonly result: GuestJudgingResult;
   readonly categories?: readonly { readonly key: string; readonly label: string }[] | undefined;
+  /** What only a host sees, as more rows after the average. */
+  readonly children?: ComponentChildren;
 }) {
   return (
     <section class="card party-section" aria-label="Judging result">
@@ -185,15 +189,18 @@ export function JudgingResult({
         {result.count} accepted {result.count === 1 ? "sheet" : "sheets"}
       </p>
       {result.wideSpread && <p>Judges’ scores differ by more than seven points.</p>}
-      <dl>
+      <dl class="key-value-list">
         {result.consensus !== null && (
-          <>
+          <div>
             <dt>Agreed consensus</dt>
             <dd>{result.consensus}</dd>
-          </>
+          </div>
         )}
-        <dt>Arithmetic average</dt>
-        <dd>{result.average.toFixed(2)}</dd>
+        <div>
+          <dt>Arithmetic average</dt>
+          <dd>{result.average.toFixed(2)}</dd>
+        </div>
+        {children}
         {Object.entries(result.categories).map(([key, value]) => {
           const category = categories?.find((category) => category.key === key);
           return (

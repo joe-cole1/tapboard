@@ -72,6 +72,24 @@ export function judgingSetup(
   };
 }
 
+/** The keg that was judged, and how old the beverage was. */
+export function contextFacts(
+  snapshot: JudgingSnapshot,
+  timeZone: string,
+): SoloSheetView["context"] {
+  const facts: readonly (readonly [string, string | number | null])[] = [
+    ["Recorded", timestampLabel(snapshot.evaluatedAt, timeZone)],
+    ["Filled Keg", snapshot.kegNumber && `Keg ${snapshot.kegNumber}`],
+    ["Tap", snapshot.tapNumber && `Tap ${snapshot.tapNumber}`],
+    ["Days since brewing", snapshot.daysSinceBrew],
+    ["Days since filling", snapshot.daysSinceFill],
+    ["Days since tapping", snapshot.daysSinceTap],
+  ];
+  return facts.flatMap(([label, value]) =>
+    value === null ? [] : [[label, String(value)] as const],
+  );
+}
+
 export function registerAdminJudging(d: WebRouteDependencies) {
   const service = d.judgingService;
 
@@ -110,20 +128,6 @@ export function registerAdminJudging(d: WebRouteDependencies) {
     };
   }
 
-  function contextFacts(snapshot: JudgingSnapshot): SoloSheetView["context"] {
-    const facts: readonly (readonly [string, string | number | null])[] = [
-      ["Recorded", timestampLabel(snapshot.evaluatedAt, d.displayService.getSettings().timeZone)],
-      ["Filled Keg", snapshot.kegNumber && `Keg ${snapshot.kegNumber}`],
-      ["Tap", snapshot.tapNumber && `Tap ${snapshot.tapNumber}`],
-      ["Days since brewing", snapshot.daysSinceBrew],
-      ["Days since filling", snapshot.daysSinceFill],
-      ["Days since tapping", snapshot.daysSinceTap],
-    ];
-    return facts.flatMap(([label, value]) =>
-      value === null ? [] : [[label, String(value)] as const],
-    );
-  }
-
   function sheetView(id: string, request: IncomingMessage): SoloSheetView {
     const { evaluation, snapshot, history } = service.solo(requireUuid(id, "evaluation"));
     const entry = snapshot.entry!;
@@ -147,7 +151,7 @@ export function registerAdminJudging(d: WebRouteDependencies) {
               rank: readout.rank,
             },
       history: history.map(({ revision, total }) => ({ revision, total })),
-      context: contextFacts(snapshot),
+      context: contextFacts(snapshot, d.displayService.getSettings().timeZone),
     };
   }
 

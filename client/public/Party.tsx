@@ -394,7 +394,7 @@ export function Judging({ party }: { readonly party: JudgingPage }) {
             <section class="party-section">
               <p>
                 <a class="text-link" href={path}>
-                  Refresh party
+                  Refresh this page
                 </a>
               </p>
               {party.receipt && (
@@ -454,7 +454,7 @@ export function Recovery({ party }: { readonly party: RecoveryPage }) {
       {party.clearDraft && <span data-clear-draft={party.clearDraft} hidden />}
       {party.landing ? (
         <>
-          <h1>Recover your tasting</h1>
+          <h1>Return to your evaluation</h1>
           <form method="post" action="/party/recover" data-redeem>
             <p role="status" data-redeem-status>
               Opening your private recovery link…
@@ -466,9 +466,7 @@ export function Recovery({ party }: { readonly party: RecoveryPage }) {
         <>
           <h1>Your evaluation is saved</h1>
           <p>Receipt #{party.receipt}</p>
-          <p>
-            Save this private link to return to the tasting or move your session to another device.
-          </p>
+          <p>Save this private link to come back later or to continue on another device.</p>
           <label class="field">
             Private recovery link
             <input data-recovery-link type="text" readOnly value={party.recoveryLink} />
@@ -484,7 +482,7 @@ export function Recovery({ party }: { readonly party: RecoveryPage }) {
             </button>
             {party.path && (
               <a class="button button--primary button--touch" href={party.path}>
-                Return to tasting
+                Return to my evaluation
               </a>
             )}
           </div>

@@ -469,7 +469,7 @@ void test("watching a party never extends the Admin session", async (context) =>
   const before = sessions();
   assert.equal(before.length, 1);
   context.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * 60_000 });
-  for (const read of ["/status", "/view", "/presentation/view"])
+  for (const read of ["/status", "/view", "/judging/view", "/presentation/view"])
     assert.equal((await admin.api("GET", `/api${path}${read}`)).status, 200);
   assert.deepEqual(sessions(), before);
   // The page itself does, so the check above can tell.

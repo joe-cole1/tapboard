@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import type { EventListView, SoloSummary } from "../../src/shared/web/admin-events.ts";
 import { AdminLink, Breadcrumb, danger, Field, primary, secondary } from "./forms.tsx";
+import { JudgingSession } from "./JudgingSession.tsx";
 import { FilterForm, Section, Tabs } from "./parts.tsx";
 import { PartyTable } from "./PartyTable.tsx";
 import { SoloJudging } from "./SoloJudging.tsx";
@@ -66,7 +67,8 @@ export function Tastings(page: PageProps) {
 }
 
 export function Judging(page: PageProps) {
-  if (page.path.startsWith(PARTIES)) return <TastingParties {...page} />;
+  if (page.path.startsWith(`${PARTIES}/`)) return <JudgingSession {...page} />;
+  if (page.path === PARTIES) return <TastingParties {...page} />;
   if (/^\/admin\/tastings\/solo\/./u.test(page.path)) return <SoloJudging {...page} />;
   return <EventList page={page} text={page.path.endsWith("/solo") ? SOLO : JUDGING} />;
 }

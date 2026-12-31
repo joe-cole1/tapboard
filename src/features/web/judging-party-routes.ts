@@ -143,7 +143,7 @@ export function registerUnifiedParties(d: Dependencies) {
       throw new ApplicationError({
         category: "forbidden",
         code: "party.origin",
-        clientMessage: "Open the original party link and try again.",
+        clientMessage: "Open the original link and try again.",
       });
   }
 
@@ -465,7 +465,7 @@ export function registerUnifiedParties(d: Dependencies) {
       return errorPage(
         response,
         503,
-        "The database is busy. Your local draft was kept. Return to the party and retry.",
+        "The database is busy. Your local draft was kept. Go back and try again.",
       );
     }
     const failure = reportFailure(error, { operation: "tasting_party.guest" });

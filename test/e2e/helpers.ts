@@ -421,3 +421,14 @@ export async function retireTapFixture(page: Page, id: string): Promise<void> {
   });
   expect(response.ok()).toBe(true);
 }
+
+const SCORES = ["Aroma", "Appearance", "Flavor", "Mouthfeel", "Overall Impression"];
+
+/** Gives every category of an open BJCP scoresheet the same score. */
+export async function fillSheet(page: Page, value: string): Promise<void> {
+  for (const name of SCORES) await page.getByRole("slider", { name: `${name} score` }).fill(value);
+  await page.getByLabel("Overall feedback").fill(`Scored ${value} throughout`);
+}
+
+export const submitSheet = (page: Page) =>
+  page.getByRole("button", { name: "Submit evaluation", exact: true }).first().click();

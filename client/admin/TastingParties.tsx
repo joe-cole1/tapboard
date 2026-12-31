@@ -30,10 +30,10 @@ import { EntryFields, StyleChoice } from "./SoloJudging.tsx";
 import { AdminView, EVENTS, useWhileShown, type PageProps } from "./view.tsx";
 
 export const PARTIES = "/admin/tasting-parties";
-const api = (path: string) => path.replace("/admin", "/api/admin");
+export const api = (path: string) => path.replace("/admin", "/api/admin");
 
-const TASTINGS = [EVENTS, { label: "Tastings", href: "/admin/tastings" }];
-const JUDGING = [EVENTS, { label: "BJCP Judging", href: "/admin/judging" }];
+export const TASTINGS = [EVENTS, { label: "Tastings", href: "/admin/tastings" }];
+export const JUDGING = [EVENTS, { label: "BJCP Judging", href: "/admin/judging" }];
 
 /** Starting a party or a judging session, one party, and what guests see of it on a screen. */
 export function TastingParties(opened: PageProps) {
@@ -88,7 +88,7 @@ function Start({
         </p>
       )}
       {!view.hasAddress && (
-        <p class="warning">Configure Tapboard’s external origin before starting a party.</p>
+        <p class="warning">Configure Tapboard’s external origin before guests can join.</p>
       )}
       {judging && canStart && (
         <section class="form" aria-label="Style">

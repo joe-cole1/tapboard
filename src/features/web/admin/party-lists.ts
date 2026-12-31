@@ -1,10 +1,35 @@
+import qrcode from "qrcode-generator";
+import { parseCanonicalOrigin } from "../../../infrastructure/http/security/origin.ts";
+import { validationError } from "../../../shared/validation.ts";
 import type { PartySummary } from "../../../shared/web/admin-events.ts";
+import type { GuestLink } from "../../../shared/web/admin-parties.ts";
 import type { AdminBadge } from "../../../shared/web/admin.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import { timestampLabel } from "./presentation.ts";
 
 export const partyRoot = "/admin/tasting-parties";
 export const partyPath = (id: string) => `${partyRoot}/${encodeURIComponent(id)}`;
+
+/** A switch of a party's form. The pages from before the Preact Admin send 1 and 0. */
+export function isOn(form: Readonly<Record<string, string>>, key: string): boolean {
+  const value = form[key] ?? "0";
+  if (!["0", "1", "true"].includes(value))
+    throw validationError(key, "Choose one of the settings.");
+  return value !== "0";
+}
+
+export function guestLink(
+  { canonicalOrigin }: Pick<WebRouteDependencies, "canonicalOrigin">,
+  code: string | null,
+): GuestLink | null {
+  const origin = parseCanonicalOrigin(canonicalOrigin);
+  if (!origin || !code) return null;
+  const link = `${origin}/party/${code}`;
+  const symbol = qrcode(0, "M");
+  symbol.addData(link);
+  symbol.make();
+  return { link, qr: symbol.createDataURL(5) };
+}
 
 export type PartyRow = ReturnType<WebRouteDependencies["partyJudgingService"]["dashboard"]>[number];
 export type PartyKind = "tasting" | "judging";

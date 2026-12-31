@@ -77,8 +77,7 @@ export function allocateParticipant(
   at: string,
   verifyNew: () => void,
 ): Allocation {
-  if (session.revokedAt && !input.host)
-    judgingConflict("Guest access for this party has been revoked.");
+  if (session.revokedAt && !input.host) judgingConflict("Guest access has been revoked.");
   const existing = input.host
     ? repo.host(party.id)
     : findParticipant(repo, party, session, input.credential, at);
@@ -116,16 +115,16 @@ export function allocateParticipant(
       "This participant session has ended. Switch participants or use your recovery link.",
     );
   if (!input.host && !validPartyToken(input.browser))
-    judgingConflict("Allow cookies for this party and reload before submitting.");
+    judgingConflict("Allow cookies for this page and reload before submitting.");
   if (accessExpiry(party, session) && at >= accessExpiry(party, session)!)
-    judgingConflict("Guest access for this party has expired.");
+    judgingConflict("Guest access has expired.");
   if (!input.host && repo.browserParticipant(party.id, tokenDigest("browser", input.browser!)))
     judgingConflict(
       "This browser already submitted. Retry that submission or open your recovery link.",
     );
   verifyNew();
   const receipt = repo.nextReceipt(party.id);
-  if (receipt > 100) judgingConflict("This party has reached its 100-participant limit.");
+  if (receipt > 100) judgingConflict("This link has reached its 100-participant limit.");
   const sessionToken = input.host
     ? undefined
     : initialCredential("session", input.browser!, input.submissionId);

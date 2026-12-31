@@ -2,7 +2,7 @@
 
 import { expect, test } from "@playwright/test";
 
-import { closeCurrentWar, colours, signIn, startWar } from "./helpers.ts";
+import { closeCurrentWar, colours, signIn, startWar, waitForAdminView } from "./helpers.ts";
 
 // #181 gave buttons one API: `.button` plus --primary, --secondary, --danger and --small, on
 // Admin and public pages alike. Before it, `.secondary` and `a.button` were defined only under
@@ -81,6 +81,7 @@ test("primary and secondary links hover like the matching buttons", async ({ pag
 test("a summary with .button renders like a button with .button", async ({ page }) => {
   await signIn(page);
   await page.goto("/admin/taps");
+  await waitForAdminView(page);
   await page.locator("main").evaluate((main) => {
     main.insertAdjacentHTML(
       "afterbegin",

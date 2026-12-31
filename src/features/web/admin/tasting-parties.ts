@@ -1,5 +1,4 @@
 import type { IncomingMessage } from "node:http";
-import qrcode from "qrcode-generator";
 import { parseCanonicalOrigin } from "../../../infrastructure/http/security/origin.ts";
 import { ApplicationError, type StaleRecord } from "../../../shared/errors.ts";
 import { readEntry } from "../../../shared/judging/entry.ts";
@@ -15,7 +14,6 @@ import { matchStyle } from "../../../shared/tasting/styles.ts";
 import { rejectUnknownKeys, requireUuid, validationError } from "../../../shared/validation.ts";
 import type { MovedView } from "../../../shared/web/admin-beverages.ts";
 import type {
-  GuestLink,
   PartyPresentationView,
   PartyReview,
   PartyStartView,
@@ -27,7 +25,14 @@ import { comparisonBars, partyStyle } from "../tasting-party-view.ts";
 import { requestUrl } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
 import { judgingSetup } from "./judging.ts";
-import { partyPath, partyRoot, partySummaries, tastingBadge } from "./party-lists.ts";
+import {
+  guestLink,
+  isOn,
+  partyPath,
+  partyRoot,
+  partySummaries,
+  tastingBadge,
+} from "./party-lists.ts";
 import { sendAdminShell } from "./shell.ts";
 import { registerFormAction, registerView } from "./views.ts";
 
@@ -36,14 +41,6 @@ const party = root + "/:partyId";
 const api = (path: string) => "/api" + path;
 
 type Params = Readonly<Record<string, string>>;
-
-/** A switch of a party's form. The pages from before the Preact Admin send 1 and 0. */
-function isOn(form: Params, key: string): boolean {
-  const value = form[key] ?? "0";
-  if (!["0", "1", "true"].includes(value))
-    throw validationError(key, "Choose one of the settings.");
-  return value !== "0";
-}
 
 const closedText = {
   host: "Voting is closed.",
@@ -55,16 +52,6 @@ const closedText = {
 export function registerAdminTastingParties(d: WebRouteDependencies) {
   const casual = d.tastingPartyService;
   const judging = d.partyJudgingService;
-
-  function guestLink(code: string | null): GuestLink | null {
-    const origin = parseCanonicalOrigin(d.canonicalOrigin);
-    if (!origin || !code) return null;
-    const link = `${origin}/party/${code}`;
-    const symbol = qrcode(0, "M");
-    symbol.addData(link);
-    symbol.make();
-    return { link, qr: symbol.createDataURL(5) };
-  }
 
   function startView(request: IncomingMessage): PartyStartView | MovedView {
     const query = requestUrl(request).searchParams;
@@ -164,12 +151,14 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
     };
   }
 
-  function partyView(id: string): PartyView {
+  function partyView(id: string): PartyView | MovedView {
     const session = judging.isUnifiedId(id) ? judging.host(id).session : undefined;
     const admin = casual.admin(id);
     const { party, count } = admin;
     const isScoring = session?.scoring === "open";
     const isJudged = isScoring || session?.scoring === "closed";
+    const judgingHref = `${partyPath(id)}/judging`;
+    if (isJudged && party.endedAt && count === 0) return { moved: judgingHref };
     const { name } = d.beverageService.getBeverage(party.beverageId).effectivePresentation;
     return {
       documentTitle: `${name} · Tasting party`,
@@ -186,11 +175,11 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
         `Group comparison shown after ${party.showGroupImmediately ? "submission" : "approval"}`,
         ...(party.styleCode === null ? [] : ["BJCP bands shown"]),
       ],
-      guest: guestLink(party.endedAt && !isScoring ? null : party.code),
+      guest: guestLink(d, party.endedAt && !isScoring ? null : party.code),
       related: session
         ? {
             label: isJudged ? "BJCP judging" : "Participants and access",
-            href: `${partyPath(id)}/judging`,
+            href: judgingHref,
           }
         : null,
       isScoring,
@@ -213,7 +202,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
       kind,
       title,
       facts: [`${view.count} ${view.count === 1 ? "answer" : "answers"} received`],
-      join: guestLink(view.code),
+      join: guestLink(d, view.code),
       message:
         view.open || view.group
           ? null
@@ -254,7 +243,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
           ...(isJudged ? [view.scoring === "open" ? "Scoring open" : "Scoring closed"] : []),
         ].join(" · "),
       ],
-      join: guestLink(view.open ? view.code : null),
+      join: guestLink(d, view.open ? view.code : null),
       message:
         view.open || view.casual || view.result
           ? null
@@ -317,7 +306,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
         throw new ApplicationError({
           category: "conflict",
           code: "tasting_party.origin",
-          clientMessage: "Configure Tapboard’s external origin before starting a party.",
+          clientMessage: "Configure Tapboard’s external origin before guests can join.",
         });
       const beverageId = requireUuid(form.beverage, "beverage");
       const fillId = form.fill === "" ? null : requireUuid(form.fill, "keg");
@@ -356,7 +345,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
         retention,
       );
       return {
-        path: partyPath(id),
+        path: entry ? `${partyPath(id)}/judging` : partyPath(id),
         notice: entry ? "Judging session started." : "Tasting party started.",
       };
     },

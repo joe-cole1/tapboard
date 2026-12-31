@@ -274,7 +274,7 @@ function Saved({ view, path, ...bindings }: FormBindings & { view: SoloSheetView
       <Entry entry={editor.entry} />
       <details class="party-section">
         <summary>Evaluation context</summary>
-        <dl>
+        <dl class="key-value-list">
           {context.map(([label, value]) => (
             <div key={label}>
               <dt>{label}</dt>

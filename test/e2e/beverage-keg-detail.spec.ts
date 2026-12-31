@@ -39,6 +39,8 @@ test("a new beer's tabs save live, and its colour follows SRM until picked", asy
 
   // Presentation: open, with the swatch chosen at creation and the colour matching it.
   await tabs.getByRole("link", { name: "Presentation", exact: true }).click();
+  // Only a party's presentation leaves the console's menu out.
+  await expect(page.getByRole("navigation", { name: "Admin sections" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "10", exact: true })).toBeChecked();
   await expect(page.locator("main details.disclosure")).toHaveCount(0);
   const colour = page.locator('input[name="displayColor"]');

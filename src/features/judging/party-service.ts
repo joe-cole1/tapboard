@@ -100,7 +100,7 @@ export class PartyJudgingService {
       if (this.#parties.get(input.id)) {
         const party = this.#parties.get(input.id)!;
         if (party.beverageId !== input.beverageId || party.participantVersion !== 2)
-          judgingConflict("Reload the tasting party setup.");
+          judgingConflict("Reload the setup page and try again.");
         return party.id;
       }
       const judged = !!snapshot.entry;
@@ -267,7 +267,9 @@ export class PartyJudgingService {
 
   #save(context: Context, bump = true) {
     if (!this.#repo.saveSession(context.session, this.#stats(context), bump))
-      judgingConflict("The party changed. Review the current information.");
+      judgingConflict(
+        "Someone changed this first. Review the refreshed information and try again.",
+      );
   }
 
   #hostSheet(context: Context) {
@@ -547,6 +549,8 @@ export class PartyJudgingService {
       return {
         session: ctx.session,
         party: ctx.party,
+        // A party from before tastings and judging were separate can have both.
+        hasCasual: !ctx.party.endedAt || shown.casualCount > 0,
         guarded,
         host,
         hostRevision: host ? this.#repo.latest(host.id) : undefined,
@@ -687,7 +691,9 @@ export class PartyJudgingService {
 
   #version(ctx: Context, version: number) {
     if (ctx.session.version !== version)
-      judgingConflict("This party changed. Review the refreshed information and try again.");
+      judgingConflict(
+        "Someone changed this first. Review the refreshed information and try again.",
+      );
   }
 
   control(
@@ -850,7 +856,7 @@ export class PartyJudgingService {
               !shown.flavor ||
               shown.mystery
             )
-              judgingConflict("This party is not eligible for Story publication.");
+              judgingConflict("This result is not eligible for Story publication.");
             const prior = this.#repo.publication(party.beverageId);
             if (prior && prior.partyId !== id) {
               this.#repo.bumpVersion(prior.partyId);

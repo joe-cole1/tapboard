@@ -1,9 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
   createBeverageFixture,
   deleteBeverageFixture,
+  fillSheet,
   logOut,
   signIn,
+  submitSheet,
   unlock,
   waitForAdminView,
 } from "./helpers.ts";
@@ -54,16 +56,6 @@ test("Tastings and BJCP Judging start separately and keep separate histories", a
   ).toHaveValue("solo");
 });
 
-const SCORES = ["Aroma", "Appearance", "Flavor", "Mouthfeel", "Overall Impression"];
-
-async function fillSheet(page: Page, value: string): Promise<void> {
-  for (const name of SCORES) await page.getByRole("slider", { name: `${name} score` }).fill(value);
-  await page.getByLabel("Overall feedback").fill(`Scored ${value} throughout`);
-}
-
-const submit = (page: Page) =>
-  page.getByRole("button", { name: "Submit evaluation", exact: true }).first().click();
-
 test("an unfinished solo scoresheet survives a reload, a lock and leaving the page", async ({
   page,
 }) => {
@@ -108,7 +100,7 @@ test("an unfinished solo scoresheet survives a reload, a lock and leaving the pa
     await fillSheet(page, "3");
     await page.getByText("Descriptors (optional)").click();
     await page.locator('select[name="descriptor.Roast"]').selectOption("Medium");
-    await submit(page);
+    await submitSheet(page);
     await expect(page).toHaveURL(/\/admin\/tastings\/solo\/[^/?]+$/u);
     await expect(page.getByText("Saved · 15 / 50 · Fair")).toBeVisible();
     // A saved sheet opens with every answer it has, or the next save would drop them.
@@ -138,7 +130,7 @@ test("a solo scoresheet never replaces an open sheet, and a lost answer never sa
       await route.fetch();
       await route.abort();
     });
-    await submit(page);
+    await submitSheet(page);
     await expect(page.getByRole("alert")).toHaveText("Tapboard could not be reached. Try again.");
     await page.unroute("**/actions/save");
     // After a reload, the sheet is found saved, and nothing is left to submit.
@@ -149,11 +141,11 @@ test("a solo scoresheet never replaces an open sheet, and a lost answer never sa
     const other = await context.newPage();
     await other.goto(page.url());
     await fillSheet(other, "3");
-    await submit(other);
+    await submitSheet(other);
     await expect(other.getByText("Saved · 15 / 50 · Fair")).toBeVisible();
 
     await fillSheet(page, "1");
-    await submit(page);
+    await submitSheet(page);
     await expect(page.getByText("Revision 2 was saved elsewhere.")).toBeVisible();
     await expect(page.locator("[data-progress]")).toHaveText(
       "5 / 50 · 5 of 5 scored · Problematic",

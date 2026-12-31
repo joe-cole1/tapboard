@@ -8,7 +8,7 @@ const PAGES = [
   /^\/admin\/(?:tap-wars|mystery-taps)$/u,
   /^\/admin\/(?:tastings|judging)(?:\/(?:solo|history))?$/u,
   /^\/admin\/tastings\/solo\/[^/]+$/u,
-  /^\/admin\/tasting-parties(?:\/[^/]+(?:\/presentation)?)?$/u,
+  /^\/admin\/tasting-parties(?:\/[^/]+(?:\/presentation|\/judging(?:\/(?:exclude|restore|sheet)\/[^/]+)?)?)?$/u,
 ];
 
 export const isAdminPage = (path: string): boolean => PAGES.some((page) => page.test(path));
@@ -23,7 +23,8 @@ export function isJudgingAddress(href: string): boolean {
 }
 
 /** A page for a screen that guests can see, without the console around it. */
-export const isPresentation = (path: string): boolean => /\/presentation$/u.test(path);
+export const isPresentation = (path: string): boolean =>
+  /^\/admin\/tasting-parties\/[^/]+\/presentation$/u.test(path);
 
 export function linkTarget(href: string): "_top" | undefined {
   return isAdminPage(href.split(/[?#]/u, 1)[0]!) ? undefined : "_top";

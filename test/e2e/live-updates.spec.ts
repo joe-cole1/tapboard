@@ -57,7 +57,7 @@ async function admin(page: Page) {
 }
 
 test("a name that Mystery hides while a public page connects goes away", async ({ browser }) => {
-  const adminContext = await browser.newContext({ javaScriptEnabled: false });
+  const adminContext = await browser.newContext();
   const adminPage = await adminContext.newPage();
   const { taps, post } = await admin(adminPage);
   await closeCurrentWar(adminPage);
