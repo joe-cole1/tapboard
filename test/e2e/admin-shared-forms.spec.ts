@@ -185,6 +185,20 @@ test("a message leaves the address, so loading the page again does not repeat it
   await page.reload();
   await expect(page.getByRole("heading", { name: "All Taps" })).toBeVisible();
   await expect(page.getByText("Tap added.")).toHaveCount(0);
+
+  // The page's own link leads to where the operator already is, so nothing typed is lost.
+  const id = await createTapFixture(page, 9189);
+  try {
+    await page.goto(`/admin/taps/${id}/maintenance?notice=Tap%20swapped.`);
+    await expect(page.getByText("Tap swapped.")).toBeVisible();
+    const notes = page.getByLabel("Notes");
+    await notes.fill("Half-typed");
+    await page.getByRole("link", { name: "Maintenance", exact: true }).click();
+    await expect(page).toHaveURL(`/admin/taps/${id}/maintenance`);
+    await expect(notes).toHaveValue("Half-typed");
+  } finally {
+    await retireTapFixture(page, id);
+  }
 });
 
 test("on a phone the menu opens from the header, and choosing a page closes it", async ({

@@ -408,7 +408,8 @@ function OverrideFields({
       onInput={(event) => {
         const target = event.target as HTMLInputElement;
         const select = target.form?.elements.namedItem(mode);
-        if (target.name === field && select instanceof HTMLSelectElement) select.value = "value";
+        if (target.name === field && target.value && select instanceof HTMLSelectElement)
+          select.value = "value";
       }}
     >
       <legend>{OVERRIDE_LABELS[field]}</legend>

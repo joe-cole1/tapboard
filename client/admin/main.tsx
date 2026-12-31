@@ -79,10 +79,9 @@ function useLeavePrompt(api: AdminClient, url: string) {
   const opened = useRef(url);
   opened.current = url;
   useLayoutEffect(() => {
+    const isAgreed = () => !api.hasUnsaved() || window.confirm("Leave without saving?");
     const mayLeave = (href: string) =>
-      withoutMessage(href) === withoutMessage(opened.current) ||
-      !api.hasUnsaved() ||
-      window.confirm("Leave without saving?");
+      withoutMessage(href) === withoutMessage(opened.current) || isAgreed();
     const click = (event: MouseEvent) => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
         return;
@@ -92,6 +91,13 @@ function useLeavePrompt(api: AdminClient, url: string) {
       // Links that load another document ask through `beforeunload`.
       if (!link?.href || link.target || !isAdminPage(link.pathname)) return;
       if (link.getAttribute("href")!.startsWith("#") || mayLeave(link.href)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    // A search or a filter opens another page too.
+    const submit = (event: SubmitEvent) => {
+      const form = event.target as HTMLFormElement;
+      if (form.method !== "get" || !form.hasAttribute("action") || isAgreed()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
@@ -106,10 +112,12 @@ function useLeavePrompt(api: AdminClient, url: string) {
     // These run before the router's own listeners. A click is captured on its way down, but
     // `popstate` runs in the order of registration, so this effect must run only once.
     window.addEventListener("click", click, true);
+    window.addEventListener("submit", submit, true);
     window.addEventListener("popstate", back);
     window.addEventListener("beforeunload", unload);
     return () => {
       window.removeEventListener("click", click, true);
+      window.removeEventListener("submit", submit, true);
       window.removeEventListener("popstate", back);
       window.removeEventListener("beforeunload", unload);
     };
@@ -326,10 +334,10 @@ function AdminShell({
                   />
                 </>
               ) : home ? (
-                <Home key={`${generation}:${url}`} api={api} />
+                <Home key={`${generation}:${withoutMessage(url)}`} api={api} />
               ) : Page ? (
                 <Page
-                  key={`${generation}:${url}`}
+                  key={`${generation}:${withoutMessage(url)}`}
                   api={api}
                   path={path}
                   url={url}
@@ -337,7 +345,7 @@ function AdminShell({
                 />
               ) : tag ? (
                 <PhoneTag
-                  key={`${generation}:${url}`}
+                  key={`${generation}:${withoutMessage(url)}`}
                   api={api}
                   kind={tag[1] === "t" ? "tap" : "keg"}
                   number={tag[2]!}

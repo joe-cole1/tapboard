@@ -224,23 +224,22 @@ export function Confirmation({ name, value }: { name: string; value: string }) {
   );
 }
 
-/** Opens the record of a list row that is clicked anywhere but on its links and controls. */
-export function useRowLinks(): (event: TargetedMouseEvent<HTMLTableSectionElement>) => void {
-  const { route } = useLocation();
-  return (event) => {
-    const target = event.target as Element;
-    if (
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey ||
-      target.closest("a,button,input,select,label")
-    )
-      return;
-    const href = target.closest<HTMLElement>("[data-row-href]")?.dataset.rowHref;
-    if (href) route(href);
-  };
+/**
+ * Opens the record of a list row that is clicked anywhere but on its links and controls. It presses
+ * the row's own link, so an unsaved edit is asked about in the same way.
+ */
+export function openRow(event: TargetedMouseEvent<HTMLTableSectionElement>): void {
+  const target = event.target as Element;
+  if (
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    target.closest("a,button,input,select,label")
+  )
+    return;
+  target.closest("[data-row-href]")?.querySelector<HTMLAnchorElement>("th a")?.click();
 }
 
 export function Ratings({ caption, table }: { caption: string; table: RatingsTable | null }) {

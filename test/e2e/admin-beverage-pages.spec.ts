@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Dialog } from "@playwright/test";
 import type { BeverageListView, CalibrationView } from "../../src/shared/web/admin-beverages.ts";
 import { NOT_ON_SCREEN } from "../fixtures/screen-words.ts";
 import {
@@ -222,6 +222,22 @@ test("a batch from Brewfather is added as a mystery, and one that is ready leads
   const waiting = batches.getByRole("checkbox", { name: "Fixture Waiting Bock", exact: true });
   await expect(waiting).not.toBeChecked();
 
+  // A search, or a click on another beverage's row, would lose the choice, so each asks first.
+  await waiting.check();
+  const asked: string[] = [];
+  const refuse = (dialog: Dialog) => {
+    asked.push(dialog.message());
+    void dialog.dismiss();
+  };
+  page.on("dialog", refuse);
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await page.locator("tr[data-row-href]").first().locator("td").first().click();
+  expect(asked).toEqual(["Leave without saving?", "Leave without saving?"]);
+  await expect(page).toHaveURL(/\/admin\/beverages$/u);
+  await expect(waiting).toBeChecked();
+  page.off("dialog", refuse);
+  await waiting.uncheck();
+
   // Nothing is chosen yet.
   await page.getByRole("button", { name: "Add chosen batches" }).click();
   await expect(page.getByRole("alert")).toHaveText("Choose at least one batch to add.");
@@ -254,6 +270,11 @@ test("a linked beverage follows Brewfather until a value of its own is typed", a
   const abv = page.getByRole("group", { name: "ABV", exact: true });
   await expect(abv).toContainText("From recipe: 4.8");
   await expect(abv.getByLabel("Use")).toHaveValue("inherit");
+  // Emptying the box chooses nothing, and an empty box is no 0%.
+  await abv.getByLabel("Your value").fill("");
+  await expect(abv.getByLabel("Use")).toHaveValue("inherit");
+  await abv.getByLabel("Your value").blur();
+  await expect(abv).toContainText("Used by Tapboard: 4.8");
   await expect(page.locator('main select[name="srmMode"]')).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("inherit");
 

@@ -260,6 +260,23 @@ void test("a linked Beverage's colour picker overrides and resets Brewfather's S
   // None of these posts touched the Fill Glass override.
   assert.equal(overrides()?.overrideFillGlassPresent, false);
 
+  // An empty number is refused, whoever sends it, rather than shown to guests as 0.
+  for (const [field, value] of [
+    ["abv", ""],
+    ["ibu", " "],
+    ["og", ""],
+  ] as const) {
+    const refused = await admin.api("POST", `/api/admin/beverages/${id}/actions/presentation`, {
+      updatedAt: revision(),
+      [`${field}Mode`]: "value",
+      [field]: value,
+    });
+    assert.equal(refused.status, 400, field);
+    const { error } = JSON.parse(refused.body) as { error: ApiError };
+    assert.deepEqual(error.fields, { [field]: "Enter a number, or use another choice." });
+  }
+  assert.equal(overrides()?.overrideAbvPresent, false);
+
   // Plain form post to /presentation also checks updatedAt and rejects stale saves.
   const stalePresentationPost = await admin.post(path, {
     updatedAt: "2000-01-01T00:00:00.000Z",

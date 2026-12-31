@@ -20,7 +20,7 @@ import {
   secondary,
   type FormBindings,
 } from "./forms.tsx";
-import { FilterForm, Pagination, Section, useRowLinks } from "./parts.tsx";
+import { FilterForm, Pagination, Section, openRow } from "./parts.tsx";
 import { SavedTasting, Taste } from "./Taste.tsx";
 import { AdminView, type PageProps } from "./view.tsx";
 
@@ -101,7 +101,6 @@ const percent = (value: number | null) => (value === null ? "—" : `${value}%`)
 
 function BeverageList({ view, ...bindings }: FormBindings & { view: BeverageListView }) {
   const { coming } = view;
-  const openRow = useRowLinks();
   return (
     <>
       <Breadcrumb title="Beverages" />
