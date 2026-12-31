@@ -13,7 +13,8 @@ import { Kegs } from "./Kegs.tsx";
 import { MysteryTaps } from "./MysteryTaps.tsx";
 import { Taps } from "./Taps.tsx";
 import { TapWars } from "./TapWars.tsx";
-import { isAdminPage, withoutMessage } from "./navigation.ts";
+import { PARTIES } from "./TastingParties.tsx";
+import { isAdminPage, isJudgingAddress, isPresentation, withoutMessage } from "./navigation.ts";
 import { dropOldSheets } from "./sheet-drafts.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
 import { AdminLink, primary, secondary } from "./forms.tsx";
@@ -78,8 +79,12 @@ const sections: readonly Section[] = [
   { path: "/admin/sections/sandbox", label: "Sandbox", links: [["Simulator", "/admin/simulator"]] },
 ];
 
-function sectionOf(path: string): Section | undefined {
+function sectionOf(path: string, url: string): Section | undefined {
   if (!isAdminPage(path)) return undefined;
+  if (path.startsWith(PARTIES))
+    return sections.find(
+      (section) => section.Page === (isJudgingAddress(url) ? Judging : Tastings),
+    );
   return sections.findLast(({ path: own, pagePath }) =>
     [own, pagePath].some((start) => path === start || path.startsWith(`${start}/`)),
   );
@@ -242,9 +247,10 @@ function AdminShell({
   const generation = api.generation.value;
   const [error, setError] = useState("");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const section = sectionOf(path);
+  const section = sectionOf(path, url);
   const home = section?.path === "/admin";
   const Page = section?.path === path && section.links ? undefined : section?.Page;
+  const isBare = Page !== undefined && isPresentation(path);
   const tag = /^\/(t|k)\/([^/]+)$/u.exec(path);
   const issue = path === initialPath ? page.issue : undefined;
   const title =
@@ -288,61 +294,73 @@ function AdminShell({
 
   return (
     <>
-      <div class="admin-console" inert={state === "locked"}>
+      <div class={isBare ? undefined : "admin-console"} inert={state === "locked"}>
         {state === "ready" ? (
           <>
-            <header class="admin-console-header">
-              <a class="admin-brand" href="/">
-                {siteName}
-              </a>
-              <button
-                type="button"
-                class="button button--secondary button--touch admin-console-menu"
-                aria-expanded={isMenuOpen}
-                aria-controls="admin-sections"
-                onClick={() => setIsMenuOpen(!isMenuOpen)}
-              >
-                Menu
-              </button>
-              <span data-admin-workspace>{workspace === "live" ? "Live" : "Simulation"}</span>
-              <form
-                method="post"
-                action="/admin/logout"
-                onSubmit={(event) => {
-                  const token = api.csrfToken();
-                  if (!token) {
-                    event.preventDefault();
-                    return;
-                  }
-                  // Set the field before the browser serializes the native form.
-                  const field = event.currentTarget.elements.namedItem("_csrf") as HTMLInputElement;
-                  field.value = token;
-                }}
-              >
-                <input type="hidden" name="_csrf" />
-                <button type="submit" class={secondary}>
-                  Log out
-                </button>
-              </form>
-            </header>
-            <nav
-              id="admin-sections"
-              class="admin-console-rail"
-              aria-label="Admin sections"
-              data-open={isMenuOpen}
-              onClick={(event) => {
-                if (event.target instanceof HTMLAnchorElement) setIsMenuOpen(false);
-              }}
-            >
-              <SectionList
-                items={sections.filter(({ parent }) => parent === undefined)}
-                current={issue ? undefined : section}
-              />
-            </nav>
+            {!isBare && (
+              <>
+                <header class="admin-console-header">
+                  <a class="admin-brand" href="/">
+                    {siteName}
+                  </a>
+                  <button
+                    type="button"
+                    class="button button--secondary button--touch admin-console-menu"
+                    aria-expanded={isMenuOpen}
+                    aria-controls="admin-sections"
+                    onClick={() => setIsMenuOpen(!isMenuOpen)}
+                  >
+                    Menu
+                  </button>
+                  <span data-admin-workspace>{workspace === "live" ? "Live" : "Simulation"}</span>
+                  <form
+                    method="post"
+                    action="/admin/logout"
+                    onSubmit={(event) => {
+                      const token = api.csrfToken();
+                      if (!token) {
+                        event.preventDefault();
+                        return;
+                      }
+                      // Set the field before the browser serializes the native form.
+                      const field = event.currentTarget.elements.namedItem(
+                        "_csrf",
+                      ) as HTMLInputElement;
+                      field.value = token;
+                    }}
+                  >
+                    <input type="hidden" name="_csrf" />
+                    <button type="submit" class={secondary}>
+                      Log out
+                    </button>
+                  </form>
+                </header>
+                <nav
+                  id="admin-sections"
+                  class="admin-console-rail"
+                  aria-label="Admin sections"
+                  data-open={isMenuOpen}
+                  onClick={(event) => {
+                    if (event.target instanceof HTMLAnchorElement) setIsMenuOpen(false);
+                  }}
+                >
+                  <SectionList
+                    items={sections.filter(({ parent }) => parent === undefined)}
+                    current={issue ? undefined : section}
+                  />
+                </nav>
+              </>
+            )}
             <main
               ref={main}
               id="main-content"
-              class={Page ? "admin-console-main admin-page" : "admin-console-main"}
+              class={
+                isBare
+                  ? "party-page party-presentation"
+                  : Page
+                    ? "admin-console-main admin-page"
+                    : "admin-console-main"
+              }
               tabIndex={-1}
             >
               {api.offline.value && (

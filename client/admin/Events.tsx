@@ -1,13 +1,11 @@
 import { useState } from "preact/hooks";
-import type {
-  EventListView,
-  PartySummary,
-  SoloSummary,
-} from "../../src/shared/web/admin-events.ts";
-import { AdminLink, Badge, Breadcrumb, danger, Field, primary, secondary } from "./forms.tsx";
+import type { EventListView, SoloSummary } from "../../src/shared/web/admin-events.ts";
+import { AdminLink, Breadcrumb, danger, Field, primary, secondary } from "./forms.tsx";
 import { FilterForm, Section, Tabs } from "./parts.tsx";
+import { PartyTable } from "./PartyTable.tsx";
 import { SoloJudging } from "./SoloJudging.tsx";
 import { removeDraft, unfinishedSheets } from "./sheet-drafts.ts";
+import { PARTIES, TastingParties } from "./TastingParties.tsx";
 import { AdminView, EVENTS, useOpen, type PageProps } from "./view.tsx";
 
 interface Start {
@@ -63,10 +61,12 @@ const SOLO: ListText = {
 };
 
 export function Tastings(page: PageProps) {
+  if (page.path.startsWith(PARTIES)) return <TastingParties {...page} />;
   return <EventList page={page} text={TASTINGS} />;
 }
 
 export function Judging(page: PageProps) {
+  if (page.path.startsWith(PARTIES)) return <TastingParties {...page} />;
   if (/^\/admin\/tastings\/solo\/./u.test(page.path)) return <SoloJudging {...page} />;
   return <EventList page={page} text={page.path.endsWith("/solo") ? SOLO : JUDGING} />;
 }
@@ -104,7 +104,7 @@ function EventList({ page, text }: { page: PageProps; text: ListText }) {
                     : text.parties.none}
                 </p>
               ) : (
-                <Parties parties={parties} text={text} />
+                <PartyTable parties={parties} caption={text.title} answers={text.parties.answers} />
               )}
             </Section>
           )}
@@ -179,52 +179,6 @@ function StartForm({
         ))}
       </div>
     </form>
-  );
-}
-
-function Parties({ parties, text }: { parties: readonly PartySummary[]; text: ListText }) {
-  return (
-    <table class="table">
-      <caption class="sr-only">{text.title}</caption>
-      <thead>
-        <tr>
-          {["Beverage", "Status", "Started", "Guests", text.parties.answers].map((heading) => (
-            <th scope="col" key={heading}>
-              {heading}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {parties.map((party) => (
-          <tr key={party.id} data-party-id={party.id}>
-            <th scope="row">
-              <AdminLink href={party.href}>{party.name}</AdminLink>
-              {party.presentationHref && (
-                <>
-                  <br />
-                  <AdminLink href={party.presentationHref}>
-                    Presentation and QR code<span class="sr-only"> for {party.name}</span>
-                  </AdminLink>
-                </>
-              )}
-            </th>
-            <td class="table__text" data-label="Status">
-              <Badge badge={party.badge} />
-              {party.result && (
-                <>
-                  <br />
-                  {party.result}
-                </>
-              )}
-            </td>
-            <td data-label="Started">{party.started}</td>
-            <td data-label="Guests">{party.participants}</td>
-            <td data-label={text.parties.answers}>{party.answers}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 

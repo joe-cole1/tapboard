@@ -8,6 +8,7 @@ import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { TapWarService } from "../src/features/tap-wars/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
+import { PartyRepository } from "../src/features/tasting-parties/repository.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import { combineWithCasual } from "./fixtures/combined-party.ts";
@@ -15,6 +16,8 @@ import {
   eventList,
   eventsViewPath,
   mysteryTaps,
+  partyPage,
+  partyStart,
   soloSheet,
   soloStart,
   tapWars,
@@ -234,6 +237,8 @@ void test("Tastings and BJCP Judging list their own parties, and an older party 
       `/admin/tastings?beverage=${beverage}&start=party`,
       `/admin/tasting-parties?beverage=${beverage}`,
     ],
+    ["/admin/tasting-parties", "/admin/tastings"],
+    ["/admin/tasting-parties?structured=1", "/admin/judging"],
     [`/admin/tastings/solo?beverage=${beverage}&start=solo`, `/admin/beverages/${beverage}/taste`],
   ] as const)
     assert.deepEqual(JSON.parse(await admin.get(eventsViewPath(from)!)), { moved: to });
@@ -358,4 +363,116 @@ void test("a solo scoresheet records its keg at the first save, keeps revisions,
   });
   assert.equal(posted, `/admin/tastings/solo/${id}?notice=Evaluation%20saved.`);
   assert.equal((await soloSheet(admin, id)).editor.total, 33);
+});
+
+void test("a party starts, closes and is approved once, however often it is asked", async (context) => {
+  const { database, onTap } = services();
+  const porter = onTap(1, "Party Porter");
+  const admin = await adminApp(context, database);
+  const beverage = porter.beer.beverageId;
+  const act = (path: string, body: Record<string, string>, key: string = randomUUID()) =>
+    admin.api("POST", `/api/admin/tasting-parties${path}`, body, { "idempotency-key": key });
+  const twice = async (path: string, body: Record<string, string>) => {
+    const key = randomUUID();
+    const reply = await act(path, body, key);
+    assert.deepEqual(await act(path, body, key), reply);
+    assert.equal(reply.status, 200, reply.body);
+    return JSON.parse(reply.body) as { path: string; notice: string };
+  };
+
+  // The switches of the Preact form send "true", or nothing.
+  const fields = { beverage, fill: porter.beer.id, retention: "timed" };
+  const refused = await act("/actions/start", {
+    ...fields,
+    id: randomUUID(),
+    retentionDays: "0",
+  });
+  assert.equal(refused.status, 400);
+  assert.match(refused.body, /"fields":\{"retentionDays"/u);
+  const started = await twice("/actions/start", {
+    ...fields,
+    id: randomUUID(),
+    identity: "true",
+    group: "true",
+    retentionDays: "30",
+  });
+  const path = started.path;
+  assert.equal(started.notice, "Tasting party started.");
+  const party = await partyPage(admin, path);
+  assert.deepEqual(party.settings, [
+    "Engine predictions hidden",
+    "Name shown",
+    "Group comparison shown after submission",
+  ]);
+  assert.equal(party.review, null);
+  assert.equal(party.badge.label, "Voting open");
+  const setup = await partyStart(admin, beverage);
+  assert.equal(setup.servings[0]?.openHref, path);
+  assert.deepEqual(
+    setup.parties.map(({ href }) => href),
+    [path],
+  );
+  assert.equal((await partyStart(admin, `${beverage}&structured=1`)).servings[0]?.openHref, null);
+  const second = await act("/actions/start", { ...fields, id: randomUUID(), retentionDays: "30" });
+  assert.equal(second.status, 409);
+  assert.match(second.body, /already has/u);
+
+  const id = path.split("/").at(-1)!;
+  const { code } = new PartyRepository(database).get(id)!;
+  for (let index = 0; index < 3; index++) {
+    const page = await admin.request("GET", `/party/${code}`);
+    const cookies = [page.headers["set-cookie"]].flat() as string[];
+    const cookie = cookies.map((item) => item.split(";")[0]).join("; ");
+    const answer = new URLSearchParams({ id: randomUUID(), body: "2" });
+    const sent = await admin.request("POST", `/party/${code}/casual`, {
+      headers: {
+        cookie,
+        origin: "http://127.0.0.1:3000",
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: answer.toString(),
+    });
+    assert.equal(sent.status, 200, sent.body.slice(0, 200));
+  }
+  await twice(`/${id}/actions/end`, {});
+  const { review, status, guest } = await partyPage(admin, path);
+  assert.equal(guest, null);
+  assert.ok(review?.canApprove);
+  // Someone else's decision is refused with what the page shows, and nothing about the guests.
+  const stale = await act(`/${id}/actions/approve`, { expectedVersion: "0" });
+  assert.equal(stale.status, 409);
+  const conflict = (JSON.parse(stale.body) as { error: Record<string, unknown> }).error;
+  assert.deepEqual(conflict.current, { open: false, count: 3 });
+  assert.equal(conflict.revision, status.version);
+  const expectedVersion = String(status.version);
+  assert.equal((await act(`/${id}/actions/reject`, { expectedVersion })).status, 400);
+  await twice(`/${id}/actions/approve`, { expectedVersion, green: "true" });
+  const tastings = database.prepare("SELECT still_green AS green FROM beverage_tastings").all();
+  assert.deepEqual(tastings, [{ green: 1 }]);
+  const approved = await partyPage(admin, path);
+  assert.equal(approved.badge.label, "Approved");
+  assert.match(approved.review?.outcome?.href ?? "", /\/tastings\//u);
+  assert.equal(approved.review?.canReject, false);
+});
+
+void test("watching a party never extends the Admin session", async (context) => {
+  const { database, onTap } = services();
+  const porter = onTap(1, "Watched Porter");
+  const admin = await adminApp(context, database);
+  const started = await admin.post("/admin/tasting-parties", {
+    id: randomUUID(),
+    beverage: porter.beer.beverageId,
+    fill: porter.beer.id,
+  });
+  const path = started.split("?")[0]!;
+  const sessions = () => database.prepare("SELECT * FROM admin_sessions").all();
+  const before = sessions();
+  assert.equal(before.length, 1);
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * 60_000 });
+  for (const read of ["/status", "/view", "/presentation/view"])
+    assert.equal((await admin.api("GET", `/api${path}${read}`)).status, 200);
+  assert.deepEqual(sessions(), before);
+  // The page itself does, so the check above can tell.
+  await admin.get(path);
+  assert.notDeepEqual(sessions(), before);
 });

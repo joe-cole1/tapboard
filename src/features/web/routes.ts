@@ -9,10 +9,7 @@ import { registerTastings } from "./admin/tastings.ts";
 import { registerAdminNotFound } from "./admin/not-found.ts";
 import { registerPublicRoutes } from "./public-routes.ts";
 import { registerPartyRoutes } from "./party-routes.ts";
-import {
-  registerAdminTastingPartyActions,
-  registerAdminTastingPartyPages,
-} from "./admin/tasting-parties.ts";
+import { registerAdminTastingParties } from "./admin/tasting-parties.ts";
 import { registerAuthenticationRoutes } from "./authentication-routes.ts";
 import { registerAdminOverview, registerAdminEventRoutes } from "./admin/overview.ts";
 import { registerConnectionMapping } from "./admin/connection-mapping.ts";
@@ -67,7 +64,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerActivities(dependencies);
   registerAdminJudging(dependencies);
   registerPartyJudgingAdmin(dependencies);
-  registerAdminTastingPartyPages(dependencies);
+  registerAdminTastingParties(dependencies);
   registerKegPages(dependencies);
   registerKegRoomPages(dependencies);
   registerTapPages(dependencies);
@@ -93,5 +90,4 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerKegRoomMutations(dependencies);
   registerTapMutations(dependencies);
   registerTapWarsMutations(dependencies);
-  registerAdminTastingPartyActions(dependencies);
 }

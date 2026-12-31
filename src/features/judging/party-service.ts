@@ -31,6 +31,7 @@ import {
   missingJudging,
   type EvaluationSave,
 } from "./service.ts";
+import type { PartyStatus } from "../../shared/web/admin-parties.ts";
 import type {
   DiscussionRound,
   Evaluation,
@@ -144,6 +145,19 @@ export class PartyJudgingService {
 
   isUnifiedId(id: string) {
     return this.#parties.get(id)?.participantVersion === 2;
+  }
+
+  /** What changes while guests answer, for a host's page to notice that it is behind. */
+  status(id: string): PartyStatus {
+    return this.#db.withTransaction(() => {
+      if (!this.isUnifiedId(id)) return { ...this.#casual.status(id), version: null };
+      const { party, session } = this.#context(id);
+      return {
+        open: !party.endedAt,
+        count: party.totals?.responses ?? this.#parties.count(id),
+        version: session.version,
+      };
+    });
   }
 
   discussionProgress(id: string) {
@@ -569,6 +583,11 @@ export class PartyJudgingService {
         : [];
       return {
         open: !votingClosed(ctx.party, ctx.session),
+        casualOpen: !ctx.party.endedAt,
+        hasCasual: !ctx.party.endedAt || shown.casualCount > 0,
+        /** Nothing is left for the host to decide. */
+        isDecided:
+          (!!ctx.party.decision || shown.casualCount === 0) && ctx.session.decision !== "pending",
         entryNumber: ctx.session.snapshot.entry?.entryNumber,
         axes: ctx.party.beer ? axes : otherAxes,
         code: ctx.party.code,

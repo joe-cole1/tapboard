@@ -1,52 +1,18 @@
 import type { IncomingMessage } from "node:http";
 import type { EventListView, PartySummary, SoloSummary } from "../../../shared/web/admin-events.ts";
-import type { AdminBadge } from "../../../shared/web/admin.ts";
 import { calendarDate } from "../../../shared/time-zone.ts";
 import { requireUuid } from "../../../shared/validation.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import { requestUrl } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
 import { adminTabs } from "./layout.ts";
+import { isFinished, partySummaries, type PartyKind } from "./party-lists.ts";
 import { filterForm, timestampLabel } from "./presentation.ts";
 import { sendAdminShell } from "./shell.ts";
 import { registerView } from "./views.ts";
 
 const TASTINGS = "/admin/tastings";
 const JUDGING = "/admin/judging";
-
-type PartyRow = ReturnType<WebRouteDependencies["partyJudgingService"]["dashboard"]>[number];
-type Kind = "tasting" | "judging";
-
-// Parties from before tastings and judging were separate can have both. Each list shows its half.
-const has: Record<Kind, (party: PartyRow) => boolean> = {
-  tasting: ({ scoring, endedAt, casualCount }) =>
-    scoring === null || scoring === "disabled" || !endedAt || casualCount > 0,
-  judging: ({ scoring }) => scoring === "open" || scoring === "closed",
-};
-
-const isFinished: Record<Kind, (party: PartyRow) => boolean> = {
-  tasting: ({ endedAt, decision, casualCount }) => !!endedAt && (!!decision || casualCount === 0),
-  judging: ({ scoring, judgingDecision }) => scoring !== "open" && judgingDecision !== "pending",
-};
-
-function tastingBadge({ endedAt, decision, casualCount }: PartyRow): AdminBadge {
-  if (decision === "approved") return { label: "Approved", tone: "healthy" };
-  if (decision === "rejected") return { label: "Rejected", tone: "muted" };
-  if (decision === "expired") return { label: "Answers expired", tone: "muted" };
-  if (!endedAt) return { label: "Voting open", tone: "active" };
-  return casualCount === 0
-    ? { label: "No answers", tone: "muted" }
-    : { label: "Ready to review", tone: "warning" };
-}
-
-function judgingBadge({ scoring, judgingDecision }: PartyRow): AdminBadge {
-  if (judgingDecision === "approved") return { label: "Published", tone: "healthy" };
-  if (judgingDecision === "rejected") return { label: "Rejected", tone: "muted" };
-  if (scoring === "open") return { label: "Scoring open", tone: "active" };
-  return judgingDecision === "pending"
-    ? { label: "Ready to review", tone: "warning" }
-    : { label: "No scoresheets", tone: "muted" };
-}
 
 export function registerActivities(d: WebRouteDependencies) {
   const timeZone = () => d.displayService.getSettings().timeZone;
@@ -57,7 +23,7 @@ export function registerActivities(d: WebRouteDependencies) {
     }));
 
   /** The history filters, and what is left of a list after them. */
-  function history(kind: Kind, request: IncomingMessage) {
+  function history(kind: PartyKind, request: IncomingMessage) {
     const query = requestUrl(request).searchParams;
     const [beverage, status, from, through] = ["beverage", "status", "from", "through"].map(
       (name) => query.get(name) ?? "",
@@ -124,45 +90,20 @@ export function registerActivities(d: WebRouteDependencies) {
     };
   }
 
-  function parties(
-    kind: Kind,
+  const parties = (
+    kind: PartyKind,
     { finished, past }: { finished: boolean; past?: ReturnType<typeof history> },
-  ): PartySummary[] {
-    const names = new Map(beverages().map(({ id, name }) => [id, name]));
-    const zone = timeZone();
-    return d.partyJudgingService
-      .dashboard()
-      .filter((party) => has[kind](party) && isFinished[kind](party) === finished)
-      .filter((party) => {
-        if (!past) return true;
-        const decision = kind === "tasting" ? party.decision : party.judgingDecision;
-        return (
-          past.type !== "solo" &&
-          past.includes(party.beverageId, party.startedAt) &&
-          (!past.status || decision === past.status)
-        );
-      })
-      .map((party) => {
-        const href = `/admin/tasting-parties/${party.id}`;
-        const isOpen = kind === "tasting" ? !party.endedAt : party.scoring === "open";
-        const judges = party.accepted === 1 ? "1 judge" : `${party.accepted} judges`;
-        return {
-          id: party.id,
-          name: party.historicalName ?? names.get(party.beverageId) ?? "Deleted beverage",
-          href: kind === "tasting" ? href : `${href}/judging`,
-          started: timestampLabel(party.startedAt, zone),
-          badge: kind === "tasting" ? tastingBadge(party) : judgingBadge(party),
-          participants: party.participants,
-          answers: kind === "tasting" ? party.casualCount : party.sheets,
-          // A score never leaves the server while it can still sway a host who has yet to judge.
-          result:
-            kind === "judging" && finished && party.score !== null
-              ? `${party.scoreSource} ${party.score} / 50 from ${judges}`
-              : null,
-          presentationHref: isOpen ? `${href}/presentation` : null,
-        };
-      });
-  }
+  ): PartySummary[] =>
+    partySummaries(d, kind, (party) => {
+      if (isFinished[kind](party) !== finished) return false;
+      if (!past) return true;
+      const decision = kind === "tasting" ? party.decision : party.judgingDecision;
+      return (
+        past.type !== "solo" &&
+        past.includes(party.beverageId, party.startedAt) &&
+        (!past.status || decision === past.status)
+      );
+    });
 
   function solo(past?: ReturnType<typeof history>): SoloSummary[] {
     // A sheet that one judge filled in alone has no decision.

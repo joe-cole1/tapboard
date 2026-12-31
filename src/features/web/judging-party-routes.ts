@@ -24,10 +24,9 @@ import { common } from "../../shared/tasting/answers.ts";
 import { judgingFormLimits, revisionRequest } from "./admin/judging.ts";
 import { requestUrl } from "./admin/context.ts";
 import type { JudgingPage, RecoveryPage } from "../../shared/web/party.ts";
-import { DISCUSSION_SPREAD } from "../../shared/judging/scoring.ts";
 import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
-import { judgeEditor } from "./judging-view.ts";
+import { guestResult, judgeEditor } from "./judging-view.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
 
 type Dependencies = Pick<
@@ -330,15 +329,7 @@ export function registerUnifiedParties(d: Dependencies) {
                 approved: guest.phase === "approved",
               }
             : null,
-          result: result && {
-            headline: result.headline,
-            classification: result.classification,
-            count: result.count,
-            consensus: result.consensus,
-            average: result.average,
-            categories: result.categories,
-            wideSpread: result.maximum - result.minimum > DISCUSSION_SPREAD,
-          },
+          result: result && guestResult(result),
           publicationVersion: guest.publicationVersion,
           notice: q.get("saved") === "1" ? "Your evaluation is saved." : null,
         },

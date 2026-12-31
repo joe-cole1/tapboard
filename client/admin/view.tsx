@@ -19,6 +19,23 @@ export function useOpen(): (address: string, isReplaced?: boolean) => void {
   };
 }
 
+/** Runs every five seconds while the page is on screen, and as soon as it is again. */
+export function useWhileShown(run: () => void): void {
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => {
+    const isDue = () => {
+      if (!document.hidden) latest.current();
+    };
+    const timer = window.setInterval(isDue, 5000);
+    document.addEventListener("visibilitychange", isDue);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", isDue);
+    };
+  }, []);
+}
+
 /** What every page of a section gets from the shell. */
 export interface PageProps {
   api: AdminClient;

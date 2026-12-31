@@ -33,15 +33,14 @@ test("blind scoring, independent publication, lost first response and shared-dev
     await form.getByLabel("Beverage").selectOption((await option.getAttribute("value")) ?? "");
     await form.getByRole("button", { name: "Start judging session" }).click();
     await admin.getByLabel("Judging style").selectOption("18B");
-    await admin.getByRole("button", { name: "Set judging style" }).click();
-    const setup = admin.locator('form[method="post"][action="/admin/tasting-parties"]').first();
-    await setup.getByLabel("I am not judging this party").check();
+    const setup = admin.getByRole("region", { name: /^(?:Tap|Off tap)/u }).first();
+    await setup.getByRole("switch", { name: "I am not judging this session" }).check();
     await setup.getByLabel("Entry number").fill("048");
-    await setup.getByRole("button", { name: "Start party" }).click();
+    await setup.getByRole("button", { name: "Start judging session" }).click();
     const share = await admin.getByLabel("Guest link").inputValue();
     const management = new URL(admin.url()).pathname;
     const guestPath = new URL(share).pathname;
-    await admin.getByRole("link", { name: "Judging and participant access" }).click();
+    await admin.getByRole("link", { name: "BJCP judging", exact: true }).click();
 
     const guestA = await first.newPage();
     const guestB = await second.newPage();
