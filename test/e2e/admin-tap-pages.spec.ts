@@ -72,6 +72,49 @@ test("each Tap page names itself, keeps to plain words and has at most one main 
   }
 });
 
+test("each Tap tab shows only its own sections, in order, with expert settings behind one disclosure", async ({
+  page,
+}) => {
+  await signIn(page);
+  const list = (await (
+    await page.request.get("/api/admin/taps/views/list?state=assigned")
+  ).json()) as TapListView;
+  const { id } = list.taps.find(({ tapNumber }) => tapNumber === 5)!;
+  const tabs: readonly (readonly [string, readonly string[], number])[] = [
+    ["", ["Mystery Tap"], 0],
+    ["/identity", ["Identity", "Filled Keg", "Retire Tap", "Delete Tap"], 1],
+    ["/sensors", ["Sensors", "Pour detection", "Health rules"], 1],
+    ["/maintenance", ["Line maintenance"], 0],
+    ["/history", ["Fill history", "Activity"], 0],
+  ];
+  const every = tabs.flatMap(([, headings]) => headings);
+  for (const [path, headings, disclosures] of tabs) {
+    await page.goto(`/admin/taps/${id}${path}`);
+    await expect(page.locator("[data-tap-view]")).toBeVisible();
+    const shown = (await page.locator("main :is(h2, h3)").allTextContents()).map((text) =>
+      text.trim(),
+    );
+    expect(
+      shown.filter((text) => every.includes(text)),
+      path,
+    ).toEqual(headings);
+    await expect(page.locator("main details.disclosure"), path).toHaveCount(disclosures);
+  }
+  await page.goto(`/admin/taps/${id}/sensors`);
+  const advanced = page.locator("details", {
+    has: page.locator("summary", { hasText: /^Advanced settings/u }),
+  });
+  await expect(advanced.locator("h3", { hasText: "Pour detection" })).toHaveCount(1);
+  await expect(advanced.locator("h3", { hasText: "Health rules" })).toHaveCount(1);
+  // Everyday actions come first; Kick keg sits apart, last.
+  await page.goto(`/admin/taps/${id}/identity`);
+  const text = (await page
+    .locator("section", { has: page.locator("#assignment-heading") })
+    .textContent())!;
+  expect(text.indexOf("Take off tap")).toBeGreaterThan(-1);
+  expect(text.indexOf("Take off tap")).toBeLessThan(text.indexOf("Kick keg"));
+});
+
 test("the Taps list filters with one Apply, offers Clear while filtered, and one way to add the first Tap", async ({
   page,
 }) => {

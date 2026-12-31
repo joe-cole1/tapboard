@@ -1,3 +1,4 @@
+import type { TapDetailView, TapListView } from "../src/shared/web/admin-taps.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -141,6 +142,7 @@ void test(TEST_NAME, async (context) => {
     canonicalOrigin: ORIGIN,
     authService: {
       authenticateSession: (token: string) => (token === SESSION_TOKEN ? session : undefined),
+      validateSession: (token: string) => (token === SESSION_TOKEN ? session : undefined),
       authorizeCookieMutation: (input: {
         cookieHeader: string | readonly string[] | undefined;
         originHeader: string | readonly string[] | undefined | null;
@@ -285,51 +287,29 @@ void test(TEST_NAME, async (context) => {
   assert.match(displayHtml, /Beer left/);
   assert.match(displayHtml, /A Tap can choose its own on its page/);
 
-  const tapsResponse = await fetch(`${base}/admin/taps`, { headers });
+  const tapsResponse = await fetch(`${base}/api/admin/taps/views/list`, { headers });
   assert.equal(tapsResponse.status, 200);
-  const tapsHtml = await tapsResponse.text();
-  assert.match(tapsHtml, new RegExp(`href="/admin/taps/${TAP_ID}"[^>]*>Open<`));
-  assert.doesNotMatch(tapsHtml, /class="tap-card"/u);
-  assert.match(tapsHtml, /class="library-cell__preview"/u);
+  const [listed] = ((await tapsResponse.json()) as TapListView).taps;
+  assert.equal(listed?.id, TAP_ID);
+  assert.ok(listed.vessel);
 
-  const tapDetailResponse = await fetch(`${base}/admin/taps/${TAP_ID}`, { headers });
+  const tapDetailResponse = await fetch(`${base}/api/admin/taps/${TAP_ID}/view`, { headers });
   assert.equal(tapDetailResponse.status, 200);
-  const tapDetailHtml = await tapDetailResponse.text();
-  assert.match(tapDetailHtml, /On the public card/);
-  // Each metric is a switch showing its effective state. IBU is hidden for this Tap only, so
-  // it offers a reset; ABV follows the Display default and doesn't.
-  assert.match(
-    tapDetailHtml,
-    /name="showIbu" value="show" \/><button[^>]*role="switch" aria-checked="false"[\s\S]*?IBU <small[^>]*>This Tap only<\/small>/u,
-  );
-  assert.match(
-    tapDetailHtml,
-    /name="showIbu" value="inherit" \/><button[^>]*aria-label="Reset IBU to Display default"/u,
-  );
-  assert.match(
-    tapDetailHtml,
-    /name="showAbv" value="hide" \/><button[^>]*aria-checked="true"[\s\S]*?ABV <small[^>]*>Display default<\/small>/u,
-  );
-  // A reset shows only for an overridden metric (live save reveals it later without a reload).
-  assert.match(
-    tapDetailHtml,
-    /<form[^>]*data-metric-reset>(?:(?!<\/form>)[\s\S])*Reset IBU to Display default/u,
-  );
-  assert.match(
-    tapDetailHtml,
-    /<form[^>]*data-metric-reset hidden>(?:(?!<\/form>)[\s\S])*Reset ABV to Display default/u,
-  );
-  assert.match(tapDetailHtml, /href="\/admin\/display\/shared"/u);
-  assert.match(tapDetailHtml, new RegExp(`action="/admin/taps/${TAP_ID}/display"`));
-  const publicPreviewHtml = tapDetailHtml.match(
-    /<section [^>]*aria-labelledby="public-preview-heading"[\s\S]*?<\/section>/u,
-  )?.[0];
-  assert.ok(publicPreviewHtml);
-  assert.match(publicPreviewHtml, /Mystery Tap/);
-  assert.doesNotMatch(publicPreviewHtml, /Private Tap identity/);
-  assert.doesNotMatch(publicPreviewHtml, /Private Beverage identity/);
-  assert.doesNotMatch(publicPreviewHtml, /private-card-id/);
-  assert.doesNotMatch(publicPreviewHtml, /private-fill-id/);
+  const { tap } = (await tapDetailResponse.json()) as Extract<TapDetailView, { tab: "card" }>;
+  // Each metric shows its effective state. IBU is hidden for this Tap only, so the page offers a
+  // reset; ABV follows the Display default and doesn't (tap-detail-regroup.spec.ts).
+  const metric = (name: string) => {
+    const { label, shown, overridden } = tap.cardMetrics.find(({ field }) => field === name)!;
+    return { label, shown, overridden };
+  };
+  assert.deepEqual(metric("showIbu"), { label: "IBU", shown: false, overridden: true });
+  assert.deepEqual(metric("showAbv"), { label: "ABV", shown: true, overridden: false });
+  const publicPreview = JSON.stringify(tap.publicPreview);
+  assert.match(publicPreview, /Mystery Tap/);
+  assert.doesNotMatch(publicPreview, /Private Tap identity/);
+  assert.doesNotMatch(publicPreview, /Private Beverage identity/);
+  assert.doesNotMatch(publicPreview, /private-card-id/);
+  assert.doesNotMatch(publicPreview, /private-fill-id/);
 
   async function post(path: string, values: Readonly<Record<string, string>>, csrf = CSRF_TOKEN) {
     return fetch(`${base}${path}`, {
