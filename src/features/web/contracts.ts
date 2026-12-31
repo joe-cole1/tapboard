@@ -200,6 +200,8 @@ export type RegisterKegRoomPagesDependencies = Pick<
 export type RegisterKegPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
+  | "publicShell"
+  | "idempotency"
   | "dashboardService"
   | "displayService"
   | "fillService"
@@ -207,7 +209,6 @@ export type RegisterKegPagesDependencies = Pick<
   | "kegService"
   | "logger"
   | "maintenanceService"
-  | "renderer"
   | "router"
 >;
 export type RegisterTapPagesDependencies = Pick<
@@ -242,7 +243,6 @@ export type RegisterScalePagesDependencies = Pick<
   | "fillService"
   | "kegService"
   | "logger"
-  | "renderer"
   | "router"
   | "scaleService"
   | "tapService"
@@ -354,12 +354,13 @@ export type RegisterKegRoomMutationsDependencies = Pick<
 export type RegisterKegMutationsDependencies = Pick<
   WebRouteDependencies,
   | "authService"
+  | "publicShell"
+  | "idempotency"
   | "canonicalOrigin"
   | "displayService"
   | "kegService"
   | "logger"
   | "maintenanceService"
-  | "renderer"
   | "router"
 >;
 export type RegisterTapMutationsDependencies = Pick<

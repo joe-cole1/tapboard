@@ -18,7 +18,7 @@ import {
   type AdminPageRequest,
   type RefusedForm,
 } from "./http.ts";
-import { renderAdmin } from "./layout.ts";
+import { adminTabs, renderAdmin } from "./layout.ts";
 import {
   relativeTimeLabel,
   timestampLabel,
@@ -123,6 +123,7 @@ export function registerEquipmentPages(dependencies: RegisterEquipmentPagesDepen
       "Equipment",
       EQUIPMENT_PATH,
       {
+        tabs: adminTabs("equipment", EQUIPMENT_PATH),
         equipment: equipmentService.list().map((equipment) => ({
           name: equipment.name,
           href: equipmentPath(equipment.id),

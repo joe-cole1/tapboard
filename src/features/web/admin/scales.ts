@@ -12,11 +12,12 @@ import {
   type ScaleReading,
 } from "../../../shared/scales/weighing.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
+import type { ScaleReadout } from "../../../shared/web/admin-taps.ts";
+import type { KegWeighView } from "../../../shared/web/admin-kegs.ts";
 import type { RegisterScalePagesDependencies } from "../contracts.ts";
 import { actor, cookieValue, requestUrl } from "./context.ts";
 import { invalidForm } from "./forms.ts";
-import { registerAdminAction, registerAdminGet } from "./http.ts";
-import { renderAdmin } from "./layout.ts";
+import { registerAdminGet } from "./http.ts";
 import { sendAdminShell } from "./shell.ts";
 import { tapPagePath } from "./tap-detail.ts";
 import {
@@ -62,7 +63,7 @@ function ageLabel(ageMs: number): string {
 }
 
 /** The big number on a weighing page, and whether to believe it. */
-function liveReading(reading: ScaleReading, system: UnitSystem, offFromG?: number) {
+function liveReading(reading: ScaleReading, system: UnitSystem, offFromG?: number): ScaleReadout {
   if (reading.state === "silent")
     return {
       weight: "—",
@@ -124,77 +125,75 @@ function registerWeighing(dependencies: RegisterScalePagesDependencies): void {
     return scale;
   };
 
+  function view(id: string, query: URLSearchParams): KegWeighView {
+    const { keg } = kegService.getKeg(id);
+    const system = unitsOf(displayService);
+    const page = `${kegPath(keg.id)}/weigh`;
+    const scales = scaleService.forKeg(keg.id);
+    const scale =
+      scales.find((item) => item.tapId === query.get("tap")) ??
+      (scales.length === 1 ? scales[0] : undefined);
+    const weightG = numberIn(query, "weight");
+    const text = (grams: number) => measurementText("weight", grams, system);
+    const answer =
+      weightG === null
+        ? null
+        : checkEmptyWeight({ capacityMl: keg.capacityMl, savedG: keg.currentTareG, weightG });
+    return {
+      documentTitle: `Weigh Keg ${keg.kegNumber} · Kegs`,
+      keg: { id: keg.id, number: keg.kegNumber },
+      holds:
+        fillService.listFills({ kegId: keg.id }).find((fill) => fill.state !== "ended")
+          ?.beverageName ?? null,
+      saved: { grams: keg.currentTareG, label: text(keg.currentTareG) },
+      choices: scales.map((item) => ({
+        label: scaleName(item),
+        detail: item.kegId === null ? item.sourceName : `${item.sourceName}, where this keg is`,
+        href: withQuery(page, { tap: item.tapId }),
+      })),
+      scale:
+        scale === undefined
+          ? null
+          : {
+              tapId: scale.tapId,
+              name: scaleName(scale),
+              href: withQuery(page, { tap: scale.tapId }),
+              checkHref: scalePath(scale.tapId),
+            },
+      reading:
+        scale === undefined || weightG !== null
+          ? null
+          : liveReading(scaleService.weigh(scale), system),
+      found:
+        scale === undefined || weightG === null
+          ? null
+          : {
+              grams: Math.round(weightG),
+              label: text(weightG),
+              difference:
+                Math.round(weightG) === Math.round(keg.currentTareG)
+                  ? "the same as saved"
+                  : `${text(Math.abs(weightG - keg.currentTareG))} ${weightG > keg.currentTareG ? "heavier" : "lighter"} than saved`,
+              isRough: query.get("rough") === "1",
+              mustConfirm: answer === "ask",
+              refusal: refusalOf(answer),
+            },
+    };
+  }
+
   registerAdminGet(
     dependencies,
     "/admin/keg-room/kegs/:id/weigh",
-    (request, response, context, params) => {
-      const { keg } = kegService.getKeg(params.id ?? "");
-      const system = unitsOf(displayService);
-      const query = requestUrl(request).searchParams;
-      const scales = scaleService.forKeg(keg.id);
-      const scale =
-        scales.find((item) => item.tapId === query.get("tap")) ??
-        (scales.length === 1 ? scales[0] : undefined);
-      const weightG = numberIn(query, "weight");
-      const holds = fillService
-        .listFills({ kegId: keg.id })
-        .find((fill) => fill.state !== "ended")?.beverageName;
-      const text = (grams: number) => measurementText("weight", grams, system);
-      const answer =
-        weightG === null
-          ? null
-          : checkEmptyWeight({ capacityMl: keg.capacityMl, savedG: keg.currentTareG, weightG });
-      renderAdmin(
-        dependencies,
-        response,
-        request,
-        context,
-        "/admin/keg-weigh",
-        "Weigh the empty keg",
-        "/admin/keg-room/kegs",
-        {
-          documentTitle: `Weigh Keg ${keg.kegNumber} · Keg Room`,
-          breadcrumbParents: [
-            { label: "Kegs", href: "/admin/keg-room/kegs" },
-            { label: `Keg ${keg.kegNumber}`, href: kegPath(keg.id) },
-          ],
-          keg: { id: keg.id, number: keg.kegNumber, href: kegPath(keg.id), holds: holds ?? null },
-          saved: { grams: keg.currentTareG, label: text(keg.currentTareG) },
-          choices: scales.map((item) => ({
-            label: scaleName(item),
-            detail: item.kegId === null ? item.sourceName : `${item.sourceName}, where this keg is`,
-            href: withQuery(`${kegPath(keg.id)}/weigh`, { tap: item.tapId }),
-          })),
-          scale:
-            scale === undefined
-              ? null
-              : {
-                  tapId: scale.tapId,
-                  name: scaleName(scale),
-                  checkHref: scalePath(scale.tapId),
-                  href: weighPath(params, { tap: scale.tapId }),
-                },
-          reading: scale === undefined ? null : liveReading(scaleService.weigh(scale), system),
-          found:
-            weightG === null || scale === undefined
-              ? null
-              : {
-                  grams: Math.round(weightG),
-                  label: text(weightG),
-                  rough: query.get("rough") === "1",
-                  ask: answer === "ask",
-                  difference:
-                    Math.round(weightG) === Math.round(keg.currentTareG)
-                      ? "the same as saved"
-                      : `${text(Math.abs(weightG - keg.currentTareG))} ${weightG > keg.currentTareG ? "heavier" : "lighter"} than saved`,
-                  refusal: refusalOf(answer),
-                },
-        },
-      );
+    (_request, response, _context, params) => {
+      kegService.getKeg(params.id ?? "");
+      sendAdminShell(dependencies, response);
     },
   );
+  registerView(dependencies, "/api/admin/kegs/:id/view/weigh", (params, request) =>
+    view(params.id!, requestUrl(request).searchParams),
+  );
 
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/kegs/:id/weigh/read",
     weighPath,
@@ -210,9 +209,10 @@ function registerWeighing(dependencies: RegisterScalePagesDependencies): void {
         notice: "Weight read. Check it, then save.",
       };
     },
+    { apiPath: "/api/admin/kegs/:id/actions/weigh-read" },
   );
 
-  registerAdminAction(dependencies, "/admin/kegs/:id/weigh", weighPath, (form, context, params) => {
+  registerFormAction(dependencies, "/admin/kegs/:id/weigh", weighPath, (form, context, params) => {
     const { keg } = kegService.getKeg(params.id!);
     const weightG = numberIn(formValues(form), "weight");
     if (weightG === null) return invalidForm("Weigh the keg again.", "weight");
@@ -256,7 +256,7 @@ function refusalOf(answer: ReturnType<typeof checkEmptyWeight> | null): string |
 }
 
 function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void {
-  const { displayService, scaleService, tapService } = dependencies;
+  const { displayService, kegService, scaleService, tapService } = dependencies;
 
   /** The scale, if it can be checked now. Under a keg, only once the Tap's level is paused. */
   const scaleFor = (tapId: string, key: string | undefined, sourceId?: string): Scale => {
@@ -388,16 +388,26 @@ function registerScaleCheck(dependencies: RegisterScalePagesDependencies): void 
     const query = requestUrl(request).searchParams;
     assertWorkspace(query.get("workspace"), dependencies.publicShell?.workspace ?? "live");
     const tap = tapService.getTap(query.get("tap") ?? "");
+    const keg = query.has("keg") ? kegService.getKeg(query.get("keg")).keg : null;
     const source = query.get("source") ?? "";
     const key = query.get("on");
     const expected = numberIn(query, "known") ?? undefined;
     const system = unitsOf(displayService);
     const token = cookieValue(request, parseSessionCookie)!;
-    const read = () => {
+    // Null once the page has to choose its scale again.
+    const current = (): ScaleReadout | null => {
+      if (keg !== null) {
+        const scale = scaleService.forKeg(keg.id).find((item) => item.tapId === tap.id);
+        return scale === undefined ? null : liveReading(scaleService.weigh(scale), system);
+      }
+      const scale = scaleService.forTap(tap.id, source);
+      return scale === undefined || scale.key !== key
+        ? null
+        : checkReading(scale, system, expected);
+    };
+    const read = (): { reading: ScaleReadout | null } => {
       try {
-        const scale = scaleService.forTap(tap.id, source);
-        if (scale === undefined || scale.key !== key) return { reading: null };
-        return { reading: checkReading(scale, system, expected) };
+        return { reading: current() };
       } catch (error) {
         reportFailure(error, {
           operation: "admin.scale.reading",

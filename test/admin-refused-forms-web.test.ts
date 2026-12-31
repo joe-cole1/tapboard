@@ -5,31 +5,29 @@ import { connectionsBadge } from "../src/features/web/admin/connection-presentat
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
-/** The value a refused page's text field comes back with. */
-const typed = (page: string, name: string): string | undefined =>
-  new RegExp(`<input[^>]*name="${name}"[^>]*?value="([^"]*)"`, "u").exec(page)?.[1];
-
-void test("a refused Add form comes back with everything typed, in the units it was typed in", async (context) => {
+void test("a refused Add form leads back to its page with the reason, and names the field", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   await admin.post("/admin/kegs/create", { kegNumber: "1", capacityMl: "5", units: "us" });
 
-  const keg = await admin.submit("/admin/kegs/create", {
+  // An older page's form post leads to the Add page with the reason. The page's own form keeps what
+  // was typed, which admin-kegs.spec.ts and admin-beverage-pages.spec.ts cover.
+  const typedKeg = {
     kegNumber: "1",
     label: "Dented",
     capacityMl: "2.5",
     currentTareG: "9",
     units: "us",
-  });
+  };
+  assert.equal(
+    decodeURIComponent(await admin.post("/admin/kegs/create", typedKeg)),
+    "/admin/keg-room/kegs/new?error=There is already a Keg with this number.",
+  );
+  const keg = await admin.api("POST", "/api/admin/kegs/actions/create", typedKeg);
   assert.equal(keg.status, 409);
   assert.match(keg.body, /already a Keg with this number/u);
-  assert.deepEqual(
-    ["kegNumber", "label", "capacityMl", "currentTareG"].map((name) => typed(keg.body, name)),
-    ["1", "Dented", "2.5", "9"],
-  );
+  assert.equal(database.prepare<[], { n: number }>("SELECT count(*) AS n FROM kegs").get()!.n, 1);
 
-  // An older page's form post leads to the Add page with the reason. The page's own form keeps what
-  // was typed, which admin-beverage-pages.spec.ts covers.
   const typedBeverage = {
     name: "Typed Cider",
     beverageType: "cider",

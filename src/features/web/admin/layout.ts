@@ -179,8 +179,14 @@ const ADMIN_TABS = {
     label: "Keg Room",
     items: [
       { label: "Filled Kegs", href: "/admin/keg-room" },
-      { label: "Kegs", href: "/admin/keg-room/kegs" },
       { label: "History", href: "/admin/keg-room?state=ended" },
+    ],
+  },
+  equipment: {
+    label: "Equipment",
+    items: [
+      { label: "Kegs", href: "/admin/keg-room/kegs" },
+      { label: "Other equipment", href: "/admin/equipment" },
     ],
   },
   display: {

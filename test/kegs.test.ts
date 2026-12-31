@@ -16,6 +16,7 @@ import { createFillService } from "../src/features/fills/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import type { KegCorrectionEvent } from "../src/features/kegs/types.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { keg as kegPage } from "./fixtures/keg-room-views.ts";
 
 const quietLogger = createLogger({ sink: () => undefined });
 const CANONICAL_ORIGIN = "http://127.0.0.1:3000";
@@ -672,14 +673,14 @@ void test("Keg deletion is blocked while holding an un-ended Filled Keg and casc
 
   // Real-app Admin web & JSON Admin API checks
   const admin = await adminApp(context, database);
-  const blockedPage = await admin.get(`/admin/keg-room/kegs/${kegActive.id}`);
-  assert.match(
-    blockedPage,
-    /Keg 10 holds a Filled Keg that is still in use, so it can&#39;t be deleted\./,
-  );
-  assert.match(blockedPage, new RegExp(`/admin/keg-room/fills/${activeFill.id}`));
-  assert.match(blockedPage, /Open the Filled Keg/);
-  assert.doesNotMatch(blockedPage, />Delete Keg<\/button>/);
+  // admin-kegs.spec.ts checks that the page shows the blocker in place of the form.
+  assert.deepEqual((await kegPage(admin, kegActive.id)).deletion.blockers, [
+    {
+      text: "Keg 10 holds a Filled Keg that is still in use, so it can't be deleted.",
+      linkLabel: "Open the Filled Keg",
+      href: `/admin/keg-room/fills/${activeFill.id}`,
+    },
+  ]);
 
   const blockedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
     confirmation: "Keg 10 — Serving Keg",
@@ -716,9 +717,9 @@ void test("Keg deletion is blocked while holding an un-ended Filled Keg and casc
 
   // Once the fill is kicked (ended), the Keg page shows the form and deleting cascades the ended fill
   await fillService.kickFill(activeFill.id, { reason: "Kicked" });
-  const unblockedPage = await admin.get(`/admin/keg-room/kegs/${kegActive.id}`);
-  assert.match(unblockedPage, /This also deletes .*1 Filled Keg with its pours and ratings\./);
-  assert.match(unblockedPage, />Delete Keg<\/button>/);
+  const { deletion } = await kegPage(admin, kegActive.id);
+  assert.match(deletion.impact, /This also deletes .*1 Filled Keg with its pours and ratings\./);
+  assert.deepEqual(deletion.blockers, []);
 
   const deletedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
     confirmation: "Keg 10 — Serving Keg",

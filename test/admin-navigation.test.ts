@@ -61,11 +61,10 @@ void test("tabs mark exactly the current page", () => {
     tabs.items.map((item) => [item.label, item.current]),
     [
       ["Filled Kegs", false],
-      ["Kegs", false],
       ["History", true],
     ],
   );
-  for (const section of ["keg-room", "display", "logs"] as const) {
+  for (const section of ["keg-room", "equipment", "display", "logs"] as const) {
     const first = adminTabs(section, adminTabs(section, "").items[0]!.href);
     assert.equal(first.items.filter((item) => item.current).length, 1, section);
   }

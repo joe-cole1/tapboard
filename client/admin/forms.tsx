@@ -45,6 +45,7 @@ export interface FormBindings {
 
 export const primary = "button button--primary button--touch";
 export const secondary = "button button--secondary button--touch";
+export const danger = "button button--danger button--touch";
 
 export function AdminLink({
   href,

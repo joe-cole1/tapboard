@@ -4,7 +4,7 @@ const PAGES = [
   /^\/admin\/sections\/(?:events|insights|display|hardware|sandbox)$/u,
   /^\/admin\/taps(?:\/[^/]+(?:\/(?:identity|sensors|maintenance|history|swap|scale))?)?$/u,
   /^\/admin\/beverages(?:\/[^/]+(?:\/(?:presentation|usage|recipe|flavor|delete|taste|tastings\/[^/]+))?)?$/u,
-  /^\/admin\/keg-room(?:\/fills\/[^/]+)?$/u,
+  /^\/admin\/keg-room(?:\/fills\/[^/]+|\/kegs(?:\/[^/]+(?:\/weigh)?)?)?$/u,
 ];
 
 export const isAdminPage = (path: string): boolean => PAGES.some((page) => page.test(path));

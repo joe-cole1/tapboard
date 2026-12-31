@@ -8,6 +8,7 @@ import {
   Badge,
   Breadcrumb,
   Choice,
+  danger,
   Field,
   primary,
   secondary,
@@ -15,8 +16,6 @@ import {
   type FormBindings,
 } from "./forms.tsx";
 import { Confirmation, Ratings, Section, Tabs } from "./parts.tsx";
-
-const danger = "button button--danger button--touch";
 
 type Tab<Name extends BeverageDetailView["tab"]> = FormBindings & {
   view: Extract<BeverageDetailView, { tab: Name }>;

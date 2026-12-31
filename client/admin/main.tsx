@@ -8,6 +8,7 @@ import { PhoneTag } from "./PhoneTag.tsx";
 import { Beverages } from "./Beverages.tsx";
 import { Home } from "./Home.tsx";
 import { KegRoom } from "./KegRoom.tsx";
+import { Kegs } from "./Kegs.tsx";
 import { Taps } from "./Taps.tsx";
 import { isAdminPage, withoutMessage } from "./navigation.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
@@ -20,8 +21,10 @@ interface Section {
   label: string;
   /** The pages of a section that only leads to others. */
   links?: readonly (readonly [string, string])[];
-  /** A section that is a page of its own, with everything below it. */
+  /** Pages of this section, with everything below them. */
   Page?: (props: PageProps) => VNode;
+  /** Where those pages are, when that is not below the section itself. */
+  pagePath?: string;
 }
 
 const sections: readonly Section[] = [
@@ -53,17 +56,22 @@ const sections: readonly Section[] = [
     label: "Hardware & Settings",
     links: [
       ["Connections", "/admin/connections"],
-      ["Equipment", "/admin/equipment"],
+      ["Equipment", "/admin/keg-room/kegs"],
       ["System settings", "/admin/system"],
       ["Activity log", "/admin/logs"],
     ],
+    // Kegs are Equipment, and keep the address from when they were part of Keg Room.
+    pagePath: "/admin/keg-room/kegs",
+    Page: Kegs,
   },
   { path: "/admin/sections/sandbox", label: "Sandbox", links: [["Simulator", "/admin/simulator"]] },
 ];
 
 function sectionOf(path: string): Section | undefined {
   if (!isAdminPage(path)) return undefined;
-  return sections.findLast((item) => path === item.path || path.startsWith(item.path + "/"));
+  return sections.findLast(({ path: own, pagePath }) =>
+    [own, pagePath].some((start) => path === start || path.startsWith(`${start}/`)),
+  );
 }
 
 /** Asks before a link, Back or closing the page drops something typed and not saved. */
@@ -185,7 +193,7 @@ function AdminShell({
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const section = sectionOf(path);
   const home = section?.path === "/admin";
-  const Page = section?.Page;
+  const Page = section?.path === path && section.links ? undefined : section?.Page;
   const tag = /^\/(t|k)\/([^/]+)$/u.exec(path);
   const issue = path === initialPath ? page.issue : undefined;
   const title =

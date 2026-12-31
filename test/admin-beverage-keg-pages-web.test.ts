@@ -9,7 +9,9 @@ import {
   openDatabase,
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
+import type { ApiError } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { keg as kegPage, kegList } from "./fixtures/keg-room-views.ts";
 import { beverageTab, newBeverage } from "./fixtures/beverage-views.ts";
 
 function services(database: DatabaseConnection) {
@@ -43,14 +45,6 @@ function linkedBeverage(database: DatabaseConnection) {
 }
 
 /** The `<section>` whose heading has this id, or "" when the page has none. */
-function section(html: string, headingId: string): string {
-  return (
-    new RegExp(`<section[^>]*aria-labelledby="${headingId}"[\\s\\S]*?</section>`, "u").exec(
-      html,
-    )?.[0] ?? ""
-  );
-}
-
 void test("the Beverage page is six link tabs, and each form returns to its own tab", async (context) => {
   const database = openDatabase(":memory:");
   const { beverages, kegs } = services(database);
@@ -322,22 +316,15 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   const action = `/admin/kegs/${keg.id}/update`;
   const current = () => kegs.getKeg(keg.id);
 
-  // Everyday forms are open; tare sits behind the one Advanced settings disclosure
-  // (Permanent deletion is replaced by a linked blocker while Keg 4 holds an active fill; empty Keg 5 has both).
-  const html = await admin.get(page);
-  assert.match(html, /<h1>Keg 4 — Old label<\/h1>/u);
-  assert.equal(html.match(/<details class="disclosure">/gu)?.length, 1);
-  assert.equal(
-    (await admin.get(`/admin/keg-room/kegs/${empty.id}`)).match(/<details class="disclosure">/gu)
-      ?.length,
-    2,
-  );
-  assert.match(html, /<summary id="keg-advanced-heading">Advanced settings/u);
-  assert.ok(html.indexOf('name="capacityMl"') < html.indexOf("Advanced settings"));
-  assert.ok(html.indexOf('name="currentTareG"') > html.indexOf("Advanced settings"));
-  assert.match(section(html, "keg-details-heading"), /Kegged Kölsch<\/a> · Available/u);
+  // Deletion is replaced by a linked blocker while Keg 4 holds an active fill. admin-kegs.spec.ts
+  // reads the page's sections, and which of them are closed.
+  const view = await kegPage(admin, keg.id);
+  assert.equal(view.title, "Keg 4 — Old label");
+  assert.equal(view.deletion.blockers.length, 1);
+  assert.deepEqual((await kegPage(admin, empty.id)).deletion.blockers, []);
+  assert.deepEqual([view.holds?.label, view.holds?.state], ["Kegged Kölsch", "Available"]);
 
-  // Without JavaScript the label form saves on its own (it used to fail on a missing number).
+  // An older page's label form saves on its own (it used to fail on a missing number).
   const labelled = await admin.post(action, { updatedAt: current().keg.updatedAt, label: "New" });
   assert.match(labelled, new RegExp(`^${page}\\?notice=`, "u"));
   assert.equal(current().keg.label, "New");
@@ -402,9 +389,45 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   assert.equal(staleLabel.status, 409);
 
   // Kegs list: the corny keg icon, filled for the keg with a Fill and empty for the other.
-  const list = await admin.get("/admin/keg-room/kegs");
-  const row = (id: string) =>
-    new RegExp(`<tr>(?:(?!</tr>)[\\s\\S])*?/admin/keg-room/kegs/${id}"`, "u").exec(list)?.[0] ?? "";
-  assert.match(row(keg.id), /data-graphic-id="corny_keg"[^>]*data-rendered-fill-percent="100"/u);
-  assert.match(row(empty.id), /data-graphic-id="corny_keg"[^>]*data-rendered-fill-percent="0"/u);
+  const { kegs: list } = await kegList(admin);
+  const drawn = (id: string) => {
+    const vessel = list.find((item) => item.id === id)?.vessel;
+    return [vessel?.graphic.id, vessel?.fillPercent];
+  };
+  assert.deepEqual(drawn(keg.id), ["corny_keg", 100]);
+  assert.deepEqual(drawn(empty.id), ["corny_keg", 0]);
+});
+
+void test("a Keg form that is behind another device's change saves nothing, whatever it changes", async (context) => {
+  const database = openDatabase(":memory:");
+  const { kegs } = services(database);
+  const { id, updatedAt } = kegs.createKeg({ kegNumber: 4, capacityMl: 19_000 });
+  const admin = await adminApp(context, database);
+  const save = async (form: Record<string, string>) => {
+    const { status, body } = await admin.api("POST", `/api/admin/kegs/${id}/actions/update`, form);
+    return { status, body: JSON.parse(body) as { revision?: string; error?: ApiError } };
+  };
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  const label = await save({ updatedAt, label: "Dented" });
+  assert.equal(label.status, 200);
+  const { revision } = label.body;
+  assert.notEqual(revision, updatedAt);
+  for (const form of [
+    { label: "Old" },
+    { kegNumber: "5", capacityMl: "19", isActive: "true", units: "metric" },
+    { kegNumber: "4", capacityMl: "19", isActive: "false", units: "metric" },
+    { currentTareG: "4.1", reason: "", units: "metric" },
+  ]) {
+    const refused = await save({ updatedAt, ...form });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error?.code, "keg.changed");
+    assert.equal(refused.body.error?.revision, revision, "the form learns what it lost to");
+  }
+  const { keg } = kegs.getKeg(id);
+  assert.deepEqual([keg.label, keg.kegNumber, keg.isActive], ["Dented", 4, true]);
+  assert.equal(
+    (await save({ updatedAt: revision!, currentTareG: "4.1", reason: "", units: "metric" })).status,
+    200,
+  );
+  assert.equal(kegs.getKeg(id).keg.currentTareG, 4_100);
 });

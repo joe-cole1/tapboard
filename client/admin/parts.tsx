@@ -10,6 +10,8 @@ import type {
   PageTabs,
   RatingsTable,
 } from "../../src/shared/web/admin.ts";
+import type { KegDrawing } from "../../src/shared/web/admin-keg-room.ts";
+import { VesselSvg } from "../shared/components/VesselSvg.tsx";
 import { AdminLink, Badge, Field, primary, secondary } from "./forms.tsx";
 
 export function Tabs({ tabs }: { tabs: PageTabs }) {
@@ -263,5 +265,16 @@ export function Ratings({ caption, table }: { caption: string; table: RatingsTab
         ))}
       </tbody>
     </table>
+  );
+}
+
+export function KegPicture({ vessel }: { vessel: KegDrawing }) {
+  return (
+    <VesselSvg
+      graphic={vessel.graphic}
+      color={vessel.displayColor}
+      label={vessel.accessibleLabel}
+      fillPercent={vessel.fillPercent}
+    />
   );
 }

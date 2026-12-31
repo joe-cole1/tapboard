@@ -5,6 +5,7 @@ import {
   ActionForm,
   Badge,
   Choice,
+  danger,
   Field,
   secondary,
   Breadcrumb,
@@ -241,7 +242,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
         action={action + "/" + method}
         fields={fields}
         label={label}
-        submitClass="button button--danger button--touch"
+        submitClass={danger}
       >
         {method === "delete" && (
           <Confirmation name="confirmation" value={identity.confirmationLabel} />
@@ -398,7 +399,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                   action={`/api${base}/swap`}
                   fields={{ current: active.fillId, next: "none" }}
                   label="Kick keg"
-                  submitClass="button button--danger button--touch"
+                  submitClass={danger}
                 >
                   <Toggle name="confirmKick" required>
                     Kick this keg for good.

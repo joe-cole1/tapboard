@@ -89,6 +89,11 @@
     vertical-align: middle;
   }
 
+  /* The guest dashboard's own limit is much taller than a row, and a keg is a tall drawing. */
+  .admin-console .library-cell__preview .tap-graphic {
+    max-height: 100%;
+  }
+
   .admin-console .header-row {
     align-items: center;
   }

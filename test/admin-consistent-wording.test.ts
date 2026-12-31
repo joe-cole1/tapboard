@@ -13,7 +13,7 @@ import { filterForm, timestampLabel } from "../src/features/web/admin/presentati
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
-import { kegRoom } from "./fixtures/keg-room-views.ts";
+import { kegList, kegRoom } from "./fixtures/keg-room-views.ts";
 import { beverageList, newBeverage } from "./fixtures/beverage-views.ts";
 import { tapList } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
@@ -97,7 +97,7 @@ void test("a filter form offers Clear only while filtered and marks the current 
 void test("every list filter renders one Apply button and the same form", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  for (const path of ["/admin/keg-room/kegs", "/admin/logs", "/admin/connections"]) {
+  for (const path of ["/admin/logs", "/admin/connections"]) {
     const html = await admin.get(path);
     const forms = html.match(/<form class="form filter-form"[\s\S]*?<\/form>/gu) ?? [];
     assert.equal(forms.length, 1, path);
@@ -114,6 +114,8 @@ void test("every list filter renders one Apply button and the same form", async 
   assert.equal((await beverageList(admin, "?q=ipa")).filter.clearHref, "/admin/beverages");
   assert.equal((await tapList(admin)).filter.clearHref, null);
   assert.equal((await kegRoom(admin)).filter.clearHref, null);
+  assert.equal((await kegList(admin)).filter.clearHref, null);
+  assert.equal((await kegList(admin, "?status=inactive")).filter.clearHref, "/admin/keg-room/kegs");
   assert.equal((await kegRoom(admin, "?state=on_tap")).filter.clearHref, "/admin/keg-room");
   const retired = (await tapList(admin, "?state=retired")).filter;
   assert.equal(retired.clearHref, "/admin/taps");
@@ -155,7 +157,7 @@ void test("Admin and public pages carry the favicon and theme-color, and the ico
 void test("sidebar group labels are not headings, so each page's <h1> comes first", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const html = await admin.get("/admin/keg-room/kegs");
+  const html = await admin.get("/admin/equipment");
   const headings = [...html.matchAll(/<h([1-6])\b/gu)].map((match) => match[1]);
   assert.equal(headings[0], "1");
   assert.equal(headings.filter((level) => level === "1").length, 1);

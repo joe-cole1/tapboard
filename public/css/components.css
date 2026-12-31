@@ -284,6 +284,7 @@
     padding: var(--space-3) var(--space-4);
     background: var(--surface-raised);
     border-left: 4px solid var(--success);
+    overflow-wrap: anywhere;
   }
   .warning {
     border-left-color: var(--warning);

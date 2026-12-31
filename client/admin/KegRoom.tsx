@@ -2,18 +2,17 @@ import { useLayoutEffect, useRef } from "preact/hooks";
 import type {
   FilledKegSummary,
   FilledKegView,
-  KegDrawing,
   KegRoomView,
   NewFilledKegView,
   PourHistoryView,
 } from "../../src/shared/web/admin-keg-room.ts";
-import { VesselSvg } from "../shared/components/VesselSvg.tsx";
 import {
   ActionForm,
   AdminLink,
   Badge,
   Breadcrumb,
   Choice,
+  danger,
   Field,
   secondary,
   Toggle,
@@ -24,6 +23,7 @@ import {
   Blockers,
   Confirmation,
   FilterForm,
+  KegPicture,
   Pagination,
   Ratings,
   Section,
@@ -34,7 +34,6 @@ import { AdminView, type PageProps } from "./view.tsx";
 const LIST = "/admin/keg-room";
 const API = "/api/admin/keg-room/views";
 const KEG_ROOM = { label: "Keg Room", href: LIST };
-const danger = "button button--danger button--touch";
 
 const filledKegPath = (id: string) => `${LIST}/fills/${id}`;
 const actions = (id: string) => `/api/admin/fills/${id}/actions`;
@@ -67,17 +66,6 @@ export function KegRoom(page: PageProps) {
     >
       {(view, bindings) => <FilledKeg view={view} {...bindings} />}
     </AdminView>
-  );
-}
-
-function KegPicture({ vessel }: { vessel: KegDrawing }) {
-  return (
-    <VesselSvg
-      graphic={vessel.graphic}
-      color={vessel.displayColor}
-      label={vessel.accessibleLabel}
-      fillPercent={vessel.fillPercent}
-    />
   );
 }
 

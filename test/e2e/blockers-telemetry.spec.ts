@@ -53,17 +53,20 @@ for (const javaScriptEnabled of [true, false]) {
     await remove.getByRole("link", { name: "Change Tap 1's sensors" }).click();
     await expect(page).toHaveURL(/\/admin\/taps\/[^/]+\/sensors$/u);
 
-    await page.goto("/admin/keg-room/kegs");
-    await page.getByRole("link", { name: "Open Keg 2 — Measured fixture keg" }).click();
-    const kegDeletion = page.locator("section", {
-      has: page.getByRole("heading", { name: "Delete Keg" }),
-    });
-    await expect(kegDeletion).toContainText(
-      "Keg 2 holds a Filled Keg that is still in use, so it can't be deleted.",
-    );
-    await expect(kegDeletion.getByRole("button", { name: "Delete Keg" })).toHaveCount(0);
-    await kegDeletion.getByRole("link", { name: "Open the Filled Keg" }).click();
-    await expect(page).toHaveURL(/\/admin\/keg-room\/fills\/[^/]+$/u);
+    // Tap and Keg pages are Preact pages, which need JavaScript.
+    if (javaScriptEnabled) {
+      await page.goto("/admin/keg-room/kegs");
+      await page.getByRole("link", { name: "Open Keg 2 — Measured fixture keg" }).click();
+      const kegDeletion = page.locator("section", {
+        has: page.getByRole("heading", { name: "Delete Keg" }),
+      });
+      await expect(kegDeletion).toContainText(
+        "Keg 2 holds a Filled Keg that is still in use, so it can't be deleted.",
+      );
+      await expect(kegDeletion.getByRole("button", { name: "Delete Keg" })).toHaveCount(0);
+      await kegDeletion.getByRole("link", { name: "Open the Filled Keg" }).click();
+      await expect(page).toHaveURL(/\/admin\/keg-room\/fills\/[^/]+$/u);
+    }
 
     await page.goto("/admin/connections");
     await page.getByRole("link", { name: "Add connection" }).click();

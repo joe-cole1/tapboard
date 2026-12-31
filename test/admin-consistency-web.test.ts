@@ -18,7 +18,7 @@ import {
 import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
 import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
-import { kegRoom, newFilledKeg } from "./fixtures/keg-room-views.ts";
+import { kegList, kegRoom, newFilledKeg } from "./fixtures/keg-room-views.ts";
 import { NOT_ON_SCREEN } from "./fixtures/screen-words.ts";
 import { adminViewPath } from "./fixtures/admin-views.ts";
 import { beverageList, beverageTab, tasteForm } from "./fixtures/beverage-views.ts";
@@ -176,9 +176,9 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
   return [
     ["/admin/keg-room", "Keg Room", "Keg Room"],
     ["/admin/keg-room?state=ended", "History · Keg Room", "Keg Room"],
-    ["/admin/keg-room/kegs", "Kegs · Keg Room", "Kegs"],
-    ["/admin/keg-room/kegs/new", "Add Keg · Keg Room", "Add Keg"],
-    [`/admin/keg-room/kegs/${room.porter.keg.id}`, "Keg 6 · Keg Room", "Keg 6"],
+    ["/admin/keg-room/kegs", "Kegs", "Kegs"],
+    ["/admin/keg-room/kegs/new", "Add Keg · Kegs", "Add Keg"],
+    [`/admin/keg-room/kegs/${room.porter.keg.id}`, "Keg 6 · Kegs", "Keg 6"],
     ["/admin/keg-room/fills/new", "Add Filled Keg · Keg Room", "Add Filled Keg"],
     [
       `/admin/keg-room/fills/${room.porter.fill.id}`,
@@ -272,7 +272,7 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     [`${tap}/swap`, "Swap the keg · Tap 1", "Swap the keg · Tap 1 — Left"],
     [`/admin/taps/${room.spare.id}/swap`, "Put a keg on · Tap 2", "Put a keg on · Tap 2"],
     [`${tap}/scale`, "Check the scale · Tap 1", "Check the scale"],
-    [`/admin/keg-room/kegs/${room.lager.keg.id}/weigh`, "Weigh Keg 7 · Keg Room", "Weigh Keg 7"],
+    [`/admin/keg-room/kegs/${room.lager.keg.id}/weigh`, "Weigh Keg 7 · Kegs", "Weigh Keg 7"],
     ["/admin/display", "Display", "Display"],
     ["/admin/display/shared", "Default theme · Display", "Default theme"],
     ["/admin/display/this-display", "This display · Display", "This display"],
@@ -298,8 +298,8 @@ void test("each page's title names the record, the section and the site", async 
       assert.equal(tag.header.title, h1, path);
     } else if (adminViewPath(path) !== null) {
       // Lists and Add pages name themselves in the browser. admin-tap-pages.spec.ts,
-      // admin-beverage-pages.spec.ts and admin-keg-room.spec.ts read those, and the heading of
-      // every other Preact page.
+      // admin-beverage-pages.spec.ts, admin-keg-room.spec.ts and admin-kegs.spec.ts read those, and
+      // the heading of every other Preact page.
       const view = JSON.parse(await room.admin.get(adminViewPath(path)!)) as {
         documentTitle?: string;
         header?: { title: string };
@@ -323,8 +323,8 @@ void test("no page shows internal words, British spelling or metric field labels
   const found: string[] = [];
   for (const [path] of pages(room)) {
     const view = adminViewPath(path);
-    // admin-tap-pages.spec.ts, admin-beverage-pages.spec.ts and admin-keg-room.spec.ts read the
-    // words the browser adds.
+    // admin-tap-pages.spec.ts, admin-beverage-pages.spec.ts, admin-keg-room.spec.ts and
+    // admin-kegs.spec.ts read the words the browser adds.
     const text =
       view === null
         ? visibleText(await room.admin.get(path))
@@ -344,7 +344,7 @@ void test("each page has at most one main button, and Log out is never it", asyn
   const room = await taproom(context, openDatabase(":memory:"));
   for (const [path] of pages(room)) {
     // The Preact pages are checked in admin-foundation.spec.ts, admin-tap-pages.spec.ts,
-    // admin-beverage-pages.spec.ts and admin-keg-room.spec.ts.
+    // admin-beverage-pages.spec.ts, admin-keg-room.spec.ts and admin-kegs.spec.ts.
     if (/^\/(t|k)\//u.test(path) || adminViewPath(path) !== null) continue;
     const html = await room.admin.get(path);
     // The Tap Wars page previews the public banner, whose results dialog opens over the page.
@@ -443,10 +443,9 @@ void test("a Keg Room filter shows only its own section", async (context) => {
 
 void test("an empty list offers one way to add its first record", async (context) => {
   const admin = await adminApp(context, openDatabase(":memory:"));
-  const kegs = (await admin.get("/admin/keg-room/kegs")).split("<main")[1]!;
-  assert.equal(kegs.split('href="/admin/keg-room/kegs/new"').length - 1, 1);
-  // The Preact pages add their one link in the browser. admin-tap-pages.spec.ts,
-  // admin-beverage-pages.spec.ts and admin-keg-room.spec.ts count it.
+  // The pages add their one link in the browser. admin-tap-pages.spec.ts,
+  // admin-beverage-pages.spec.ts, admin-keg-room.spec.ts and admin-kegs.spec.ts count it.
+  assert.deepEqual((await kegList(admin)).kegs, []);
   const beverages = await beverageList(admin);
   assert.deepEqual(beverages.beverages, []);
   assert.notEqual(beverages.empty.title, "");
