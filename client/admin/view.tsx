@@ -8,6 +8,17 @@ import { AdminRequestError, interrupted, requestMessage, type AdminClient } from
 
 export const EVENTS = { label: "Events", href: "/admin/sections/events" };
 
+/** Opens an address in the console, or as a document of its own when the console has no such page. */
+export function useOpen(): (address: string, isReplaced?: boolean) => void {
+  const { route } = useLocation();
+  return (address, isReplaced = false) => {
+    const { pathname } = new URL(address, location.origin);
+    if (isAdminPage(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);
+    else if (isReplaced) location.replace(address);
+    else location.assign(address);
+  };
+}
+
 /** What every page of a section gets from the shell. */
 export interface PageProps {
   api: AdminClient;
@@ -74,7 +85,7 @@ export function AdminView<View extends object>({
   follows?: { readonly value: number };
   children: (view: View, bindings: FormBindings) => ComponentChildren;
 }) {
-  const { route } = useLocation();
+  const open = useOpen();
   const [view, setView] = useState<View>();
   const [failure, setFailure] = useState<unknown>();
   const [reads, setReads] = useState(0);
@@ -120,12 +131,6 @@ export function AdminView<View extends object>({
     if (isShown && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, [isShown]);
 
-  function open(address: string, isReplaced = false) {
-    const { pathname } = new URL(address, location.origin);
-    if (isAdminPage(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);
-    else if (isReplaced) location.replace(address);
-    else location.assign(address);
-  }
   const refresh = () => setReads((count) => count + 1);
   const isHere = ({ path: next }: ActionReply) => next === path || next === withoutMessage(url);
   function done(result: ActionReply) {

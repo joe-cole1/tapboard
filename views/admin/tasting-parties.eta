@@ -37,7 +37,7 @@
               <input type="hidden" name="id" value="<%= serving.intent %>" />
               <input type="hidden" name="beverage" value="<%= it.id %>" />
               <input type="hidden" name="fill" value="<%= serving.fillId %>" />
-              <% if(it.beer){ %>
+              <% if(it.beer && !it.structured){ %>
                 <% if(serving.mystery && !serving.revealSensory){ %>
                   <p class="muted">Mystery hides the flavor profile, so engine predictions are hidden.</p>
                 <% }else{ %>
@@ -51,14 +51,16 @@
                 <p class="muted">Mystery hides the drink’s name and details.</p>
               <% }else{ %>
                 <label class="field">Name and details
-                  <select name="identity"<% if(serving.fillId || it.beer){ %> aria-describedby="party-identity-<%= serving.key %>"<% } %>>
+                  <select name="identity"<% if(serving.fillId || (it.beer && !it.structured)){ %> aria-describedby="party-identity-<%= serving.key %>"<% } %>>
                     <option value="1">Shown</option>
                     <option value="0">Hidden</option>
                   </select>
                 </label>
-                <% if(serving.fillId || it.beer){ %><p class="muted field__help" id="party-identity-<%= serving.key %>"><% if(serving.fillId){ %>Hiding the name here leaves it visible on the tap display and Story. <% } %><% if(it.beer){ %>When predictions are hidden, guests see only the beer name if shown.<% } %></p><% } %>
+                <% if(serving.fillId || (it.beer && !it.structured)){ %><p class="muted field__help" id="party-identity-<%= serving.key %>"><% if(serving.fillId){ %>Hiding the name here leaves it visible on the tap display and Story. <% } %><% if(it.beer && !it.structured){ %>When predictions are hidden, guests see only the beer name if shown.<% } %></p><% } %>
               <% } %>
-              <% if(!serving.mystery || serving.revealSensory){ %>
+              <% if(it.structured){ %>
+                <p class="muted field__help">Judges never see engine predictions. Blind judging also hides the name and details until the results are published.</p>
+              <% }else if(!serving.mystery || serving.revealSensory){ %>
                 <label class="choice">
                   <input type="checkbox" name="group" value="1" /> Show group results immediately
                 </label>
@@ -66,7 +68,7 @@
               <% }else{ %>
                 <p class="muted">Mystery hides the flavor profile, so guests can’t see live group results.</p>
               <% } %>
-              <% if(it.styleAvailable && !serving.mystery){ %>
+              <% if(it.styleAvailable && !serving.mystery && !it.structured){ %>
                 <label class="choice">
                   <input type="checkbox" name="bjcp" value="1" /> Show BJCP style bands
                 </label>

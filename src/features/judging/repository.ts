@@ -84,11 +84,11 @@ export class JudgingRepository {
     return row && { ...row, snapshot: JSON.parse(row.snapshot) as JudgingSnapshot };
   }
 
-  judgingAfterCasual(beverageId: string, fillId: string | null) {
+  openScoring(beverageId: string, fillId: string | null) {
     return this.#db
       .prepare<[string, string | null], { id: string }>(
         `SELECT p.id FROM tasting_parties p JOIN party_judging_sessions s ON s.party_id=p.id
-      WHERE p.beverage_id=? AND p.fill_id IS ? AND p.ended_at IS NOT NULL AND s.scoring='open'`,
+      WHERE p.beverage_id=? AND p.fill_id IS ? AND s.scoring='open'`,
       )
       .all(beverageId, fillId);
   }

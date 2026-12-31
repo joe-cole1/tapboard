@@ -49,6 +49,13 @@ export const ADMIN_NAV = [
     activePaths: ["/admin/tastings", "/admin/tasting-parties"],
   },
   {
+    key: "judging",
+    label: "BJCP Judging",
+    href: "/admin/judging",
+    group: "Events",
+    activePaths: ["/admin/judging"],
+  },
+  {
     key: "tap-wars",
     label: "Tap Wars",
     href: "/admin/tap-wars",
@@ -178,8 +185,15 @@ const ADMIN_TABS = {
     label: "Tastings",
     items: [
       { label: "Parties", href: "/admin/tastings" },
-      { label: "Solo", href: "/admin/tastings/solo" },
       { label: "History", href: "/admin/tastings/history" },
+    ],
+  },
+  judging: {
+    label: "BJCP Judging",
+    items: [
+      { label: "Parties", href: "/admin/judging" },
+      { label: "Solo", href: "/admin/judging/solo" },
+      { label: "History", href: "/admin/judging/history" },
     ],
   },
   "keg-room": {

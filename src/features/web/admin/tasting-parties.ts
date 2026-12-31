@@ -119,6 +119,11 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
             revealSensory: null,
           },
         ];
+    const openHref = ({ fillId, openPartyId }: (typeof options)[number]) => {
+      const open =
+        id && structured ? d.partyJudgingService.openSession(id, fillId || null) : openPartyId;
+      return open ? detailPath(open) : null;
+    };
     renderAdmin(
       d,
       response,
@@ -143,7 +148,7 @@ export function registerAdminTastingPartyPages(d: Dependencies) {
         servings: options.map((serving) => ({
           ...serving,
           intent: randomUUID(),
-          openHref: serving.openPartyId ? detailPath(serving.openPartyId) : null,
+          openHref: openHref(serving),
         })),
         parties: list.map((party) => ({
           ...party,

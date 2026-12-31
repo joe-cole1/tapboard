@@ -87,6 +87,11 @@ export interface ListFilter {
       readonly selected: boolean;
     }[];
   }[];
+  readonly dates: readonly {
+    readonly name: string;
+    readonly label: string;
+    readonly value: string;
+  }[];
   /** The unfiltered list, while a search or filter is applied. */
   readonly clearHref: string | null;
 }

@@ -27,15 +27,11 @@ test("blind scoring, independent publication, lost first response and shared-dev
   const admin = await host.newPage();
   try {
     await signIn(admin);
-    await admin.goto("/admin/tastings");
-    const form = admin
-      .locator("form")
-      .filter({ has: admin.getByRole("button", { name: "Start party" }) });
+    await admin.goto("/admin/judging");
+    const form = admin.getByRole("form", { name: "Start" });
     const option = form.locator("option").filter({ hasText: "E2E Pale Ale" }).first();
     await form.getByLabel("Beverage").selectOption((await option.getAttribute("value")) ?? "");
-    await form.getByRole("button", { name: "Start party" }).click();
-    await admin.getByRole("checkbox", { name: "BJCP Scoring" }).check();
-    await admin.getByRole("button", { name: "Configure scoring" }).click();
+    await form.getByRole("button", { name: "Start judging party" }).click();
     await admin.getByLabel("Judging style").selectOption("18B");
     await admin.getByRole("button", { name: "Set judging style" }).click();
     const setup = admin.locator('form[method="post"][action="/admin/tasting-parties"]').first();
@@ -56,7 +52,8 @@ test("blind scoring, independent publication, lost first response and shared-dev
       [transferable, "Kim"],
     ] as const) {
       await page.goto(share);
-      await expect(page.getByRole("heading", { name: "Tasting party", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "BJCP judging", exact: true })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Evaluation sections" })).toHaveCount(0);
       expect(await page.content()).not.toContain("E2E Pale Ale");
       await expect(page.getByRole("link", { name: /18B · American Pale Ale/u })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -168,14 +165,9 @@ test("blind scoring, independent publication, lost first response and shared-dev
     await admin.getByRole("button", { name: "Publish party results" }).click();
     await expect(admin.getByText("Party results publication 1", { exact: false })).toBeVisible();
     await guestA.reload();
-    await expect(guestA.getByRole("heading", { name: "Tasting party", exact: true })).toBeVisible();
-    await expect(guestA.getByText("Waiting for the host", { exact: false })).toHaveCount(0);
-    await admin.goto(management);
-    await admin.getByRole("button", { name: "End voting" }).click();
-    await guestA.reload();
     await expect(guestA.getByRole("heading", { name: "E2E Pale Ale", exact: true })).toBeVisible();
+    await expect(guestA.getByText("Waiting for the host", { exact: false })).toHaveCount(0);
 
-    await admin.goto(management + "/judging");
     await admin.getByRole("link", { name: "Restore evaluation" }).click();
     await admin.getByRole("checkbox", { name: "Confirm restoration" }).check();
     await admin.getByRole("button", { name: "Restore evaluation" }).click();
@@ -239,8 +231,10 @@ test("solo beer, mead and cider scoresheets fit mobile and tablet and print in l
   try {
     await signIn(page);
     await page.goto("/admin/tastings/solo");
-    const beverageId = await page
-      .locator('select[name="beverage"] option')
+    await expect(page).toHaveURL(/\/admin\/judging\/solo$/u);
+    const choices = page.locator('select[name="beverage"] option');
+    await expect(choices.filter({ hasText: "E2E Pale Ale" }).first()).toBeAttached();
+    const beverageId = await choices
       .filter({ hasText: "E2E Pale Ale" })
       .first()
       .getAttribute("value");

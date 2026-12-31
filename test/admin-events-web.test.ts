@@ -3,13 +3,15 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createBeverageService } from "../src/features/beverages/service.ts";
+import { createDisplaySettingsService } from "../src/features/display/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { TapWarService } from "../src/features/tap-wars/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
-import { mysteryTaps, tapWars } from "./fixtures/events-views.ts";
+import { combineWithCasual } from "./fixtures/combined-party.ts";
+import { eventList, eventsViewPath, mysteryTaps, tapWars } from "./fixtures/events-views.ts";
 
 function services() {
   const database = openDatabase(":memory:");
@@ -141,4 +143,91 @@ void test("Mystery Taps lists each keg guests can meet and saves at the Filled K
     mystery: "false",
   });
   assert.equal(stale.status, 409);
+});
+
+void test("Tastings and BJCP Judging list their own parties, and an older party in both", async (context) => {
+  const { database, onTap } = services();
+  const porter = onTap(1, "List Porter");
+  const lager = onTap(2, "List Lager");
+  const display = createDisplaySettingsService(database);
+  const { revision, updatedAt: _, ...settings } = display.getSettings();
+  display.updateSettings({ ...settings, expectedRevision: revision, timeZone: "Pacific/Auckland" });
+  const admin = await adminApp(context, database);
+  const start = async (beer: typeof porter, fields: Record<string, string>) => {
+    const location = await admin.post("/admin/tasting-parties", {
+      id: randomUUID(),
+      beverage: beer.beer.beverageId,
+      fill: beer.beer.id,
+      ...fields,
+    });
+    return /tasting-parties\/([^/?]+)/u.exec(location)![1]!;
+  };
+  const judged = { structured: "1", format: "beer", styleId: "18B", serving: "Draft" };
+  const tasting = await start(porter, { identity: "1" });
+  // The same keg can be judged while guests taste it.
+  const session = await start(porter, judged);
+  const older = await start(lager, judged);
+  combineWithCasual(database, older);
+
+  const ids = async (path: string) => {
+    const { parties, solo } = await eventList(admin, path);
+    return [...(parties ?? []), ...(solo ?? [])].map(({ id }) => id).sort();
+  };
+  assert.deepEqual(await ids("/admin/tastings"), [tasting, older].sort());
+  assert.deepEqual(await ids("/admin/judging"), [session, older].sort());
+  assert.deepEqual(await ids("/admin/tastings/history"), []);
+  const open = (await eventList(admin, "/admin/judging")).parties!.find(
+    ({ id }) => id === session,
+  )!;
+  assert.deepEqual(
+    [open.name, open.badge.label, open.result, open.href, open.presentationHref],
+    [
+      "List Porter",
+      "Scoring open",
+      null,
+      `/admin/tasting-parties/${session}/judging`,
+      `/admin/tasting-parties/${session}/presentation`,
+    ],
+  );
+
+  for (const id of [tasting, session, older])
+    await admin.post(`/admin/tasting-parties/${id}/end`, {});
+  assert.deepEqual(await ids("/admin/tastings"), []);
+  assert.deepEqual(await ids("/admin/judging"), []);
+  // Without an answer, the older party was only ever judging.
+  assert.deepEqual(await ids("/admin/tastings/history"), [tasting]);
+  assert.deepEqual(await ids("/admin/judging/history"), [session, older].sort());
+
+  // The filter uses the household's date: this start is already the next day in Auckland.
+  database
+    .prepare("UPDATE tasting_parties SET started_at = ? WHERE id = ?")
+    .run("2026-06-10T20:00:00.000Z", session);
+  const on = (date: string) => ids(`/admin/judging/history?from=${date}&through=${date}`);
+  assert.deepEqual(await on("2026-06-10"), []);
+  assert.deepEqual(await on("2026-06-11"), [session]);
+  assert.deepEqual(await ids("/admin/judging/history?type=solo"), []);
+  assert.deepEqual(await ids("/admin/judging/history?status=rejected"), []);
+  assert.deepEqual(await ids(`/admin/judging/history?beverage=${lager.beer.beverageId}`), [older]);
+  const { filter } = await eventList(admin, "/admin/judging/history?type=party&from=2026-06-11");
+  assert.equal(filter?.clearHref, "/admin/judging/history");
+  assert.deepEqual(
+    filter?.dates.map(({ value }) => value),
+    ["2026-06-11", ""],
+  );
+
+  // Addresses from before lead to what they opened.
+  const beverage = porter.beer.beverageId;
+  for (const [from, to] of [
+    ["/admin/tastings/solo", "/admin/judging/solo"],
+    [
+      "/admin/tastings/history?type=solo&from=2026-06-11",
+      "/admin/judging/history?type=solo&from=2026-06-11",
+    ],
+    [
+      `/admin/tastings?beverage=${beverage}&start=party`,
+      `/admin/tasting-parties?beverage=${beverage}`,
+    ],
+    [`/admin/tastings/solo?beverage=${beverage}&start=solo`, `/admin/beverages/${beverage}/taste`],
+  ] as const)
+    assert.deepEqual(JSON.parse(await admin.get(eventsViewPath(from)!)), { moved: to });
 });

@@ -111,7 +111,7 @@ export interface JudgingPage {
   readonly scoreDraftKey?: string;
   readonly allowGuess?: boolean;
   readonly setupFields?: readonly { readonly key: string; readonly value: string }[];
-  readonly casual?: CasualForm;
+  readonly casual?: CasualForm | null;
   readonly comparison?: PartyComparison | null;
   readonly result?: GuestJudgingResult | null;
   readonly publicationVersion?: number | null;

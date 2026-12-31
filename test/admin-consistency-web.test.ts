@@ -207,6 +207,8 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     [`${porter}/flavor`, "Porter · Flavor", "Porter"],
     ["/admin/tap-wars", "Tap Wars", "Tap Wars"],
     ["/admin/mystery-taps", "Mystery Taps", "Mystery Taps"],
+    ["/admin/tastings", "Tastings", "Tastings"],
+    ["/admin/judging", "BJCP Judging", "BJCP Judging"],
     ["/admin/connections", "Connections", "Connections"],
     ["/admin/connections/default", "Brewfather · Connections", "Brewfather"],
     ["/admin/connections/new", "Add connection · Connections", "Add connection"],

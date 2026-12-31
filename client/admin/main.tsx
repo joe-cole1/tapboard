@@ -6,6 +6,7 @@ import type { Bootstrap } from "../../src/shared/web/bootstrap.ts";
 import { AdminClient, interrupted, requestMessage } from "./session.ts";
 import { PhoneTag } from "./PhoneTag.tsx";
 import { Beverages } from "./Beverages.tsx";
+import { Judging, Tastings } from "./Events.tsx";
 import { Home } from "./Home.tsx";
 import { KegRoom } from "./KegRoom.tsx";
 import { Kegs } from "./Kegs.tsx";
@@ -39,7 +40,15 @@ const sections: readonly Section[] = [
   { path: "/admin/beverages", label: "Beverages", Page: Beverages },
   { path: "/admin/keg-room", label: "Keg Room", Page: KegRoom },
   { path: EVENTS_PATH, label: "Events", links: [] },
-  { path: "/admin/tastings", label: "Tastings", parent: EVENTS_PATH },
+  { path: "/admin/tastings", label: "Tastings", parent: EVENTS_PATH, Page: Tastings },
+  {
+    path: "/admin/judging",
+    label: "BJCP Judging",
+    parent: EVENTS_PATH,
+    // Solo scoresheets keep the address from when judging was part of Tastings.
+    pagePath: "/admin/tastings/solo",
+    Page: Judging,
+  },
   { path: "/admin/tap-wars", label: "Tap Wars", parent: EVENTS_PATH, Page: TapWars },
   { path: "/admin/mystery-taps", label: "Mystery Taps", parent: EVENTS_PATH, Page: MysteryTaps },
   {

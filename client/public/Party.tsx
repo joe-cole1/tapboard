@@ -455,30 +455,32 @@ export function Judging({ party }: { readonly party: JudgingPage }) {
             )}
             {party.entry && (
               <>
-                <nav class="tabs" aria-label="Evaluation sections">
-                  <ul class="tabs__list">
-                    {(party.scoring === "open" || party.hasSheet) && (
+                {party.casual && (
+                  <nav class="tabs" aria-label="Evaluation sections">
+                    <ul class="tabs__list">
+                      {(party.scoring === "open" || party.hasSheet) && (
+                        <li>
+                          <a
+                            class="tabs__link"
+                            href={path + "?section=scoring"}
+                            aria-current={party.section === "scoring" ? "page" : undefined}
+                          >
+                            BJCP Scoring{party.hasSheet && " · Saved"}
+                          </a>
+                        </li>
+                      )}
                       <li>
                         <a
                           class="tabs__link"
-                          href={path + "?section=scoring"}
-                          aria-current={party.section === "scoring" ? "page" : undefined}
+                          href={path + "?section=casual"}
+                          aria-current={party.section === "casual" ? "page" : undefined}
                         >
-                          BJCP Scoring{party.hasSheet && " · Saved"}
+                          Tasting{party.comparison && " · Saved"}
                         </a>
                       </li>
-                    )}
-                    <li>
-                      <a
-                        class="tabs__link"
-                        href={path + "?section=casual"}
-                        aria-current={party.section === "casual" ? "page" : undefined}
-                      >
-                        Tasting{party.comparison && " · Saved"}
-                      </a>
-                    </li>
-                  </ul>
-                </nav>
+                    </ul>
+                  </nav>
+                )}
                 <Entry entry={party.entry} />
                 {party.scoring === "closed" && !party.hasSheet && <p>Judging is closed.</p>}
               </>
@@ -531,9 +533,7 @@ export function Judging({ party }: { readonly party: JudgingPage }) {
                     </a>
                   </p>
                 </>
-              ) : (
-                <p>Judging is closed.</p>
-              ))
+              ) : null)
             )}
             {party.hasSheet && !party.publicationVersion && (
               <p class="notice">

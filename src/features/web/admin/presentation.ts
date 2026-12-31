@@ -1,3 +1,4 @@
+import type { ListFilter } from "../../../shared/web/admin.ts";
 import { ML_PER_US_FL_OZ } from "../../../shared/forecasting/forecast.ts";
 import { calendarDay, zonedParts } from "../../../shared/time-zone.ts";
 
@@ -157,27 +158,6 @@ export interface AutosaveForm {
   readonly statusId?: string;
 }
 
-/** A choice in a list filter; `selected` marks the one the page is showing. */
-export interface FilterOption {
-  readonly value: string;
-  readonly label: string;
-  readonly selected: boolean;
-}
-
-/** A list page's GET filter, rendered by `partials/filter-form`. */
-export interface FilterForm {
-  readonly action: string;
-  readonly label: string;
-  readonly search: { readonly value: string; readonly placeholder: string } | null;
-  readonly selects: readonly {
-    readonly name: string;
-    readonly label: string;
-    readonly options: readonly FilterOption[];
-  }[];
-  /** The unfiltered list, offered only while a search or filter is applied. */
-  readonly clearHref: string | null;
-}
-
 /**
  * Builds a list filter. Each dropdown names its current value and its unfiltered default; the
  * form offers Clear when the search has text or any dropdown is off its default.
@@ -193,11 +173,14 @@ export function filterForm(input: {
     readonly defaultValue: string;
     readonly options: readonly { readonly value: string; readonly label: string }[];
   }[];
-}): FilterForm {
+  readonly dates?: ListFilter["dates"];
+}): ListFilter {
   const selects = input.selects ?? [];
+  const dates = input.dates ?? [];
   const active =
     (input.search?.value ?? "") !== "" ||
-    selects.some((select) => select.value !== select.defaultValue);
+    selects.some((select) => select.value !== select.defaultValue) ||
+    dates.some(({ value }) => value !== "");
   return {
     action: input.action,
     label: input.label,
@@ -210,6 +193,7 @@ export function filterForm(input: {
         selected: option.value === select.value,
       })),
     })),
+    dates,
     clearHref: active ? input.action : null,
   };
 }

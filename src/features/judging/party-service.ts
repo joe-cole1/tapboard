@@ -69,6 +69,26 @@ export class PartyJudgingService {
     this.#repo.setGuestRetention(days);
   }
 
+  /** Every party as it is now: a session whose scoring ran out is closed before it is listed. */
+  dashboard() {
+    return this.#db.withTransaction(() => {
+      for (const { id, scoring } of this.#casual.dashboard())
+        if (scoring === "open") this.#context(id);
+      return this.#casual.dashboard();
+    });
+  }
+
+  /** The BJCP judging session that still takes sheets for this keg, or for this off-tap drink. */
+  openSession(beverageId: string, fillId: string | null) {
+    return this.#db.withTransaction(
+      () =>
+        this.#repo
+          .openScoring(beverageId, fillId)
+          .find(({ id }) => this.#context(id).session.scoring === "open")?.id,
+    );
+  }
+
+  /** Starts a casual tasting party, or a BJCP judging session when the snapshot has an entry. */
   start(
     input: PartyStart,
     snapshot: JudgingSnapshot,
@@ -82,17 +102,17 @@ export class PartyJudgingService {
           judgingConflict("Reload the tasting party setup.");
         return party.id;
       }
-      for (const existing of this.#repo.judgingAfterCasual(input.beverageId, input.fillId)) {
-        if (this.#context(existing.id).session.scoring === "open")
-          judgingConflict("This beverage already has a tasting party with open judging.");
-      }
-      const blind = snapshot.blind && !!snapshot.entry;
+      const judged = !!snapshot.entry;
+      if (judged && this.openSession(input.beverageId, input.fillId))
+        judgingConflict("This drink already has BJCP judging open.");
+      const blind = snapshot.blind && judged;
       const id = this.#casual.start({
         ...input,
         participantVersion: 2,
-        ...(blind
+        casual: !judged,
+        ...(judged
           ? {
-              showBeer: false,
+              showBeer: input.showBeer && !blind,
               showPredictions: false,
               showGroupImmediately: false,
               showStyle: false,
@@ -104,11 +124,11 @@ export class PartyJudgingService {
         partyId: id,
         snapshot: { ...snapshot, evaluatedAt: party.startedAt, blind },
         blind: Number(blind),
-        hostJudging: Number(hostJudging && !!snapshot.entry),
+        hostJudging: Number(hostJudging && judged),
         hostOverrideAt: null,
-        scoring: snapshot.entry ? "open" : "disabled",
+        scoring: judged ? "open" : "disabled",
         scoringClosedAt: null,
-        decision: snapshot.entry ? "pending" : "not_applicable",
+        decision: judged ? "pending" : "not_applicable",
         retentionDays,
         revokedAt: null,
         consensus: null,
@@ -327,6 +347,8 @@ export class PartyJudgingService {
         participant: p ? { receipt: p.receipt, id: p.id } : null,
         blocked: !!(credential && !p) || !!session.revokedAt,
         casualOpen: !party.endedAt && !session.revokedAt,
+        // A party from before tastings and judging were separate can have both.
+        hasCasual: !party.endedAt || shown.casualCount > 0,
         scoring: session.scoring,
         canScore: !session.revokedAt && this.#canScore(context, evaluation),
         evaluation,

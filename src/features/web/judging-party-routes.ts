@@ -198,13 +198,13 @@ export function registerUnifiedParties(d: Dependencies) {
       cookies(response, code, [[browserCookie, jar, 86_400]]);
     const path = rootPath(code);
     const section =
-      draft.operation === "casual" ||
-      q.get("section") === "casual" ||
-      (!guest.evaluation && guest.scoring !== "open" && guest.casualOpen)
+      !guest.entry ||
+      (guest.hasCasual &&
+        (draft.operation === "casual" ||
+          q.get("section") === "casual" ||
+          (!guest.evaluation && guest.scoring !== "open" && guest.casualOpen)))
         ? "casual"
-        : guest.entry
-          ? "scoring"
-          : "casual";
+        : "scoring";
     const base =
       code + ":" + (guest.participant?.receipt ?? tokenDigest("draft", jar).slice(0, 20));
     const casualDraftKey = "party:" + base + ":casual";
@@ -283,7 +283,7 @@ export function registerUnifiedParties(d: Dependencies) {
                   ? scoreDraftKey
                   : null
               : null),
-          title: guest.identity ?? "Tasting party",
+          title: guest.identity ?? (guest.hasCasual ? "Tasting party" : "BJCP judging"),
           partyScope: "party:" + code + ":",
           blocked: guest.blocked,
           receipt: guest.participant && String(guest.participant.receipt).padStart(3, "0"),
@@ -307,25 +307,27 @@ export function registerUnifiedParties(d: Dependencies) {
             { key: "operation", value: discussion ? "discussion" : "structured" },
             ...(discussion ? [{ key: "round", value: discussion.roundId }] : []),
           ],
-          casual: {
-            facts,
-            path: path + "/casual",
-            draftKey: casualDraftKey,
-            answerId: draft.id ?? randomUUID(),
-            answered: !!guest.answer,
-            bars: guest.axes.map((key) => ({
-              key,
-              ...TASTING_AXES[key],
-              selected: picks?.stops[key],
-              shown: guest.predictions?.stops[key],
-              style: partyStyleRange(style, key),
-            })),
-            suggestions,
-            picks: picks?.words ?? [],
-            tinted,
-            extra: vocabulary.filter((word) => !suggestions.includes(word)),
-            none: picks?.words?.length === 0,
-          },
+          casual: guest.hasCasual
+            ? {
+                facts,
+                path: path + "/casual",
+                draftKey: casualDraftKey,
+                answerId: draft.id ?? randomUUID(),
+                answered: !!guest.answer,
+                bars: guest.axes.map((key) => ({
+                  key,
+                  ...TASTING_AXES[key],
+                  selected: picks?.stops[key],
+                  shown: guest.predictions?.stops[key],
+                  style: partyStyleRange(style, key),
+                })),
+                suggestions,
+                picks: picks?.words ?? [],
+                tinted,
+                extra: vocabulary.filter((word) => !suggestions.includes(word)),
+                none: picks?.words?.length === 0,
+              }
+            : null,
           comparison: guest.answer
             ? {
                 bars: comparisonBars(guest.axes, guest.answer.choices, guest.group, style),

@@ -163,6 +163,7 @@ test("Events lists its pages in the menu and on its own page", async ({ page }) 
   await expect(main.getByRole("heading", { level: 1 })).toHaveText("Events");
   for (const [name, href] of [
     ["Tastings", "/admin/tastings"],
+    ["BJCP Judging", "/admin/judging"],
     ["Tap Wars", "/admin/tap-wars"],
     ["Mystery Taps", "/admin/mystery-taps"],
   ] as const)
