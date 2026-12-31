@@ -1,18 +1,21 @@
-import { useRef, useState } from "preact/hooks";
-import type { TapDetailView, TapIdentityTab } from "../../src/shared/web/admin-taps.ts";
+import { useRef } from "preact/hooks";
+import type { TapDetailView } from "../../src/shared/web/admin-taps.ts";
 import { TapCard } from "../shared/components/TapCard.tsx";
 import {
   ActionForm,
   Badge,
   Choice,
+  danger,
+  Field,
   secondary,
-  TapBreadcrumb,
-  TapLink,
-  TapSetupFields,
+  Breadcrumb,
+  AdminLink,
   Toggle,
-  useTapAction,
+  useAction,
   type FormBindings,
-} from "./TapForms.tsx";
+} from "./forms.tsx";
+import { Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
+import { TapSetupFields } from "./TapForms.tsx";
 
 const TAPS = { label: "Taps", href: "/admin/taps" };
 
@@ -32,30 +35,16 @@ export function TapDetail({ view, ...bindings }: FormBindings & { view: TapDetai
       : (view.tabs.items.find(({ current }) => current)?.label ?? view.header.title);
   return (
     <>
-      <TapBreadcrumb title={title} parents={[TAPS, ...(view.breadcrumbParents ?? [])]} />
+      <Breadcrumb title={title} parents={[TAPS, ...(view.breadcrumbParents ?? [])]} />
       <header class="page-header">
         <h1 data-tap-view>{view.header.title}</h1>
         <Badge badge={view.header.badge} />
       </header>
-      <nav class="tabs" aria-label={`${view.tabs.label} pages`}>
-        <ul class="tabs__list">
-          {view.tabs.items.map((item) => (
-            <li key={item.href}>
-              <a
-                class="tabs__link"
-                href={item.href}
-                aria-current={item.current ? "page" : undefined}
-              >
-                {item.label}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <Tabs tabs={view.tabs} />
       {identity.levelPaused && (
         <p class="warning">
           This Tap's scale is being checked, so its level is paused.{" "}
-          <TapLink href={base + "/scale"}>Finish the check</TapLink>.
+          <AdminLink href={base + "/scale"}>Finish the check</AdminLink>.
         </p>
       )}
       {view.tab === "card" ? (
@@ -78,7 +67,7 @@ function CardTab({ view, base, action, ...bindings }: DetailProps<"card">) {
   const { assignment, cardMetrics, displayDefaults, identity, publicPreview } = tap;
   const switches = useRef<Record<string, HTMLButtonElement>>({});
   const reset = useRef<string | undefined>(undefined);
-  const status = useTapAction({
+  const status = useAction({
     ...bindings,
     async saved(reply) {
       await bindings.saved({ ...reply, path: base });
@@ -91,9 +80,9 @@ function CardTab({ view, base, action, ...bindings }: DetailProps<"card">) {
         <div class="cluster">
           <h2 id="public-preview-heading">Public preview</h2>
           {taste && (
-            <TapLink class={secondary} href={taste.href}>
+            <AdminLink class={secondary} href={taste.href}>
               {taste.label}
-            </TapLink>
+            </AdminLink>
           )}
         </div>
         <div data-tap-preview>
@@ -123,7 +112,7 @@ function CardTab({ view, base, action, ...bindings }: DetailProps<"card">) {
           <>
             <p class="muted">
               Each switch saves at once. A value you change here stops following{" "}
-              <TapLink href="/admin/display/shared">Display › Default theme</TapLink> until you
+              <AdminLink href="/admin/display/shared">Display › Default theme</AdminLink> until you
               reset it.
             </p>
             <ul class="tap-card-metrics" aria-labelledby="public-card-heading">
@@ -230,37 +219,12 @@ function KegLink({
   keg: { kegId: string | null; kegNumber: number | null; kegLabel: string | null };
 }) {
   return keg.kegId ? (
-    <TapLink href={`/admin/keg-room/kegs/${keg.kegId}`}>
+    <AdminLink href={`/admin/keg-room/kegs/${keg.kegId}`}>
       Keg {keg.kegNumber}
       {keg.kegLabel && ` — ${keg.kegLabel}`}
-    </TapLink>
+    </AdminLink>
   ) : (
     <>—</>
-  );
-}
-
-function Copy({ value, label = "Copy" }: { value: string; label?: string }) {
-  const [notice, setNotice] = useState("");
-  if (!navigator.clipboard) return null;
-  return (
-    <>
-      <button
-        type="button"
-        class={secondary}
-        aria-label={label}
-        onClick={() =>
-          void navigator.clipboard
-            .writeText(value)
-            .then(() => setNotice("Copied"))
-            .catch(() => setNotice("Select the text to copy it."))
-        }
-      >
-        Copy
-      </button>
-      <output data-copy-status aria-live="polite">
-        {notice}
-      </output>
-    </>
   );
 }
 
@@ -278,26 +242,14 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
         action={action + "/" + method}
         fields={fields}
         label={label}
-        submitClass="button button--danger button--touch"
+        submitClass={danger}
       >
         {method === "delete" && (
-          <div class="field">
-            <div class="confirm-prompt">
-              <label for="tap-delete-confirmation">
-                Type "<span class="confirm-prompt__value">{identity.confirmationLabel}</span>" to
-                confirm
-              </label>
-              <Copy
-                value={identity.confirmationLabel}
-                label={`Copy ${identity.confirmationLabel}`}
-              />
-            </div>
-            <input id="tap-delete-confirmation" name="confirmation" autoComplete="off" required />
-          </div>
+          <Confirmation name="confirmation" value={identity.confirmationLabel} />
         )}
-        <label class="field">
-          Reason <input name="reason" maxLength={255} />
-        </label>
+        <Field label="Reason">
+          <input name="reason" maxLength={255} />
+        </Field>
       </ActionForm>
     );
     return method === "retire" ? (
@@ -330,13 +282,12 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
           action={action + "/update"}
           fields={{ updatedAt: identity.updatedAt }}
           label="Save name"
-          tapNameForm
           submitClass={secondary}
           autosave
         >
-          <label class="field">
-            Tap name <input name="name" maxLength={120} defaultValue={identity.name ?? ""} />
-          </label>
+          <Field label="Tap name">
+            <input name="name" maxLength={120} defaultValue={identity.name ?? ""} />
+          </Field>
         </ActionForm>
         {lifecycle.isRetired ? (
           <p class="muted">
@@ -350,12 +301,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
             label="Save Tap details"
             submitClass={secondary}
             autosave
-            onSuccess={() => {
-              const field = document.querySelector<HTMLInputElement>(
-                'input[name="acknowledgeTelemetryEndpointImpact"]',
-              );
-              if (field) field.checked = false;
-            }}
+            acknowledge="acknowledgeTelemetryEndpointImpact"
           >
             <TapSetupFields
               units={configuration.units}
@@ -374,9 +320,9 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
         <div class="cluster">
           <h2 id="assignment-heading">Filled Keg</h2>
           {assignment.actions.map((link) => (
-            <TapLink key={link.href} class={secondary} href={link.href}>
+            <AdminLink key={link.href} class={secondary} href={link.href}>
               {link.label}
-            </TapLink>
+            </AdminLink>
           ))}
         </div>
         {active ? (
@@ -393,9 +339,9 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                 <tr>
                   <th scope="row">Beverage</th>
                   <td>
-                    <TapLink href={`/admin/keg-room/fills/${active.fillId}`}>
+                    <AdminLink href={`/admin/keg-room/fills/${active.fillId}`}>
                       {active.beverageName}
-                    </TapLink>
+                    </AdminLink>
                   </td>
                 </tr>
                 <tr>
@@ -420,8 +366,10 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                   class="form tap-assignment-action"
                   submitClass={secondary}
                 >
-                  <label class="field">
-                    Move to another Tap{" "}
+                  <Field
+                    label="Move to another Tap"
+                    help="The Filled Keg keeps its pours and history."
+                  >
                     <select name="targetTapId" required>
                       {tap.moveTargets.map((item) => (
                         <option key={item.id} value={item.id}>
@@ -430,8 +378,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                         </option>
                       ))}
                     </select>
-                  </label>
-                  <p class="muted">The Filled Keg keeps its pours and history.</p>
+                  </Field>
                 </ActionForm>
               )}
               <ActionForm
@@ -452,7 +399,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                   action={`/api${base}/swap`}
                   fields={{ current: active.fillId, next: "none" }}
                   label="Kick keg"
-                  submitClass="button button--danger button--touch"
+                  submitClass={danger}
                 >
                   <Toggle name="confirmKick" required>
                     Kick this keg for good.
@@ -466,7 +413,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
         ) : tap.assignableFills.length === 0 ? (
           <p class="muted">
             No Filled Keg is available.{" "}
-            <TapLink href="/admin/keg-room/fills/new">Add Filled Keg</TapLink>.
+            <AdminLink href="/admin/keg-room/fills/new">Add Filled Keg</AdminLink>.
           </p>
         ) : (
           <ActionForm
@@ -475,8 +422,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
             fields={fields}
             label="Put on this Tap"
           >
-            <label class="field">
-              Filled Keg{" "}
+            <Field label="Filled Keg">
               <select name="fillId" required>
                 <option value="">Choose a Filled Keg</option>
                 {tap.assignableFills.map((fill) => (
@@ -485,7 +431,7 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
                   </option>
                 ))}
               </select>
-            </label>
+            </Field>
             <Toggle name="mystery">Keep it a mystery</Toggle>
             <p class="muted">
               Guests see “Mystery Tap” instead of the beer from the start. A Filled Keg marked
@@ -533,21 +479,6 @@ function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) 
   );
 }
 
-function Blockers({ items }: { items: TapIdentityTab["blockers"]["retire"] }) {
-  return (
-    <ul class="blocker-list">
-      {items.map((item) => (
-        <li key={item.text}>
-          {item.text}{" "}
-          <TapLink href={item.href}>
-            {item.linkLabel} <span aria-hidden="true">→</span>
-          </TapLink>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
   const { tap } = view;
   const fields = { updatedAt: tap.identity.updatedAt };
@@ -557,9 +488,9 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
       <section aria-labelledby="sensors-heading">
         <div class="cluster">
           <h2 id="sensors-heading">Sensors</h2>
-          <TapLink class={secondary} href={base + "/scale"}>
+          <AdminLink class={secondary} href={base + "/scale"}>
             Check the scale
-          </TapLink>
+          </AdminLink>
         </div>
         <p class="muted">
           {tap.telemetry.authoritySummary}. Latest pressure: {tap.telemetry.pressureLabel}.
@@ -598,8 +529,7 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
               <fieldset class="fieldset sensor-choices" key={job.label}>
                 <legend>{job.label}</legend>
                 {job.choices.map((choice) => (
-                  <label class="field" key={choice.name}>
-                    {choice.label}
+                  <Field key={choice.name} label={choice.label}>
                     <select name={choice.name}>
                       <option value="">None</option>
                       {job.options.map((source) => (
@@ -612,7 +542,7 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
                         </Choice>
                       ))}
                     </select>
-                  </label>
+                  </Field>
                 ))}
                 {job.note.text && <p class="muted">{job.note.text}</p>}
               </fieldset>
@@ -647,20 +577,15 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
                   <p class="muted">{group.description}</p>
                   <div class="auto-grid auto-grid--sm">
                     {group.fields.map((field) => (
-                      <label class="field" key={field.name}>
-                        <span>{field.label}</span>
+                      <Field key={field.name} label={field.label} help={field.help}>
                         <input
                           name={`detector.${field.name}`}
                           type="number"
                           step="any"
                           defaultValue={field.override === null ? "" : String(field.override)}
                           placeholder={field.placeholder}
-                          aria-describedby={`detector-help-${field.name}`}
                         />
-                        <small class="field__help" id={`detector-help-${field.name}`}>
-                          {field.help}
-                        </small>
-                      </label>
+                      </Field>
                     ))}
                   </div>
                 </fieldset>
@@ -729,12 +654,10 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
                     {section.fields.map((field) => {
                       const name = `health.${section.id}.${field.name}`;
                       const value = field.override === null ? "" : String(field.override);
-                      const help = `health-help-${section.id}-${field.name}`;
                       return (
-                        <label class="field" key={name}>
-                          <span>{field.label}</span>
+                        <Field key={name} label={field.label} help={field.help}>
                           {typeof field.effective === "boolean" ? (
-                            <select name={name} aria-describedby={help}>
+                            <select name={name}>
                               <Choice value="" selected={value === ""}>
                                 Default ({field.effective ? "on" : "off"})
                               </Choice>
@@ -751,14 +674,10 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
                               type="number"
                               step="any"
                               defaultValue={value}
-                              aria-describedby={help}
                               placeholder={`Default: ${field.effectiveLabel}`}
                             />
                           )}
-                          <small class="field__help" id={help}>
-                            {field.help}
-                          </small>
-                        </label>
+                        </Field>
                       );
                     })}
                   </div>
@@ -808,8 +727,7 @@ function Maintenance({ view, action, ...bindings }: DetailProps<"maintenance">) 
         <p class="muted">No maintenance recorded yet.</p>
       )}
       <ActionForm {...bindings} action={action + "/maintenance"} label="Record maintenance">
-        <label class="field">
-          Maintenance type{" "}
+        <Field label="Maintenance type">
           <select name="maintenanceType">
             {options.map(([value, label]) => (
               <option key={value} value={value}>
@@ -817,14 +735,14 @@ function Maintenance({ view, action, ...bindings }: DetailProps<"maintenance">) 
               </option>
             ))}
           </select>
-        </label>
-        <label class="field">
-          Day <input name="performedOn" type="date" max={today} defaultValue={today} />
-        </label>
+        </Field>
+        <Field label="Day">
+          <input name="performedOn" type="date" max={today} defaultValue={today} />
+        </Field>
         <Toggle name="allLines">For every Tap's line</Toggle>
-        <label class="field">
-          Notes <textarea name="notes" maxLength={255} />
-        </label>
+        <Field label="Notes">
+          <textarea name="notes" maxLength={255} />
+        </Field>
       </ActionForm>
     </section>
   );
@@ -854,9 +772,9 @@ function History({ view, base }: DetailProps<"history">) {
               {fills.map((fill) => (
                 <tr key={`${fill.fillId}:${fill.assignedAt}`}>
                   <th scope="row">
-                    <TapLink href={`/admin/keg-room/fills/${fill.fillId}`}>
+                    <AdminLink href={`/admin/keg-room/fills/${fill.fillId}`}>
                       {fill.beverageName ?? "Unknown beverage"}
-                    </TapLink>
+                    </AdminLink>
                   </th>
                   <td data-label="Keg">
                     <KegLink keg={fill} />
@@ -878,7 +796,7 @@ function History({ view, base }: DetailProps<"history">) {
         <h2 id="tap-activity-heading">Activity</h2>
         <p>
           Changes to this Tap, newest first. For all changes, see the{" "}
-          <TapLink href="/admin/logs">Activity log</TapLink>.
+          <AdminLink href="/admin/logs">Activity log</AdminLink>.
         </p>
         {!activity ? (
           <p>Activity is unavailable.</p>
@@ -911,14 +829,14 @@ function History({ view, base }: DetailProps<"history">) {
         )}
         <div class="cluster">
           {activity?.nextHref && (
-            <TapLink class={secondary} href={activity.nextHref}>
+            <AdminLink class={secondary} href={activity.nextHref}>
               Older activity
-            </TapLink>
+            </AdminLink>
           )}
           {activity?.hasCursor && (
-            <TapLink class={secondary} href={base + "/history"}>
+            <AdminLink class={secondary} href={base + "/history"}>
               Latest activity
-            </TapLink>
+            </AdminLink>
           )}
         </div>
       </section>

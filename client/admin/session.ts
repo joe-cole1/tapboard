@@ -99,6 +99,7 @@ export class AdminClient {
   #reload = 0;
   #reloadHolds = 0;
   readonly #drafts = new Map<string, FormDraft>();
+  readonly #forms = new Set<() => boolean>();
 
   constructor(bootstrap: { workspace: Workspace; buildId: string; livePosition: string }) {
     this.workspace.value = bootstrap.workspace;
@@ -186,6 +187,16 @@ export class AdminClient {
       this.#reloadHolds -= 1;
       this.#reloadWhenIdle();
     };
+  }
+
+  /** Asks `isUnsaved` before the page is left, until the returned function is called. */
+  watchUnsaved(isUnsaved: () => boolean): () => void {
+    this.#forms.add(isUnsaved);
+    return () => this.#forms.delete(isUnsaved);
+  }
+
+  hasUnsaved(): boolean {
+    return Array.from(this.#forms).some((isUnsaved) => isUnsaved());
   }
 
   /** A lock removes the page's data, so what was typed waits here, in memory only. */

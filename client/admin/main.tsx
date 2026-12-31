@@ -1,26 +1,37 @@
-import { render } from "preact";
+import { render, type VNode } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { LocationProvider, useLocation } from "preact-iso";
 import type { AdminPage } from "../../src/shared/web/admin.ts";
 import type { Bootstrap } from "../../src/shared/web/bootstrap.ts";
 import { AdminClient, interrupted, requestMessage } from "./session.ts";
 import { PhoneTag } from "./PhoneTag.tsx";
+import { Beverages } from "./Beverages.tsx";
 import { Home } from "./Home.tsx";
+import { KegRoom } from "./KegRoom.tsx";
+import { Kegs } from "./Kegs.tsx";
 import { Taps } from "./Taps.tsx";
-import { isTapPage, tapLinkTarget } from "./tap-navigation.ts";
+import { isAdminPage, withoutMessage } from "./navigation.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
+import { AdminLink, primary, secondary } from "./forms.tsx";
+import { PinEntry } from "../shared/components/PinEntry.tsx";
+import type { PageProps } from "./view.tsx";
 
-const sections = [
-  { path: "/admin", label: "Home", links: [] },
-  { path: "/admin/sections/taps", label: "Taps", links: [["Manage taps", "/admin/taps"]] },
-  {
-    path: "/admin/sections/beers",
-    label: "Beers & Pipeline",
-    links: [
-      ["Beverages", "/admin/beverages"],
-      ["Keg Room", "/admin/keg-room"],
-    ],
-  },
+interface Section {
+  path: string;
+  label: string;
+  /** The pages of a section that only leads to others. */
+  links?: readonly (readonly [string, string])[];
+  /** Pages of this section, with everything below them. */
+  Page?: (props: PageProps) => VNode;
+  /** Where those pages are, when that is not below the section itself. */
+  pagePath?: string;
+}
+
+const sections: readonly Section[] = [
+  { path: "/admin", label: "Home" },
+  { path: "/admin/taps", label: "Taps", Page: Taps },
+  { path: "/admin/beverages", label: "Beverages", Page: Beverages },
+  { path: "/admin/keg-room", label: "Keg Room", Page: KegRoom },
   {
     path: "/admin/sections/events",
     label: "Events",
@@ -45,25 +56,83 @@ const sections = [
     label: "Hardware & Settings",
     links: [
       ["Connections", "/admin/connections"],
-      ["Equipment", "/admin/equipment"],
+      ["Equipment", "/admin/keg-room/kegs"],
       ["System settings", "/admin/system"],
       ["Activity log", "/admin/logs"],
     ],
+    // Kegs are Equipment, and keep the address from when they were part of Keg Room.
+    pagePath: "/admin/keg-room/kegs",
+    Page: Kegs,
   },
   { path: "/admin/sections/sandbox", label: "Sandbox", links: [["Simulator", "/admin/simulator"]] },
-] as const;
+];
+
+function sectionOf(path: string): Section | undefined {
+  if (!isAdminPage(path)) return undefined;
+  return sections.findLast(({ path: own, pagePath }) =>
+    [own, pagePath].some((start) => path === start || path.startsWith(`${start}/`)),
+  );
+}
+
+/** Asks before a link, Back or closing the page drops something typed and not saved. */
+function useLeavePrompt(api: AdminClient, url: string) {
+  const opened = useRef(url);
+  opened.current = url;
+  useLayoutEffect(() => {
+    const isAgreed = () => !api.hasUnsaved() || window.confirm("Leave without saving?");
+    const mayLeave = (href: string) =>
+      withoutMessage(href) === withoutMessage(opened.current) || isAgreed();
+    const click = (event: MouseEvent) => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+        return;
+      const link = event
+        .composedPath()
+        .find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
+      // Links that load another document ask through `beforeunload`.
+      if (!link?.href || link.target || !isAdminPage(link.pathname)) return;
+      if (link.getAttribute("href")!.startsWith("#") || mayLeave(link.href)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    // A search or a filter opens another page too.
+    const submit = (event: SubmitEvent) => {
+      const form = event.target as HTMLFormElement;
+      if (form.method !== "get" || !form.hasAttribute("action") || isAgreed()) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const back = (event: PopStateEvent) => {
+      if (mayLeave(location.href)) return;
+      event.stopImmediatePropagation();
+      history.pushState(null, "", withoutMessage(opened.current));
+    };
+    const unload = (event: BeforeUnloadEvent) => {
+      if (api.hasUnsaved()) event.preventDefault();
+    };
+    // These run before the router's own listeners. A click is captured on its way down, but
+    // `popstate` runs in the order of registration, so this effect must run only once.
+    window.addEventListener("click", click, true);
+    window.addEventListener("submit", submit, true);
+    window.addEventListener("popstate", back);
+    window.addEventListener("beforeunload", unload);
+    return () => {
+      window.removeEventListener("click", click, true);
+      window.removeEventListener("submit", submit, true);
+      window.removeEventListener("popstate", back);
+      window.removeEventListener("beforeunload", unload);
+    };
+  }, [api]);
+}
 
 function PinCurtain({ api }: { api: AdminClient }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-  const [pin, setPin] = useState("");
 
   useLayoutEffect(() => {
     const modal = dialog.current!;
     modal.showModal();
-    input.current?.focus();
+    modal.querySelector<HTMLInputElement>('input[name="pin"]')?.focus();
     return () => modal.close();
   }, []);
 
@@ -80,43 +149,30 @@ function PinCurtain({ api }: { api: AdminClient }) {
           class="form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (pending) return;
+            const form = event.currentTarget;
+            const pin = new FormData(form).get("pin");
+            if (pending || typeof pin !== "string") return;
             setPending(true);
             setError("");
             void api
               .unlock(pin)
               .catch((failure: unknown) => {
                 if (!interrupted(failure)) setError(requestMessage(failure));
-                setPin("");
-                input.current?.focus();
+                form.reset();
               })
               .finally(() => setPending(false));
           }}
         >
-          <label for="admin-unlock-pin">Admin PIN</label>
-          <input
-            ref={input}
-            id="admin-unlock-pin"
-            value={pin}
-            type="password"
-            inputMode="numeric"
-            autoComplete="current-password"
-            required
-            pattern="[0-9]{4}"
-            maxLength={4}
-            onInput={(event) =>
-              setPin(event.currentTarget.value.replace(/[^0-9]/gu, "").slice(0, 4))
-            }
-          />
+          <PinEntry />
           {error && (
             <p class="error" role="alert">
               {error}
             </p>
           )}
-          <button class="button button--primary button--touch" type="submit" disabled={pending}>
+          <button class={primary} type="submit" disabled={pending}>
             Unlock
           </button>
-          <a class="button button--secondary button--touch" href="/">
+          <a class={secondary} href="/">
             Return to Tapboard
           </a>
         </form>
@@ -142,9 +198,10 @@ function AdminShell({
   const workspace = api.workspace.value;
   const generation = api.generation.value;
   const [error, setError] = useState("");
-  const section = sections.find((item) => item.path === path);
-  const home = path === "/admin" || path === "/admin/overview";
-  const taps = isTapPage(path);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const section = sectionOf(path);
+  const home = section?.path === "/admin";
+  const Page = section?.path === path && section.links ? undefined : section?.Page;
   const tag = /^\/(t|k)\/([^/]+)$/u.exec(path);
   const issue = path === initialPath ? page.issue : undefined;
   const title =
@@ -152,12 +209,7 @@ function AdminShell({
       ? "Admin page unavailable"
       : issue
         ? "Page not found"
-        : home
-          ? "Home"
-          : taps
-            ? "Taps"
-            : (section?.label ??
-              (tag?.[1] === "t" ? "Tap tag" : tag ? "Keg tag" : "Page not found"));
+        : (section?.label ?? (tag?.[1] === "t" ? "Tap tag" : tag ? "Keg tag" : "Page not found"));
 
   useEffect(() => {
     void api.start();
@@ -174,14 +226,16 @@ function AdminShell({
     };
   }, [api]);
   useLayoutEffect(() => {
-    // An open Tap page sets its own title, and its effect runs before this one.
-    if (state !== "ready" || !taps)
+    // An open page sets its own title, and its effect runs before this one.
+    if (state !== "ready" || !Page || issue)
       document.title = `${state === "locked" ? "Admin session locked" : title} · ${siteName}`;
     if (state === "ready") main.current?.focus();
-  }, [url, state, siteName, title, taps]);
+  }, [url, state, siteName, title, Page, issue]);
+  useLeavePrompt(api, url);
   useEffect(() => {
     setError("");
-  }, [generation, path]);
+    setIsMenuOpen(false);
+  }, [generation, url]);
   const openedUrl = useRef(url);
   useEffect(() => {
     if (openedUrl.current === url) return;
@@ -198,6 +252,15 @@ function AdminShell({
               <a class="admin-brand" href="/">
                 {siteName}
               </a>
+              <button
+                type="button"
+                class="button button--secondary button--touch admin-console-menu"
+                aria-expanded={isMenuOpen}
+                aria-controls="admin-sections"
+                onClick={() => setIsMenuOpen(!isMenuOpen)}
+              >
+                Menu
+              </button>
               <span data-admin-workspace>{workspace === "live" ? "Live" : "Simulation"}</span>
               <form
                 method="post"
@@ -214,28 +277,29 @@ function AdminShell({
                 }}
               >
                 <input type="hidden" name="_csrf" />
-                <button type="submit" class="button button--secondary button--touch">
+                <button type="submit" class={secondary}>
                   Log out
                 </button>
               </form>
             </header>
-            <nav class="admin-console-rail" aria-label="Admin sections">
+            <nav
+              id="admin-sections"
+              class="admin-console-rail"
+              aria-label="Admin sections"
+              data-open={isMenuOpen}
+              onClick={(event) => {
+                if (event.target instanceof HTMLAnchorElement) setIsMenuOpen(false);
+              }}
+            >
               <ul>
-                {sections.map(({ path: href, label }) => (
-                  <li key={href}>
-                    <a
-                      href={href}
-                      aria-current={
-                        !issue &&
-                        (href === "/admin"
-                          ? home
-                          : path === href || (taps && href === "/admin/sections/taps"))
-                          ? "page"
-                          : undefined
-                      }
+                {sections.map((item) => (
+                  <li key={item.path}>
+                    <AdminLink
+                      href={item.path}
+                      current={!issue && item === section ? "page" : undefined}
                     >
-                      {label}
-                    </a>
+                      {item.label}
+                    </AdminLink>
                   </li>
                 ))}
               </ul>
@@ -243,7 +307,7 @@ function AdminShell({
             <main
               ref={main}
               id="main-content"
-              class={taps ? "admin-console-main admin-page" : "admin-console-main"}
+              class={Page ? "admin-console-main admin-page" : "admin-console-main"}
               tabIndex={-1}
             >
               {api.offline.value && (
@@ -256,16 +320,12 @@ function AdminShell({
                   <span role="status">
                     Tapboard was updated. Finish here, and the new version loads.
                   </span>
-                  <button
-                    class="button button--secondary button--touch"
-                    type="button"
-                    onClick={() => location.reload()}
-                  >
+                  <button class={secondary} type="button" onClick={() => location.reload()}>
                     Reload now
                   </button>
                 </div>
               )}
-              {issue || (!home && !section && !tag && !taps) ? (
+              {issue || (!section && !tag) ? (
                 <>
                   <h1>{title}</h1>
                   <AdminProblem
@@ -274,10 +334,10 @@ function AdminShell({
                   />
                 </>
               ) : home ? (
-                <Home key={generation} api={api} url={url} />
-              ) : taps ? (
-                <Taps
-                  key={`${generation}:${url}`}
+                <Home key={`${generation}:${withoutMessage(url)}`} api={api} />
+              ) : Page ? (
+                <Page
+                  key={`${generation}:${withoutMessage(url)}`}
                   api={api}
                   path={path}
                   url={url}
@@ -285,7 +345,7 @@ function AdminShell({
                 />
               ) : tag ? (
                 <PhoneTag
-                  key={`${generation}:${url}`}
+                  key={`${generation}:${withoutMessage(url)}`}
                   api={api}
                   kind={tag[1] === "t" ? "tap" : "keg"}
                   number={tag[2]!}
@@ -295,24 +355,18 @@ function AdminShell({
               ) : (
                 <>
                   <h1>{title}</h1>
-                  {section && (
-                    <ul class="admin-console-links">
-                      {section.links.map(([label, href]) => (
-                        <li key={href}>
-                          <a
-                            class="button button--secondary button--touch"
-                            href={href}
-                            target={tapLinkTarget(href)}
-                          >
-                            {label}
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <ul class="admin-console-links">
+                    {section?.links?.map(([label, href]) => (
+                      <li key={href}>
+                        <AdminLink class={secondary} href={href}>
+                          {label}
+                        </AdminLink>
+                      </li>
+                    ))}
+                  </ul>
                   {section?.label === "Sandbox" && (
                     <button
-                      class="button button--primary button--touch"
+                      class={primary}
                       type="button"
                       onClick={() => {
                         setError("");
@@ -343,11 +397,7 @@ function AdminShell({
                 <p class="error" role="alert">
                   The Admin session could not be checked.
                 </p>
-                <button
-                  class="button button--secondary button--touch"
-                  type="button"
-                  onClick={() => void api.start()}
-                >
+                <button class={secondary} type="button" onClick={() => void api.start()}>
                   Try again
                 </button>
               </>
@@ -356,7 +406,7 @@ function AdminShell({
                 {state === "switching" ? "Switching workspace…" : "Checking Admin session…"}
               </p>
             )}
-            <a class="button button--secondary button--touch" href="/">
+            <a class={secondary} href="/">
               Return to Tapboard
             </a>
           </main>

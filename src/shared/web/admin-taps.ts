@@ -1,11 +1,14 @@
 import type { VesselGeometryDescriptor } from "../story/types.ts";
+import type {
+  ActionLink,
+  AdminBadge,
+  Blocker,
+  ListFilter,
+  ListPagination,
+  PageTabs,
+} from "./admin.ts";
 import type { DisplayUnitSystem } from "../display/types.ts";
 import type { PublicDisplayDefaultsView, PublicTapCardView } from "./dashboard.ts";
-
-export interface TapBadge {
-  label: string;
-  tone: string;
-}
 
 interface KegReference {
   kegId: string | null;
@@ -28,8 +31,8 @@ export interface TapListView {
     kegLabel: string | null;
     tastingReminder: string | null;
     remaining: string;
-    healthBadge: TapBadge;
-    statusBadge: TapBadge;
+    healthBadge: AdminBadge;
+    statusBadge: AdminBadge;
     vessel: {
       graphic: VesselGeometryDescriptor;
       accessibleLabel: string;
@@ -37,23 +40,9 @@ export interface TapListView {
       displayColor: string;
     } | null;
   }[];
-  filter: {
-    search: { value: string; placeholder: string } | null;
-    clearHref: string | null;
-    selects: readonly {
-      name: string;
-      label: string;
-      options: readonly { value: string; label: string; selected: boolean }[];
-    }[];
-  };
+  filter: ListFilter;
   empty: { title: string; text: string };
-  pagination: {
-    total: number;
-    page: number;
-    pageCount: number;
-    previousHref: string | null;
-    nextHref: string | null;
-  };
+  pagination: ListPagination;
 }
 
 export interface TapFormUnits {
@@ -68,16 +57,11 @@ export interface NewTapView {
   suggestedNumber: number;
 }
 
-export interface ActionLink {
-  label: string;
-  href: string;
-}
-
 export interface TapDetailCommon {
   documentTitle: string;
-  header: { title: string; badge: TapBadge };
+  header: { title: string; badge: AdminBadge };
   taste: ActionLink | null;
-  tabs: { label: string; items: readonly (ActionLink & { current: boolean })[] };
+  tabs: PageTabs;
   breadcrumbParents?: readonly ActionLink[];
   tap: {
     identity: {
@@ -118,12 +102,6 @@ export interface TapConfiguration {
   lineDiameter: string;
   notes: string | null;
   units: TapFormUnits;
-}
-
-interface Blocker {
-  text: string;
-  href: string;
-  linkLabel: string;
 }
 
 export interface TapIdentityTab {
@@ -169,7 +147,7 @@ export interface TapSensorsTab {
   };
   health: {
     overview: {
-      badge: TapBadge;
+      badge: AdminBadge;
       checks: readonly { label: string; stateLabel: string; reasonLabel: string | null }[];
     };
     warnings: readonly { id: string; label: string; reason: string }[];
@@ -235,6 +213,8 @@ export interface ScaleReadout {
   state: string;
   tone: string;
   detail: string | null;
+  /** Heavy enough for a keg to be standing on it. */
+  couldBeKeg?: boolean;
 }
 
 export interface TapScaleView {

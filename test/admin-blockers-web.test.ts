@@ -17,6 +17,8 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { filledKeg, keg } from "./fixtures/keg-room-views.ts";
+import { beverageTab } from "./fixtures/beverage-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
@@ -204,57 +206,43 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   const active = fill("Sentence Stout");
   const admin = await adminApp(context, database);
 
-  const activeHtml = await admin.get(`/admin/keg-room/fills/${active.id}`);
-  const activeDelete = section(activeHtml, "delete-filled-keg");
-  assert.deepEqual(blockers(activeDelete), [
-    {
-      text: "This Filled Keg is still in use, so it can't be deleted. Kick it first →",
-      href: "#filled-keg-lifecycle",
-    },
-  ]);
-  assert.doesNotMatch(activeDelete, /<form/u);
+  // admin-keg-room.spec.ts reads the blocker, and the missing form, on the page.
+  assert.deepEqual((await filledKeg(admin, active.id)).deletion, {
+    blockers: [
+      {
+        text: "This Filled Keg is still in use, so it can't be deleted.",
+        linkLabel: "Kick it first",
+        href: "#filled-keg-lifecycle",
+      },
+    ],
+    impact: null,
+  });
 
-  const beverageHtml = await admin.get(`/admin/beverages/${active.beverageId}/delete`);
-  const beverageDelete = section(beverageHtml, "delete-heading");
-  assert.match(beverageDelete, /This also deletes 1 Filled Keg with its pours and ratings\./u);
-  assert.doesNotMatch(beverageDelete, /fills: 1|beverages: 1/u);
-  assert.match(beverageDelete, /class="confirm-prompt__value">Sentence Stout</u);
-  assert.match(beverageDelete, /name="confirmationName"/u);
+  const beverageDelete = await beverageTab(admin, active.beverageId, "delete");
+  assert.equal(
+    beverageDelete.impact,
+    "This also deletes 1 Filled Keg with its pours and ratings. Private evaluations for this beverage are also deleted.",
+  );
+  assert.equal(beverageDelete.name, "Sentence Stout");
 
-  const kegHtml = await admin.get(`/admin/keg-room/kegs/${active.kegId}`);
-  const activeKegDelete = section(kegHtml, "delete-keg");
-  assert.deepEqual(blockers(activeKegDelete), [
+  // admin-kegs.spec.ts reads the missing form, and the link back to Keg Room, on the page.
+  assert.deepEqual((await keg(admin, active.kegId)).deletion.blockers, [
     {
-      text: "Keg 1 holds a Filled Keg that is still in use, so it can't be deleted. Open the Filled Keg →",
+      text: "Keg 1 holds a Filled Keg that is still in use, so it can't be deleted.",
+      linkLabel: "Open the Filled Keg",
       href: `/admin/keg-room/fills/${active.id}`,
     },
   ]);
-  assert.doesNotMatch(activeKegDelete, /<form/u);
-  assert.match(
-    section(kegHtml, "keg-fill-history"),
-    /<a class="button[^"]*" href="\/admin\/keg-room">Keg Room<\/a>/u,
-  );
-  assert.match(
-    section(await admin.get(`/admin/beverages/${active.beverageId}/usage`), "fill-heading"),
-    /<a class="button[^"]*" href="\/admin\/keg-room">Keg Room<\/a>/u,
-  );
 
   await admin.post(`/admin/fills/${active.id}/kick`, { confirmKick: "true" });
-  const endedDelete = section(
-    await admin.get(`/admin/keg-room/fills/${active.id}`),
-    "delete-filled-keg",
-  );
-  assert.deepEqual(blockers(endedDelete), []);
-  assert.match(endedDelete, /<summary>Delete Filled Keg<\/summary>/u);
-  assert.match(endedDelete, /class="confirm-prompt__value">Sentence Stout — Keg 1</u);
+  const ended = await filledKeg(admin, active.id);
+  assert.deepEqual(ended.deletion.blockers, []);
+  assert.equal(ended.fill.confirmationLabel, "Sentence Stout — Keg 1");
 
-  const endedKegDelete = section(
-    await admin.get(`/admin/keg-room/kegs/${active.kegId}`),
-    "delete-keg",
-  );
-  assert.deepEqual(blockers(endedKegDelete), []);
-  assert.match(endedKegDelete, /This also deletes .*1 Filled Keg with its pours and ratings\./u);
-  assert.doesNotMatch(endedKegDelete, /keg_tare_history/u);
+  const { deletion } = await keg(admin, active.kegId);
+  assert.deepEqual(deletion.blockers, []);
+  assert.match(deletion.impact, /This also deletes .*1 Filled Keg with its pours and ratings\./u);
+  assert.doesNotMatch(deletion.impact, /keg_tare_history/u);
 });
 
 void test("a scale is added on its own page and can't be removed while a Tap uses it", async (context) => {

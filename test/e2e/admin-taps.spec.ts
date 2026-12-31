@@ -16,7 +16,6 @@ test("Live Tap pages keep filters and signed-in tag actions in the Foundation sh
   await signIn(page);
   const rail = page.getByRole("navigation", { name: "Admin sections" });
   await rail.getByRole("link", { name: "Taps", exact: true }).click();
-  await page.getByRole("link", { name: "Manage taps" }).click();
   await page.getByRole("searchbox", { name: "Search" }).fill("Fixture Tap 6");
   await page.getByLabel("Show").selectOption("unassigned");
   await page.getByRole("button", { name: "Apply", exact: true }).click();
@@ -72,7 +71,6 @@ test("Live Scale Check renders a missing reading, receives ticks and closes the 
       .getByRole("group", { name: /^Scale/u })
       .getByLabel("First choice")
       .selectOption(source.id);
-    await page.getByRole("button", { name: "Save sources" }).click();
     await expect(page.getByText(/Sources saved/u)).toBeVisible();
 
     const opened = page.waitForRequest((request) => scaleStream(request.url()));
@@ -185,7 +183,7 @@ test("a second Tap form saves with the acknowledged revision while the view refr
 
     await name.fill("Revision fixture");
     await name.dispatchEvent("change");
-    await expect(page.locator("form[data-tap-name-form] output")).toHaveText("Saved");
+    await expect(page.locator("form:has(input[name='name']) output")).toHaveText("Saved");
     await requested.promise;
 
     await notes.fill("Saved while the refresh was held");

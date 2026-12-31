@@ -3,6 +3,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import type { AdminTapView } from "../../src/features/taps/types.ts";
+import type { KegRoomView } from "../../src/shared/web/admin-keg-room.ts";
 import { closeCurrentWar, startWar } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
@@ -67,10 +68,13 @@ test("a name that Mystery hides while a public page connects goes away", async (
   const setMystery = (on: boolean) =>
     post(`/admin/taps/${tap.id}/mystery`, on ? { enabled: "true" } : {});
   // An earlier spec may have taken the fixture's Filled Keg off the queue; put it back meanwhile.
-  await adminPage.goto("/admin/keg-room");
-  const row = adminPage.locator("tr[data-fill-id]").filter({ hasText: "E2E Pale Ale" });
-  const fillPath = `/admin/fills/${await row.getAttribute("data-fill-id")}`;
-  const wasOffDeck = (await row.getByRole("button", { name: "Put On Deck" }).count()) > 0;
+  const list = await adminPage.request.get("/api/admin/keg-room/views/list");
+  const queued = ((await list.json()) as KegRoomView).sections
+    .flatMap(({ fills }) => fills)
+    .find(({ beverageName }) => beverageName === "E2E Pale Ale");
+  if (queued === undefined) throw new Error("Expected the fixture's Filled Keg.");
+  const fillPath = `/admin/fills/${queued.id}`;
+  const wasOffDeck = queued.state === "available";
   if (wasOffDeck) await post(`${fillPath}/on-deck`, {});
   const guests = await browser.newContext();
   const { onDeck } = (await (await guests.request.get("/api/public/dashboard")).json()) as {

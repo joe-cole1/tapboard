@@ -5,51 +5,30 @@ import { connectionsBadge } from "../src/features/web/admin/connection-presentat
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
-/** The value a refused page's text field comes back with. */
-const typed = (page: string, name: string): string | undefined =>
-  new RegExp(`<input[^>]*name="${name}"[^>]*?value="([^"]*)"`, "u").exec(page)?.[1];
-const chosen = (page: string, value: string): boolean =>
-  new RegExp(`<option value="${value}" selected`, "u").test(page);
-
-void test("a refused Add form comes back with everything typed, in the units it was typed in", async (context) => {
+void test("a refused Add form leads back to its page with the reason, and names the field", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  await admin.post("/admin/taps/create", { tapNumber: "1", units: "us" });
   await admin.post("/admin/kegs/create", { kegNumber: "1", capacityMl: "5", units: "us" });
 
-  const tap = await admin.submit("/admin/taps/create", {
-    tapNumber: "1",
-    name: 'Left "one"',
-    enabled: "false",
-    gasType: "Nitro",
-    lineLengthMm: "3.5",
-    units: "metric",
-    notes: "By the window",
-  });
-  assert.equal(tap.status, 409);
-  assert.match(tap.body, /role="alert">Tap 1 already exists\./u);
-  assert.equal(typed(tap.body, "name"), "Left &quot;one&quot;");
-  assert.equal(typed(tap.body, "gasType"), "Nitro");
-  assert.equal(typed(tap.body, "lineLengthMm"), "3.5");
-  assert.equal(typed(tap.body, "units"), "metric");
-  assert.ok(chosen(tap.body, "false"));
-  assert.match(tap.body, /By the window<\/textarea>/u);
-
-  const keg = await admin.submit("/admin/kegs/create", {
+  // An older page's form post leads to the Add page with the reason. The page's own form keeps what
+  // was typed, which admin-kegs.spec.ts and admin-beverage-pages.spec.ts cover.
+  const typedKeg = {
     kegNumber: "1",
     label: "Dented",
     capacityMl: "2.5",
     currentTareG: "9",
     units: "us",
-  });
+  };
+  assert.equal(
+    decodeURIComponent(await admin.post("/admin/kegs/create", typedKeg)),
+    "/admin/keg-room/kegs/new?error=There is already a Keg with this number.",
+  );
+  const keg = await admin.api("POST", "/api/admin/kegs/actions/create", typedKeg);
   assert.equal(keg.status, 409);
   assert.match(keg.body, /already a Keg with this number/u);
-  assert.deepEqual(
-    ["kegNumber", "label", "capacityMl", "currentTareG"].map((name) => typed(keg.body, name)),
-    ["1", "Dented", "2.5", "9"],
-  );
+  assert.equal(database.prepare<[], { n: number }>("SELECT count(*) AS n FROM kegs").get()!.n, 1);
 
-  const beverage = await admin.submit("/admin/beverages/create", {
+  const typedBeverage = {
     name: "Typed Cider",
     beverageType: "cider",
     og: "3",
@@ -59,17 +38,16 @@ void test("a refused Add form comes back with everything typed, in the units it 
     displayColor: "#123456",
     description: "Crisp",
     recipeJson: '{"notes":"kept"}',
-  });
-  assert.equal(beverage.status, 400);
-  assert.match(beverage.body, /role="alert">Original gravity must be between 0\.5 and 2\./u);
-  assert.ok(chosen(beverage.body, "cider"));
-  assert.deepEqual(
-    ["name", "og", "srmExact", "displayColor"].map((name) => typed(beverage.body, name)),
-    ["Typed Cider", "3", "7.5", "#123456"],
+  };
+  assert.equal(
+    decodeURIComponent(await admin.post("/admin/beverages/create", typedBeverage)),
+    "/admin/beverages/new?error=Original gravity must be between 0.5 and 2.",
   );
-  assert.match(beverage.body, /name="displayColorCustom"[^>]*checked/u);
-  assert.match(beverage.body, /Crisp<\/textarea>/u);
-  assert.match(beverage.body, /kept/u);
+  const beverage = await admin.api("POST", "/api/admin/beverages/actions/create", typedBeverage);
+  assert.equal(beverage.status, 400);
+  assert.deepEqual((JSON.parse(beverage.body) as { error: { fields?: unknown } }).error.fields, {
+    og: "Original gravity must be between 0.5 and 2.",
+  });
   assert.equal(
     database.prepare<[], { n: number }>("SELECT count(*) AS n FROM beverages").get()!.n,
     0,

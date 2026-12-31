@@ -158,12 +158,8 @@
     color: var(--text);
     font-weight: var(--weight-strong);
   }
-  /*
-   * The one visually hidden definition. The PIN field shares it once the keypad script runs;
-   * without JavaScript it stays visible, so it can't carry the class.
-   */
-  .sr-only,
-  .admin-shell--js [data-pin-input] {
+  /* The one visually hidden definition. */
+  .sr-only {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -288,6 +284,7 @@
     padding: var(--space-3) var(--space-4);
     background: var(--surface-raised);
     border-left: 4px solid var(--success);
+    overflow-wrap: anywhere;
   }
   .warning {
     border-left-color: var(--warning);
@@ -471,6 +468,11 @@
     color: var(--muted);
     font-size: var(--text-small);
     line-height: 1.35;
+  }
+  .field__error {
+    display: block;
+    color: var(--danger);
+    font-size: var(--text-small);
   }
   .fieldset {
     display: grid;
@@ -1039,11 +1041,12 @@
     gap: var(--space-5);
     max-inline-size: none;
   }
-  .taste-setup > .button--primary {
+  .taste-setup > .form-actions > .button--primary {
     inline-size: 100%;
     max-inline-size: 28rem;
   }
-  .taste-form > .button--primary {
+  .taste-form > .button--primary,
+  .taste-form > .form-actions > .button--primary {
     inline-size: 100%;
     max-inline-size: 28rem;
     min-block-size: 3.25rem;

@@ -2,7 +2,7 @@
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-import { closeCurrentWar, saveLive, signIn, startWar } from "./helpers.ts";
+import { closeCurrentWar, saveLive, signIn, startWar, waitForAdminView } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 /** Signs in with JavaScript off, where the PIN form is submitted with its button. */
@@ -21,50 +21,44 @@ async function adminPage(browser: Browser, javaScriptEnabled: boolean) {
 /** The first Filled Keg page that still has its Featured switch. */
 async function openActiveFill(page: Page): Promise<void> {
   await page.goto("/admin/keg-room");
+  await waitForAdminView(page);
   const hrefs = await page
     .locator('a[href^="/admin/keg-room/fills/"]:not([href$="/new"])')
     .evaluateAll((links) => [...new Set(links.map((link) => link.getAttribute("href")!))]);
   for (const href of hrefs) {
     await page.goto(href);
+    await waitForAdminView(page);
     if (await page.getByRole("switch", { name: "Featured" }).count()) return;
   }
   throw new Error("Expected a Filled Keg that has not ended.");
 }
 
+test("Filled Keg Featured switch saves without moving the page", async ({ page }) => {
+  await signIn(page);
+  await openActiveFill(page);
+  const featured = page.getByRole("switch", { name: "Featured" });
+  const status = page.locator("form", { has: featured }).locator("[data-autosave-status]");
+  const original = await featured.isChecked();
+  try {
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await featured.scrollIntoViewIfNeeded();
+    const scrolled = await page.evaluate(() => window.scrollY);
+    await featured.click();
+    await expect(featured).toBeChecked({ checked: !original });
+    await expect(status).toContainText("Saved");
+    expect(new URL(page.url()).search).toBe("");
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+    await page.reload();
+    await expect(featured).toBeChecked({ checked: !original });
+  } finally {
+    await page.reload();
+    await featured.setChecked(original);
+    await expect(status).toContainText("Saved");
+  }
+});
+
 for (const javaScriptEnabled of [true, false]) {
   const mode = javaScriptEnabled ? "with JavaScript" : "without JavaScript";
-
-  test(`Filled Keg Featured switch saves ${mode}`, async ({ browser }) => {
-    const { context, page } = await adminPage(browser, javaScriptEnabled);
-    await openActiveFill(page);
-    const featured = page.getByRole("switch", { name: "Featured" });
-    const original = await featured.getAttribute("aria-checked");
-    const flipped = original === "true" ? "false" : "true";
-    const path = new URL(page.url()).pathname;
-    try {
-      await page.setViewportSize({ width: 1280, height: 400 });
-      await featured.scrollIntoViewIfNeeded();
-      const scrolled = await page.evaluate(() => window.scrollY);
-      await featured.click();
-      await expect(featured).toHaveAttribute("aria-checked", flipped);
-      if (javaScriptEnabled) {
-        await expect(page.locator("[data-autosave-status]").first()).toHaveText("Saved");
-        expect(new URL(page.url()).search).toBe("");
-        expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
-      } else {
-        await expect(page).toHaveURL(/\?notice=/u);
-      }
-      await page.goto(path);
-      await expect(featured).toHaveAttribute("aria-checked", flipped);
-    } finally {
-      await page.goto(path);
-      if ((await featured.getAttribute("aria-checked")) !== original) {
-        await featured.click();
-        await expect(featured).toHaveAttribute("aria-checked", original!);
-      }
-      await context.close();
-    }
-  });
 
   test(`System sign-in times save ${mode}`, async ({ browser }) => {
     const { context, page } = await adminPage(browser, javaScriptEnabled);

@@ -1,1 +1,0 @@
-<label class="switch" data-confirm-fallback><input class="switch__control" role="switch" type="checkbox" name="confirmKick" value="true" required /> Kick this keg for good.</label>

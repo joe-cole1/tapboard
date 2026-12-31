@@ -1,36 +1,21 @@
 /// <reference lib="dom" />
 
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
-import { adminMutationHeaders, createTapFixture, retireTapFixture, signIn } from "./helpers.ts";
-
-/** Another signed-in device, with its own session. */
-async function secondDevice(browser: Browser): Promise<Page> {
-  const page = await (await browser.newContext()).newPage();
-  await signIn(page);
-  return page;
-}
+import {
+  adminMutationHeaders,
+  createTapFixture,
+  logOut,
+  retireTapFixture,
+  secondDevice,
+  signIn,
+  unlock,
+} from "./helpers.ts";
 
 async function tapOf(page: Page, id: string): Promise<Record<string, unknown>> {
   const response = await page.request.get(`/api/admin/taps/${id}`);
   expect(response.ok()).toBe(true);
   return ((await response.json()) as { tap: Record<string, unknown> }).tap;
-}
-
-async function logOut(page: Page): Promise<void> {
-  const session = (await (await page.request.get("/api/admin/session")).json()) as AdminSession;
-  await page.request.post("/admin/logout", {
-    form: { _csrf: session.csrfToken },
-    headers: { origin: new URL(page.url()).origin },
-    maxRedirects: 0,
-  });
-}
-
-async function unlock(page: Page): Promise<void> {
-  const curtain = page.getByRole("dialog", { name: "Admin session locked" });
-  await curtain.getByLabel("Admin PIN").fill("1234");
-  await curtain.getByRole("button", { name: "Unlock" }).click();
-  await expect(curtain).toHaveCount(0);
 }
 
 test("a Tap form follows another device's change and keeps it when saving a different field", async ({

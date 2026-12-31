@@ -4,7 +4,7 @@
 // JavaScript.
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn, waitForTapView } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
 import { signInForEta } from "./helpers.ts";
 
 async function signInWithoutJavaScript(page: Page): Promise<void> {
@@ -128,18 +128,18 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
     [tapHref!, [["Taps", "/admin/taps"]]],
     ["/admin/taps/new", [["Taps", "/admin/taps"]]],
     ["/admin/beverages/new", [["Beverages", "/admin/beverages"]]],
-    ["/admin/keg-room/kegs", [["Keg Room", "/admin/keg-room"]]],
+    ["/admin/keg-room/kegs", [["Hardware & Settings", "/admin/sections/hardware"]]],
     [
       kegHref!,
       [
-        ["Keg Room", "/admin/keg-room"],
+        ["Hardware & Settings", "/admin/sections/hardware"],
         ["Kegs", "/admin/keg-room/kegs"],
       ],
     ],
     [
       "/admin/keg-room/kegs/new",
       [
-        ["Keg Room", "/admin/keg-room"],
+        ["Hardware & Settings", "/admin/sections/hardware"],
         ["Kegs", "/admin/keg-room/kegs"],
       ],
     ],
@@ -159,7 +159,7 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
   ];
   for (const [path, ancestors] of cases) {
     await page.goto(path);
-    await waitForTapView(page);
+    await waitForAdminView(page);
     const crumbs = await trail(page);
     expect(crumbs[0], path).toEqual(["Admin", "/admin/overview"]);
     expect(crumbs.slice(1, -1), path).toEqual(ancestors);
@@ -194,10 +194,12 @@ test("tabs are real links that mark the current page, with and without JavaScrip
       else await signInWithoutJavaScript(page);
       for (const [start, section, tab, url] of [
         ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
-        ["/admin/keg-room", "Keg Room", "Kegs", /\/admin\/keg-room\/kegs$/u],
+        ["/admin/equipment", "Equipment", "Kegs", /\/admin\/keg-room\/kegs$/u],
         ["/admin/display", "Display", "This display", /\/admin\/display\/this-display$/u],
         ["/admin/logs", "Logs", "Retention", /\/admin\/logs\/retention$/u],
       ] as const) {
+        // Keg Room and Kegs are Preact pages, which need JavaScript.
+        if (!javaScriptEnabled && (start === "/admin/keg-room" || tab === "Kegs")) continue;
         await page.goto(start);
         const tabs = page.getByRole("navigation", { name: `${section} pages`, exact: true });
         await tabs.getByRole("link", { name: tab, exact: true }).click();

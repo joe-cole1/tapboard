@@ -111,7 +111,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   ```
   Status codes: `400` (malformed JSON/parameters), `401` (unauthenticated / expired session), `403` (CSRF or Origin mismatch), `404` (resource not found), `409` (optimistic concurrency conflict with `{ current, revision }`, or `workspace.mismatch`, or domain state conflict), `413` (payload too large), `422` (validation failure with `{ fields }`), `429` (rate limited with `retryAfterSeconds`), `500` (unexpected internal error; never leaks stack traces or secrets).
 - **Session Expiry, CSRF Refresh, and Opaque Lock Overlay:**
-  - Admin SPA hydrates `{ authenticated, csrfToken, idleReturnMinutes, workspace, buildId }` from `GET /api/admin/session`.
+  - Admin SPA hydrates `{ authenticated, csrfToken, workspace, buildId }` from `GET /api/admin/session`.
   - All `/api/admin/*` mutations enforce session cookie + `Origin` + `X-CSRF-Token`.
   - Server tracks open Admin SSE streams by session ID and **actively closes** them on session expiry, logout, or PIN change.
   - Because `EventSource` does not expose HTTP `401`, on any SSE `onerror` the Admin client probes `GET /api/admin/session` before backing off.
@@ -120,10 +120,11 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - When locked, the PIN overlay renders as a **fully opaque curtain** covering/unmounting Admin data (`inert` background) so guests standing near the wall tablet cannot read Mystery tap names or Admin settings.
   - **Drafts across a lock (PR 4.2 follow-up):** the lock removes the page, and typed values wait in that tab's memory only. After the PIN they return to the same form as unsaved edits. Opening another page, switching workspace or reloading discards them.
 - **Concurrent Edits (PR 4.2 follow-up):**
-  - Every save of a Tap setting moves the Tap's `updatedAt` revision, whichever feature stores it, and a form sends the revision it was merged with. The server refuses an older one with `409`.
+  - Every save of a setting moves the `updatedAt` revision of the record its form shows (Tap, Beverage, Filled Keg or Keg), whichever feature stores it, and a form sends the revision it was merged with. The server refuses an older one with `409`.
   - A form merges each field three ways: what it last synced, what the server has now, and what the control holds. An untouched field follows the server. An edited field stays. When both changed the same field, the form pauses autosave, shows the other value and lets the operator save or keep the other change.
-  - A refused autosave merges the newer view and retries once the fields no longer conflict. PRs 4.3–4.6 reuse `client/admin/form-fields.ts` and the shared form.
-  - The `409` replies do not carry `{ current, revision }` yet. The client reads the view again instead. The [follow-up list](../v3-preact-roadmap.md#pr-42-review-follow-ups) tracks the difference.
+  - A refused autosave merges the newer view and retries once the fields no longer conflict. PRs 4.4–4.6 reuse `client/admin/form-fields.ts` and the shared form in `client/admin/forms.tsx`.
+  - The stale-revision `409` carries `{ current, revision }` with only the fields the form already shows. Existing `/api/admin/*` routes still accept a request without a revision, so that their clients keep working. The form actions require one.
+  - **Undo and leaving (PR 4.3):** a self-saving form offers Undo for eight seconds, as a normal save against the current revision. A page with an unsaved edit asks before it is left.
 - **Idempotency Keys on Non-Idempotent Mutations:**
   - Kick, Swap, Undo, Create Fill/Keg/Beverage/Tap, Manual Pour, Line/Keg Cleaned, and BJCP Publish require an `Idempotency-Key` header (client-generated UUID per user action). Server stores `(workspace, key, request_hash, status, response_json)` in a bounded SQLite table (short TTL, e.g., 10 min) so timed-out retries never double-kick or create duplicate fills.
 - **Live / Simulation Workspace Isolation:**

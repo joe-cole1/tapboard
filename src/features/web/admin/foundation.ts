@@ -1,5 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
+import { redirect } from "../../../infrastructure/http/html.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { clientAddress } from "../../../infrastructure/http/security/client-address.ts";
 import {
@@ -22,15 +23,7 @@ import { cookieValue } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
 import { sendAdminShell } from "./shell.ts";
 
-export const ADMIN_SECTIONS = [
-  "taps",
-  "beers",
-  "events",
-  "insights",
-  "display",
-  "hardware",
-  "sandbox",
-] as const;
+export const ADMIN_SECTIONS = ["events", "insights", "display", "hardware", "sandbox"] as const;
 
 export function registerAdminFoundation(dependencies: WebRouteDependencies): void {
   const { router, authService, canonicalOrigin } = dependencies;
@@ -40,7 +33,6 @@ export function registerAdminFoundation(dependencies: WebRouteDependencies): voi
   const sessionBody = (csrfToken: string): AdminSession => ({
     authenticated: true,
     csrfToken,
-    idleReturnMinutes: authService.getSessionPolicy().inactivityMs / 60_000,
     workspace: shell.workspace,
     buildId: shell.buildId,
   });
@@ -111,6 +103,15 @@ export function registerAdminFoundation(dependencies: WebRouteDependencies): voi
     sendJson(response, 200, { ...sessionBody(result.csrfToken) });
   });
 
+  // These sections were pages of links before Taps and Beverages had their own menu items.
+  for (const [section, page] of [
+    ["taps", "/admin/taps"],
+    ["beers", "/admin/beverages"],
+  ] as const) {
+    registerAdminGet(dependencies, `/admin/sections/${section}`, (_request, response) => {
+      redirect(response, page);
+    });
+  }
   for (const section of ADMIN_SECTIONS) {
     registerAdminGet(dependencies, `/admin/sections/${section}`, (_request, response) => {
       sendAdminShell(dependencies, response);

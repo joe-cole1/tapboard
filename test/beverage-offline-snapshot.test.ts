@@ -38,7 +38,12 @@ void test("offline normalized snapshot imports detached provenance without chang
     const after = service.getBeverage(id);
     assert.deepEqual(after.customProfile, before.customProfile);
     assert.deepEqual(after.sensoryOverrides, before.sensoryOverrides);
-    assert.deepEqual(after.beverage, before.beverage);
+    // The recipe is part of what a Beverage form edits, so attaching it moves the revision.
+    assert.notEqual(after.beverage.updatedAt, before.beverage.updatedAt);
+    assert.deepEqual(
+      { ...after.beverage, updatedAt: null },
+      { ...before.beverage, updatedAt: null },
+    );
     assert.equal(after.customRecipe, undefined);
     assert.equal(after.brewfatherLink, undefined);
     for (const table of [

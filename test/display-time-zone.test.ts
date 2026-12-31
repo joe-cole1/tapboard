@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
+import type { FilledKegView } from "../src/shared/web/admin-keg-room.ts";
 import { createApplication } from "../src/application.ts";
 import { createAuthService } from "../src/features/auth/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
@@ -286,7 +287,7 @@ async function fixture(context: TestContext, timeZone: string) {
   };
   return {
     tapId: tap.id,
-    fillPath: `/admin/keg-room/fills/${fill.id}`,
+    fillPath: `/api/admin/fills/${fill.id}/view`,
     admin: (path: string) => read(path, { cookie }),
     visitor: (path: string) => read(path),
   };
@@ -295,9 +296,12 @@ async function fixture(context: TestContext, timeZone: string) {
 void test("Admin fill, log and Tap History pages show dates in the display time zone", async (context) => {
   const f = await fixture(context, NEW_YORK);
   const fillPage = await f.admin(f.fillPath);
-  assert.match(
-    fillPage,
-    /datetime="2026-11-21T04:30:00\.000Z">Nov 20, 2026, 11:30 PM EST<\/time>/u,
+  const pours = (JSON.parse(fillPage) as FilledKegView).pours.entries;
+  assert.deepEqual(
+    pours
+      .filter(({ completedAt }) => completedAt === "2026-11-21T04:30:00.000Z")
+      .map(({ absoluteLabel }) => absoluteLabel),
+    ["Nov 20, 2026, 11:30 PM EST"],
   );
   assert.doesNotMatch(fillPage, /Times are UTC/u);
 

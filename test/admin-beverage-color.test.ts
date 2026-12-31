@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { DashboardService } from "../src/features/dashboard/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createFillService } from "../src/features/fills/index.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
@@ -11,11 +10,10 @@ import {
   adminBeverageDetailDto,
   adminBeverageListItem,
 } from "../src/features/web/admin/beverage-presentation.ts";
-import { safeFillCard } from "../src/features/web/admin/keg-room.ts";
+import { filledKegSummary } from "../src/features/web/admin/keg-room.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 
 const ROOT_KEY = Buffer.alloc(32, 1).toString("base64url");
-const unusedDashboard = {} as DashboardService;
 
 function uuid(value: number): string {
   return `00000000-0000-4000-8000-${String(value).padStart(12, "0")}`;
@@ -98,17 +96,15 @@ void test("Beverages list and detail use a beer's SRM colour unless an explicit 
 void test("Keg Room cards use a beer's SRM colour in every fill state", () => {
   const { fillService } = setup();
   fillService.markOnDeck(uuid(21));
-  const byName = (items: readonly Parameters<typeof safeFillCard>[0][]) =>
-    new Map(
-      items.map((fill) => [fill.beverageName, safeFillCard(fill, unusedDashboard, "UTC", [])]),
-    );
+  const byName = (items: readonly Parameters<typeof filledKegSummary>[0][]) =>
+    new Map(items.map((fill) => [fill.beverageName, filledKegSummary(fill, [])]));
 
   // The paged Keg Room projection (SQL) and the single-fill view (service) both carry SRM.
   const page = byName(fillService.listAdminPage({ state: "active", sort: "keg" }).items);
-  assert.equal(page.get("SRM Stout")?.["displayColor"], SRM_40);
-  assert.equal(page.get("Painted Pale")?.["displayColor"], "#123456");
-  assert.equal(page.get("Orchard Cider")?.["displayColor"], SAFE_DISPLAY_COLOR);
+  assert.equal(page.get("SRM Stout")?.vessel.displayColor, SRM_40);
+  assert.equal(page.get("Painted Pale")?.vessel.displayColor, "#123456");
+  assert.equal(page.get("Orchard Cider")?.vessel.displayColor, SAFE_DISPLAY_COLOR);
 
-  const single = safeFillCard(fillService.getFill(uuid(20)), unusedDashboard, "UTC", []);
-  assert.equal(single["displayColor"], SRM_40);
+  const single = filledKegSummary(fillService.getFill(uuid(20)), []);
+  assert.equal(single.vessel.displayColor, SRM_40);
 });

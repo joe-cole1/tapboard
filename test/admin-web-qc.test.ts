@@ -1,7 +1,9 @@
 import type { AdminOverview } from "../src/shared/web/admin.ts";
+import type { BeverageDetailView, BeverageListView } from "../src/shared/web/admin-beverages.ts";
 import type { NewTapView, TapDetailView, TapListView } from "../src/shared/web/admin-taps.ts";
+import type { FilledKegView, KegRoomView } from "../src/shared/web/admin-keg-room.ts";
+import type { KegListView, KegView } from "../src/shared/web/admin-kegs.ts";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { DEFAULT_HEALTH_CONFIG } from "../src/features/health/config.ts";
@@ -430,6 +432,12 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
       }
       return [fill, availableFill, onDeckFill, onTapFill];
     },
+    listAdminPage(query: { state: string }) {
+      const items = [fill, availableFill, onDeckFill, onTapFill].filter(({ state }) =>
+        query.state === "active" ? state !== "ended" : state === query.state,
+      );
+      return { ...query, items, total: items.length, page: 1, pageSize: 25, pageCount: 1 };
+    },
     getFill(id: string) {
       return [fill, availableFill, onDeckFill, onTapFill].find((item) => item.id === id) ?? fill;
     },
@@ -553,10 +561,19 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     maintenanceService: { uncleanedKegs: () => new Map() },
     kegService: {
       listKegs: () => [keg],
+      listAdminPage: (query: { status: string }) => ({
+        ...query,
+        items: [keg],
+        total: 1,
+        page: 1,
+        pageSize: 25,
+        pageCount: 1,
+      }),
       getKeg: () => ({
-        ...keg,
+        keg,
         tareHistory: [
           {
+            id: "correction-qc",
             previousTareG: 1100,
             newTareG: 1200,
             recordedAt: "2026-08-02T00:00:00.000Z",
@@ -768,8 +785,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const cookie = `tapboard_admin_session=${SESSION_TOKEN}; tapboard_admin_csrf=${CSRF_TOKEN}`;
   const getHeaders = { cookie };
 
-  // Exercise the actual route/template pagination with a search matching filter defaults.
+  // Exercise the actual route's pagination with a search matching filter defaults.
   const paginatedKegService = dependencies.kegService as unknown as Record<string, unknown>;
+  const oneKegPage = paginatedKegService.listAdminPage;
   paginatedKegService.listAdminPage = (query: { q: string; page: number }) => ({
     items: [keg],
     total: 51,
@@ -782,32 +800,16 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   });
   try {
     for (const q of ["active", "number", "state"]) {
-      const response = await fetch(`${base}/admin/keg-room/kegs?q=${q}&page=2`, {
+      const response = await fetch(`${base}/api/admin/kegs/views/list?q=${q}&page=2`, {
         headers: getHeaders,
       });
       assert.equal(response.status, 200);
-      const html = await response.text();
-      assert.ok(
-        html.includes(`href="/admin/keg-room/kegs?q=${q}&amp;page=3"`),
-        `next link retains ${q}`,
-      );
-      assert.ok(
-        html.includes(`href="/admin/keg-room/kegs?q=${q}"`),
-        `previous page 1 retains ${q}`,
-      );
+      const { pagination } = (await response.json()) as KegListView;
+      assert.equal(pagination.nextHref, `/admin/keg-room/kegs?q=${q}&page=3`);
+      assert.equal(pagination.previousHref, `/admin/keg-room/kegs?q=${q}`);
     }
   } finally {
-    delete paginatedKegService.listAdminPage;
-  }
-
-  for (const [path, heading] of [
-    ["/admin/beverages", "Beverages"],
-    ["/admin/kegs", "Kegs"],
-  ] as const) {
-    const response = await fetch(`${base}${path}`, { headers: getHeaders });
-    assert.equal(response.status, 200, path);
-    const html = await response.text();
-    assert.match(html, new RegExp(`<h1>${heading}</h1>`));
+    paginatedKegService.listAdminPage = oneKegPage;
   }
 
   const overviewResponse = await fetch(`${base}/api/admin/overview`, { headers: getHeaders });
@@ -1062,79 +1064,74 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   previewMysteryEnabled = false;
   previewMysteryLookupThrows = false;
 
-  const canonicalKegRoom = await fetch(`${base}/admin/keg-room`, { headers: getHeaders });
-  assert.equal(canonicalKegRoom.status, 200);
-  const kegRoomHtml = await canonicalKegRoom.text();
-  assert.match(kegRoomHtml, /<h1>Keg Room<\/h1>/);
-  // Kicking needs the Filled Keg or Tap page; the Keg Room table only links there.
-  assert.doesNotMatch(kegRoomHtml, /\/kick"/);
-  assert.match(kegRoomHtml, /href="\/admin\/keg-room\/fills\/new"[^>]*>Add Filled Keg<\/a>/);
-  assert.match(kegRoomHtml, /href="\/admin\/keg-room\/kegs"[^>]*>Kegs<\/a>/);
-  assert.match(kegRoomHtml, /href="\/admin\/keg-room\?state=ended"[^>]*>History<\/a>/);
-  assert.match(
-    kegRoomHtml,
-    /href="\/admin\/keg-room"[^>]*aria-current="page"[^>]*>Filled Kegs<\/a>/,
+  // Keg Room is a Preact page: admin-keg-room.spec.ts reads its headings, buttons and links.
+  const kegRoomView = async <T>(path: string) => {
+    const response = await fetch(`${base}/api/admin/${path}`, { headers: getHeaders });
+    assert.equal(response.status, 200, path);
+    return (await response.json()) as T;
+  };
+  assert.equal((await fetch(`${base}/admin/keg-room`, { headers: getHeaders })).status, 200);
+  const kegRoom = await kegRoomView<KegRoomView>("keg-room/views/list");
+  assert.deepEqual(
+    kegRoom.tabs.items.map(({ label, href, current }) => [label, href, current]),
+    [
+      ["Filled Kegs", "/admin/keg-room", true],
+      ["History", "/admin/keg-room?state=ended", false],
+    ],
   );
-  assert.match(kegRoomHtml, /action="\/admin\/fills\/fill-on-deck-qc\/move"/);
-  assert.match(kegRoomHtml, /Move up/);
-  assert.match(kegRoomHtml, /Move down/);
-  assert.match(kegRoomHtml, /class="table table--wide table--library"/);
-  assert.match(kegRoomHtml, /<tbody data-reorder-list>/);
-  assert.match(kegRoomHtml, /action="\/admin\/fills\/reorder-on-deck"/);
-  assert.match(kegRoomHtml, /name="fillIds"/);
-  const adminShellSource = await readFile(
-    new URL("../public/js/admin-shell.js", import.meta.url),
-    "utf8",
+  const listed = kegRoom.sections.flatMap(({ fills }) => fills);
+  assert.deepEqual(
+    listed.map(({ id, vessel }) => [id, vessel.fillPercent]),
+    [
+      ["fill-available-qc", 100],
+      ["fill-on-deck-qc", 100],
+      ["fill-on-tap-qc", 63.2],
+    ],
   );
-  assert.match(adminShellSource, /const list = queue\.querySelector\("\[data-reorder-list\]"\)/);
-  assert.match(adminShellSource, /list\.insertBefore\(/);
-  assert.match(adminShellSource, /\.join\(","\)/);
-  assert.doesNotMatch(adminShellSource, /item\.draggable\s*=\s*true/);
-  assert.match(kegRoomHtml, /href="\/admin\/keg-room\/fills\/fill-on-tap-qc"/);
-  assert.match(kegRoomHtml, /href="\/admin\/taps\/tap-qc">Tap 3<\/a>/);
-  assert.match(kegRoomHtml, /Measured Stout/);
-  assert.doesNotMatch(kegRoomHtml, /Public projection name must not replace Admin identity/);
-  assert.match(kegRoomHtml, /Waiting for measurement/);
-  assert.match(kegRoomHtml, /data-fill-id="fill-available-qc"[\s\S]*?data-fill-percent="100"/);
-  assert.match(kegRoomHtml, /data-fill-id="fill-on-deck-qc"[\s\S]*?data-fill-percent="100"/);
-  assert.match(kegRoomHtml, /data-fill-id="fill-on-tap-qc"[\s\S]*?data-fill-percent="63\.2"/);
-  const historyKegRoom = await fetch(`${base}/admin/keg-room?state=ended`, { headers: getHeaders });
-  assert.equal(historyKegRoom.status, 200);
-  const historyKegRoomHtml = await historyKegRoom.text();
-  assert.match(
-    historyKegRoomHtml,
-    /href="\/admin\/keg-room\?state=ended"[^>]*aria-current="page"[^>]*>History<\/a>/,
+  const listedOnTap = listed.at(-1)!;
+  assert.equal(listedOnTap.beverageName, "Measured Stout");
+  assert.deepEqual(listedOnTap.tap, { id: TAP_ID, label: "Tap 3" });
+  assert.equal(listedOnTap.remaining, "Waiting for measurement");
+  assert.doesNotMatch(
+    JSON.stringify(kegRoom),
+    /Public projection name must not replace Admin identity/,
   );
-  assert.match(historyKegRoomHtml, /data-fill-id="fill-qc"[\s\S]*?data-fill-percent="0"/);
+  const history = await kegRoomView<KegRoomView>("keg-room/views/list?state=ended");
+  assert.equal(history.tabs.items.find(({ current }) => current)?.label, "History");
+  assert.deepEqual(
+    history.sections.map(({ id, fills }) => [
+      id,
+      fills.map((item) => [item.id, item.vessel.fillPercent]),
+    ]),
+    [["history", [["fill-qc", 0]]]],
+  );
 
-  const physicalKegsResponse = await fetch(`${base}/admin/keg-room/kegs`, { headers: getHeaders });
-  const physicalKegsHtml = await physicalKegsResponse.text();
-  assert.match(physicalKegsHtml, /href="\/admin\/keg-room\/kegs\/new"[^>]*>Add Keg<\/a>/);
-  assert.match(
-    physicalKegsHtml,
-    /href="\/admin\/keg-room\/kegs"[^>]*aria-current="page"[^>]*>Kegs<\/a>/,
+  // admin-kegs.spec.ts reads the headings, buttons and links of the Keg pages.
+  const kegsView = await kegRoomView<KegListView>("kegs/views/list");
+  assert.deepEqual(
+    kegsView.tabs.items.map(({ label, href, current }) => [label, href, current]),
+    [
+      ["Kegs", "/admin/keg-room/kegs", true],
+      ["Other equipment", "/admin/equipment", false],
+    ],
   );
-  assert.match(physicalKegsHtml, /href="\/admin\/keg-room\?state=ended"[^>]*>History<\/a>/);
-  assert.match(physicalKegsHtml, /19\.0 L/);
-  assert.match(physicalKegsHtml, /1\.20 kg/);
-  // The row icon is the shared corny keg vessel, decorative because the row names the keg.
-  assert.match(
-    physicalKegsHtml,
-    /class="library-cell__preview" aria-hidden="true"><svg class="tap-graphic"[^>]*data-graphic-id="corny_keg"/u,
-  );
-  assert.doesNotMatch(physicalKegsHtml, /keg-inventory__/u);
+  const listedKeg = kegsView.kegs[0]!;
+  assert.deepEqual([listedKeg.capacity, listedKeg.emptyWeight], ["19.0 L", "1.20 kg"]);
+  assert.equal(listedKeg.vessel.graphic.id, "corny_keg");
+  assert.equal(listedKeg.id, KEG_ID);
+  assert.deepEqual(listedKeg.history, {
+    label: "Filled once",
+    href: "/admin/keg-room/fills/fill-qc",
+  });
 
-  for (const [path, heading] of [
-    ["/admin/keg-room/kegs", "Kegs"],
-    ["/admin/keg-room/kegs/new", "Add Keg"],
-    ["/admin/keg-room/fills/new", "Add Filled Keg"],
-    [`/admin/keg-room/kegs/${KEG_ID}`, "Keg 7 — QC Keg"],
-    [`/admin/keg-room/fills/${FILL_ID}`, "Historical Lager — Keg 7"],
-  ] as const) {
+  for (const path of [
+    "/admin/kegs",
+    "/admin/keg-room/kegs",
+    "/admin/keg-room/kegs/new",
+    `/admin/keg-room/kegs/${KEG_ID}`,
+  ]) {
     const response = await fetch(`${base}${path}`, { headers: getHeaders });
     assert.equal(response.status, 200, path);
-    const html = await response.text();
-    assert.match(html, new RegExp(`<h1>${heading}</h1>`));
   }
 
   for (const [path, destination] of [
@@ -1149,89 +1146,60 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     assert.equal(response.headers.get("location"), destination);
   }
 
-  const beverageResponse = await fetch(`${base}/admin/beverages`, { headers: getHeaders });
-  const beverageHtml = await beverageResponse.text();
-  assert.match(beverageHtml, /All beverages/);
-  assert.match(beverageHtml, /QC Custom Beverage/);
-  assert.match(beverageHtml, /In use/);
-  assert.match(beverageHtml, /href="\/admin\/beverages\/beverage-qc"/);
-  assert.match(beverageHtml, /href="\/admin\/beverages\/new"/);
-  assert.doesNotMatch(beverageHtml, new RegExp(rawSourceSecret));
-
-  const newBeverageHtml = await (
-    await fetch(`${base}/admin/beverages/new`, { headers: getHeaders })
-  ).text();
-  assert.match(newBeverageHtml, /<h1>Add beverage<\/h1>/);
-  assert.match(newBeverageHtml, /action="\/admin\/beverages\/create"/);
+  const beverageView = async <T>(path: string) => {
+    const response = await fetch(`${base}/api/admin/beverages/${path}`, { headers: getHeaders });
+    assert.equal(response.status, 200, path);
+    return (await response.json()) as T;
+  };
+  const beverageList = await beverageView<BeverageListView>("views/list");
+  assert.ok(beverageList.beverages.some(({ id }) => id === "beverage-qc"));
+  assert.ok(beverageList.beverages.some(({ name }) => name === "QC Custom Beverage"));
+  assert.doesNotMatch(JSON.stringify(beverageList), new RegExp(rawSourceSecret));
 
   // The linked Beverage's tabs: Info, Presentation (the overrides and the colour), Delete.
-  const beverageTab = async (tab: string) => {
-    const response = await fetch(`${base}/admin/beverages/${LINKED_BEVERAGE_ID}${tab}`, {
-      headers: getHeaders,
-    });
-    assert.equal(response.status, 200, tab);
-    return response.text();
-  };
-  const infoHtml = await beverageTab("");
-  assert.match(infoHtml, /Brewfather link/);
-  assert.match(infoHtml, /Last updated <time datetime=/);
-  const presentationHtml = await beverageTab("/presentation");
-  assert.match(presentationHtml, /From recipe:<\/strong> Source Style/);
-  assert.match(presentationHtml, /The recipe.{1,6}s value/);
-  assert.match(presentationHtml, /Set BJCP tasting style/);
-  assert.match(presentationHtml, /Your value/);
-  assert.match(presentationHtml, /From recipe:<\/strong> 5\.4%/);
+  const beverageTab = <Tab extends BeverageDetailView["tab"]>(tab: Tab) =>
+    beverageView<Extract<BeverageDetailView, { tab: Tab }>>(
+      `${LINKED_BEVERAGE_ID}/view${tab === "info" ? "" : `/${tab}`}`,
+    );
+  const info = await beverageTab("info");
+  assert.equal(info.beverage.linked, true);
+  assert.equal(info.beverage.updatedAtLabel, "Aug 1, 2026, 12:00 AM UTC");
+  const presentation = await beverageTab("presentation");
+  const override = (name: string) => presentation.overrides?.find(({ field }) => field === name);
+  assert.equal(override("style")?.source, "Source Style");
+  assert.equal(override("abv")?.source, "5.4%");
+  assert.deepEqual(
+    [presentation.styleChoice?.selected, presentation.styleChoice?.automatic],
+    [null, null],
+  );
   // The colour shows its effective value, which follows Brewfather until overridden.
-  assert.match(presentationHtml, /type="color" name="displayColor" value="#D97706"/);
-  assert.match(presentationHtml, /data-colour-source[^>]*>From Brewfather</);
-  assert.match(presentationHtml, /name="updatedAt"/);
-  const deleteHtml = await beverageTab("/delete");
-  assert.match(deleteHtml, /name="confirmationName"/);
-  for (const detailHtml of [infoHtml, presentationHtml, deleteHtml]) {
-    assert.match(detailHtml, /&lt;script&gt;/);
-    assert.equal(detailHtml.toLowerCase().includes("<script>"), false);
+  assert.equal(presentation.colourPicker.colour, "#D97706");
+  assert.equal(presentation.colourPicker.colourLabels.inherited, "From Brewfather");
+  assert.equal(presentation.colourPicker.colourOverridden, false);
+  const deletion = await beverageTab("delete");
+  assert.equal(deletion.name, info.header.title);
+  // Text stays text in JSON; the browser never reads it as markup.
+  assert.match(info.header.title, /<script>/);
+  for (const view of [info, presentation, deletion]) {
     for (const secret of [rawSourceSecret, recipeSecret, sensorySecret, "secret-fill-glass"])
-      assert.doesNotMatch(detailHtml, new RegExp(secret));
+      assert.doesNotMatch(JSON.stringify(view), new RegExp(secret));
   }
 
-  const kegDetailHtml = await (
-    await fetch(`${base}/admin/keg-room/kegs/${KEG_ID}`, { headers: getHeaders })
-  ).text();
-  // Copy-then-type, inline: the value is selectable text and the copy icon waits for JavaScript.
-  assert.match(
-    kegDetailHtml,
-    /Type "<span [^>]*class="confirm-prompt__value">Keg 7 — QC Keg<\/span>"/,
-  );
-  assert.match(kegDetailHtml, /<button [^>]*data-copy-target="[^"]+"[^>]*hidden>/);
-  assert.doesNotMatch(kegDetailHtml, /readonly value=/);
-  const fillDetailHtml = await (
-    await fetch(`${base}/admin/keg-room/fills/${FILL_ID}`, { headers: getHeaders })
-  ).text();
-  assert.match(fillDetailHtml, /class="confirm-prompt__value">Historical Lager — Keg 7 — QC Keg</);
-  assert.doesNotMatch(fillDetailHtml, /Featured on public card/);
+  const kegDetail = await kegRoomView<KegView>(`kegs/${KEG_ID}/view`);
+  assert.equal(kegDetail.title, "Keg 7 — QC Keg");
+  assert.equal(kegDetail.deletion.confirmationLabel, "Keg 7 — QC Keg");
+  const endedFill = await kegRoomView<FilledKegView>(`fills/${FILL_ID}/view`);
+  assert.equal(endedFill.title, "Historical Lager — Keg 7");
+  assert.equal(endedFill.fill.confirmationLabel, "Historical Lager — Keg 7 — QC Keg");
+  assert.equal(endedFill.inUse, null);
   // These doubles have no pour history, so a stale cursor must not add a second message (#226).
-  assert.match(fillDetailHtml, /Pour history is unavailable right now/);
-  const staleCursorFillHtml = await (
-    await fetch(`${base}/admin/keg-room/fills/${FILL_ID}?pours=not-a-cursor`, {
-      headers: getHeaders,
-    })
-  ).text();
-  assert.match(staleCursorFillHtml, /Pour history is unavailable right now/);
-  assert.doesNotMatch(staleCursorFillHtml, /no longer valid/);
-  const activeFillDetailHtml = await (
-    await fetch(`${base}/admin/keg-room/fills/${onTapFill.id}`, { headers: getHeaders })
-  ).text();
-  assert.match(activeFillDetailHtml, /Featured on public card/);
-  // A featured Fill's switch is on and posts "false" to turn it off.
-  assert.match(activeFillDetailHtml, /name="featured" value="false"/);
-  assert.match(activeFillDetailHtml, /role="switch" aria-checked="true"/);
+  assert.equal(endedFill.pours.available, false);
+  const staleCursor = await kegRoomView<FilledKegView>(`fills/${FILL_ID}/view?pours=not-a-cursor`);
+  assert.equal(staleCursor.pours.available, false);
+  assert.equal(staleCursor.pours.cursorRejected, false);
+  const activeFill = await kegRoomView<FilledKegView>(`fills/${onTapFill.id}/view`);
+  assert.equal(activeFill.inUse?.featured, true);
 
-  const kegHtml = await (await fetch(`${base}/admin/kegs`, { headers: getHeaders })).text();
-  assert.match(kegHtml, /data-label="History"/);
-  assert.match(kegHtml, /href="\/admin\/keg-room\/fills\/fill-qc">Filled once<\/a>/);
-  assert.match(kegHtml, /class="table table--wide table--library"/);
-  assert.match(kegHtml, /href="\/admin\/keg-room\/kegs\/keg-qc"/);
-  assert.doesNotMatch(kegHtml, /class="resource-card keg-inventory-card"/);
   const tapsResponse = await fetch(`${base}/api/admin/taps/views/list`, { headers: getHeaders });
   const listedTap = ((await tapsResponse.json()) as TapListView).taps.find(
     ({ id }) => id === TAP_ID,

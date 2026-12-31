@@ -3,14 +3,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { refreshMeasuredTap, saveLive } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
 import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 const LIVE_MYSTERY_SECRET = "LIVE_MYSTERY_SECRET_77";
 
-async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
-  if (options.manualSubmit) return signInForEta(page);
+async function login(page: Page): Promise<void> {
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin$/u);
@@ -257,7 +255,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   const adminRow = admin.locator(`tr[data-tap-id="${tapId}"]`);
   await adminRow.getByRole("link", { name: /^Open Tap /u }).click();
   await admin.getByRole("link", { name: "Identity", exact: true }).click();
-  const nameForm = admin.locator("form[data-tap-name-form]");
+  const nameForm = admin.locator("form:has(input[name='name'])");
   await expect(nameForm).toHaveAttribute("data-autosave-initialized", "true");
   await admin.getByLabel("Tap name").fill("Dynamic article preview tap");
   const publicTapRefresh = page.waitForRequest(
@@ -385,10 +383,8 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   await context.close();
 });
 
-test("Custom recipe JSON editor round-trips losslessly without JavaScript", async ({ browser }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  await login(page, { manualSubmit: true });
+test("Custom recipe JSON editor round-trips losslessly", async ({ page }) => {
+  await login(page);
   await page.goto("/admin/beverages");
 
   const beverageRow = page.locator("tbody tr").filter({ hasText: "Measured fixture beer" });
@@ -403,11 +399,15 @@ test("Custom recipe JSON editor round-trips losslessly without JavaScript", asyn
   expect(before).toContain("二");
   const beforeRecipe = JSON.parse(before) as unknown;
 
-  await page.getByRole("button", { name: "Save custom recipe" }).click();
-  await expect(page).toHaveURL(/\/admin\/beverages\/[^/?]+\/recipe\?notice=/u);
-  const after = await page.locator('textarea[name="recipeJson"]').inputValue();
+  // Another layout of the same JSON makes the form save all of it.
+  const saved = page.waitForResponse((response) => response.url().endsWith("/actions/recipe"));
+  await recipeField.fill(JSON.stringify(beforeRecipe));
+  await recipeField.blur();
+  expect((await saved).status()).toBe(200);
+  await page.reload();
+  const after = await recipeField.inputValue();
   expect(JSON.parse(after) as unknown).toEqual(beforeRecipe);
-  await context.close();
+  expect(after).toBe(before);
 });
 
 test("Mystery redaction, reveal, finite graphics, and stable roots", async ({ browser }) => {
@@ -584,20 +584,21 @@ test("the density autosaves and survives a reload (#227)", async ({ page }) => {
   const beverageHref = await beverageLink.getAttribute("href");
   expect(beverageHref).toMatch(/^\/admin\/beverages\/[^/]+$/u);
   await beverageLink.click();
-  const presentationForm = page.locator('form[action$="/update"][data-autosave="blur"]');
+  const presentationForm = page.locator('form[action$="/update"]', {
+    has: page.getByLabel("Density"),
+  });
   const density = presentationForm.getByLabel("Density");
   const autosave = async (value: string) => {
     await expect(presentationForm).toHaveAttribute("data-autosave-initialized", "true");
     const request = page.waitForRequest(
       (candidate) =>
         candidate.method() === "POST" &&
-        new URL(candidate.url()).pathname === `${beverageHref}/update` &&
-        candidate.headers()["x-tapboard-enhancement"] === "autosave",
+        new URL(candidate.url()).pathname === `/api${beverageHref}/actions/update`,
     );
     await density.fill(value);
     await density.blur();
     await request;
-    await expect(presentationForm.locator("[data-autosave-status]")).toHaveText("Saved");
+    await expect(presentationForm.getByRole("status")).toHaveText("Saved");
   };
 
   await autosave("1.012");
@@ -630,7 +631,9 @@ test("Fill Glass live updates use the server vessel contour and preserve the roo
   expect(beverageHref).toMatch(/^\/admin\/beverages\/[^/]+$/u);
   await beverageLink.click();
   await admin.getByRole("link", { name: "Presentation", exact: true }).click();
-  const presentationForm = admin.locator('form[action$="/update"][data-autosave="blur"]');
+  const presentationForm = admin.locator('form[action$="/update"]', {
+    has: admin.locator(".fill-glass-picker"),
+  });
   await expect(presentationForm).toHaveAttribute("data-autosave-initialized", "true");
   const picker = admin.locator(".fill-glass-picker");
   await picker.locator("summary").click();
@@ -639,12 +642,11 @@ test("Fill Glass live updates use the server vessel contour and preserve the roo
   const autosaveRequest = admin.waitForRequest(
     (request) =>
       request.method() === "POST" &&
-      new URL(request.url()).pathname === `${beverageHref}/update` &&
-      request.headers()["x-tapboard-enhancement"] === "autosave",
+      new URL(request.url()).pathname === `/api${beverageHref}/actions/update`,
   );
   await mugRadio.check();
   await autosaveRequest;
-  await expect(presentationForm.locator("[data-autosave-status]")).toHaveText("Saved");
+  await expect(presentationForm.getByRole("status")).toHaveText("Saved");
   await expect(normalCard.locator(".tap-graphic")).toHaveAttribute("data-graphic-id", "mug");
   const response = await page.request.get(`/api/public/dashboard/taps/${tapId}`);
   expect(response.ok()).toBe(true);

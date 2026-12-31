@@ -257,8 +257,8 @@ if (shell) {
     return copied;
   };
 
-  // Recipe and mapping import: a file picker that fills the form's textarea. Without JavaScript
-  // the operator pastes the file text; the server path is the same url-encoded form.
+  // Mapping import: a file picker that fills the form's textarea. Without JavaScript the operator
+  // pastes the file text; the server path is the same url-encoded form.
   document.querySelectorAll("[data-file-import]").forEach((form) => {
     const picker = form.querySelector("[data-file-import-picker]");
     const input = form.querySelector("[data-file-import-input]");
@@ -269,23 +269,12 @@ if (shell) {
     input.addEventListener("change", async () => {
       const file = input.files?.[0];
       if (!file) return;
-      const limit = Number(form.dataset.fileImportMax) || 1_048_576;
-      if (file.size > limit) {
-        if (status) status.textContent = `That file is larger than ${limit / 1_048_576} MiB.`;
+      if (file.size > 1_048_576) {
+        if (status) status.textContent = "That file is larger than 1 MiB.";
         input.value = "";
         return;
       }
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      // BeerXML files may declare a legacy encoding such as ISO-8859-1.
-      const head = new TextDecoder("latin1").decode(bytes.subarray(0, 200));
-      const declared = /^\s*<\?xml[^>]*encoding=["']([A-Za-z0-9_-]+)["']/u.exec(head)?.[1];
-      let text;
-      try {
-        text = new TextDecoder(declared || "utf-8").decode(bytes);
-      } catch {
-        text = new TextDecoder("utf-8").decode(bytes);
-      }
-      area.value = text;
+      area.value = await file.text();
       if (status) status.textContent = `${file.name} is ready to import.`;
     });
   });
@@ -309,84 +298,10 @@ if (shell) {
         }, 2200);
     });
   });
-
-  // HTML drag enhancement for the On Deck queue. The server remains the
-  // source of truth and the visible Move up/down forms remain available.
-  document.querySelectorAll("[data-admin-reorder]").forEach((queue) => {
-    const list = queue.querySelector("[data-reorder-list]");
-    if (!(list instanceof HTMLElement)) return;
-    const form = queue.querySelector("[data-reorder-form]");
-    const input = form?.querySelector("[name=fillIds]");
-    const status = queue.querySelector("[data-reorder-status]");
-    const help = queue.querySelector("[data-reorder-help]");
-    if (help instanceof HTMLElement) help.hidden = false;
-    let dragging = null;
-    const items = () => [...list.querySelectorAll("[data-reorder-item]")];
-    const updateOrder = () => {
-      if (input)
-        input.value = items()
-          .map((node) => node.dataset.fillId)
-          .filter(Boolean)
-          .join(",");
-    };
-    items().forEach((item) => {
-      const handle = item.querySelector("[data-reorder-handle]");
-      if (!(handle instanceof HTMLElement) || !(item instanceof HTMLElement)) return;
-      handle.draggable = true;
-      handle.hidden = false;
-      handle.addEventListener("keydown", (event) => {
-        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-        event.preventDefault();
-        const sibling =
-          event.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling;
-        if (!(sibling instanceof HTMLElement) || !sibling.matches("[data-reorder-item]")) return;
-        if (event.key === "ArrowUp") list.insertBefore(item, sibling);
-        else list.insertBefore(sibling, item);
-        updateOrder();
-        if (status) status.textContent = "Order changed. Saving…";
-        form?.requestSubmit();
-        handle.focus();
-      });
-      handle.addEventListener("dragstart", (event) => {
-        dragging = item;
-        item.classList.add("is-dragging");
-        event.dataTransfer?.setData("text/plain", item.dataset.fillId || "");
-        if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-      });
-      handle.addEventListener("dragend", () => {
-        item.classList.remove("is-dragging");
-        dragging = null;
-      });
-      item.addEventListener("dragover", (event) => {
-        if (!dragging || dragging === item) return;
-        event.preventDefault();
-        const rect = item.getBoundingClientRect();
-        const after = event.clientY > rect.top + rect.height / 2;
-        list.insertBefore(dragging, after ? item.nextSibling : item);
-      });
-      item.addEventListener("drop", (event) => {
-        event.preventDefault();
-        if (!input || !form) return;
-        updateOrder();
-        if (status) status.textContent = "Order changed. Saving…";
-        form.requestSubmit();
-      });
-    });
-  });
-}
-
-for (const fallback of document.querySelectorAll("form[data-confirm] [data-confirm-fallback]")) {
-  const checkbox = fallback.querySelector('input[name="confirmKick"]');
-  if (!(checkbox instanceof HTMLInputElement)) continue;
-  checkbox.required = false;
-  fallback.hidden = true;
 }
 
 document.addEventListener("submit", (event) => {
   const form = event.target instanceof HTMLFormElement ? event.target : null;
   if (!form || !form.dataset.confirm) return;
-  const confirmed = window.confirm(form.dataset.confirm);
-  const checkbox = form.querySelector('input[name="confirmKick"]');
-  if (checkbox instanceof HTMLInputElement) checkbox.checked = confirmed;
-  if (!confirmed) event.preventDefault();
+  if (!window.confirm(form.dataset.confirm)) event.preventDefault();
 });

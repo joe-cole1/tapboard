@@ -1,4 +1,4 @@
-import { readTapAction, registerTapView, tapActionForm } from "./tap-views.ts";
+import { registerFollowUpAction, registerView } from "./views.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
@@ -161,7 +161,7 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
   const idempotency =
     dependencies.idempotency ??
     new AdminIdempotency(dependencies.database, dependencies.publicShell?.workspace ?? "live");
-  registerTapView(dependencies, "/api/admin/tags/tap/:number", (params) => tag(params.number));
+  registerView(dependencies, "/api/admin/tags/tap/:number", (params) => tag(params.number));
   const clean = (lines: unknown, tapId: string, by: { actorType: "admin"; sessionId: string }) => {
     const all = lines === "all";
     const { logged } = dependencies.maintenanceService.logLines(
@@ -389,64 +389,46 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
     tapService.getTap(params.id ?? "");
     sendAdminShell(dependencies, response);
   });
-  registerTapView(dependencies, "/api/admin/taps/:id/swap", (params, request) =>
+  registerView(dependencies, "/api/admin/taps/:id/swap", (params, request) =>
     view(tapService.getTap(params.id!), requestUrl(request).searchParams.get("next")),
   );
 
-  const swap = async (
-    form: Readonly<Record<string, string>>,
-    sessionId: string,
-    tapId: string,
-    record?: (body: { path: string; notice: string }) => void,
-  ) => {
-    const expectedFillId = form.current ? form.current : null;
-    const nextFillId = form.next === "none" ? null : (form.next ?? "");
-    if (nextFillId === "" || (nextFillId === null && expectedFillId === null))
-      invalidForm("Choose the keg that goes on.");
-    if (expectedFillId !== null && form.confirmKick !== "true")
-      invalidForm("Confirm that you want to kick this keg.");
-    let reply: { path: string; notice: string } | undefined;
-    await swapKeg(
-      dependencies,
-      tapId,
-      {
-        expectedFillId,
-        nextFillId,
-        lineCleaned: form.lineCleaned === "true",
-        mystery: form.mystery === "true",
-      },
-      { sessionId },
-      () => {
-        reply = {
-          path: tapTag(tapService.getTap(tapId).tapNumber),
-          notice:
-            nextFillId === null
-              ? "Keg kicked. The Tap is empty."
-              : `${fillLabel(fillService.getFill(nextFillId))} is on the Tap.`,
-        };
-        record?.(reply);
-      },
-    );
-    return reply!;
-  };
-
-  registerAdminAction(
+  registerFollowUpAction(
     dependencies,
     "/admin/taps/:id/swap",
     (params) => swapPath(params.id ?? ""),
-    (form, context, params) => swap(form, context.session.id, params.id!),
+    async (form, context, params, record) => {
+      const tapId = params.id!;
+      const expectedFillId = form.current ? form.current : null;
+      const nextFillId = form.next === "none" ? null : (form.next ?? "");
+      if (nextFillId === "" || (nextFillId === null && expectedFillId === null))
+        invalidForm("Choose the keg that goes on.");
+      if (expectedFillId !== null && form.confirmKick !== "true")
+        invalidForm("Confirm that you want to kick this keg.");
+      let reply: { path: string; notice: string } | undefined;
+      await swapKeg(
+        dependencies,
+        tapId,
+        {
+          expectedFillId,
+          nextFillId,
+          lineCleaned: form.lineCleaned === "true",
+          mystery: form.mystery === "true",
+        },
+        { sessionId: context.session.id },
+        () => {
+          reply = {
+            path: tapTag(tapService.getTap(tapId).tapNumber),
+            notice:
+              nextFillId === null
+                ? "Keg kicked. The Tap is empty."
+                : `${fillLabel(fillService.getFill(nextFillId))} is on the Tap.`,
+          };
+          record(reply);
+        },
+      );
+      return reply!;
+    },
+    "/api/admin/taps/:id/swap",
   );
-  dependencies.router.post("/api/admin/taps/:id/swap", async (request, response, params) => {
-    const { input, session } = await readTapAction(dependencies, request);
-    const form = tapActionForm(input);
-    const idempotency = dependencies.idempotency;
-    const reply = (body: { path: string; notice: string }) => ({ status: 200, body });
-    const result =
-      idempotency === undefined
-        ? reply(await swap(form, session.id, params.id!))
-        : await idempotency.runWithFollowUp(request, form, async (record) =>
-            reply(await swap(form, session.id, params.id!, (body) => record(reply(body)))),
-          );
-    sendJson(response, result.status, result.body);
-  });
 }

@@ -10,6 +10,7 @@ import {
   findFillById,
   listOnDeckFills,
   reorderOnDeck,
+  updateFillUpdatedAt,
   updateOnDeckOrder,
 } from "../fills/repository.ts";
 import {
@@ -251,7 +252,7 @@ export class TapService {
             category: "validation",
             code: "validation.telemetry_impact_acknowledgement_required",
             clientMessage:
-              "Changing tap number alters the telemetry endpoint path (/api/v1/telemetry/taps/{tapNumber}). Set acknowledgeTelemetryEndpointImpact to true to confirm.",
+              "A new Tap number changes the address its devices send readings to. Confirm that your devices will use the new one.",
             details: {
               field: "acknowledgeTelemetryEndpointImpact",
               currentTapNumber: existing.tapNumber,
@@ -478,6 +479,8 @@ export class TapService {
     if (sameMysteryConfig(current, config)) return { config: current, changed: false };
     if (config.enabled) upsertFillMysteryConfig(this.#database, fillId, config, nowIso);
     else deleteFillMysteryConfig(this.#database, fillId);
+    // The Filled Keg's own page shows this setting, so it moves the Filled Keg's revision.
+    updateFillUpdatedAt(this.#database, fillId, nowIso);
     if (config.enabled && !current.enabled)
       assertSynchronousCompletion(
         this.#extensionPort.onFillBecameMystery?.(this.#database, fillId),

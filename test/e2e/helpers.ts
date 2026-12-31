@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { expect, request, type Locator, type Page } from "@playwright/test";
+import { expect, request, type Browser, type Locator, type Page } from "@playwright/test";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
 
 /** Signs in through the JavaScript keypad, which submits once four digits are typed. */
@@ -275,11 +275,117 @@ export async function signInForEta(page: Page): Promise<void> {
   await page.goto("/admin/system");
 }
 
-/** Waits for the Tap projection before tests measure the rendered UI. */
-export async function waitForTapView(page: Page): Promise<void> {
-  if (/^\/admin\/taps(?:\/|$)/u.test(new URL(page.url()).pathname)) {
-    await expect(page.locator("main h1[data-tap-view]")).toBeVisible();
-  }
+/** Waits until an Admin page shows its record, before a test measures or reads it. */
+export async function waitForAdminView(page: Page): Promise<void> {
+  const isHtml = await page.evaluate(() => document.contentType === "text/html");
+  if (!isHtml || !/^\/(?:admin|t|k)(?:\/|$)/u.test(new URL(page.url()).pathname)) return;
+  await expect(page.locator("main h1").first()).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^(?:Loading|Checking)/u })).toHaveCount(
+    0,
+  );
+  await expect(page.locator("main h1").first()).toBeVisible();
+}
+
+/** The words, names and hints the page shows, without addresses in code. */
+export async function visibleWords(page: Page): Promise<string> {
+  return page.locator("body").evaluate((body) => {
+    const words: string[] = [];
+    for (const node of body.querySelectorAll("*")) {
+      if (node.closest("script, style, code, pre")) continue;
+      for (const child of node.childNodes)
+        if (child.nodeType === Node.TEXT_NODE) words.push(child.textContent ?? "");
+      for (const name of ["aria-label", "placeholder", "title"])
+        words.push(node.getAttribute(name) ?? "");
+    }
+    return words.join(" | ").replace(/\s+/gu, " ");
+  });
+}
+
+/** Signs in on another device, with its own session. */
+export async function secondDevice(browser: Browser): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  await signIn(page);
+  return page;
+}
+
+/** Ends the session on the server, as a timeout would, while the page stays open. */
+export async function logOut(page: Page): Promise<void> {
+  const session = (await (await page.request.get("/api/admin/session")).json()) as AdminSession;
+  await page.request.post("/admin/logout", {
+    form: { _csrf: session.csrfToken },
+    headers: { origin: new URL(page.url()).origin },
+    maxRedirects: 0,
+  });
+}
+
+export async function unlock(page: Page): Promise<void> {
+  const curtain = page.getByRole("dialog", { name: "Admin session locked" });
+  await curtain.getByLabel("Admin PIN").fill("1234");
+  await expect(curtain).toHaveCount(0);
+}
+
+/** Adds a beverage of the operator's own and gives its id. */
+export async function createBeverageFixture(
+  page: Page,
+  fields: Readonly<Record<string, unknown>> & { name: string },
+): Promise<string> {
+  const response = await page.request.post("/api/admin/beverages", {
+    headers: { ...(await adminMutationHeaders(page)), "idempotency-key": crypto.randomUUID() },
+    data: { beverageType: "beer", ...fields },
+  });
+  expect(response.status(), await response.text()).toBe(201);
+  const detail = (await response.json()) as { beverage: { beverage: { id: string } } };
+  return detail.beverage.beverage.id;
+}
+
+export async function deleteBeverageFixture(page: Page, id: string, name: string): Promise<void> {
+  const response = await page.request.delete(`/api/admin/beverages/${id}`, {
+    headers: await adminMutationHeaders(page),
+    data: { confirmationName: name },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+/** Fills a new keg with a new beverage. `remove` takes all three away again. */
+export async function createFilledKegFixture(
+  page: Page,
+  kegNumber: number,
+  name: string,
+): Promise<{ beverageId: string; kegId: string; fillId: string; remove: () => Promise<void> }> {
+  const post = async <T>(path: string, data: object): Promise<T> => {
+    const response = await page.request.post(path, {
+      headers: { ...(await adminMutationHeaders(page)), "idempotency-key": crypto.randomUUID() },
+      data,
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()) as T;
+  };
+  const beverageId = await createBeverageFixture(page, { name });
+  const { keg } = await post<{ keg: { id: string } }>("/api/admin/kegs", {
+    kegNumber,
+    capacityMl: 18_927,
+  });
+  const { fill } = await post<{ fill: { id: string } }>("/api/admin/fills", {
+    beverageId,
+    kegId: keg.id,
+  });
+  return {
+    beverageId,
+    kegId: keg.id,
+    fillId: fill.id,
+    async remove() {
+      // A test may have kicked or deleted the Filled Keg already.
+      const view = await page.request.get(`/api/admin/fills/${fill.id}`);
+      if (view.ok() && ((await view.json()) as { fill: { state: string } }).fill.state !== "ended")
+        await post(`/api/admin/fills/${fill.id}/kick`, {});
+      await deleteBeverageFixture(page, beverageId, name);
+      const response = await page.request.delete(`/api/admin/kegs/${keg.id}`, {
+        headers: await adminMutationHeaders(page),
+        data: { confirmation: `Keg ${kegNumber}` },
+      });
+      expect(response.ok(), await response.text()).toBe(true);
+    },
+  };
 }
 
 export async function adminMutationHeaders(page: Page) {

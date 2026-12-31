@@ -1,24 +1,9 @@
 /// <reference lib="dom" />
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import type { TapListView } from "../../src/shared/web/admin-taps.ts";
 import { NOT_ON_SCREEN } from "../fixtures/screen-words.ts";
-import { createTapFixture, retireTapFixture, signIn } from "./helpers.ts";
-
-/** The words, names and hints the page shows, without addresses in code. */
-async function visibleWords(page: Page): Promise<string> {
-  return page.locator("body").evaluate((body) => {
-    const words: string[] = [];
-    for (const node of body.querySelectorAll("*")) {
-      if (node.closest("script, style, code, pre")) continue;
-      for (const child of node.childNodes)
-        if (child.nodeType === Node.TEXT_NODE) words.push(child.textContent ?? "");
-      for (const name of ["aria-label", "placeholder", "title"])
-        words.push(node.getAttribute(name) ?? "");
-    }
-    return words.join(" | ").replace(/\s+/gu, " ");
-  });
-}
+import { createTapFixture, retireTapFixture, signIn, visibleWords } from "./helpers.ts";
 
 test("each Tap page names itself, keeps to plain words and has at most one main button", async ({
   page,

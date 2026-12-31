@@ -26,7 +26,7 @@ test.afterEach(async ({ page }) => {
   await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
 });
 
-test("on a phone: check a scale, swap a keg and log the cleanings", async ({
+test("on a phone: check a scale, swap a keg, log the cleanings and weigh a keg", async ({
   page,
   context,
   browser,
@@ -85,7 +85,7 @@ test("on a phone: check a scale, swap a keg and log the cleanings", async ({
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "Swap", exact: true }).click();
   await expect(page.getByText(/^Hefeweizen \(Keg \d+\) is on the Tap\.$/u)).toBeVisible();
-  await expect(page).toHaveURL(/\/t\/1\?/u);
+  await expect(page).toHaveURL(/\/t\/1$/u);
 
   // The same button for a guest first asks for the PIN, and then opens the keg.
   await page.goto("/admin/keg-room/kegs");
@@ -108,4 +108,23 @@ test("on a phone: check a scale, swap a keg and log the cleanings", async ({
   await expect(guest.getByText("Keg logged as cleaned.")).toBeVisible();
   await expect(guest.getByText("Not cleaned since", { exact: true })).toHaveCount(0);
   await phone.close();
+
+  // The keg on Tap 1 is weighed on its own scale, while an empty one stands there.
+  await page.goto("/admin/keg-room/kegs");
+  await page
+    .getByRole("row")
+    .filter({ hasText: "Hefeweizen" })
+    .getByRole("link", { name: /^Open Keg/u })
+    .click();
+  await page.getByRole("link", { name: "Weigh this empty keg" }).click();
+  await expect(reading.getByRole("status")).toBeVisible();
+  await fitsThePhone(page);
+  await putOnScale("An empty keg");
+  await expect(reading.locator(".scale-reading__weight")).toHaveText(/^\d(?:\.\d+)? lb$/u, {
+    timeout: 15_000,
+  });
+  await expect(reading.getByRole("status")).toHaveText("Steady", { timeout: 15_000 });
+  await page.getByRole("button", { name: "Use this weight" }).click();
+  await page.getByRole("button", { name: /^Save [\d.]+ lb$/u }).click();
+  await expect(page.getByText(/^Empty weight saved: /u)).toBeVisible();
 });

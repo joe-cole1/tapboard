@@ -53,7 +53,7 @@ export const BEVERAGE_TYPE_OPTIONS: readonly {
   readonly label: string;
 }[] = BEVERAGE_TYPES.map((value) => ({ value, label: BEVERAGE_TYPE_LABELS[value] }));
 
-export function safeSensoryOverride(value: unknown): number | null {
+function safeSensoryOverride(value: unknown): number | null {
   return typeof value === "number" &&
     Number.isFinite(value) &&
     value >= BEVERAGE_SENSORY_CANONICAL_MIN &&
@@ -98,7 +98,7 @@ export function vesselFromForm(
 }
 
 /** The SRM radio a value selects: its palette swatch, or "exact" for any other value. */
-export function srmChoice(srm: number | null): string {
+function srmChoice(srm: number | null): string {
   return srm !== null && SRM_COLOR_PALETTE.some((entry) => entry.srm === srm)
     ? String(srm)
     : "exact";
@@ -140,7 +140,7 @@ export function displayColourPicker(input: {
       selected: choice === String(entry.srm),
     })),
     exactSelected: input.srm !== null && choice === "exact",
-    srmExact: input.srm ?? "",
+    srmExact: input.srm ?? ("" as const),
     srmOverridden: input.linked && input.srmOverridden,
     srmLabels: { inherited: "From Brewfather", overridden: "This beverage only" },
     colour: /^#[0-9A-F]{6}$/iu.test(input.resolvedColor) ? input.resolvedColor : SAFE_DISPLAY_COLOR,
@@ -217,11 +217,11 @@ export function boundedAdminString(value: unknown, maxBytes: number): string | n
   return value.slice(0, maxBytes);
 }
 
-export function boundedAdminNumber(value: unknown): number | null {
+function boundedAdminNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-export function safeAdminRecipe(value: unknown): {
+function safeAdminRecipe(value: unknown): {
   readonly notes: string | null;
   readonly ingredients: readonly {
     readonly name: string;
@@ -396,26 +396,7 @@ export function safeAdminFlavorDetails(value: unknown, unitSystem: UnitSystem) {
   };
 }
 
-export function safeAdminGuidance(
-  value: unknown,
-  unitSystem: UnitSystem,
-): {
-  readonly sensory: Readonly<
-    Record<
-      string,
-      {
-        readonly value: number | null;
-        readonly source: string;
-        readonly sourceLabel: string;
-      }
-    >
-  >;
-  readonly customRecipe: ReturnType<typeof safeAdminRecipe>;
-  readonly sourceRecipes: readonly unknown[];
-  readonly activeSourceLabel: string | null;
-  readonly flavorDetails: ReturnType<typeof safeAdminFlavorDetails>;
-  readonly brewingEnrichmentPending: boolean;
-} | null {
+function safeAdminGuidance(value: unknown, unitSystem: UnitSystem) {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   const rawSensory =
@@ -511,34 +492,26 @@ export function safeAdminGuidance(
   };
 }
 
-export function adminBeverageListItem(item: BeverageListRecord): Record<string, unknown> {
+export function adminBeverageListItem(item: BeverageListRecord) {
   const fillGlass = safeVesselForDisplay(item.effectivePresentation.fillGlass);
   const name = item.effectivePresentation.name;
+  const displayColor = beverageDisplayColor(item.effectivePresentation);
   return {
     vessel: {
-      id: `beverage-${item.beverage.id}`,
       graphic: getVesselDescriptor(fillGlass ?? "pint_glass"),
-      title: name,
       accessibleLabel: `${name} vessel preview`,
-      fillPercent: 100,
-      displayColor: beverageDisplayColor(item.effectivePresentation),
-      tapNumber: 0,
+      displayColor,
     },
     id: item.beverage.id,
-    name: item.effectivePresentation.name,
-    ownershipType: item.beverage.ownershipType,
+    name,
     source: item.beverage.ownershipType === "brewfather" ? "Brewfather" : "Custom",
-    beverageType: item.effectivePresentation.beverageType,
     beverageTypeLabel: beverageTypeLabel(item.effectivePresentation.beverageType),
     style: item.effectivePresentation.style,
     abv: item.effectivePresentation.abv,
-    displayColor: beverageDisplayColor(item.effectivePresentation),
+    displayColor,
     fillGlass: fillGlass === null ? null : vesselDisplayName(fillGlass),
-    graphic: getVesselDescriptor(fillGlass ?? "pint_glass"),
-    fillPercent: 100,
     currentUsage:
       Number.isFinite(item.currentUsage) && item.currentUsage >= 0 ? item.currentUsage : 0,
-    updatedAt: item.beverage.updatedAt,
   };
 }
 
@@ -552,10 +525,7 @@ function brewingNote(item: AdminBrewingItem, shown: BrewingStageSwitches): strin
 }
 
 /** The Beverages page's Brewing list: real names, and whether guests see each batch. */
-export function adminBrewingList(
-  items: readonly AdminBrewingItem[],
-  settings: BottomLineSettings,
-): readonly Record<string, unknown>[] {
+export function adminBrewingList(items: readonly AdminBrewingItem[], settings: BottomLineSettings) {
   const shown = {
     conditioning: settings.showConditioning,
     cold_crashing: settings.showColdCrashing,
@@ -575,13 +545,13 @@ export function adminBrewingList(
 }
 
 /** One recipe of a file: what it is, and why it is left unticked or can't be added. */
-export function adminRecipeChoice(choice: RecipeChoice): Record<string, unknown> {
+export function adminRecipeChoice(choice: RecipeChoice) {
   if ("problem" in choice)
     return {
       row: choice.row,
       name: choice.name ?? `Recipe ${choice.row + 1}`,
       problem: choice.problem,
-    };
+    } as const;
   const { name, profile } = choice.recipe;
   return {
     row: choice.row,
@@ -595,7 +565,7 @@ export function adminRecipeChoice(choice: RecipeChoice): Record<string, unknown>
   };
 }
 
-export function adminBrewfatherCandidate(candidate: BrewfatherCandidate): Record<string, unknown> {
+export function adminBrewfatherCandidate(candidate: BrewfatherCandidate) {
   return {
     sourceBatchId: boundedAdminString(candidate.sourceBatchId, 256) ?? "",
     name: boundedAdminString(candidate.recipeName ?? candidate.batchName, 160) ?? "Unnamed batch",
@@ -611,7 +581,7 @@ export function adminBeverageDetailDto(
   deletionImpacts: readonly { readonly code: string; readonly count: number }[],
   guidance: unknown,
   unitSystem: UnitSystem,
-): Record<string, unknown> {
+) {
   const effective = detail.effectivePresentation;
   const source = detail.brewfatherSourceProfile;
   const overrides = detail.presentationOverrides;
@@ -703,11 +673,11 @@ export function adminBeverageDetailDto(
         ? null
         : detail.recipeSnapshot !== undefined
           ? detail.recipeSnapshot.accountId === OFFLINE_RECIPE_ACCOUNT_ID
-            ? "imported"
-            : "source"
+            ? ("imported" as const)
+            : ("source" as const)
           : detail.customRecipe != null
-            ? "unavailable"
-            : "available",
+            ? ("unavailable" as const)
+            : ("available" as const),
     guidance: safeAdminGuidance(guidance, unitSystem),
     deletionImpact: deletionImpactSentence(
       deletionImpacts.map((impact) => ({

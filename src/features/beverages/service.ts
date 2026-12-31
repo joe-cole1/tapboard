@@ -1313,6 +1313,7 @@ export class BeverageService {
         details: { change: "recipe_imported" },
         occurredAt: now,
       });
+      touchBeverage(this.#database, beverageId, now);
       return saved;
     });
   }

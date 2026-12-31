@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test, { type TestContext } from "node:test";
 
 import { createKegService } from "../src/features/kegs/service.ts";
@@ -6,6 +7,7 @@ import { createMachineKeyService } from "../src/features/machine-keys/service.ts
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { keg, kegWeigh, newKeg } from "./fixtures/keg-room-views.ts";
 import { tapScale, tapTab } from "./fixtures/tap-views.ts";
 
 const LB = 453.59237;
@@ -103,15 +105,16 @@ void test("an empty keg is weighed on a free Tap's scale", async (context) => {
   const f = await taproom(context);
   const tap = f.tapId(2);
   const page = `/admin/keg-room/kegs/${f.empty.id}/weigh?tap=${tap}`;
+  const reading = async () => (await kegWeigh(f.admin, page)).reading;
   const tare = () => createKegService(f.database).getKeg(f.empty.id).keg.currentTareG;
 
-  assert.match(await f.admin.get(page), /has not sent a weight yet/u);
+  assert.match((await reading())!.detail!, /has not sent a weight yet/u);
   assert.match(
     message(await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap }), "error")!,
     /sent no weight/u,
   );
   await f.bench(0, 4_700, 4_400);
-  assert.match(await f.admin.get(page), /Not steady yet/u);
+  assert.equal((await reading())!.state, "Not steady yet");
   assert.match(
     message(await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap }), "error")!,
     /not steady/u,
@@ -121,14 +124,15 @@ void test("an empty keg is weighed on a free Tap's scale", async (context) => {
     /weight=4400&rough=1/u,
   );
   await f.bench(4_400, 4_410);
-  assert.match(await f.admin.get(page), /Steady/u);
+  assert.equal((await reading())!.state, "Steady");
 
   const found = await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap });
   assert.match(found, /weight=4400&notice/u);
-  const review = await f.admin.get(found);
-  assert.match(review, /9\.7 lb/u);
-  assert.match(review, /9\.5 lb/u);
-  assert.doesNotMatch(review, /name="confirmed"/u);
+  const review = await kegWeigh(f.admin, found);
+  assert.equal(review.reading, null, "nothing listens to the scale any more");
+  assert.equal(review.found?.label, "9.7 lb");
+  assert.equal(review.saved.label, "9.5 lb");
+  assert.deepEqual([review.found?.mustConfirm, review.found?.refusal], [false, null]);
   assert.equal(tare(), 4_309, "reading a scale saves nothing");
   const saved = await f.admin.post(`/admin/kegs/${f.empty.id}/weigh`, {
     tap,
@@ -163,11 +167,18 @@ void test("a surprising weight needs a tick, an impossible one is refused, and a
 void test("only free scales and the keg's own are offered", async (context) => {
   const f = await taproom(context);
   await f.admin.post(`/admin/taps/${f.tapId(1)}/assign`, { fillId: f.fillId });
-  const other = await f.admin.get(`/admin/keg-room/kegs/${f.empty.id}/weigh`);
-  assert.doesNotMatch(other, /Garage scale|Tap 1\b/u);
-  const own = await f.admin.get(`/admin/keg-room/kegs/${f.full.id}/weigh`);
-  assert.match(own, /Garage scale, where this keg is/u);
-  assert.match(own, /still holds Porter/u);
+  const other = await kegWeigh(f.admin, `/admin/keg-room/kegs/${f.empty.id}/weigh`);
+  assert.deepEqual(
+    other.choices.map(({ label }) => label),
+    ["Tap 2"],
+  );
+  const own = await kegWeigh(f.admin, `/admin/keg-room/kegs/${f.full.id}/weigh`);
+  assert.deepEqual(
+    own.choices.map(({ detail }) => detail),
+    ["Garage scale, where this keg is", "Bench scale"],
+  );
+  assert.equal(own.scale, null, "two scales are free, so the page asks which");
+  assert.equal(own.holds, "Porter");
   assert.match(
     message(
       await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap: f.tapId(1) }),
@@ -290,19 +301,17 @@ void test("a mapping edited during a check, or a device with its own calibration
 
 void test("a typical keg fills in its size and weight, marked as an estimate until it is weighed", async (context) => {
   const f = await taproom(context);
-  const page = await f.admin.get("/admin/keg-room/kegs/new?type=ball-lock");
-  const value = (name: string) =>
-    new RegExp(`name="${name}"[^>]*value="([^"]*)"`, "u").exec(page)![1]!;
+  const { preset } = await newKeg(f.admin, "?type=ball-lock");
   await f.admin.post("/admin/kegs/create", {
     kegNumber: "9",
     units: "us",
-    capacityMl: value("capacityMl"),
-    currentTareG: value("currentTareG"),
+    capacityMl: preset!.capacity,
+    currentTareG: preset!.emptyWeight,
   });
   const { id } = f.one<{ id: string }>("SELECT id FROM kegs WHERE keg_number = 9");
-  assert.match(await f.admin.get(`/admin/keg-room/kegs/${id}`), /typical, not weighed/u);
+  assert.equal((await keg(f.admin, id)).keg.isEstimate, true);
   createKegService(f.database).updateKeg(id, { currentTareG: 4_400, reason: "Weighed" });
-  assert.doesNotMatch(await f.admin.get(`/admin/keg-room/kegs/${id}`), /not weighed/u);
+  assert.equal((await keg(f.admin, id)).keg.isEstimate, false);
 });
 
 void test("Scale Check rejects missing weight and captures from an interrupted check", async (context) => {
@@ -362,4 +371,53 @@ void test("Scale Check rejects missing weight and captures from an interrupted c
     409,
   );
   assert.equal((await view()).tap.pausedAt, second.tap.pausedAt);
+});
+
+void test("a check step that is sent again after a timeout answers as it did the first time", async (context) => {
+  const { admin, tapId, fillId, garage } = await taproom(context);
+  const tap = tapId(1);
+  await admin.post(`/admin/taps/${tap}/assign`, { fillId });
+  const page = `/admin/taps/${tap}/scale`;
+  const step = async (name: string, values: Record<string, string>) => {
+    const key = { "idempotency-key": randomUUID() };
+    const send = () => admin.api("POST", `/api${page}/${name}`, values, key);
+    const first = await send();
+    assert.equal(first.status, 200, first.body);
+    assert.deepEqual(await send(), first, name);
+    return new URL((JSON.parse(first.body) as { path: string }).path, "http://x").searchParams;
+  };
+  const scale = async () => (await tapScale(admin, page)).scale!;
+  await step("start", { on: (await scale()).key });
+  const on = (await scale()).key;
+  await garage(0);
+  const empty = (await step("empty", { on })).get("empty")!;
+  await garage(8);
+  const known = await step("known", { on, empty, known: "10", units: "metric" });
+  // Both of these change what a second run would be checked against.
+  await step("correct", {
+    on,
+    empty,
+    loaded: known.get("loaded")!,
+    known: known.get("known")!,
+  });
+  await step("done", { pause: (await tapScale(admin, page)).tap.pausedAt! });
+});
+
+void test("a scale that shows a keg's weight counts as empty only when the operator says so", async (context) => {
+  const { admin, tapId, garage } = await taproom(context);
+  const page = `/admin/taps/${tapId(1)}/scale`;
+  await garage(22);
+  const { reading, scale } = await tapScale(admin, page);
+  assert.equal(reading?.couldBeKeg, true);
+  const refused = await admin.api("POST", `/api${page}/empty`, { on: scale!.key });
+  assert.equal(refused.status, 400);
+  const { error } = JSON.parse(refused.body) as { error: { fields: Record<string, string> } };
+  assert.match(error.fields.nothingOn!, /as heavy as a keg/u);
+  const confirmed = await admin.api("POST", `/api${page}/empty`, {
+    on: scale!.key,
+    nothingOn: "true",
+  });
+  assert.equal(confirmed.status, 200, confirmed.body);
+  await garage(0.4);
+  assert.equal((await tapScale(admin, page)).reading?.couldBeKeg, false);
 });

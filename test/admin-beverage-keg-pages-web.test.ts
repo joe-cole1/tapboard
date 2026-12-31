@@ -9,7 +9,10 @@ import {
   openDatabase,
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
+import type { ApiError } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { keg as kegPage, kegList } from "./fixtures/keg-room-views.ts";
+import { beverageTab, newBeverage } from "./fixtures/beverage-views.ts";
 
 function services(database: DatabaseConnection) {
   return {
@@ -42,14 +45,6 @@ function linkedBeverage(database: DatabaseConnection) {
 }
 
 /** The `<section>` whose heading has this id, or "" when the page has none. */
-function section(html: string, headingId: string): string {
-  return (
-    new RegExp(`<section[^>]*aria-labelledby="${headingId}"[\\s\\S]*?</section>`, "u").exec(
-      html,
-    )?.[0] ?? ""
-  );
-}
-
 void test("the Beverage page is six link tabs, and each form returns to its own tab", async (context) => {
   const database = openDatabase(":memory:");
   const { beverages, kegs } = services(database);
@@ -68,24 +63,22 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
     ["/delete", "Delete"],
   ] as const;
   for (const [path, label] of tabs) {
-    const html = await admin.get(`${base}${path}`);
-    assert.match(html, new RegExp(`href="${base}${path}" aria-current="page">${label}<`, "u"));
-    // Sub-tabs put the Beverage in the breadcrumb, linked to its first tab.
-    if (path !== "")
-      assert.match(html, new RegExp(`<a href="${base}">Tabbed Pale</a>`, "u"), label);
+    const view = await beverageTab(admin, id, path === "" ? "info" : (path.slice(1) as "usage"));
+    assert.deepEqual(
+      view.tabs.items.map((tab) => [tab.href, tab.label, tab.current]),
+      tabs.map(([href, name]) => [`${base}${href}`, name, name === label]),
+    );
+    assert.equal(view.header.title, "Tabbed Pale");
   }
 
-  // Presentation is open, never collapsed, and holds the colour picker.
-  const presentation = await admin.get(`${base}/presentation`);
-  assert.doesNotMatch(presentation, /class="disclosure"/u);
-  assert.match(presentation, /name="description"/u);
-  assert.match(presentation, /type="radio" name="srm" value="4" checked/u);
-  assert.match(presentation, /data-colour-source[^>]*>Matches SRM</u);
-  assert.match(presentation, /data-colour-reset hidden/u);
-  // Info holds identity; SRM, glass and description moved to Presentation.
-  const info = await admin.get(base);
-  assert.match(info, /name="abv"/u);
-  assert.doesNotMatch(info, /name="srm"|name="description"/u);
+  // Presentation holds the colour picker. admin-beverage-pages.spec.ts reads each tab's fields.
+  const { colourPicker } = await beverageTab(admin, id, "presentation");
+  assert.deepEqual(
+    colourPicker.swatches.filter(({ selected }) => selected).map(({ value }) => value),
+    ["4"],
+  );
+  assert.equal(colourPicker.colourOverridden, false);
+  assert.equal(colourPicker.colourLabels.inherited, "Matches SRM");
 
   const back = (location: string, tab: string) =>
     assert.match(location, new RegExp(`^${base}${tab}\\?(notice|error)=`, "u"), tab);
@@ -93,20 +86,22 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
   back(await admin.post(`${base}/update`, { description: "Hazy." }), "/presentation");
   back(await admin.post(`${base}/update`, { srm: "exact", srmExact: "7.5" }), "/presentation");
   back(await admin.post(`${base}/update`, { displayColor: "" }), "/presentation");
-  assert.match(await admin.get(base + "/flavor"), /Taste this/u);
   back(await admin.post(`${base}/recipe`, { recipeJson: "" }), "/recipe");
   back(await admin.post(`${base}/create-fill`, { kegId: "" }), "/usage");
   // A refused deletion stays on Delete; a deletion goes back to the list.
-  back(await admin.post(`${base}/delete`, { confirmationName: "Wrong" }), "/delete");
+  const updatedAt = beverages.getBeverage(id).beverage.updatedAt;
+  back(await admin.post(`${base}/delete`, { updatedAt, confirmationName: "Wrong" }), "/delete");
   assert.match(
-    await admin.post(`${base}/delete`, { confirmationName: "Tabbed Pale" }),
+    await admin.post(`${base}/delete`, { updatedAt, confirmationName: "Tabbed Pale" }),
     /^\/admin\/beverages\?notice=/u,
   );
 
   // Unlinking a Brewfather beverage returns to its Info tab.
   const linked = linkedBeverage(database);
   assert.match(
-    await admin.post(`/admin/beverages/${linked.beverage.id}/unlink`, {}),
+    await admin.post(`/admin/beverages/${linked.beverage.id}/unlink`, {
+      updatedAt: linked.beverage.updatedAt,
+    }),
     new RegExp(`^/admin/beverages/${linked.beverage.id}\\?notice=`, "u"),
   );
 });
@@ -200,8 +195,6 @@ void test("Beverage settings save live: identity, the colour picker, and the rec
   assert.match(stalePostRecipe, /\?error=.*changed/u);
   assert.equal(beverages.getBeverage(id).customRecipe, undefined);
 
-  assert.doesNotMatch(await admin.get(path("flavor")), /name="malt"/u);
-
   // The custom recipe saves live, beyond the usual 16 KiB JSON limit, and rejects bad JSON.
   const recipe = {
     notes: "n".repeat(4_000),
@@ -236,11 +229,13 @@ void test("a linked Beverage's colour picker overrides and resets Brewfather's S
   const revision = () => beverages.getBeverage(id).beverage.updatedAt;
   const overrides = () => beverages.getBeverage(id).presentationOverrides;
 
-  const html = await admin.get(path);
-  assert.match(html, /data-colour-source[^>]*>From Brewfather</u);
-  assert.match(html, /data-srm-reset hidden/u);
-  // SRM and colour moved from the overrides form to the picker.
-  assert.doesNotMatch(html, /name="srmMode"><option/u);
+  const { colourPicker, overrides: rows } = await beverageTab(admin, id, "presentation");
+  assert.equal(colourPicker.colourLabels.inherited, "From Brewfather");
+  assert.deepEqual([colourPicker.srmOverridden, colourPicker.colourOverridden], [false, false]);
+  // The picker, not the overrides form, holds SRM and colour.
+  const fields = (rows ?? []).map(({ field }): string => field);
+  assert.ok(fields.includes("fillGlass"));
+  assert.ok(!fields.includes("srm") && !fields.includes("displayColor"));
 
   // A swatch overrides SRM without a mode; the picker's reset posts the mode alone.
   const srm = await admin.autosave(path, { updatedAt: revision(), srm: "9" });
@@ -265,6 +260,23 @@ void test("a linked Beverage's colour picker overrides and resets Brewfather's S
   // None of these posts touched the Fill Glass override.
   assert.equal(overrides()?.overrideFillGlassPresent, false);
 
+  // An empty number is refused, whoever sends it, rather than shown to guests as 0.
+  for (const [field, value] of [
+    ["abv", ""],
+    ["ibu", " "],
+    ["og", ""],
+  ] as const) {
+    const refused = await admin.api("POST", `/api/admin/beverages/${id}/actions/presentation`, {
+      updatedAt: revision(),
+      [`${field}Mode`]: "value",
+      [field]: value,
+    });
+    assert.equal(refused.status, 400, field);
+    const { error } = JSON.parse(refused.body) as { error: ApiError };
+    assert.deepEqual(error.fields, { [field]: "Enter a number, or use another choice." });
+  }
+  assert.equal(overrides()?.overrideAbvPresent, false);
+
   // Plain form post to /presentation also checks updatedAt and rejects stale saves.
   const stalePresentationPost = await admin.post(path, {
     updatedAt: "2000-01-01T00:00:00.000Z",
@@ -283,9 +295,9 @@ void test("New Beverage reads SRM from the swatches and a colour only when its s
     beverages.listBeverages().find((item) => item.effectivePresentation.name === name)!
       .effectivePresentation;
 
-  const form = await admin.get("/admin/beverages/new");
-  assert.match(form, /name="displayColorCustom"/u);
-  assert.doesNotMatch(form, /type="radio" name="srm" value="[0-9]+" checked/u);
+  const { colourPicker } = await newBeverage(admin);
+  assert.deepEqual([colourPicker.linked, colourPicker.exactSelected], [false, false]);
+  assert.ok(colourPicker.swatches.every(({ selected }) => !selected));
 
   await admin.post("/admin/beverages/create", {
     name: "Swatch Stout",
@@ -321,22 +333,15 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   const action = `/admin/kegs/${keg.id}/update`;
   const current = () => kegs.getKeg(keg.id);
 
-  // Everyday forms are open; tare sits behind the one Advanced settings disclosure
-  // (Permanent deletion is replaced by a linked blocker while Keg 4 holds an active fill; empty Keg 5 has both).
-  const html = await admin.get(page);
-  assert.match(html, /<h1>Keg 4 — Old label<\/h1>/u);
-  assert.equal(html.match(/<details class="disclosure">/gu)?.length, 1);
-  assert.equal(
-    (await admin.get(`/admin/keg-room/kegs/${empty.id}`)).match(/<details class="disclosure">/gu)
-      ?.length,
-    2,
-  );
-  assert.match(html, /<summary id="keg-advanced-heading">Advanced settings/u);
-  assert.ok(html.indexOf('name="capacityMl"') < html.indexOf("Advanced settings"));
-  assert.ok(html.indexOf('name="currentTareG"') > html.indexOf("Advanced settings"));
-  assert.match(section(html, "keg-details-heading"), /Kegged Kölsch<\/a> · Available/u);
+  // Deletion is replaced by a linked blocker while Keg 4 holds an active fill. admin-kegs.spec.ts
+  // reads the page's sections, and which of them are closed.
+  const view = await kegPage(admin, keg.id);
+  assert.equal(view.title, "Keg 4 — Old label");
+  assert.equal(view.deletion.blockers.length, 1);
+  assert.deepEqual((await kegPage(admin, empty.id)).deletion.blockers, []);
+  assert.deepEqual([view.holds?.label, view.holds?.state], ["Kegged Kölsch", "Available"]);
 
-  // Without JavaScript the label form saves on its own (it used to fail on a missing number).
+  // An older page's label form saves on its own (it used to fail on a missing number).
   const labelled = await admin.post(action, { updatedAt: current().keg.updatedAt, label: "New" });
   assert.match(labelled, new RegExp(`^${page}\\?notice=`, "u"));
   assert.equal(current().keg.label, "New");
@@ -401,9 +406,45 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   assert.equal(staleLabel.status, 409);
 
   // Kegs list: the corny keg icon, filled for the keg with a Fill and empty for the other.
-  const list = await admin.get("/admin/keg-room/kegs");
-  const row = (id: string) =>
-    new RegExp(`<tr>(?:(?!</tr>)[\\s\\S])*?/admin/keg-room/kegs/${id}"`, "u").exec(list)?.[0] ?? "";
-  assert.match(row(keg.id), /data-graphic-id="corny_keg"[^>]*data-rendered-fill-percent="100"/u);
-  assert.match(row(empty.id), /data-graphic-id="corny_keg"[^>]*data-rendered-fill-percent="0"/u);
+  const { kegs: list } = await kegList(admin);
+  const drawn = (id: string) => {
+    const vessel = list.find((item) => item.id === id)?.vessel;
+    return [vessel?.graphic.id, vessel?.fillPercent];
+  };
+  assert.deepEqual(drawn(keg.id), ["corny_keg", 100]);
+  assert.deepEqual(drawn(empty.id), ["corny_keg", 0]);
+});
+
+void test("a Keg form that is behind another device's change saves nothing, whatever it changes", async (context) => {
+  const database = openDatabase(":memory:");
+  const { kegs } = services(database);
+  const { id, updatedAt } = kegs.createKeg({ kegNumber: 4, capacityMl: 19_000 });
+  const admin = await adminApp(context, database);
+  const save = async (form: Record<string, string>) => {
+    const { status, body } = await admin.api("POST", `/api/admin/kegs/${id}/actions/update`, form);
+    return { status, body: JSON.parse(body) as { revision?: string; error?: ApiError } };
+  };
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  const label = await save({ updatedAt, label: "Dented" });
+  assert.equal(label.status, 200);
+  const { revision } = label.body;
+  assert.notEqual(revision, updatedAt);
+  for (const form of [
+    { label: "Old" },
+    { kegNumber: "5", capacityMl: "19", isActive: "true", units: "metric" },
+    { kegNumber: "4", capacityMl: "19", isActive: "false", units: "metric" },
+    { currentTareG: "4.1", reason: "", units: "metric" },
+  ]) {
+    const refused = await save({ updatedAt, ...form });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.error?.code, "keg.changed");
+    assert.equal(refused.body.error?.revision, revision, "the form learns what it lost to");
+  }
+  const { keg } = kegs.getKeg(id);
+  assert.deepEqual([keg.label, keg.kegNumber, keg.isActive], ["Dented", 4, true]);
+  assert.equal(
+    (await save({ updatedAt: revision!, currentTareG: "4.1", reason: "", units: "metric" })).status,
+    200,
+  );
+  assert.equal(kegs.getKeg(id).keg.currentTareG, 4_100);
 });

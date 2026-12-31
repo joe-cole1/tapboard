@@ -1,0 +1,7 @@
+import { beverageViewPath } from "./beverage-views.ts";
+import { kegRoomViewPath } from "./keg-room-views.ts";
+import { tapViewPath } from "./tap-views.ts";
+
+/** The JSON address that a Preact Admin page reads, or null for a page the server renders. */
+export const adminViewPath = (path: string): string | null =>
+  tapViewPath(path) ?? beverageViewPath(path) ?? kegRoomViewPath(path);

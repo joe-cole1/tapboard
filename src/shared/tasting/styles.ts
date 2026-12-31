@@ -3,7 +3,7 @@ import type { Stop, TastingAxis } from "../story/flavor/recipe-flavor.ts";
 type Range = readonly [min: number, max: number];
 type StyleBar = readonly [first: Stop, last: Stop, sentence: string];
 
-interface BeerStyle {
+export interface BeerStyle {
   readonly code: string;
   readonly name: string;
   readonly aliases?: readonly string[];

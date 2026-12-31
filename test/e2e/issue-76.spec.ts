@@ -3,7 +3,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { refreshMeasuredTap, saveLive } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { adminMutationHeaders, signInForEta, waitForAdminView } from "./helpers.ts";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
   if (options.manualSubmit) return signInForEta(page);
@@ -14,7 +14,7 @@ async function login(page: Page, options: { readonly manualSubmit?: boolean } = 
 }
 
 async function openTapNameForm(page: Page): Promise<Locator> {
-  const form = page.locator("form[data-tap-name-form]");
+  const form = page.locator("form:has(input[name='name'])");
   if ((await form.count()) === 0)
     await page.getByRole("link", { name: "Identity", exact: true }).click();
   await expect(form).toHaveAttribute("data-autosave-initialized", "true");
@@ -95,16 +95,14 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   await login(page, { manualSubmit: true });
   for (const [route, activeHref] of [
     ["integrations", "/admin/connections"],
-    ["beverages", "/admin/beverages"],
-    ["kegs", "/admin/keg-room"],
-    ["fills", "/admin/keg-room"],
+    ["equipment", "/admin/equipment"],
     ["tap-wars", "/admin/tap-wars"],
     ["display", "/admin/display"],
     ["system", "/admin/system"],
     ["logs", "/admin/logs"],
     ["simulator", "/admin/simulator"],
   ] as const) {
-    await page.goto(route === "kegs" ? "/admin/kegs" : `/admin/${route}`);
+    await page.goto(`/admin/${route}`);
     await expect(page.locator('nav[aria-label="Admin"] a[aria-current="page"]')).toHaveAttribute(
       "href",
       activeHref,
@@ -115,8 +113,11 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   await expect(page.getByText("PRIVATE_BREWFATHER_API_KEY")).toHaveCount(0);
   await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("tbk_");
-  await page.goto("/admin/taps");
-  await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
+  // The Preact pages, also at their old addresses, ask for JavaScript.
+  for (const route of ["taps", "beverages", "fills", "kegs"]) {
+    await page.goto(`/admin/${route}`);
+    await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
+  }
   await page.goto("/admin/system");
   await page.getByRole("button", { name: "Log out" }).click();
   await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
@@ -141,10 +142,11 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
   }
 
   await page.goto("/admin/keg-room");
+  await waitForAdminView(page);
   expect(await page.getByRole("table", { name: /Filled Kegs$/u }).count()).toBeGreaterThanOrEqual(
     2,
   );
-  const referenceAction = page.getByRole("link", { name: "Put on a Tap", exact: true }).first();
+  const referenceAction = page.getByRole("link", { name: /^Put on a Tap /u }).first();
   await expect(referenceAction).toBeVisible();
   const referenceHeight = await referenceAction.evaluate(
     (node) => node.getBoundingClientRect().height,
@@ -311,12 +313,14 @@ test("targeted updates preserve the graphic node and On Deck updates do not rebu
   } else {
     const fillId = await fillRow.getAttribute("data-fill-id");
     expect(fillId).not.toBeNull();
-    const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
     const response = await admin.request.post(
-      `/admin/fills/${encodeURIComponent(fillId!)}/remove-on-deck`,
+      `/api/admin/fills/${encodeURIComponent(fillId!)}/actions/remove-on-deck`,
       {
-        form: { _csrf: csrfToken },
-        headers: { Origin: new URL(admin.url()).origin },
+        headers: {
+          ...(await adminMutationHeaders(admin)),
+          "idempotency-key": crypto.randomUUID(),
+        },
+        data: {},
       },
     );
     expect(response.ok()).toBe(true);

@@ -596,7 +596,7 @@ export function seedSimulation(
           },
         });
       } else if (number === 2 || number === 3) {
-        if (number === 3) tastings.setStyleOverride(beverageId, "20A");
+        if (number === 3) tastings.setStyleOverride(beverageId, "20A", now().toISOString());
         const r = predictRecipeFlavor(readBrewingInputs(JSON.parse(beer.snapshotJson))!);
         for (const days of number === 2 ? [8, 2] : [4]) {
           const at = new Date(now().getTime() - days * DAY_MS).toISOString();

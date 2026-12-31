@@ -5,6 +5,7 @@ import { createKegService } from "../src/features/kegs/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { noonOn } from "../src/shared/time-zone.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { keg, kegList, newFilledKeg, newKeg } from "./fixtures/keg-room-views.ts";
 import { tapSwap, tapTab } from "./fixtures/tap-views.ts";
 
 const message = (location: string, kind: "notice" | "error") =>
@@ -117,7 +118,7 @@ void test("opening tags changes nothing, and shows what makes sense now", async 
   assert.match(keg, /Put it on Tap 2[\s\S]*Put it on Tap 1/u);
   assert.match(onTap, /on Tap 1/u);
   assert.match(unknown, /"href":"\/admin\/keg-room\/kegs\/new\?number=77"/u);
-  assert.match(await f.admin.get("/admin/keg-room/kegs/new?number=77"), /value="77"/u);
+  assert.equal((await newKeg(f.admin, "?number=77")).kegNumber, "77");
 });
 
 void test("a swap kicks, logs the cleaning and puts the next keg on in one step", async (context) => {
@@ -200,22 +201,27 @@ void test("cleaning buttons count a second press once and can log every line", a
 
 void test("a kicked keg says it isn't clean until that is logged, and can be filled anyway", async (context) => {
   const f = await taproom(context);
-  const page = () => f.admin.get(`/admin/keg-room/kegs/${f.keg[1]}`);
-  assert.doesNotMatch(await page(), /Not cleaned since/u);
+  const uncleaned = async () => (await keg(f.admin, f.keg[1]!)).uncleaned;
+  assert.equal(await uncleaned(), null);
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
-  assert.match(await page(), /Not cleaned since Porter/u);
-  assert.match(await f.admin.get("/admin/keg-room/kegs"), /Not cleaned since Porter/u);
+  assert.equal(await uncleaned(), "Porter");
+  assert.equal(
+    (await kegList(f.admin)).kegs.find(({ id }) => id === f.keg[1])?.uncleaned,
+    "Porter",
+  );
   assert.match(await f.admin.get("/api/admin/tags/keg/1"), /Keg cleaned/u);
-  assert.match(await f.admin.get(`/admin/keg-room/fills/new?keg=${f.keg[1]}`), /selected/u);
+  const chosen = await newFilledKeg(f.admin, `?keg=${f.keg[1]}`);
+  assert.equal(chosen.chosenKegId, f.keg[1]);
+  assert.ok(chosen.kegs.some(({ id }) => id === f.keg[1]));
   // Any spelling of the word in the free-text form counts; other work doesn't.
   await f.admin.post(`/admin/kegs/${f.keg[1]}/maintenance`, { maintenanceType: "New lid" });
-  assert.match(await page(), /Not cleaned since/u);
+  assert.equal(await uncleaned(), "Porter");
   const today = new Date().toISOString().slice(0, 10);
   await f.admin.post(`/admin/kegs/${f.keg[1]}/maintenance`, {
     maintenanceType: "cleaned",
     performedOn: today,
   });
-  assert.doesNotMatch(await page(), /Not cleaned since/u);
+  assert.equal(await uncleaned(), null);
 });
 
 void test("a button pressed after the sign-in ended says so, and leads back to the tag", async (context) => {

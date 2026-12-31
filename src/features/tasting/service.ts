@@ -61,7 +61,10 @@ export class TastingService {
     return this.#repo.styleOverride(id);
   }
   setStyleOverride(id: string, code: string | null) {
-    this.#repo.setStyleOverride(id, code);
+    this.#db.withTransaction(() => {
+      if (this.#repo.styleOverride(id) === code) return;
+      this.#repo.setStyleOverride(id, code, this.#clock().toISOString());
+    });
   }
   #requireBeverage(id: string) {
     if (!this.#repo.exists(id))

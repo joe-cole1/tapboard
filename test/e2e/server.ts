@@ -51,6 +51,27 @@ beverages.setBrewfatherAccount({
   apiKey: "PRIVATE_BREWFATHER_API_KEY",
 });
 beverages.setBrewfatherSyncEnabled(false);
+// Batches from an earlier sync: one is added as a beverage, and one waits to be.
+for (const [id, batch] of [
+  ["fixture-lager", "Fixture Linked Lager"],
+  ["fixture-bock", "Fixture Waiting Bock"],
+] as const)
+  database
+    .prepare(
+      `INSERT INTO brewfather_candidate_cache
+       (id, account_id, source_batch_id, batch_name, status, raw_summary_json,
+        summary_fingerprint, synced_at)
+       VALUES (?, 'default', ?, ?, 'Completed', ?, ?, ?)`,
+    )
+    .run(
+      crypto.randomUUID(),
+      id,
+      batch,
+      '{"beverageType":"beer","style":"Munich Helles","measuredAbv":4.8}',
+      id.padEnd(64, "0"),
+      "2026-08-15T12:00:00.000Z",
+    );
+beverages.linkBrewfatherCandidate({ sourceBatchId: "fixture-lager" });
 
 const beverage = beverages.createCustomBeverage({
   name: "E2E Pale Ale",

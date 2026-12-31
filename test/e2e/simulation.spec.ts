@@ -3,7 +3,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { SimulationStatus } from "../../src/features/simulation/ui-types.ts";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
 import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
-import { signInForEta } from "./helpers.ts";
+import { signIn, signInForEta, waitForAdminView } from "./helpers.ts";
 
 test("simulation workspace: actual live pour, pause, persistent exit/reentry, reset and mobile layout", async ({
   page,
@@ -193,7 +193,6 @@ async function simulationEnabled(page: Page): Promise<boolean> {
 async function withNoJavaScriptSimulation(
   browser: Browser,
   body: (page: Page) => Promise<void>,
-  beforeEntering?: (page: Page) => Promise<void>,
 ): Promise<void> {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
@@ -204,10 +203,6 @@ async function withNoJavaScriptSimulation(
     if ((await toggle.getAttribute("aria-checked")) === "true") {
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-checked", "false");
-    }
-    if (beforeEntering) {
-      await beforeEntering(page);
-      await page.goto("/admin/simulator");
     }
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
@@ -379,36 +374,39 @@ for (const javaScriptEnabled of [true, false]) {
   });
 }
 
-test("Calibration has its own Simulation results and works on a phone without JavaScript", async ({
-  browser,
-}) => {
-  let normalReport: string;
-  await withNoJavaScriptSimulation(
-    browser,
-    async (page) => {
-      await page.setViewportSize({ width: 320, height: 844 });
-      await page.goto("/admin/beverages");
-      await page.getByRole("link", { name: "Calibration", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Calibration", exact: true })).toBeVisible();
-      const blind = page.getByRole("table", {
-        name: "Blind answers compared with current and stored estimates",
-      });
-      await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("1 beer");
-      await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("9 more needed");
-      await expect(
-        page.getByRole("table", { name: "Counts for answers given with the recipe showing" }),
-      ).toBeVisible();
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-      ).toBe(true);
-      await page.goto("/admin/simulator");
-      await page.getByRole("switch", { name: "Enable simulation" }).click();
-      await page.goto("/admin/beverages/calibration");
-      await expect(page.getByRole("main")).toHaveText(normalReport);
-    },
-    async (page) => {
-      await page.goto("/admin/beverages/calibration");
-      normalReport = (await page.getByRole("main").textContent())!;
-    },
-  );
+test("Calibration has its own Simulation results and fits a phone", async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 320, height: 844 });
+  const toggle = page.getByRole("switch", { name: "Enable simulation" });
+  const report = async (): Promise<string> => {
+    await page.goto("/admin/beverages/calibration");
+    await waitForAdminView(page);
+    return (await page.getByRole("main").textContent())!;
+  };
+  expect(await simulationEnabled(page)).toBe(false);
+  const liveReport = await report();
+  await page.goto("/admin/simulator");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  try {
+    await page.goto("/admin/beverages");
+    await page.getByRole("link", { name: "Calibration", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Calibration", exact: true })).toBeVisible();
+    const blind = page.getByRole("table", {
+      name: "Blind answers compared with current and stored estimates",
+    });
+    await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("1 beer");
+    await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("9 more needed");
+    await expect(
+      page.getByRole("table", { name: "Counts for answers given with the recipe showing" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  } finally {
+    await page.goto("/admin/simulator");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+  }
+  expect(await report()).toBe(liveReport);
 });

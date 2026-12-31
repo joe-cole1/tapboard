@@ -5,14 +5,14 @@ export interface ApiError {
   readonly message: string;
   readonly fields?: Readonly<Record<string, string>>;
   readonly current?: unknown;
-  readonly revision?: number;
+  /** With `current`: the save was based on an older revision of the record. */
+  readonly revision?: string | number;
   readonly retryAfterSeconds?: number;
 }
 
 export interface AdminSession {
   readonly authenticated: true;
   readonly csrfToken: string;
-  readonly idleReturnMinutes: number;
   readonly workspace: Workspace;
   readonly buildId: string;
 }
@@ -46,15 +46,63 @@ export interface AdminPage {
 export type AdminPageIssue =
   { readonly kind: "not-found" } | { readonly kind: "unavailable"; readonly message: string };
 
-export interface AdminOverviewBadge {
+export interface AdminBadge {
   readonly label: string;
   readonly tone?: string;
+}
+
+export interface ActionLink {
+  readonly label: string;
+  readonly href: string;
+}
+
+/** Why a permanent action can't run, and where that is fixed. */
+export interface Blocker {
+  readonly text: string;
+  readonly href: string;
+  readonly linkLabel: string;
+}
+
+export interface PageTabs {
+  readonly label: string;
+  readonly items: readonly (ActionLink & { readonly current: boolean })[];
+}
+
+/** How guests rated a drink, with what they gave it while its name was hidden apart. */
+export interface RatingsTable {
+  hasBlind: boolean;
+  rows: readonly { label: string; named: number; blind: number }[];
+}
+
+export interface ListFilter {
+  readonly action: string;
+  readonly label: string;
+  readonly search: { readonly value: string; readonly placeholder: string } | null;
+  readonly selects: readonly {
+    readonly name: string;
+    readonly label: string;
+    readonly options: readonly {
+      readonly value: string;
+      readonly label: string;
+      readonly selected: boolean;
+    }[];
+  }[];
+  /** The unfiltered list, while a search or filter is applied. */
+  readonly clearHref: string | null;
+}
+
+export interface ListPagination {
+  readonly total: number;
+  readonly page: number;
+  readonly pageCount: number;
+  readonly previousHref: string | null;
+  readonly nextHref: string | null;
 }
 
 export interface AdminOverviewLink {
   readonly title: string;
   readonly href: string;
-  readonly badge: AdminOverviewBadge;
+  readonly badge: AdminBadge;
 }
 
 export interface AdminOverviewCount {
@@ -68,6 +116,6 @@ export interface AdminOverview {
   readonly attention: readonly (AdminOverviewLink & { readonly checksLabel: string })[];
   readonly health: "empty" | "unreported" | "healthy" | "partial" | "attention" | "unavailable";
   readonly kegRoom: readonly AdminOverviewCount[];
-  readonly connectivity: AdminOverviewBadge;
+  readonly connectivity: AdminBadge;
   readonly connections: readonly AdminOverviewCount[];
 }

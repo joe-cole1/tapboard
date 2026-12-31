@@ -174,23 +174,42 @@ export type RegisterBeveragePagesDependencies = Pick<
   | "router"
   | "storyService"
   | "ratingsService"
->;
+  | "publicShell"
+  | "idempotency"
+  | "canonicalOrigin"
+> &
+  Partial<Pick<WebRouteDependencies, "liveUpdates">>;
 export type RegisterKegRoomPagesDependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
+  | "idempotency"
   | "authService"
   | "beverageService"
+  | "canonicalOrigin"
   | "dashboardService"
   | "displayService"
   | "fillService"
   | "forecastService"
+  | "kegService"
+  | "logger"
+  | "router"
+  | "tapService"
+  | "ratingsService"
+> &
+  Partial<Pick<WebRouteDependencies, "liveUpdates">>;
+export type RegisterKegPagesDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "publicShell"
+  | "idempotency"
+  | "dashboardService"
+  | "displayService"
+  | "fillService"
   | "canonicalOrigin"
   | "kegService"
   | "logger"
   | "maintenanceService"
-  | "renderer"
   | "router"
-  | "tapService"
-  | "ratingsService"
 >;
 export type RegisterTapPagesDependencies = Pick<
   WebRouteDependencies,
@@ -224,7 +243,6 @@ export type RegisterScalePagesDependencies = Pick<
   | "fillService"
   | "kegService"
   | "logger"
-  | "renderer"
   | "router"
   | "scaleService"
   | "tapService"
@@ -318,23 +336,32 @@ export type RegisterBeverageMutationsDependencies = Pick<
   | "fillService"
   | "logger"
   | "router"
-  | "displayService"
-  | "renderer"
+  | "publicShell"
+  | "idempotency"
 >;
 export type RegisterKegRoomMutationsDependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
+  | "idempotency"
   | "authService"
   | "canonicalOrigin"
   | "fillService"
+  | "logger"
+  | "ratingsService"
+  | "router"
+  | "tapService"
+>;
+export type RegisterKegMutationsDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "publicShell"
+  | "idempotency"
+  | "canonicalOrigin"
+  | "displayService"
   | "kegService"
   | "logger"
   | "maintenanceService"
   | "router"
-  | "tapService"
-  | "ratingsService"
-  | "beverageService"
-  | "displayService"
-  | "renderer"
 >;
 export type RegisterTapMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -398,10 +425,6 @@ export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageSer
 export type ConnectionStateDependencies = Pick<WebRouteDependencies, "displayService">;
 export type RequireOutboundServiceDependencies = Pick<WebRouteDependencies, "outboundService">;
 export type RenderAdminDependencies = Pick<WebRouteDependencies, "displayService" | "renderer">;
-export type RenderNewFillDependencies = Pick<
-  WebRouteDependencies,
-  "beverageService" | "displayService" | "fillService" | "kegService" | "renderer"
->;
 export type RegisterConnectionMappingDependencies = Pick<
   WebRouteDependencies,
   | "authService"

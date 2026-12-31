@@ -2,8 +2,7 @@
 
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
-import { signIn, waitForTapView } from "./helpers.ts";
-import { signInForEta, signIn as signInPage } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
 
 // #181 (PR 4 of 4) and #253: tables never scroll sideways. Below the width a table needs, each
 // row stacks, and stacked rows still expose their column headers to assistive technology.
@@ -181,7 +180,7 @@ async function detailPages(page: Page): Promise<string[]> {
   const found: string[] = [];
   for (const [list, pattern] of DETAILS) {
     await page.goto(list);
-    await waitForTapView(page);
+    await waitForAdminView(page);
     const hrefs = await page
       .locator("main a[href]")
       .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
@@ -207,7 +206,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       const openLinkPages = new Set<string>();
       for (const path of pages) {
         await page.goto(path);
-        await waitForTapView(page);
+        await waitForAdminView(page);
         if (path === "/admin/overview")
           await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
         for (const width of WIDTHS) {
@@ -252,7 +251,7 @@ test("Taps, Kegs and Keg Room stack below 60rem, and also beside the sidebar on 
   const stacked = async (path: string, width: number): Promise<boolean[]> => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(path);
-    await waitForTapView(page);
+    await waitForAdminView(page);
     return page
       .locator("main table tbody tr:first-child")
       .evaluateAll((rows) => rows.map((row) => getComputedStyle(row).display === "grid"));
@@ -265,41 +264,4 @@ test("Taps, Kegs and Keg Room stack below 60rem, and also beside the sidebar on 
   // A narrower table stays a table on a tablet.
   expect(await stacked("/admin/logs", 767)).toEqual([false]);
   expect(await stacked("/admin/logs", 639)).toEqual([true]);
-});
-
-test("the On Deck drag handle appears only when the script that drives it runs", async ({
-  browser,
-}) => {
-  for (const javaScriptEnabled of [false, true]) {
-    const context = await browser.newContext({ javaScriptEnabled });
-    const page = await context.newPage();
-    try {
-      if (javaScriptEnabled) await signInPage(page);
-      else await signInForEta(page);
-      await page.goto("/admin/keg-room");
-      // An earlier spec may have taken the fixture's Filled Keg off the queue; put it back.
-      const putOnDeck = page
-        .locator("tr[data-fill-id]")
-        .filter({ hasText: "E2E Pale Ale" })
-        .getByRole("button", { name: "Put On Deck" });
-      if ((await putOnDeck.count()) > 0) {
-        await putOnDeck.click();
-        await page.goto("/admin/keg-room");
-      }
-      const onDeck = page.getByRole("table", { name: "On Deck Filled Kegs" });
-      await onDeck.locator("[data-keg-room-reorder-controls] summary").first().click();
-      await expect(onDeck.getByRole("button", { name: "Move up" }).first()).toBeVisible();
-      const handle = onDeck.getByRole("button", { name: /^Drag to reorder/u }).first();
-      const help = page.getByText("Drag the handle to reorder", { exact: false });
-      if (javaScriptEnabled) {
-        await expect(handle).toBeVisible();
-        await expect(help).toBeVisible();
-      } else {
-        await expect(handle).toBeHidden();
-        await expect(help).toBeHidden();
-      }
-    } finally {
-      await context.close();
-    }
-  }
 });

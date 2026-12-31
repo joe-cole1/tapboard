@@ -52,11 +52,10 @@ async function renameCompetitor(page: Page, from: string, to: string): Promise<v
     .filter({ hasText: from })
     .getByRole("link", { name: from })
     .click();
-  const form = page.locator('form[action$="/update"][data-autosave="blur"]');
-  await expect(form).toHaveAttribute("data-autosave-initialized", "true");
-  await form.getByLabel("Name").fill(to);
-  await form.getByLabel("Name").blur();
-  await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill(to);
+  await name.blur();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(to);
 }
 
 async function expectBannerFits(page: Page): Promise<void> {

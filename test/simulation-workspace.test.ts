@@ -17,6 +17,8 @@ import { SignalService } from "../src/features/signals/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
+import type { CalibrationView, TasteSetupView } from "../src/shared/web/admin-beverages.ts";
+import { beverageViewPath } from "./fixtures/beverage-views.ts";
 import { equipmentFor } from "./fixtures/equipment.ts";
 
 const origin = "http://127.0.0.1:3000";
@@ -381,8 +383,10 @@ void test("the sample workspace shows its live state, and sends none", async (co
 void test("Simulation supplies style-only calibration evidence and a private Porter style, with Tap 7 unmatched", async (context) => {
   const h = await setup(context);
   await h.post("/admin/simulation/enable");
-  const report = await (await h.request("/admin/beverages/calibration")).text();
-  assert.match(report, /Body\s*<br><small>1 with style guidance only<\/small>/u);
+  const view = async <T>(path: string) =>
+    (await (await h.request(beverageViewPath(path)!)).json()) as T;
+  const { bars } = await view<CalibrationView>("/admin/beverages/calibration");
+  assert.equal(bars.find(({ label }) => label === "Body")?.styleOnly, 1);
   for (const tap of [3, 7]) {
     const tag = (await (
       await h.request("/api/admin/tags/tap/" + tap)
@@ -391,9 +395,11 @@ void test("Simulation supplies style-only calibration evidence and a private Por
       href?.includes("/taste?tap="),
     )?.href;
     assert.ok(link);
-    const taste = await (await h.request(link + "&style=1")).text();
-    if (tap === 3) assert.match(taste, /<option value="20A" selected>American Porter/u);
-    else assert.match(taste, /name="style" value="1"\s+disabled/u);
+    const taste = await view<TasteSetupView>(link + "&style=1");
+    if (tap === 3) {
+      assert.equal(taste.styleChoice?.selected, "20A");
+      assert.deepEqual(taste.matched, { code: "20A", name: "American Porter" });
+    } else assert.deepEqual([taste.matched, taste.showStyle], [null, false]);
   }
 });
 

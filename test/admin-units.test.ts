@@ -19,6 +19,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { keg as kegPage, newKeg } from "./fixtures/keg-room-views.ts";
 import { newTap, tapTab } from "./fixtures/tap-views.ts";
 
 const PSI = 6.894757293168;
@@ -101,7 +102,7 @@ void test("Keg forms ask in the chosen units and never shift a value they did no
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const kegs = createKegService(database);
-  assert.match(await admin.get("/admin/keg-room/kegs/new"), /Capacity \(gal\)/u);
+  assert.deepEqual((await newKeg(admin)).units, { system: "us", capacity: "gal", weight: "lb" });
   await admin.post("/admin/kegs/create", {
     kegNumber: "6",
     capacityMl: "5",
@@ -113,26 +114,24 @@ void test("Keg forms ask in the chosen units and never shift a value they did no
   assert.equal(keg.currentTareG, 4_082);
 
   const other = kegs.createKeg({ kegNumber: 7, capacityMl: 19_000, currentTareG: 4_123 });
-  const page = `/admin/keg-room/kegs/${other.id}`;
   for (const units of ["us", "metric"] as const) {
     useUnits(database, units);
-    const html = await admin.get(page);
-    const capacity = field(html, "capacityMl");
-    const tare = field(html, "currentTareG");
+    const shown = await kegPage(admin, other.id);
+    const { capacity, emptyWeight } = shown.keg;
     assert.deepEqual(
-      [capacity.value, tare.value, capacity.units],
+      [capacity, emptyWeight, shown.units.system],
       units === "us" ? ["5.02", "9.09", "us"] : ["19", "4.123", "metric"],
     );
     // A new Keg number saves the whole form; the capacity it shows is rounded, the stored one is not.
     await admin.post(`/admin/kegs/${other.id}/update`, {
       kegNumber: units === "us" ? "8" : "9",
-      capacityMl: capacity.value,
+      capacityMl: capacity,
       isActive: "true",
       units,
     });
     assert.equal(kegs.getKeg(other.id).keg.capacityMl, 19_000);
     const saved = await admin.autosave(`/admin/kegs/${other.id}/update`, {
-      currentTareG: tare.value,
+      currentTareG: emptyWeight,
       reason: "",
       units,
     });
@@ -152,8 +151,7 @@ void test("Keg forms ask in the chosen units and never shift a value they did no
   assert.match(unnamed, /error=/u);
   assert.equal(kegs.getKeg(other.id).keg.capacityMl, 18_927);
   useUnits(database, "us");
-  const history = await admin.get(page);
-  assert.doesNotMatch(history, /\d g\b/u);
+  assert.doesNotMatch(JSON.stringify(await kegPage(admin, other.id)), /\d g\b/u);
 });
 
 void test("Tap forms ask for psi, feet and inches, and store kPa and mm", async (context) => {

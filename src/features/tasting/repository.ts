@@ -94,7 +94,9 @@ export class TastingRepository {
         .get(beverageId)?.style_code ?? null
     );
   }
-  setStyleOverride(beverageId: string, code: string | null) {
+  setStyleOverride(beverageId: string, code: string | null, now: string) {
+    // The Beverage's own pages show this choice, so it moves the Beverage's revision.
+    this.#db.prepare("UPDATE beverages SET updated_at=? WHERE id=?").run(now, beverageId);
     if (code === null) {
       this.#db.prepare("DELETE FROM beverage_tasting_styles WHERE beverage_id=?").run(beverageId);
       return;
