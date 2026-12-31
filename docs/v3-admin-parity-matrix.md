@@ -1,6 +1,6 @@
 # Tapboard v3.0.0 Admin parity matrix
 
-Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There were no approved drops at this baseline. PR 4.3 records the first ones.
+Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There were no approved drops at this baseline. PRs 4.3 and 4.4 record theirs.
 
 Routes below use literal prefixes and colon-prefixed parameters. A list of suffixes in braces enumerates routes under the preceding prefix. Authentication, session recovery, workspace switching, redirects and common form errors also depend on PRs 2 and 3. Cover these in the owning section's E2E flow against both Live and Simulation when the operation is available in both.
 
@@ -57,12 +57,26 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 - `GET /admin/keg-room/kegs/:id/weigh` and `GET /k/:number`. `POST /admin/kegs/:id/{weigh/read,weigh,cleaned}`. Preserve authenticated keg tag, eligible stable live/manual weights, confirmation and history, keg cleaning and return links. Cover unknown tag, unavailable or stale reading, wrong unit, movement, out-of-range weight and conflict. PR 3 owns the tag authentication redirect.
 - Preserve applicable existing `/api/admin/beverages/*`, `/api/admin/kegs/*`, `/api/admin/fills/*`, `/api/admin/forecast/settings` and fill forecast/pour route contracts. This includes deletion impact, fill/Brewfather completion, on-deck ordering, forecast availability/anomaly reasons and per-beverage serving sizes. The roadmap schedules later Insights features.
 
-### PR 4.4 · Events and Activities
+### PR 4.4 · Events
+
+- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. `GET /admin/judging`, `/admin/judging/history` and `/admin/mystery-taps` are new. The form posts of older pages still work. A refused one leads to the new page with the reason in its address.
+- Casual tastings and BJCP judging are separate pages, and a new party is one or the other. A party that already holds both sections keeps both and appears in both lists.
+- A scoresheet checks its `submissionId` and revision, and a party or session checks its version. A stale one gets `409` with what the form already shows. Creating, closing, approving, rejecting, publishing and every Tap War action take an `Idempotency-Key`, so a retry after a timeout never publishes twice.
+- While the host score guard is on, the session's JSON holds no score, name or count that the page may not show. A blind entry keeps its number until every section stops accepting submissions.
+- Party status is asked for only while a party page is on screen, and never extends the session. A refresh never changes an open scoresheet, a review with scoresheets or a Story preview.
+- Owner-approved drops:
+  - Admin's live discussion controls, their `POST .../judging/consent` and `GET /api/admin/tasting-parties/:partyId/discussion` routes. They were disabled, and live discussion returns in `v3.1.0`.
+  - The buttons **Update preview**, **Refresh count** and **Refresh presentation**, which served pages without JavaScript.
+  - What was typed in a refused form post of an older page. The new forms keep it.
+  - The list of beverages at `/admin/tasting-parties` without a beverage. It leads to Tastings.
+  - Presentation no longer extends the host's session. It shows the PIN pad when the session ends.
+- Corrected here: Tap Wars never had active or history filters, so none were moved. History dates now use the household's time zone, and a solo scoresheet records its keg, tap and age at its first save.
+- Coverage lives in [Events](../test/e2e/admin-events.spec.ts), [tasting party](../test/e2e/admin-parties.spec.ts), [judging session](../test/e2e/admin-judging.spec.ts), [guest judging](../test/e2e/judging.spec.ts) and [Tap Wars and Mystery](../test/e2e/tap-wars-mystery.spec.ts) browser tests, with [Events](../test/admin-events-web.test.ts) and [judging session](../test/admin-judging-web.test.ts) server tests.
 
 - `GET /admin/tastings`, `/admin/tastings/{solo,history,solo/start,solo/:id,solo/:id/print}`. `POST /admin/tastings/solo/{start/sheet,:id}`. Preserve activity start, beverage/keg/evaluation/date/status filters, active/completed lists, host sample, solo style/edition/entry setup, scoring and print. Cover no beverages, no active or decided parties/evaluations, invalid style or sheet, draft/stale revision, and safe return links.
 - `GET /admin/tasting-parties`, `/admin/tasting-parties/:partyId` and its `presentation` and `judging` children. `POST /admin/tasting-parties`, `POST /admin/tasting-parties/:partyId/{end,approved,rejected}`, `GET /api/admin/tasting-parties/:partyId/status`. Preserve casual creation, participant links, invite and recovery, entry selection and blind numbering, word/bar comparison, reminders of outstanding responses, independent close/approve/reject, preview and presentation. Cover filtering empties, no eligible entry, zero/few responses, duplicate or stale changes, hidden details, closed/error states and unpublished data.
-- `GET /admin/tasting-parties/:partyId/judging/{exclude/:evaluation,restore/:evaluation,sheet/:evaluation,print}`. `POST /admin/tasting-parties/:partyId/judging/{score,control}`. Preserve host score, stage/un-stage sheets, close, versioned atomic publish/reject, reopen, pre-publication one-tap restore and post-publication exclusion/restore preview, independent Story publish/unpublish and print privacy. Cover zero sheets, limited personal-only results, threshold for group aggregates/Story, late approvals, stale moderation preview, inactive/invalid entries, Mystery and pre-reveal guards. The feature-gated `POST .../judging/consent` and `GET /api/admin/tasting-parties/:partyId/discussion` remain mapped here for their existing disabled behavior. Live discussion follows the deferred release.
-- `GET /admin/tap-wars` and `GET /api/admin/tap-wars`. `POST /admin/tap-wars/{start,:id/resume,:id/stop,:id/mystery,:id/dismiss}`. Preserve active/history filters, candidate taps, live rankings/votes, Mystery and manual controls. Cover no eligible pair, no active/history results, invalid dates or participants, already active/conflicting state and dismissal.
+- `GET /admin/tasting-parties/:partyId/judging/{exclude/:evaluation,restore/:evaluation,sheet/:evaluation,print}`. `POST /admin/tasting-parties/:partyId/judging/{score,control}`. Preserve host score, stage/un-stage sheets, close, versioned atomic publish/reject, reopen, pre-publication one-tap restore and post-publication exclusion/restore preview, independent Story publish/unpublish and print privacy. Cover zero sheets, limited personal-only results, threshold for group aggregates/Story, late approvals, stale moderation preview, inactive/invalid entries, Mystery and pre-reveal guards. Live discussion follows the deferred release.
+- `GET /admin/tap-wars` and `GET /api/admin/tap-wars`. `POST /admin/tap-wars/{start,:id/resume,:id/stop,:id/mystery,:id/dismiss}`. Preserve candidate taps, live rankings/votes, Mystery and manual controls. Cover no eligible pair, no active/history results, invalid dates or participants, already active/conflicting state and dismissal.
 - Guest printing at `GET /party/:code/print` renders with Eta and has no owning PR. The roadmap proposes PR 4.7 for it.
 
 ### PR 4.5 · Display Studio
@@ -127,7 +141,7 @@ All files below are, or were until their PR deleted them, under `views/admin/` w
 | 4.4       | `tasting-parties`               | Create/filter, beverage/entry/session type and zero matches                                        |
 | 4.4       | `tasting-party`                 | Codes and links, guest progress, casual comparison, moderation and publication                     |
 | 4.4       | `tasting-party-presentation`    | Presentation, aggregate visibility, result/no-result branches                                      |
-| 4.4       | `tap-wars`                      | Start/resume/end/dismiss, standings, active/history and Mystery                                    |
+| 4.4       | `tap-wars`                      | Start/resume/end/dismiss, standings, history and Mystery                                           |
 | 4.5       | `display`                       | Shared/local entry points and preview guidance                                                     |
 | 4.5       | `display-shared`                | Shared appearance, layout, tap metrics and bottom line, revision/inline errors                     |
 | 4.5       | `display-this-display`          | Local overrides and defaults, reset and unavailable browser preferences                            |
@@ -168,7 +182,7 @@ All names below are under `src/features/web/admin/` with the `.ts` extension. Sh
 | 4.1 | `overview`, `context`, `forms`, `http`, `layout`, `list-query`, `not-found`, `presentation`                                                                                                                                         |
 | 4.2 | `taps`, `tap-detail`, `tap-presentation`, `tap-sensors`, `scales`, `detector-presentation`, `health-presentation`, `tags`, `tag-address`                                                                                            |
 | 4.3 | `beverages`, `beverage-detail`, `beverage-presentation`, `keg-room`, `tastings`, `flavor-notes`, `flavor-reasons`, `presentation-overrides`, `kegs`, `views`                                                                        |
-| 4.4 | `activities`, `judging`, `party-judging`, `tasting-parties`, `tap-wars`                                                                                                                                                             |
+| 4.4 | `activities`, `judging`, `mystery-taps`, `party-judging`, `party-lists`, `tasting-parties`, `tap-wars`                                                                                                                              |
 | 4.5 | `display`, `display-options`                                                                                                                                                                                                        |
 | 4.6 | `activity-sentences`, `blockers`, `connection-mapping`, `connection-outputs`, `connection-presentation`, `connection-read-key`, `connection-sentences`, `connection-targets`, `connections`, `equipment`, `logs`, `system`, `units` |
 
