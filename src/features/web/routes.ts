@@ -30,6 +30,7 @@ import {
   registerAdminTapWarsApi,
   registerTapWarsMutations,
 } from "./admin/tap-wars.ts";
+import { registerMysteryTaps } from "./admin/mystery-taps.ts";
 import { registerDisplayPages } from "./admin/display.ts";
 import { registerSystemPages } from "./admin/system.ts";
 import { registerLogsMutations, registerLogsPages } from "./admin/logs.ts";
@@ -74,6 +75,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerTagPages(dependencies);
   registerEquipmentPages(dependencies);
   registerTapWarsPages(dependencies);
+  registerMysteryTaps(dependencies);
   registerDisplayPages(dependencies);
   registerSystemPages(dependencies);
   registerLogsPages(dependencies);

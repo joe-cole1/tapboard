@@ -20,9 +20,9 @@ async function mutationHeaders(page: Page) {
   };
 }
 
-async function expectCounts(page: Page, view: AdminOverview) {
+async function expectCounts(page: Page, view: AdminOverview, timeout = 8_000) {
   const taps = page.getByRole("table", { name: "On tap" });
-  await expect(taps.getByRole("row")).toHaveCount(view.taps.length + 1);
+  await expect(taps.getByRole("row")).toHaveCount(view.taps.length + 1, { timeout });
   for (const [region, counts] of [
     ["Keg Room", view.kegRoom],
     ["Connections", view.connections],
@@ -31,7 +31,7 @@ async function expectCounts(page: Page, view: AdminOverview) {
       const link = page
         .getByRole("region", { name: region, exact: true })
         .getByRole("link", { name: `${label} ${value}`, exact: true });
-      await expect(link).toHaveAttribute("href", href);
+      await expect(link).toHaveAttribute("href", href, { timeout });
       // Keg Room and Kegs open in the console. The other pages are still documents of their own.
       if (region === "Keg Room") await expect(link).not.toHaveAttribute("target");
       else await expect(link).toHaveAttribute("target", "_top");
@@ -41,7 +41,7 @@ async function expectCounts(page: Page, view: AdminOverview) {
     page
       .getByRole("region", { name: "Connections" })
       .getByText(view.connectivity.label, { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout });
 }
 
 test("the default Live Home renders inventory, refreshes on SSE and retries a failed read", async ({
@@ -114,9 +114,13 @@ test("Simulation Home uses its own inventory and links attention and connection 
       timeout: 20_000,
     });
     await rail.getByRole("link", { name: "Home", exact: true }).click();
-    const simulation = await overview(page);
-    expect(simulation.kegRoom).not.toEqual(live.kegRoom);
-    await expectCounts(page, simulation);
+    // The Simulation connections come online one after another, so the counts can still change
+    // between reading them and reading the page.
+    await expect(async () => {
+      const simulation = await overview(page);
+      expect(simulation.kegRoom).not.toEqual(live.kegRoom);
+      await expectCounts(page, simulation, 500);
+    }).toPass({ timeout: 20_000 });
     await expect(page.getByRole("table", { name: "On tap" })).toContainText("Sample Quiet Tap");
     await expect(page.getByText(/Measured fixture beer/u)).toHaveCount(0);
     const attention = page.getByRole("region", { name: "Needs attention", exact: true });

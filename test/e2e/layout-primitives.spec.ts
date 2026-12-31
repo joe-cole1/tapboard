@@ -24,6 +24,7 @@ const LIST_PAGES = [
   "/admin/display",
   "/admin/display/shared",
   "/admin/tap-wars",
+  "/admin/mystery-taps",
   "/admin/system",
   "/admin/logs",
   "/admin/logs/sessions",

@@ -9,7 +9,9 @@ import { Beverages } from "./Beverages.tsx";
 import { Home } from "./Home.tsx";
 import { KegRoom } from "./KegRoom.tsx";
 import { Kegs } from "./Kegs.tsx";
+import { MysteryTaps } from "./MysteryTaps.tsx";
 import { Taps } from "./Taps.tsx";
+import { TapWars } from "./TapWars.tsx";
 import { isAdminPage, withoutMessage } from "./navigation.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
 import { AdminLink, primary, secondary } from "./forms.tsx";
@@ -25,22 +27,21 @@ interface Section {
   Page?: (props: PageProps) => VNode;
   /** Where those pages are, when that is not below the section itself. */
   pagePath?: string;
+  /** The section whose menu item and page of links this one is listed under. */
+  parent?: string;
 }
+
+const EVENTS_PATH = "/admin/sections/events";
 
 const sections: readonly Section[] = [
   { path: "/admin", label: "Home" },
   { path: "/admin/taps", label: "Taps", Page: Taps },
   { path: "/admin/beverages", label: "Beverages", Page: Beverages },
   { path: "/admin/keg-room", label: "Keg Room", Page: KegRoom },
-  {
-    path: "/admin/sections/events",
-    label: "Events",
-    links: [
-      ["Activities", "/admin/tastings"],
-      ["Tasting Parties", "/admin/tasting-parties"],
-      ["Tap Wars", "/admin/tap-wars"],
-    ],
-  },
+  { path: EVENTS_PATH, label: "Events", links: [] },
+  { path: "/admin/tastings", label: "Tastings", parent: EVENTS_PATH },
+  { path: "/admin/tap-wars", label: "Tap Wars", parent: EVENTS_PATH, Page: TapWars },
+  { path: "/admin/mystery-taps", label: "Mystery Taps", parent: EVENTS_PATH, Page: MysteryTaps },
   {
     path: "/admin/sections/insights",
     label: "Insights",
@@ -73,6 +74,14 @@ function sectionOf(path: string): Section | undefined {
     [own, pagePath].some((start) => path === start || path.startsWith(`${start}/`)),
   );
 }
+
+const childrenOf = (path: string): readonly Section[] =>
+  sections.filter(({ parent }) => parent === path);
+
+const linksOf = ({ path, links }: Section): readonly (readonly [string, string])[] => [
+  ...childrenOf(path).map((child) => [child.label, child.path] as const),
+  ...(links ?? []),
+];
 
 /** Asks before a link, Back or closing the page drops something typed and not saved. */
 function useLeavePrompt(api: AdminClient, url: string) {
@@ -178,6 +187,30 @@ function PinCurtain({ api }: { api: AdminClient }) {
         </form>
       </div>
     </dialog>
+  );
+}
+
+function SectionList({
+  items,
+  current,
+}: {
+  items: readonly Section[];
+  current: Section | undefined;
+}) {
+  return (
+    <ul>
+      {items.map((item) => {
+        const children = childrenOf(item.path);
+        return (
+          <li key={item.path}>
+            <AdminLink href={item.path} current={item === current ? "page" : undefined}>
+              {item.label}
+            </AdminLink>
+            {children.length > 0 && <SectionList items={children} current={current} />}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -291,18 +324,10 @@ function AdminShell({
                 if (event.target instanceof HTMLAnchorElement) setIsMenuOpen(false);
               }}
             >
-              <ul>
-                {sections.map((item) => (
-                  <li key={item.path}>
-                    <AdminLink
-                      href={item.path}
-                      current={!issue && item === section ? "page" : undefined}
-                    >
-                      {item.label}
-                    </AdminLink>
-                  </li>
-                ))}
-              </ul>
+              <SectionList
+                items={sections.filter(({ parent }) => parent === undefined)}
+                current={issue ? undefined : section}
+              />
             </nav>
             <main
               ref={main}
@@ -356,7 +381,7 @@ function AdminShell({
                 <>
                   <h1>{title}</h1>
                   <ul class="admin-console-links">
-                    {section?.links?.map(([label, href]) => (
+                    {(section ? linksOf(section) : []).map(([label, href]) => (
                       <li key={href}>
                         <AdminLink class={secondary} href={href}>
                           {label}

@@ -1,0 +1,26 @@
+import type { MysteryTapsView, TapWarsView } from "../../src/shared/web/admin-tap-wars.ts";
+import type { adminApp } from "./admin-app.ts";
+
+type Admin = Pick<Awaited<ReturnType<typeof adminApp>>, "get">;
+
+const PAGES: readonly (readonly [RegExp, (match: RegExpExecArray) => string])[] = [
+  [/^\/admin\/(tap-wars|mystery-taps)$/u, ([, page]) => `${page!}/view`],
+];
+
+/** The JSON address that a Preact Events page reads, or null for any other page. */
+export function eventsViewPath(path: string): string | null {
+  const [pathname, query] = path.split("?");
+  for (const [pattern, view] of PAGES) {
+    const match = pattern.exec(pathname!);
+    if (match) return `/api/admin/${view(match)}${query === undefined ? "" : `?${query}`}`;
+  }
+  return null;
+}
+
+async function read<T>(admin: Admin, path: string): Promise<T> {
+  return JSON.parse(await admin.get(eventsViewPath(path)!)) as T;
+}
+
+export const tapWars = (admin: Admin, query = "") =>
+  read<TapWarsView>(admin, `/admin/tap-wars${query}`);
+export const mysteryTaps = (admin: Admin) => read<MysteryTapsView>(admin, "/admin/mystery-taps");

@@ -6,6 +6,8 @@ import type { ActionReply, FormBindings } from "./forms.tsx";
 import { isAdminPage, withoutMessage } from "./navigation.ts";
 import { AdminRequestError, interrupted, requestMessage, type AdminClient } from "./session.ts";
 
+export const EVENTS = { label: "Events", href: "/admin/sections/events" };
+
 /** What every page of a section gets from the shell. */
 export interface PageProps {
   api: AdminClient;
@@ -59,6 +61,7 @@ export function AdminView<View extends object>({
   heading,
   title = heading,
   isLive = true,
+  follows,
   children,
 }: PageProps & {
   resource: string;
@@ -67,6 +70,8 @@ export function AdminView<View extends object>({
   title?: string;
   /** A page that follows changes made elsewhere. */
   isLive?: boolean;
+  /** Changes that only this page shows. */
+  follows?: { readonly value: number };
   children: (view: View, bindings: FormBindings) => ComponentChildren;
 }) {
   const { route } = useLocation();
@@ -74,7 +79,7 @@ export function AdminView<View extends object>({
   const [failure, setFailure] = useState<unknown>();
   const [reads, setReads] = useState(0);
   const [reply, setReply] = useState<ActionReply>();
-  const change = isLive ? api.overviewChanges.value + api.changes.value : 0;
+  const change = isLive ? api.overviewChanges.value + api.changes.value + (follows?.value ?? 0) : 0;
   const query = withoutMessage(url).split("?")[1];
   const address = resource + (query === undefined ? "" : "?" + query);
   const documentTitle = (view as { documentTitle?: string } | undefined)?.documentTitle ?? title;

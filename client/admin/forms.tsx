@@ -117,12 +117,15 @@ export function useAction({
   refresh,
   acknowledged,
   stale,
+  lost,
   settled,
 }: Omit<FormBindings, "done"> & {
   /** One request was stored, even if a newer edit already waits behind it. */
   acknowledged?: (fields: Readonly<Record<string, string>>) => void;
   /** The request was based on an older record than the server's. */
   stale?: () => void;
+  /** Someone else acted first, and the page may not keep what was refused. */
+  lost?: ((message: string) => void) | undefined;
   /** Nothing is on its way anymore. */
   settled?: () => void;
 }) {
@@ -224,12 +227,17 @@ export function useAction({
         failure.error.code !== "idempotency.in_progress"
       )
         retry.current = undefined;
+      if (lost && failure instanceof AdminRequestError && failure.status === 409) {
+        lost(requestMessage(failure));
+        return;
+      }
       setError(requestMessage(failure));
       if (!(failure instanceof AdminRequestError)) return;
       setFieldErrors(failure.error.fields ?? {});
       setIsConflict(failure.status === 409);
-      if (failure.status === 409 && failure.error.revision !== undefined) {
-        stale?.();
+      if (failure.status === 409) {
+        // The page shows something that is no longer so, also for a record without a revision.
+        if (failure.error.revision !== undefined) stale?.();
         refresh();
       }
     } finally {
@@ -281,8 +289,11 @@ export function ActionForm({
   confirm?: string | undefined;
   /** What to do when the save lost to a newer record. */
   conflictHelp?: ComponentChildren;
-  /** The save can take this form off the page, so the page says what it did. */
-  leaves?: boolean;
+  /**
+   * The save can take this form off the page, so the page says what it did. `always`: so can a
+   * refusal, because someone else acted first.
+   */
+  leaves?: boolean | "always";
 }) {
   const element = useRef<HTMLFormElement>(null);
   /** The server's last rendered value of each field, and the value the form last agreed on. */
@@ -341,6 +352,10 @@ export function ActionForm({
     stale() {
       if (autosave) refused.current = basis;
     },
+    lost:
+      leaves === "always"
+        ? (error) => done({ path: withoutMessage(location.href), error })
+        : undefined,
   });
 
   function letGo() {
@@ -680,11 +695,13 @@ export function Toggle({
   children,
   checked,
   required,
+  disabled,
 }: {
   name: string;
   children: ComponentChildren;
   checked?: boolean | undefined;
   required?: boolean | undefined;
+  disabled?: boolean | undefined;
 }) {
   const error = useFieldError(name);
   const id = useId();
@@ -698,6 +715,7 @@ export function Toggle({
         value="true"
         defaultChecked={checked}
         required={required}
+        disabled={disabled}
         aria-invalid={error ? "true" : undefined}
         aria-describedby={error ? id : undefined}
       />

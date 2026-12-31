@@ -37,6 +37,10 @@
     list-style: none;
   }
 
+  .admin-console-rail ul ul {
+    margin-inline-start: 1rem;
+  }
+
   .admin-console-rail a {
     display: flex;
     align-items: center;

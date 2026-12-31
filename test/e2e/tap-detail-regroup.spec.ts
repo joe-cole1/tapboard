@@ -142,7 +142,6 @@ test("Tap Wars previews the chosen matchup as the selects change", async ({ brow
   await page.goto("/admin/tap-wars");
   const guest = page.locator("[data-tap-wars-guest-preview]");
   const start = page.getByRole("button", { name: "Start Tap War" });
-  await expect(page.getByRole("button", { name: "Update preview" })).toBeHidden();
   await expect(start).toBeDisabled();
   await choosePair(page);
   await expect(guest).toBeVisible();
@@ -161,18 +160,19 @@ test("Tap Wars previews the chosen matchup as the selects change", async ({ brow
   await page.context().close();
 });
 
-test("without JavaScript, Update preview reloads with the pair and no CSRF token in the URL", async ({
+test("a link to Tap Wars with two Taps opens with that pair chosen and previewed", async ({
   browser,
 }) => {
-  const page = await signIn(browser, false);
+  const page = await signIn(browser, true);
   await closeCurrentWar(page);
   await page.goto("/admin/tap-wars");
   const start = page.getByRole("button", { name: "Start Tap War" });
   await expect(start).toBeDisabled();
   await choosePair(page);
-  await page.getByRole("button", { name: "Update preview" }).click();
-  await expect(page).toHaveURL(/[?&]side1=[^&]+&side2=[^&]+$/u);
-  expect(page.url()).not.toContain("_csrf");
+  const [side1, side2] = await page
+    .locator("[data-tap-wars-selector]")
+    .evaluateAll((selects) => selects.map((select) => (select as HTMLSelectElement).value));
+  await page.goto(`/admin/tap-wars?side1=${side1!}&side2=${side2!}`);
   const guest = page.locator("[data-tap-wars-guest-preview]");
   await expect(guest.locator('[data-tap-wars-tap="1"]')).toHaveText("Tap 4");
   await expect(guest.locator('[data-tap-wars-tap="2"]')).toHaveText("Tap 5");

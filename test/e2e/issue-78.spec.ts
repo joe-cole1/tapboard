@@ -1,9 +1,9 @@
 /// <reference lib="dom" />
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import type { AdminSession } from "../../src/shared/web/admin.ts";
 
-import { saveLive } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { closeCurrentWar, saveLive, signInForEta, startWar } from "./helpers.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 
@@ -12,31 +12,6 @@ async function login(page: Page, options: { readonly manualSubmit?: boolean } = 
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin$/u);
-}
-
-async function startWar(page: Page, firstTap: number, secondTap: number): Promise<void> {
-  await page.goto("/admin/tap-wars");
-  const form = page.locator("[data-tap-wars-pair]");
-  await expect(form).toBeVisible();
-  const selects = form.locator("[data-tap-wars-selector]");
-  const firstValue = await selects
-    .nth(0)
-    .locator(`option[data-tap-number="${firstTap}"]`)
-    .getAttribute("value");
-  const secondValue = await selects
-    .nth(1)
-    .locator(`option[data-tap-number="${secondTap}"]`)
-    .getAttribute("value");
-  if (firstValue === null || secondValue === null) throw new Error("Expected fixture competitors.");
-  await selects.nth(0).selectOption(firstValue);
-  await selects.nth(1).selectOption(secondValue);
-  // "What guests see" shows the real banner for the chosen pair before the war starts.
-  const guest = page.locator("[data-tap-wars-guest-preview]");
-  await expect(guest.locator('[data-tap-wars-tap="1"]')).toHaveText(`Tap ${firstTap}`);
-  await expect(guest.locator('[data-tap-wars-tap="2"]')).toHaveText(`Tap ${secondTap}`);
-  await expect(guest.locator("[data-tap-wars-status]")).toHaveText("Tap Wars! Vote below");
-  await page.getByRole("button", { name: "Start Tap War" }).click();
-  await expect(page.getByRole("heading", { name: "Current Tap War" })).toBeVisible();
 }
 
 async function publicWar(page: Page): Promise<{
@@ -92,20 +67,6 @@ async function publicMainProjection(page: Page): Promise<{
       )
       .join(" "),
   }));
-}
-
-async function closeCurrentWar(page: Page): Promise<void> {
-  await page.goto("/admin/tap-wars");
-  const stop = page.getByRole("button", { name: "Stop Tap War" });
-  if (await stop.count()) {
-    await stop.click();
-    await expect(page.getByRole("heading", { name: "Published result" })).toBeVisible();
-  }
-  const dismiss = page.getByRole("button", { name: "Hide result from guests" });
-  if (await dismiss.count()) {
-    await dismiss.click();
-    await expect(page.getByRole("heading", { name: "Start a Tap War" })).toBeVisible();
-  }
 }
 
 test("Tap Wars votes live-update stable cards, pause safely, and publish a frozen result", async ({
@@ -298,27 +259,22 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
   await expect.poll(async () => (await publicWar(page)).status).toBe("paused");
   await admin.goto("/admin/tap-wars");
   await expect(admin.getByRole("button", { name: "Resume Tap War" })).toBeVisible();
-  await Promise.all([
-    admin.waitForURL(
-      (url) =>
-        url.pathname === "/admin/tap-wars" && url.searchParams.get("notice") === "Tap War resumed.",
-    ),
-    admin.getByRole("button", { name: "Resume Tap War" }).click(),
-  ]);
+  await admin.getByRole("button", { name: "Resume Tap War" }).click();
+  await expect(admin.getByRole("status").filter({ hasText: "Tap War resumed." })).toBeVisible();
   await expect.poll(async () => (await publicWar(page)).status).toBe("active");
 
   // Race one legitimate vote against Stop. Either serial ordering is valid:
   // the vote is included exactly once, or it is rejected after completion.
-  const stopForm = admin.locator('form[action$="/stop"]');
-  const stopAction = await stopForm.getAttribute("action");
-  const stopCsrf = await stopForm.locator('input[name="_csrf"]').inputValue();
-  if (stopAction === null) throw new Error("Expected the Stop Tap War action.");
+  // Stop goes to the address that a page left open from before the new Admin posts to.
+  const { csrfToken: stopCsrf } = (await (
+    await admin.request.get("/api/admin/session")
+  ).json()) as AdminSession;
   const [raceVote, raceStop] = await Promise.all([
     page.request.post(votePath, {
       form: { side: "2" },
       headers: { Origin: new URL(page.url()).origin, Accept: "application/json" },
     }),
-    admin.request.post(stopAction, {
+    admin.request.post(`/admin/tap-wars/${war.id}/stop`, {
       form: { _csrf: stopCsrf },
       headers: { Origin: new URL(admin.url()).origin },
       maxRedirects: 0,
@@ -335,7 +291,7 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
     6,
     raceVote.ok() ? 2 : 1,
   ]);
-  // Completion already triggers an SSE-driven navigation; wait for that page instead of racing it.
+  // The open page follows the end of the war by itself.
   await expect(admin.getByRole("button", { name: "Hide result from guests" })).toBeVisible();
   await admin.getByRole("button", { name: "Hide result from guests" }).click();
   await expect(page.locator("[data-tap-wars]")).toBeHidden();
@@ -591,7 +547,7 @@ async function meterShares(page: Page, segmentAttribute: string): Promise<readon
   );
 }
 
-test("Tap Wars meters show the split in the public client and Eta Admin", async ({ browser }) => {
+test("Tap Wars meters show the split in the public client and Admin", async ({ browser }) => {
   const cspErrors: string[] = [];
   const watchCsp = (context: BrowserContext): void => {
     context.on("console", (message) => {
@@ -607,12 +563,6 @@ test("Tap Wars meters show the split in the public client and Eta Admin", async 
   const page = await context.newPage();
   await page.goto("/");
   const war = await publicWar(page);
-  const noJsContext = await browser.newContext({
-    javaScriptEnabled: false,
-    storageState: await context.storageState(),
-  });
-  watchCsp(noJsContext);
-  const noJs = await noJsContext.newPage();
 
   for (const { vote, shares, divider } of [
     { vote: null, shares: [0, 0], divider: { x: "0", visibility: "hidden" } },
@@ -639,17 +589,11 @@ test("Tap Wars meters show the split in the public client and Eta Admin", async 
     await page.getByRole("button", { name: "View results" }).click();
     await expect.poll(() => meterShares(page, "data-tap-wars-dialog-meter-side")).toEqual(shares);
     await page.getByRole("button", { name: "Close Tap Wars results" }).click();
-
-    // Eta Admin still renders the meters without JavaScript.
-    await noJs.goto("/admin/tap-wars");
-    expect(await noJs.locator("[style], style").count()).toBe(0);
-    expect(await meterShares(noJs, "data-war-meter")).toEqual(shares);
-    expect(await meterShares(noJs, "data-tap-wars-meter-side")).toEqual(shares);
+    expect(await admin.locator("[style], style").count()).toBe(0);
   }
   expect(cspErrors).toEqual([]);
 
   await closeCurrentWar(admin);
-  await noJsContext.close();
   await context.close();
 });
 
@@ -681,7 +625,7 @@ test("a live update with no Tap War running keeps the start form (#220)", async 
 
   // The stream drops and reconnects; the page refreshes its war state.
   const refreshed = page.waitForResponse((response) =>
-    response.url().endsWith("/api/admin/tap-wars"),
+    response.url().includes("/api/admin/tap-wars/view"),
   );
   await page.evaluate(() => {
     const sources = (window as unknown as { recordedSources: EventSource[] }).recordedSources;

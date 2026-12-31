@@ -13,6 +13,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { tapWars } from "./fixtures/events-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
 
 const SECRET = "SECRET_MYSTERY_BEER_NEVER_PUBLIC";
@@ -31,14 +32,6 @@ function seed(database: DatabaseConnection) {
   return { taps, fill };
 }
 
-/** "What guests see": everything before the Start section (the banner nests its own section). */
-function guestSection(html: string): string {
-  const start = html.indexOf('aria-labelledby="tap-wars-guest-preview-title"');
-  const end = html.indexOf('aria-labelledby="tap-wars-start-title"');
-  assert.ok(start >= 0 && end > start);
-  return html.slice(start, end);
-}
-
 void test("Tap Wars previews a matchup before it starts, through the public projection only", async (context) => {
   const database = openDatabase(":memory:");
   const { taps, fill } = seed(database);
@@ -53,50 +46,46 @@ void test("Tap Wars previews a matchup before it starts, through the public proj
     enabled: true,
   });
   const admin = await adminApp(context, database);
-  const page = (query = "") => admin.get(`/admin/tap-wars${query}`);
+  const page = (query = "") => tapWars(admin, query);
 
   // Nothing chosen: guests see nothing, and Start waits for a pair.
   const empty = await page();
-  assert.match(guestSection(empty), /Guests don't see a Tap War/u);
-  assert.match(empty, /data-tap-wars-guest-preview hidden/u);
-  assert.match(empty, /data-tap-wars-start-submit disabled/u);
-  assert.doesNotMatch(empty, /Server validation remains authoritative/u);
+  assert.equal(empty.publicVisible, null);
+  assert.deepEqual(empty.matchup, { side1: "", side2: "", banner: null });
 
-  // A chosen pair renders the real banner at 0 votes. The Mystery side shows only its public
+  // A chosen pair opens with the real banner at 0 votes. The Mystery side shows only its public
   // title, so the hidden beverage name appears nowhere on the page.
   const pair = `?side1=${mystery.assignment.id}&side2=${open.assignment.id}`;
   const previewed = await page(pair);
-  const guest = guestSection(previewed);
-  assert.match(guest, /data-tap-wars-status>Tap Wars! Vote below</u);
-  assert.match(guest, /data-tap-wars-side="1">Mystery Tap</u);
-  assert.match(guest, /data-tap-wars-side="2">Open Pale Ale</u);
-  assert.match(guest, /data-tap-wars-message>No votes yet</u);
-  assert.doesNotMatch(previewed, new RegExp(SECRET, "u"));
-  assert.doesNotMatch(previewed, /data-tap-wars-guest-preview hidden/u);
-  // The pair travels to the Start form, whose token never sits in the GET form.
-  assert.match(
-    previewed,
-    new RegExp(`name="competitor1AssignmentId" value="${mystery.assignment.id}"`, "u"),
-  );
-  assert.match(
-    previewed,
-    new RegExp(`name="competitor2AssignmentId" value="${open.assignment.id}"`, "u"),
-  );
-  assert.doesNotMatch(previewed, /data-tap-wars-start-submit disabled/u);
-  const getForm = /<form[^>]*method="get"[^>]*data-tap-wars-pair>[\s\S]*?<\/form>/u.exec(
-    previewed,
-  )?.[0];
-  assert.ok(getForm);
-  assert.doesNotMatch(getForm, /_csrf/u);
-  assert.match(getForm, new RegExp(`value="${mystery.assignment.id}" [^>]*selected`, "u"));
+  const { banner } = previewed.matchup;
+  assert.equal(banner?.status, "active");
+  assert.equal(banner.side1.title, "Mystery Tap");
+  assert.equal(banner.side2.title, "Open Pale Ale");
+  assert.equal(banner.statusLabel, "No votes yet");
+  assert.equal(banner.totalVotes, 0);
+  assert.doesNotMatch(JSON.stringify(previewed), new RegExp(SECRET, "u"));
+  // The pair travels to the Start form.
+  assert.equal(previewed.matchup.side1, mystery.assignment.id);
+  assert.equal(previewed.matchup.side2, open.assignment.id);
 
   // The same Tap twice, or an assignment that isn't eligible, previews nothing.
   const duplicate = await page(`?side1=${open.assignment.id}&side2=${open.assignment.id}`);
-  assert.match(duplicate, /data-tap-wars-pair-status aria-live="polite">Choose two different/u);
-  assert.match(duplicate, /data-tap-wars-start-submit disabled/u);
+  assert.deepEqual(duplicate.matchup, {
+    side1: open.assignment.id,
+    side2: open.assignment.id,
+    banner: null,
+  });
   const unknown = await page(`?side1=${open.assignment.id}&side2=not-an-assignment`);
-  assert.match(unknown, /data-tap-wars-guest-preview hidden/u);
-  assert.match(unknown, /name="competitor1AssignmentId" value=""/u);
+  assert.deepEqual(unknown.matchup, { side1: open.assignment.id, side2: "", banner: null });
+
+  // A Tap that loses its keg leaves the choice.
+  taps.unassign(open.tap.id);
+  const gone = await page(pair);
+  assert.deepEqual(gone.matchup, { side1: mystery.assignment.id, side2: "", banner: null });
+  assert.deepEqual(
+    gone.eligible.map(({ tapNumber }) => tapNumber),
+    [1],
+  );
 });
 
 void test("the Tap's History tab lists its Fills and only its own Activity, and forms return to their tab", async (context) => {

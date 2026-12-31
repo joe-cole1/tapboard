@@ -23,6 +23,7 @@ const PAGES = [
   "/admin/display/shared",
   "/admin/display/this-display",
   "/admin/tap-wars",
+  "/admin/mystery-taps",
   "/admin/simulator",
   "/admin/system",
   "/admin/logs",

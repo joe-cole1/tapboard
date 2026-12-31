@@ -96,7 +96,6 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   for (const [route, activeHref] of [
     ["integrations", "/admin/connections"],
     ["equipment", "/admin/equipment"],
-    ["tap-wars", "/admin/tap-wars"],
     ["display", "/admin/display"],
     ["system", "/admin/system"],
     ["logs", "/admin/logs"],
@@ -114,7 +113,7 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
   await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("tbk_");
   // The Preact pages, also at their old addresses, ask for JavaScript.
-  for (const route of ["taps", "beverages", "fills", "kegs"]) {
+  for (const route of ["taps", "beverages", "fills", "kegs", "tap-wars", "mystery-taps"]) {
     await page.goto(`/admin/${route}`);
     await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
   }
