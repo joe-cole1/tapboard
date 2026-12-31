@@ -335,6 +335,52 @@ test("a number saves once when it loses focus, and maintenance starts fresh afte
   }
 });
 
+test("typing while maintenance is being recorded stays, and the next save clears the form", async ({
+  page,
+}) => {
+  await signIn(page);
+  const id = await createTapFixture(page, 9159);
+  const recorded = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  try {
+    await page.goto(`/admin/taps/${id}/maintenance`);
+    await page.route(
+      `**/taps/${id}/actions/**`,
+      async (route) => {
+        const response = await route.fetch();
+        recorded.resolve();
+        await answer.promise;
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    const kind = page.getByLabel("Maintenance type");
+    const notes = page.getByLabel("Notes");
+    const record = page.getByRole("button", { name: "Record maintenance" });
+    const repairs = page.getByRole("table", { name: /Line maintenance/u }).getByText("Repair");
+    await kind.selectOption("repair");
+    await notes.fill("Replaced the shank");
+    await record.click();
+    await recorded.promise;
+    await notes.fill("Replaced the shank\nand the washer");
+    answer.resolve();
+
+    // The page shows the first record, and the newer words wait beside the type they belong to.
+    await expect(repairs).toHaveCount(1);
+    await expect(record).toBeEnabled();
+    await expect(notes).toHaveValue("Replaced the shank\nand the washer");
+    await expect(kind).toHaveValue("repair");
+
+    await record.click();
+    await expect(repairs).toHaveCount(2);
+    await expect(notes).toHaveValue("");
+    await expect(kind).toHaveValue("line_cleaned");
+  } finally {
+    answer.resolve();
+    await retireTapFixture(page, id);
+  }
+});
+
 test("a lock keeps what was typed out of the page and brings it back unsaved after the PIN", async ({
   page,
 }) => {

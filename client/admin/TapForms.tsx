@@ -261,10 +261,7 @@ export function ActionForm({
     refresh,
     async saved(reply) {
       await saved(reply);
-      if (!autosave) {
-        element.current?.reset();
-        chosen.current.clear();
-      }
+      if (!autosave && element.current) startOver(element.current);
       onSuccess?.();
       if (element.current && !isEdited(element.current)) letGo();
     },
@@ -295,6 +292,15 @@ export function ActionForm({
     writeField(control, value);
     chosen.current.set(name, value);
     attempted.current.delete(name);
+  }
+  /** Clears a saved form, unless it was edited while the save ran. Then all of it stays. */
+  function startOver(form: HTMLFormElement) {
+    const controls = Array.from(fieldControls(form));
+    if (controls.every(([name, control]) => readField(control) === synced.current.get(name))) {
+      form.reset();
+      chosen.current.clear();
+    }
+    for (const [name, control] of controls) synced.current.set(name, serverField(control));
   }
   function noteInput(form: HTMLFormElement) {
     for (const [name, control] of fieldControls(form)) chosen.current.set(name, readField(control));
