@@ -13,7 +13,7 @@ export function PartyTable({
   answers: string;
 }) {
   return (
-    <table class="table">
+    <table class="table table--wide">
       <caption class="sr-only">{caption}</caption>
       <thead>
         <tr>

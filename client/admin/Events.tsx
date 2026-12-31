@@ -234,7 +234,7 @@ function Unfinished({ beverages }: { beverages: NonNullable<EventListView["bever
 
 function Solo({ sheets }: { sheets: readonly SoloSummary[] }) {
   return (
-    <table class="table">
+    <table class="table table--wide">
       <caption class="sr-only">Solo scoresheets, newest first</caption>
       <thead>
         <tr>

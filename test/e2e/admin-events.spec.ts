@@ -117,6 +117,8 @@ test("a solo scoresheet never replaces an open sheet, and a lost answer never sa
   page,
   context,
 }) => {
+  // Two tabs take turns, and the browser slows the one behind.
+  test.setTimeout(60_000);
   await signIn(page);
   const name = "Two Judges Porter";
   const id = await createBeverageFixture(page, { name });

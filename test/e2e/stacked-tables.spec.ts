@@ -2,7 +2,14 @@
 
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
-import { signIn, waitForAdminView } from "./helpers.ts";
+import {
+  createBeverageFixture,
+  deleteBeverageFixture,
+  fillSheet,
+  signIn,
+  submitSheet,
+  waitForAdminView,
+} from "./helpers.ts";
 
 // #181 (PR 4 of 4) and #253: tables never scroll sideways. Below the width a table needs, each
 // row stacks, and stacked rows still expose their column headers to assistive technology.
@@ -265,4 +272,41 @@ test("Taps, Kegs and Keg Room stack below 60rem, and also beside the sidebar on 
   // A narrower table stays a table on a tablet.
   expect(await stacked("/admin/logs", 767)).toEqual([false]);
   expect(await stacked("/admin/logs", 639)).toEqual([true]);
+});
+
+test("the lists of Events fit a tablet, also with long names and larger text", async ({ page }) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const cdp = await page.context().newCDPSession(page);
+  const name = "Unusually_Long_Beverage_Name for a Tasting";
+  const id = await createBeverageFixture(page, { name });
+  const start = `/admin/tasting-parties?beverage=${id}`;
+  try {
+    await page.goto(start);
+    await page.getByRole("button", { name: "Start party" }).click();
+    await expect(page.getByLabel("Guest link", { exact: true })).toBeVisible();
+    await page.goto(`/admin/tastings/solo/start?beverage=${id}&format=beer&styleId=20A`);
+    await page.getByRole("button", { name: "Start evaluation" }).click();
+    await page.getByLabel("Display name").fill("Sam");
+    await fillSheet(page, "3");
+    await submitSheet(page);
+    await expect(page.getByText("Saved · 15 / 50 · Fair")).toBeVisible();
+
+    for (const path of ["/admin/mystery-taps", "/admin/tastings", "/admin/judging/solo"]) {
+      await page.goto(path);
+      await waitForAdminView(page);
+      await page.locator("main table").evaluate((table) => (table.style.fontSize = "130%"));
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        const where = `${path} at ${width}px`;
+        const layout = await layoutReport(page);
+        expect(layout.pageOverflow, `${where}: horizontal page scroll`).toBeLessThanOrEqual(0);
+        expect(layout.wideTables, `${where}: tables wider than their container`).toEqual([]);
+        for (const table of await tableReports(page, cdp, where))
+          expect(table.problems, `${where}: ${table.name}`).toEqual([]);
+      }
+    }
+  } finally {
+    await deleteBeverageFixture(page, id, name);
+  }
 });

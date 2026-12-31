@@ -40,7 +40,7 @@ export function MysteryTaps(page: PageProps) {
                 </AdminLink>
               </div>
             ) : (
-              <table class="table">
+              <table class="table table--wide">
                 <caption class="sr-only">Filled Kegs and what guests see of them</caption>
                 <thead>
                   <tr>
