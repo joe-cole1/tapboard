@@ -19,6 +19,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { retentionPage, systemPage } from "./fixtures/hardware-views.ts";
 import { keg as kegPage, newKeg } from "./fixtures/keg-room-views.ts";
 import { newTap, tapTab } from "./fixtures/tap-views.ts";
 
@@ -80,22 +81,6 @@ function useUnits(database: DatabaseConnection, unitSystem: "us" | "metric"): vo
   const input: Record<string, unknown> = { ...settings, unitSystem, expectedRevision: revision };
   delete input.updatedAt;
   display.updateSettings(input);
-}
-
-/** The value and hidden `units` of the form that holds `name`. */
-function field(html: string, name: string): { value: string; units: string } {
-  const form = (html.match(/<form[\s\S]*?<\/form>/gu) ?? []).find((candidate) =>
-    candidate.includes(`name="${name}"`),
-  );
-  assert.ok(form, name);
-  const input = new RegExp(`<input[^>]*name="${name.replaceAll(".", "\\.")}"[^>]*>`, "u").exec(
-    form,
-  )?.[0];
-  assert.ok(input, name);
-  return {
-    value: /\bvalue="([^"]*)"/u.exec(input)?.[1] ?? "",
-    units: /name="units" value="([^"]*)"/u.exec(form)?.[1] ?? "",
-  };
 }
 
 void test("Keg forms ask in the chosen units and never shift a value they did not change", async (context) => {
@@ -250,9 +235,8 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
 void test("System asks for the serving size in fl oz, and Retention for hours", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const system = await admin.get("/admin/system");
-  assert.match(system, /Default serving size \(fl oz\)/u);
-  assert.equal(field(system, "servingSizeMl").value, "12");
+  const { calculation } = await systemPage(admin);
+  assert.deepEqual([calculation.servingUnit, calculation.servingSize], ["fl oz", "12"]);
   const kept = await admin.autosave("/admin/system/calculation", {
     fallbackFg: "1.012",
     servingSizeMl: "12",
@@ -265,8 +249,7 @@ void test("System asks for the serving size in fl oz, and Retention for hours", 
     .get();
   assert.equal(stored?.serving_size_ml, 354.88235475);
 
-  const retention = await admin.get("/admin/logs/retention");
-  assert.doesNotMatch(retention, /\(seconds\)/u);
+  const retention = await retentionPage(admin);
   const values = Object.fromEntries(
     [
       "activityDays",
@@ -276,7 +259,7 @@ void test("System asks for the serving size in fl oz, and Retention for hours", 
       "hourlyRollupDays",
       "dailyRollupDays",
       "outboxDays",
-    ].map((name) => [name, field(retention, name).value]),
+    ].map((name) => [name, String(retention.values[name])]),
   );
   assert.deepEqual(
     [values.rawSeconds, values.receiptSeconds, values.reconnectSeconds],

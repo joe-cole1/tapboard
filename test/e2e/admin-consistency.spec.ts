@@ -165,7 +165,7 @@ test("System's status badge sits beside its button", async ({ page }) => {
   for (const width of [1280, 1024, 768]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/admin/system");
-    const row = page.locator(".header-row").filter({ has: page.locator("#system-status-heading") });
+    const row = page.locator(".header-row").filter({ has: page.locator("#system-status") });
     const badge = (await row.locator(".badge").boundingBox())!;
     const button = (await row.locator(".button").boundingBox())!;
     const middle = (box: { y: number; height: number }): number => box.y + box.height / 2;

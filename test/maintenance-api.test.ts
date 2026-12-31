@@ -8,6 +8,7 @@ import { ClientKeyService } from "../src/features/read-api/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
 
 const START = Date.parse("2026-12-25T18:00:00.000Z");
 const contract = JSON.parse(
@@ -79,7 +80,7 @@ void test("a maintenance key logs lines and kegs, and the same again soon only o
   assert.equal((await t.send({ type: "keg_cleaned", keg: 3 })).status, 201);
   assert.equal((await t.send({ type: "keg_cleaned", keg: 3 })).status, 200);
   assert.equal(t.kegs(), 1);
-  assert.match(await t.admin.get("/admin/logs"), /./u);
+  assert.match(await t.admin.get(adminViewPath("/admin/logs")!), /./u);
   assert.match(await t.admin.get(`/admin/connections/${t.keyId()}`), /Got a maintenance message/u);
 });
 

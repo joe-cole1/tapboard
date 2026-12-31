@@ -225,6 +225,10 @@ test("on a phone the menu opens from the header, and choosing a page closes it",
       "Insights",
       "Display Studio",
       "Hardware & Settings",
+      "Connections",
+      "Equipment",
+      "System",
+      "Activity log",
       "Sandbox",
     ]);
     await rail.getByRole("link", { name: "Taps", exact: true }).click();

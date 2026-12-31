@@ -56,6 +56,22 @@ export interface ActionLink {
   readonly href: string;
 }
 
+/** A point in time, with the words people read for it. */
+export interface TimeLabel {
+  readonly datetime: string;
+  readonly label: string;
+}
+
+/** One entry of the Activity log. */
+export interface ActivityItem {
+  readonly occurredAt: string;
+  readonly occurredAtLabel: string;
+  readonly sentence: string;
+  readonly actorLabel: string;
+  /** The record it is about, while that exists. */
+  readonly href: string | null;
+}
+
 /** Why a permanent action can't run, and where that is fixed. */
 export interface Blocker {
   readonly text: string;

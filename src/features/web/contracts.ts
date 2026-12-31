@@ -154,8 +154,10 @@ export type RegisterEquipmentPagesDependencies = Pick<
   | "displayService"
   | "equipmentService"
   | "healthService"
+  | "idempotency"
+  | "liveUpdates"
   | "logger"
-  | "renderer"
+  | "publicShell"
   | "router"
 >;
 export type RegisterBeveragePagesDependencies = Pick<
@@ -291,7 +293,7 @@ export type RegisterSystemPagesDependencies = Pick<
   | "isReady"
   | "liveUpdates"
   | "logger"
-  | "renderer"
+  | "publicShell"
   | "router"
   | "systemService"
   | "partyJudgingService"
@@ -315,11 +317,14 @@ export type RegisterSystemMutationsDependencies = Pick<
   WebRouteDependencies,
   | "authService"
   | "canonicalOrigin"
+  | "idempotency"
   | "logger"
+  | "publicShell"
   | "router"
   | "systemService"
   | "tastingService"
   | "partyJudgingService"
+  | "trustedProxies"
 >;
 export type RegisterBeverageMutationsDependencies = Pick<
   WebRouteDependencies,

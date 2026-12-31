@@ -3,12 +3,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { signIn, waitForAdminView } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
 
 // #181 (PR 3 of 4) and #253: Admin forms use flat fieldsets and one switch. Every checkbox,
 // radio and switch is at least a 24px target (WCAG 2.5.8), switches keep 3:1 non-text
-// contrast (WCAG 1.4.11) in both Admin schemes, and both switch hosts submit without
-// JavaScript.
+// contrast (WCAG 1.4.11) in both Admin schemes.
 
 const PAGES = [
   "/admin/taps/new",
@@ -193,36 +191,3 @@ for (const colorScheme of ["dark", "light"] as const) {
     }
   });
 }
-
-test("both switch hosts submit without JavaScript", async ({ browser }) => {
-  test.setTimeout(60_000);
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  try {
-    await signInForEta(page);
-
-    // A checkbox switch saves with its form.
-    await page.goto("/admin/system");
-    const temperature = page.getByRole("switch", { name: /^Show serving temperature/u });
-    const wasShown = await temperature.isChecked();
-    for (const shown of [!wasShown, wasShown]) {
-      await temperature.setChecked(shown);
-      await page.getByRole("button", { name: "Save units and time zone" }).click();
-      await page.goto("/admin/system");
-      await expect(temperature).toBeChecked({ checked: shown });
-    }
-
-    // A button switch submits its own form.
-    await page.goto("/admin/simulator");
-    const simulation = page.getByRole("switch", { name: "Enable simulation" });
-    await expect(simulation).toHaveAttribute("aria-checked", "false");
-    await simulation.click();
-    await page.goto("/admin/simulator");
-    await expect(simulation).toHaveAttribute("aria-checked", "true");
-    await simulation.click();
-    await page.goto("/admin/simulator");
-    await expect(simulation).toHaveAttribute("aria-checked", "false");
-  } finally {
-    await context.close();
-  }
-});

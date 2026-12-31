@@ -146,6 +146,7 @@ export async function adminApp(
         {
           method,
           url: path,
+          socket: { remoteAddress: "127.0.0.1" },
           headers: {
             cookie: `tapboard_admin_session=${login.session!}; tapboard_admin_csrf=${login.csrfToken!}`,
             origin: ORIGIN,

@@ -3,12 +3,14 @@ import { useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import type {
   ActionLink,
+  ActivityItem,
   AdminBadge,
   Blocker,
   ListFilter,
   ListPagination,
   PageTabs,
   RatingsTable,
+  TimeLabel,
 } from "../../src/shared/web/admin.ts";
 import type { KegDrawing } from "../../src/shared/web/admin-keg-room.ts";
 import { VesselSvg } from "../shared/components/VesselSvg.tsx";
@@ -31,6 +33,51 @@ export function Tabs({ tabs }: { tabs: PageTabs }) {
         ))}
       </ul>
     </nav>
+  );
+}
+
+export const Time = ({ time }: { time: TimeLabel }) => (
+  <time dateTime={time.datetime}>{time.label}</time>
+);
+
+export function ActivityTable({
+  caption,
+  items,
+  isLinked = false,
+}: {
+  caption: string;
+  items: readonly ActivityItem[];
+  /** Links each entry to its record. */
+  isLinked?: boolean;
+}) {
+  return (
+    <table class="table">
+      <caption class="sr-only">{caption}</caption>
+      <thead>
+        <tr>
+          <th scope="col">Time</th>
+          <th scope="col">What happened</th>
+          <th scope="col">By</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item, index) => (
+          <tr key={`${item.occurredAt}:${index}`}>
+            <td>
+              <time dateTime={item.occurredAt}>{item.occurredAtLabel}</time>
+            </td>
+            <td class="table__text" data-label="What happened">
+              {isLinked && item.href ? (
+                <AdminLink href={item.href}>{item.sentence}</AdminLink>
+              ) : (
+                item.sentence
+              )}
+            </td>
+            <td data-label="By">{item.actorLabel}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

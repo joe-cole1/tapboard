@@ -211,7 +211,7 @@ const ADMIN_TABS = {
     ],
   },
   logs: {
-    label: "Logs",
+    label: "Activity log",
     items: [
       { label: "Activity log", href: "/admin/logs" },
       { label: "Admin sessions", href: "/admin/logs/sessions" },

@@ -89,29 +89,11 @@ test("public bootstrap renders through the compiled client and keeps private API
   await context.close();
 });
 
-test("Eta Admin navigation and mutations work without JavaScript", async ({ browser }) => {
+test("every Admin address asks for JavaScript, which the console needs", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await login(page, { manualSubmit: true });
-  for (const [route, activeHref] of [
-    ["integrations", "/admin/connections"],
-    ["equipment", "/admin/equipment"],
-    ["system", "/admin/system"],
-    ["logs", "/admin/logs"],
-    ["simulator", "/admin/simulator"],
-  ] as const) {
-    await page.goto(`/admin/${route}`);
-    await expect(page.locator('nav[aria-label="Admin"] a[aria-current="page"]')).toHaveAttribute(
-      "href",
-      activeHref,
-    );
-    await expect(page.locator("main h1")).toBeVisible();
-  }
-  await page.goto("/admin/connections");
-  await expect(page.getByText("PRIVATE_BREWFATHER_API_KEY")).toHaveCount(0);
-  await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
-  await expect(page.locator("body")).not.toContainText("tbk_");
-  // The Preact pages, also at their old addresses, ask for JavaScript.
+  // Also the old addresses.
   for (const route of [
     "taps",
     "beverages",
@@ -120,15 +102,14 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
     "tap-wars",
     "mystery-taps",
     "display",
+    "equipment",
+    "system",
+    "logs",
+    "simulator",
   ]) {
     await page.goto(`/admin/${route}`);
     await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
   }
-  await page.goto("/admin/system");
-  await page.getByRole("button", { name: "Log out" }).click();
-  await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
-  await page.goto("/admin");
-  await expect(page).toHaveURL(/\/admin\/login$/u);
   await context.close();
 });
 
@@ -215,7 +196,7 @@ test("mobile Admin navigation is modal while open and Beverage rows have a safe 
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await login(page);
-  await page.goto("/admin/system");
+  await page.goto("/admin/connections");
 
   const sidebar = page.locator("[data-admin-sidebar]");
   await expect(sidebar).toHaveJSProperty("inert", true);

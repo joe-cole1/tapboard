@@ -5,6 +5,7 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { MAX_MAPPING_ROWS } from "../src/features/signals/mapping.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { activityPage } from "./fixtures/hardware-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
 
 const text = (html: string) =>
@@ -100,7 +101,7 @@ void test("a JSON webhook is added, sent to, mapped and read without JavaScript"
   assert.match(mapped, /weight 12\.4 .*27\.34 lb Tap 1 level/u);
   assert.match(mapped, /Working/u);
   assert.match(await admin.get("/admin/connections"), /Gives Tap 1 level and temperature and/u);
-  assert.match(text(await admin.get("/admin/logs")), /Kitchen scale mapping changed/u);
+  assert.match(JSON.stringify(await activityPage(admin)), /Kitchen scale mapping changed/u);
 });
 
 void test("the key is shown once, in the place that was chosen", async (context) => {
@@ -109,14 +110,9 @@ void test("the key is shown once, in the place that was chosen", async (context)
   assert.ok(room.added.includes(`/api/v1/webhooks/${id}/${key}`));
   assert.doesNotMatch(room.added, /Authorization/u);
   assert.equal((await room.send({ weight: 1 })).status, 202);
-  const pages = [
-    page,
-    `${page}/mapping`,
-    `${page}/mapping.json`,
-    "/admin/connections",
-    "/admin/logs",
-  ];
+  const pages = [page, `${page}/mapping`, `${page}/mapping.json`, "/admin/connections"];
   for (const path of pages) assert.equal((await admin.get(path)).includes(key), false, path);
+  assert.equal(JSON.stringify(await activityPage(admin)).includes(key), false);
   assert.ok((await admin.get(page)).includes(`/api/v1/webhooks/${id}/…`));
 
   const replaced = await admin.submit(`${page}/rotate`, { keyPlace: "header" });

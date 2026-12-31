@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { waitForAdminView, signInForEta, signIn as signInPage } from "./helpers.ts";
+import { signIn as signInPage, waitForAdminView } from "./helpers.ts";
 
 // Admin list pages once printed a table's first column over the next one, scrolled the whole
 // page sideways at phone width, and let the Keg Room's Apply button cover its Sort select.
@@ -16,13 +16,18 @@ const listPages = [
   "/admin/taps/new",
   "/admin/beverages/new",
   "/admin/beverages/from-file",
+  "/admin/equipment",
+  "/admin/equipment/new",
+  "/admin/system",
+  "/admin/logs",
+  "/admin/logs/sessions",
+  "/admin/logs/retention",
+  "/admin/simulator",
 ] as const;
 
-async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
-  const context = await browser.newContext({ javaScriptEnabled });
-  const page = await context.newPage();
-  if (javaScriptEnabled) await signInPage(page);
-  else await signInForEta(page);
+async function signIn(browser: Browser): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  await signInPage(page);
   return page;
 }
 
@@ -134,64 +139,57 @@ async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
 
-for (const javaScriptEnabled of [true, false]) {
-  const mode = javaScriptEnabled ? "with JavaScript" : "without JavaScript";
-
-  for (const width of widths) {
-    test(`Admin tables and forms keep content in place at ${width}px ${mode}`, async ({
-      browser,
-    }) => {
-      const page = await signIn(browser, javaScriptEnabled);
-      await page.setViewportSize({ width, height: 900 });
-      for (const path of listPages) {
-        const response = await page.goto(path);
-        expect(response?.status(), path).toBe(200);
-        if (javaScriptEnabled) await waitForAdminView(page);
-        expect.soft(await cellOverflows(page), `${path} at ${width}px: cell overflow`).toEqual([]);
-        expect.soft(await overlappingControls(page), `${path} at ${width}px: overlap`).toEqual([]);
-        expect.soft(await controlsOutsideLabels(page), `${path} at ${width}px: inputs`).toEqual([]);
-        expect.soft(await horizontalOverflow(page), `${path} at ${width}px: page width`).toBe(0);
-      }
-      await page.context().close();
-    });
-  }
-
-  test(`no Admin page scrolls sideways at 375px ${mode}`, async ({ browser }) => {
-    test.setTimeout(90_000);
-    const page = await signIn(browser, javaScriptEnabled);
-    await page.setViewportSize({ width: 375, height: 812 });
-    // Visit one page of every route shape reachable from Admin links (ids collapse to :id).
-    const queue = [javaScriptEnabled ? "/admin" : "/admin/system"];
-    const seen = new Set<string>(queue);
-    const overflowing: string[] = [];
-    while (queue.length > 0) {
-      const href = queue.shift()!;
-      const response = await page.goto(href);
-      // Broken links are not a layout defect (the System page's health link is tracked in #178).
-      if (response?.status() !== 200) continue;
-      if (javaScriptEnabled) await waitForAdminView(page);
-      if (href === "/admin" || href === "/admin/overview") {
-        if (javaScriptEnabled)
-          await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
-      }
-      const overflow = await horizontalOverflow(page);
-      if (overflow > 0) overflowing.push(`${href} (+${overflow}px)`);
-      // A download, such as an exported mapping, has no page to measure.
-      const links = await page
-        .locator("a[href]:not([download])")
-        .evaluateAll((anchors) => anchors.map((anchor) => (anchor as HTMLAnchorElement).href));
-      for (const link of links) {
-        const url = new URL(link);
-        if (url.origin !== new URL(page.url()).origin) continue;
-        if (!url.pathname.startsWith("/admin") || url.pathname === "/admin/logout") continue;
-        const shape = url.pathname.replace(/\/[^/]*\d[^/]*/gu, "/:id");
-        if (seen.has(shape)) continue;
-        seen.add(shape);
-        queue.push(url.pathname + url.search);
-      }
+for (const width of widths) {
+  test(`Admin tables and forms keep content in place at ${width}px`, async ({ browser }) => {
+    const page = await signIn(browser);
+    await page.setViewportSize({ width, height: 900 });
+    for (const path of listPages) {
+      const response = await page.goto(path);
+      expect(response?.status(), path).toBe(200);
+      await waitForAdminView(page);
+      expect.soft(await cellOverflows(page), `${path} at ${width}px: cell overflow`).toEqual([]);
+      expect.soft(await overlappingControls(page), `${path} at ${width}px: overlap`).toEqual([]);
+      expect.soft(await controlsOutsideLabels(page), `${path} at ${width}px: inputs`).toEqual([]);
+      expect.soft(await horizontalOverflow(page), `${path} at ${width}px: page width`).toBe(0);
     }
-    expect(seen.size, "routes visited").toBeGreaterThan(15);
-    expect(overflowing).toEqual([]);
     await page.context().close();
   });
 }
+
+test(`no Admin page scrolls sideways at 375px`, async ({ browser }) => {
+  test.setTimeout(90_000);
+  const page = await signIn(browser);
+  await page.setViewportSize({ width: 375, height: 812 });
+  // Visit one page of every route shape reachable from Admin links (ids collapse to :id).
+  const queue = ["/admin"];
+  const seen = new Set<string>(queue);
+  const overflowing: string[] = [];
+  while (queue.length > 0) {
+    const href = queue.shift()!;
+    const response = await page.goto(href);
+    // Broken links are not a layout defect (the System page's health link is tracked in #178).
+    if (response?.status() !== 200) continue;
+    await waitForAdminView(page);
+    if (href === "/admin" || href === "/admin/overview") {
+      await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+    }
+    const overflow = await horizontalOverflow(page);
+    if (overflow > 0) overflowing.push(`${href} (+${overflow}px)`);
+    // A download, such as an exported mapping, has no page to measure.
+    const links = await page
+      .locator("a[href]:not([download])")
+      .evaluateAll((anchors) => anchors.map((anchor) => (anchor as HTMLAnchorElement).href));
+    for (const link of links) {
+      const url = new URL(link);
+      if (url.origin !== new URL(page.url()).origin) continue;
+      if (!url.pathname.startsWith("/admin") || url.pathname === "/admin/logout") continue;
+      const shape = url.pathname.replace(/\/[^/]*\d[^/]*/gu, "/:id");
+      if (seen.has(shape)) continue;
+      seen.add(shape);
+      queue.push(url.pathname + url.search);
+    }
+  }
+  expect(seen.size, "routes visited").toBeGreaterThan(15);
+  expect(overflowing).toEqual([]);
+  await page.context().close();
+});

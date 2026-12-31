@@ -3,6 +3,7 @@
 import { expect, test } from "@playwright/test";
 import type { PublicHeaderView } from "../../src/features/dashboard/types.ts";
 import type { AdminTapView } from "../../src/features/taps/types.ts";
+import type { AdminSession } from "../../src/shared/web/admin.ts";
 import { signInForEta } from "./helpers.ts";
 
 test("integration status refreshes stay out of the public header while Admin and the JSON keep them", async ({
@@ -14,7 +15,9 @@ test("integration status refreshes stay out of the public header while Admin and
   let restoreTap: (() => Promise<void>) | undefined;
   try {
     await signInForEta(admin);
-    const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
+    const { csrfToken } = (await (
+      await admin.request.get("/api/admin/session")
+    ).json()) as AdminSession;
     const tapsResponse = await admin.request.get("/api/admin/taps");
     expect(tapsResponse.ok()).toBe(true);
     const { taps } = (await tapsResponse.json()) as { readonly taps: readonly AdminTapView[] };

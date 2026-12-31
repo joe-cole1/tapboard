@@ -1,15 +1,9 @@
 /// <reference lib="dom" />
 
-// #253 navigation: one menu button, the full breadcrumb, and link tabs, with and without
-// JavaScript.
+// #253 navigation: one menu button, the full breadcrumb, and link tabs.
 import { expect, test, type Page } from "@playwright/test";
 
 import { signIn, waitForAdminView } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
-
-async function signInWithoutJavaScript(page: Page): Promise<void> {
-  await signInForEta(page);
-}
 
 /** The wide-screen breadcrumb as [label, href]; the current page has no href. */
 async function trail(page: Page): Promise<(readonly [string, string | null])[]> {
@@ -30,7 +24,7 @@ test("Admin has one menu button at every width", async ({ page }) => {
   await signIn(page);
   for (const width of [375, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto("/admin/system");
+    await page.goto("/admin/connections");
     const buttons = page.locator(".admin-header button:visible");
     await expect(buttons).toHaveCount(1);
     await expect(buttons).toHaveAccessibleName("Admin menu");
@@ -49,7 +43,7 @@ test("on a phone the menu button opens the drawer below the header and turns int
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);
-  await page.goto("/admin/system");
+  await page.goto("/admin/connections");
   const menu = page.getByRole("button", { name: "Admin menu", exact: true });
   const sidebar = page.locator("[data-admin-sidebar]");
   const openIcon = menu.locator('[data-menu-icon="open"]');
@@ -79,27 +73,6 @@ test("on a phone the menu button opens the drawer below the header and turns int
   await menu.click();
   await page.locator("[data-admin-drawer-backdrop]").click({ position: { x: 360, y: 700 } });
   await expect(menu).toHaveAttribute("aria-expanded", "false");
-});
-
-test("without JavaScript the menu button stays hidden and the menu always renders", async ({
-  browser,
-}) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  try {
-    await signInWithoutJavaScript(page);
-    for (const width of [375, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      await page.goto("/admin/system");
-      await expect(page.locator("[data-admin-menu-toggle]")).toBeHidden();
-      const menu = page.getByRole("navigation", { name: "Admin", exact: true });
-      await expect(menu.getByRole("link", { name: "Logs", exact: true })).toBeVisible();
-      await expect(menu.getByRole("link", { name: "Simulation", exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Log out", exact: true })).toBeVisible();
-    }
-  } finally {
-    await context.close();
-  }
 });
 
 test("every sub-page's breadcrumb links each ancestor, and phones link the parent", async ({
@@ -154,7 +127,21 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
       ],
     ],
     ["/admin/display/shared", [["Display Studio", "/admin/display"]]],
-    ["/admin/logs/sessions", [["Logs", "/admin/logs"]]],
+    [
+      "/admin/logs/sessions",
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Activity log", "/admin/logs"],
+      ],
+    ],
+    ["/admin/system", [["Hardware & Settings", "/admin/sections/hardware"]]],
+    [
+      "/admin/equipment/new",
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Equipment", "/admin/equipment"],
+      ],
+    ],
     ["/admin/simulator", []],
   ];
   for (const [path, ancestors] of cases) {
@@ -183,36 +170,21 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
   }
 });
 
-test("tabs are real links that mark the current page, with and without JavaScript", async ({
-  browser,
-}) => {
-  for (const javaScriptEnabled of [true, false]) {
-    const context = await browser.newContext({ javaScriptEnabled });
-    const page = await context.newPage();
-    try {
-      if (javaScriptEnabled) await signIn(page);
-      else await signInWithoutJavaScript(page);
-      for (const [start, section, tab, url] of [
-        ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
-        ["/admin/equipment", "Equipment", "Kegs", /\/admin\/keg-room\/kegs$/u],
-        ["/admin/display", "Display Studio", "This display", /\/admin\/display\/this-display$/u],
-        ["/admin/logs", "Logs", "Retention", /\/admin\/logs\/retention$/u],
-      ] as const) {
-        // Keg Room, Kegs and Display Studio are Preact pages, which need JavaScript.
-        if (!javaScriptEnabled && (/keg-room|display/u.test(start) || tab === "Kegs")) continue;
-        await page.goto(start);
-        const tabs = page.getByRole("navigation", { name: `${section} pages`, exact: true });
-        await tabs.getByRole("link", { name: tab, exact: true }).click();
-        await expect(page).toHaveURL(url);
-        const current = page
-          .getByRole("navigation", { name: `${section} pages`, exact: true })
-          .locator('[aria-current="page"]');
-        await expect(current).toHaveCount(1);
-        await expect(current).toHaveText(tab);
-      }
-    } finally {
-      await context.close();
-    }
+test("tabs are real links that mark the current page", async ({ page }) => {
+  await signIn(page);
+  for (const [start, section, tab, url] of [
+    ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
+    ["/admin/equipment", "Equipment", "Kegs", /\/admin\/keg-room\/kegs$/u],
+    ["/admin/display", "Display Studio", "This display", /\/admin\/display\/this-display$/u],
+    ["/admin/logs", "Activity log", "Retention", /\/admin\/logs\/retention$/u],
+  ] as const) {
+    await page.goto(start);
+    const tabs = page.getByRole("navigation", { name: `${section} pages`, exact: true });
+    await tabs.getByRole("link", { name: tab, exact: true }).click();
+    await expect(page).toHaveURL(url);
+    const current = tabs.locator('[aria-current="page"]');
+    await expect(current).toHaveCount(1);
+    await expect(current).toHaveText(tab);
   }
 });
 
@@ -252,3 +224,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("Log out ends the session", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/admin/system");
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/login/u);
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/admin\/login$/u);
+});

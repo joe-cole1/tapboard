@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -100,6 +101,27 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
       headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded", ...extra },
       body: new URLSearchParams({ _csrf: csrf, ...fields }),
     });
+  /** An action of the console, in the workspace that its page shows. */
+  const act = (
+    path: string,
+    fields: Record<string, string>,
+    workspace: "live" | "simulation" = "simulation",
+    extra: Record<string, string> = {},
+  ) =>
+    request(path, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf,
+        "X-Tapboard-Workspace": workspace,
+        "Idempotency-Key": randomUUID(),
+        ...extra,
+      },
+      body: JSON.stringify(fields),
+    });
+  const enable = () => act("/api/admin/workspace", { workspace: "simulation" }, "live");
+  const disable = () => act("/api/admin/workspace", { workspace: "live" });
   await request("/admin/login", {
     method: "POST",
     headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded" },
@@ -118,6 +140,9 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     beverage,
     request,
     post,
+    act,
+    enable,
+    disable,
     getCsrf: () => csrf,
     stop: () => application.stop(),
     async restart() {
@@ -132,16 +157,15 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   const h = await setup(context);
   const before = (await (await h.request("/api/public/dashboard")).json()) as PublicDashboardView;
   const oldCsrf = h.getCsrf();
-  const enable = await h.post("/admin/simulation/enable");
-  assert.equal(enable.status, 303);
-  assert.match(enable.headers.get("location") ?? "", /notice=/);
+  const enable = await h.enable();
+  assert.equal(enable.status, 200);
+  assert.deepEqual(await enable.json(), { workspace: "simulation" });
   assert.notEqual(h.getCsrf(), oldCsrf);
   const status = (await (await h.request("/api/admin/simulation")).json()) as SimulationStatus;
   assert.equal(status.enabled, true);
   assert.equal(status.sensors.length, 6);
   const simulator = await h.request("/admin/simulator");
   assert.equal(simulator.status, 200);
-  assert.match(await simulator.text(), /<strong>Simulation<\/strong>/);
   const dashboard = (await (
     await h.request("/api/public/dashboard")
   ).json()) as PublicDashboardView;
@@ -164,11 +188,10 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   assert.match(sampleScales, statusCell("Needs attention"));
   assert.match(sampleScales, statusCell("Waiting for first data"));
   // Its scale reports again once it is switched on, as after a new battery.
-  const resumed = await h.post(
-    "/admin/simulation/sensor",
-    { tapId: quiet.id, online: "true" },
-    { Accept: "application/json" },
-  );
+  const resumed = await h.act("/api/admin/simulation/actions/sensor", {
+    tapId: quiet.id,
+    online: "true",
+  });
   assert.equal(resumed.status, 200);
   // Once the sample sensors report, every Tap counts, including the flow-only one (#216).
   let label = dashboard.header.connectivityLabel;
@@ -201,16 +224,16 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   ).json()) as PublicTapCardView;
   assert.equal(withEmpty.statusMessage, "Nothing on this Tap");
   const sample = status.sensors[0]!;
-  const pause = await h.post(
-    "/admin/simulation/sensor",
-    { tapId: sample.tapId, online: "false" },
-    { Accept: "application/json" },
-  );
+  const pause = await h.act("/api/admin/simulation/actions/sensor", {
+    tapId: sample.tapId,
+    online: "false",
+  });
   assert.equal(pause.status, 200);
-  const stale = await h.post(
-    "/admin/simulation/sensor",
-    { tapId: sample.tapId, online: "true", _csrf: oldCsrf },
-    { Accept: "application/json" },
+  const stale = await h.act(
+    "/api/admin/simulation/actions/sensor",
+    { tapId: sample.tapId, online: "true" },
+    "simulation",
+    { "X-CSRF-Token": oldCsrf },
   );
   assert.equal(stale.status, 403);
   for (const path of ["/admin/connections/new/webhook", "/admin//connections/new/brewfather/"]) {
@@ -302,23 +325,25 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   const restored = (await (await h.request("/api/admin/simulation")).json()) as SimulationStatus;
   assert.equal(restored.enabled, true);
   assert.equal(restored.sensors.find((s) => s.tapId === sample.tapId)!.online, false);
-  const noConfirmation = await h.post("/admin/simulation/reset");
-  assert.match(noConfirmation.headers.get("location") ?? "", /error=/);
+  const noConfirmation = await h.act("/api/admin/simulation/actions/reset", {});
+  assert.equal(noConfirmation.status, 400);
   // The running sample database uses write-ahead logging; a reset must not replay the old log.
   assert.ok(existsSync(`${h.path}.simulation.sqlite3-wal`));
-  const reset = await h.post("/admin/simulation/reset", { confirm: "yes" });
-  assert.match(reset.headers.get("location") ?? "", /notice=/);
+  const reset = await h.act("/api/admin/simulation/actions/reset", { confirm: "true" });
+  assert.equal(reset.status, 200);
   const resetStatus = (await (await h.request("/api/admin/simulation")).json()) as SimulationStatus;
   assert.equal(resetStatus.sensors.length, 6);
   assert.ok(resetStatus.sensors.every((s: { tapId: string }) => s.tapId !== sample.tapId));
   const staleSimulationCsrf = h.getCsrf();
-  await h.post("/admin/simulation/disable");
+  await h.disable();
   assert.equal(
     ((await (await h.request("/api/public/workspace")).json()) as { enabled: boolean }).enabled,
     false,
   );
-  const staleSwitch = await h.post("/admin/simulation/enable", { _csrf: staleSimulationCsrf });
-  assert.match(staleSwitch.headers.get("location") ?? "", /error=/);
+  const staleSwitch = await h.act("/api/admin/workspace", { workspace: "simulation" }, "live", {
+    "X-CSRF-Token": staleSimulationCsrf,
+  });
+  assert.equal(staleSwitch.status, 403);
   const real = openDatabase(h.path);
   assert.equal(
     createBeverageService(real).getBeverage(h.beverage.beverage.id)?.effectivePresentation.name,
@@ -337,7 +362,7 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
 
 void test("the sample workspace shows its live state, and sends none", async (context) => {
   const h = await setup(context);
-  await h.post("/admin/simulation/enable");
+  await h.enable();
   const read = async () => {
     const { messages } = (await (
       await h.request("/api/admin/simulation")
@@ -361,28 +386,28 @@ void test("the sample workspace shows its live state, and sends none", async (co
     ...[1, 2, 3, 4, 5, 7].map((number) => `Tap ${number}`),
   ]);
   assert.equal(messages.find(({ label }) => label === "Tap 7")!.status, "old");
-  const page = await (await h.request("/admin/simulator")).text();
-  assert.match(page, /tapboard\.state/u);
   const one = messages.find(({ label }) => label === "Tap 1")!;
-  assert.ok(page.includes(`tapboard/tap/${one.id}/state`), "the topic a broker would get it on");
-  const { readAnswer } = (await (
+  const { readAnswer, messages: sent } = (await (
     await h.request("/api/admin/simulation")
   ).json()) as SimulationStatus;
+  const shown = sent.find(({ label }) => label === "Tap 1")!;
+  assert.match(shown.json, /tapboard\.state/u);
+  assert.equal(shown.topic, `tapboard/tap/${one.id}/state`, "the topic a broker would get it on");
   const { states } = JSON.parse(readAnswer!) as { states: StateMessage[] };
   assert.deepEqual(states.map(({ id }) => id).sort(), messages.map(({ id }) => id).sort());
   assert.doesNotMatch(readAnswer!, /Spiced Lager/u);
   assert.doesNotMatch(JSON.stringify(messages), /Spiced Lager/u);
   // Its scale is switched on, and seconds later the reading is a current one.
   const quiet = messages.find(({ label }) => label === "Tap 7")!;
-  await h.post("/admin/simulation/sensor", { tapId: quiet.id, online: "true" });
+  await h.act("/api/admin/simulation/actions/sensor", { tapId: quiet.id, online: "true" });
   await wait("Tap 7 is current", (all) => all.find(({ id }) => id === quiet.id)?.status === "ok");
-  await h.post("/admin/simulation/disable");
+  await h.disable();
   assert.deepEqual(await read(), []);
 });
 
 void test("Simulation supplies style-only calibration evidence and a private Porter style, with Tap 7 unmatched", async (context) => {
   const h = await setup(context);
-  await h.post("/admin/simulation/enable");
+  await h.enable();
   const view = async <T>(path: string) =>
     (await (await h.request(beverageViewPath(path)!)).json()) as T;
   const { bars } = await view<CalibrationView>("/admin/beverages/calibration");
@@ -407,21 +432,23 @@ void test("simulation actions reject absent credentials, hostile origins, malfor
   const h = await setup(context);
   const anonymous = await h.request("/api/admin/simulation", { headers: { Cookie: "" } });
   assert.equal(anonymous.status, 401);
-  const malformed = await h.post("/admin/simulation/enable", { unexpected: "value" });
-  assert.match(malformed.headers.get("location") ?? "", /error=/);
-  const forbidden = await h.post(
-    "/admin/simulation/enable",
-    {},
-    { Origin: "https://other.invalid" },
+  const simulation = { workspace: "simulation" };
+  const malformed = await h.act(
+    "/api/admin/workspace",
+    { ...simulation, unexpected: "value" },
+    "live",
   );
-  assert.match(forbidden.headers.get("location") ?? "", /error=/);
+  assert.equal(malformed.status, 400);
+  const forbidden = await h.act("/api/admin/workspace", simulation, "live", {
+    Origin: "https://other.invalid",
+  });
+  assert.equal(forbidden.status, 403);
   assert.equal(
     ((await (await h.request("/api/public/workspace")).json()) as { enabled: boolean }).enabled,
     false,
   );
   symlinkSync(h.path, h.path + ".simulation.sqlite3");
-  const unsafe = await h.post("/admin/simulation/enable");
-  assert.match(unsafe.headers.get("location") ?? "", /error=/);
+  assert.ok((await h.enable()).status >= 400);
   assert.equal(
     ((await (await h.request("/api/public/workspace")).json()) as { enabled: boolean }).enabled,
     false,
@@ -431,7 +458,7 @@ void test("simulation actions reject absent credentials, hostile origins, malfor
 void test("reset failure after replacing data returns to normal and invalidates old workspace pages", async (context) => {
   const hooks: { onOpenSimulation?: () => void } = {};
   const h = await setup(context, hooks);
-  await h.post("/admin/simulation/enable");
+  await h.enable();
   const before = (await (await h.request("/api/public/workspace")).json()) as { revision: number };
   hooks.onOpenSimulation = () => {
     const live = openDatabase(h.path);
@@ -441,8 +468,8 @@ void test("reset failure after replacing data returns to normal and invalidates 
       live.close();
     }
   };
-  const result = await h.post("/admin/simulation/reset", { confirm: "yes" });
-  assert.match(result.headers.get("location") ?? "", /error=/);
+  const result = await h.act("/api/admin/simulation/actions/reset", { confirm: "true" });
+  assert.ok(result.status >= 400);
   const after = (await (await h.request("/api/public/workspace")).json()) as {
     enabled: boolean;
     revision: number;
@@ -469,8 +496,7 @@ void test("shutdown during embedded startup waits for the workspace transition b
   hooks.onOpenSimulation = () => {
     stopped = h.stop();
   };
-  const response = await h.post("/admin/simulation/enable");
-  assert.match(response.headers.get("location") ?? "", /error=/);
+  assert.ok((await h.enable()).status >= 400);
   assert.ok(stopped);
   await stopped;
   const live = openDatabase(h.path);

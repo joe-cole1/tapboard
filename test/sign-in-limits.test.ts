@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type { SystemView } from "../src/shared/web/admin-system.ts";
 import test, { type TestContext } from "node:test";
 
 import { createApplication } from "../src/application.ts";
@@ -283,14 +284,20 @@ async function site(context: TestContext, trustedProxies: readonly string[]) {
       cookies: response.headers.getSetCookie(),
     };
   };
-  const post = (path: string, form: Record<string, string>, cookie: string) =>
-    fetch(`${base}${path}`, {
+  const changePin = (currentPin: string, newPin: string, cookie: string) =>
+    fetch(`${base}/api/admin/system/actions/pin`, {
       method: "POST",
-      redirect: "manual",
-      headers: { origin: ORIGIN, cookie, "content-type": FORM },
-      body: new URLSearchParams(form),
+      headers: {
+        origin: ORIGIN,
+        cookie,
+        "content-type": "application/json",
+        "x-csrf-token": /tapboard_admin_csrf=([^;]+)/u.exec(cookie)![1]!,
+        "x-tapboard-workspace": "live",
+        "x-forwarded-for": "203.0.113.40",
+      },
+      body: JSON.stringify({ currentPin, newPin, confirmPin: newPin }),
     });
-  return { base, database, signIn, post };
+  return { base, database, signIn, changePin };
 }
 
 const pair = (cookies: readonly string[], name: string) =>
@@ -307,7 +314,7 @@ void test("a forged X-Forwarded-For does not get more tries", async (context) =>
 });
 
 void test("behind a trusted proxy each visitor counts alone, and the owner keeps a way in", async (context) => {
-  const { base, database, signIn, post } = await site(context, ["127.0.0.1"]);
+  const { base, database, signIn, changePin } = await site(context, ["127.0.0.1"]);
   const owner = await signIn(PIN, "203.0.113.1");
   assert.equal(owner.says, "/admin");
   const recognized = owner.cookies.find((cookie) => cookie.startsWith("tapboard_admin_browser="))!;
@@ -324,21 +331,47 @@ void test("behind a trusted proxy each visitor counts alone, and the owner keeps
     pair(owner.cookies, "tapboard_admin_session"),
     pair(owner.cookies, "tapboard_admin_csrf"),
   ].join("; ");
-  const system = await fetch(`${base}/admin/system`, {
+  const system = await fetch(`${base}/api/admin/system/view`, {
     headers: { cookie: session, "x-forwarded-for": "203.0.113.1" },
   });
-  assert.match(await system.text(), /Tapboard sees this browser at 203\.0\.113\.1\./u);
+  assert.equal(((await system.json()) as SystemView).browserAddress, "203.0.113.1");
 
   // The browser that changes the PIN stays recognized while a stranger blocks its address.
-  const csrf = pair(owner.cookies, "tapboard_admin_csrf").split("=")[1]!;
-  const changed = await post(
-    "/admin/system/pin",
-    { _csrf: csrf, currentPin: PIN, newPin: "5678", confirmPin: "5678" },
-    session,
-  );
-  assert.match(changed.headers.get("location")!, /^\/admin\/login\?notice=/u);
+  const changed = await changePin(PIN, "5678", session);
+  assert.equal(changed.status, 200);
   const renewed = pair(changed.headers.getSetCookie(), "tapboard_admin_browser");
   assert.equal((await signIn("5678", "203.0.113.1", browser)).says, BLOCKED);
   assert.equal((await signIn("5678", "203.0.113.1", renewed)).says, "/admin");
   assert.equal(count(database, "known_browsers"), 1);
+});
+
+void test("wrong PINs in the PIN change count like wrong sign-ins", async (context) => {
+  const { database, signIn, changePin } = await site(context, ["127.0.0.1"]);
+  const { cookies } = await signIn(PIN, "203.0.113.40");
+  const session = ["tapboard_admin_session", "tapboard_admin_csrf"]
+    .map((name) => pair(cookies, name))
+    .join("; ");
+  const refusal = async (currentPin: string) => {
+    const response = await changePin(currentPin, "5678", session);
+    return [
+      response.status,
+      ((await response.json()) as { error: { message: string } }).error.message,
+    ];
+  };
+  for (let attempt = 0; attempt < 5; attempt += 1)
+    assert.deepEqual(await refusal(WRONG), [400, "The current PIN is wrong."]);
+  // The right PIN gets the same answer, so an open page can't be used to find it.
+  assert.deepEqual(await refusal(PIN), [429, BLOCKED]);
+  assert.equal((await signIn(PIN, "203.0.113.40")).says, BLOCKED);
+  assert.equal(count(database, "known_browsers"), 1);
+  assert.equal((await signIn(PIN, "203.0.113.41")).says, "/admin");
+});
+
+void test("a PIN change needs the session that started it", async (context) => {
+  const { auth, signIn } = await room(context);
+  const { session } = await signIn(PIN, {});
+  const change = auth.changePin(PIN, "5678", {}, { session: session! });
+  auth.revokeAll();
+  await assert.rejects(change);
+  assert.equal((await signIn(PIN, {})).authenticated, true);
 });

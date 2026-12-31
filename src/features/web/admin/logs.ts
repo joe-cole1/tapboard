@@ -1,12 +1,18 @@
+import type {
+  ActivityView,
+  RetentionView,
+  SessionsView,
+} from "../../../shared/web/admin-system.ts";
 import {
   registerAdminGet,
-  registerAdminAction,
   autosaveFieldStrings,
   validationFieldsFor,
   type AutosaveValidationFields,
 } from "./http.ts";
 import { requestUrl, actor, type AdminContext } from "./context.ts";
-import { adminTabs, renderAdmin } from "./layout.ts";
+import { adminTabs } from "./layout.ts";
+import { sendAdminShell } from "./shell.ts";
+import { registerFormAction, registerView, requireRevision, revisionOfValues } from "./views.ts";
 import { activitySentence } from "./activity-sentences.ts";
 import { invalidForm } from "./forms.ts";
 import { filterForm, timestampLabel } from "./presentation.ts";
@@ -71,97 +77,100 @@ function retentionFormValues(settings: SystemRetentionSettings): Record<string, 
   };
 }
 
-/** Logs: the Activity log, Admin sessions and retention, as three tabs. */
+const LOGS = "/admin/logs";
+
+function activityView(dependencies: RegisterSystemPagesDependencies, url: URL): ActivityView {
+  const category = url.searchParams.get("category") ?? "";
+  const cursor = url.searchParams.get("cursor");
+  const activity = requireSystemService(dependencies).getActivityPage({
+    ...(category === "" ? {} : { category }),
+    ...(cursor === null ? {} : { cursor }),
+  });
+  const address = (next: string | null) => {
+    const query = new URLSearchParams();
+    if (category !== "") query.set("category", category);
+    if (next !== null) query.set("cursor", next);
+    return query.size === 0 ? LOGS : `${LOGS}?${query}`;
+  };
+  return {
+    documentTitle: "Activity log",
+    tabs: adminTabs("logs", LOGS),
+    filter: filterForm({
+      action: LOGS,
+      label: "Filter the Activity log",
+      selects: [
+        {
+          name: "category",
+          label: "Show",
+          value: category,
+          defaultValue: "",
+          options: [
+            { value: "", label: "Everything" },
+            ...ACTIVITY_CATEGORIES.map((value) => ({
+              value,
+              label: ACTIVITY_CATEGORY_LABELS[value],
+            })),
+          ],
+        },
+      ],
+    }),
+    items: presentActivityItems(activity.items, dependencies.displayService.getSettings()),
+    olderHref: activity.nextCursor === null ? null : address(activity.nextCursor),
+    latestHref: cursor === null ? null : address(null),
+  };
+}
+
+function sessionsView(
+  { authService, displayService }: RegisterSystemPagesDependencies,
+  currentSessionId: string,
+): SessionsView {
+  const { timeZone } = displayService.getSettings();
+  return {
+    documentTitle: "Admin sessions · Activity log",
+    tabs: adminTabs("logs", `${LOGS}/sessions`),
+    sessions: authService.listActiveSessions({ currentSessionId }).map((session) => ({
+      id: session.id,
+      title: session.current ? "This session" : `Session ${session.id.slice(0, 8)}`,
+      isCurrent: session.current,
+      times: [
+        { term: "Signed in", datetime: session.createdAt },
+        { term: "Last used", datetime: session.lastUsedAt },
+        { term: "Signs out if idle", datetime: session.expiresAt },
+        { term: "Signs out by", datetime: session.absoluteExpiresAt },
+      ].map((time) => ({ ...time, label: timestampLabel(time.datetime, timeZone) })),
+    })),
+  };
+}
+
+function retentionView(
+  dependencies: Parameters<typeof requireSystemService>[0],
+): Pick<RetentionView, "revision" | "values"> {
+  const values = retentionFormValues(requireSystemService(dependencies).getRetentionSettings());
+  return { revision: revisionOfValues(values), values };
+}
+
+/** The Activity log, Admin sessions and retention, as three tabs. */
 export function registerLogsPages(dependencies: RegisterSystemPagesDependencies): void {
-  registerAdminGet(dependencies, "/admin/logs", (request, response, context) => {
-    const service = requireSystemService(dependencies);
-    const url = requestUrl(request);
-    const category = url.searchParams.get("category") ?? "";
-    const activity = service.getActivityPage({
-      ...(category === "" ? {} : { category }),
-      ...(url.searchParams.has("cursor") ? { cursor: url.searchParams.get("cursor") } : {}),
+  for (const page of [LOGS, `${LOGS}/sessions`, `${LOGS}/retention`])
+    registerAdminGet(dependencies, page, (_request, response) => {
+      requireSystemService(dependencies);
+      sendAdminShell(dependencies, response);
     });
-    const nextQuery = new URLSearchParams();
-    if (category !== "") nextQuery.set("category", category);
-    if (activity.nextCursor !== null) nextQuery.set("cursor", activity.nextCursor);
-    renderAdmin(dependencies, response, request, context, "/admin/logs", "Logs", "/admin/logs", {
-      tabs: adminTabs("logs", "/admin/logs"),
-      filter: filterForm({
-        action: "/admin/logs",
-        label: "Filter the Activity log",
-        selects: [
-          {
-            name: "category",
-            label: "Show",
-            value: category,
-            defaultValue: "",
-            options: [
-              { value: "", label: "Everything" },
-              ...ACTIVITY_CATEGORIES.map((value) => ({
-                value,
-                label: ACTIVITY_CATEGORY_LABELS[value],
-              })),
-            ],
-          },
-        ],
-      }),
-      activity: {
-        ...activity,
-        category,
-        hasCursor: url.searchParams.has("cursor"),
-        items: presentActivityItems(activity.items, dependencies.displayService.getSettings()),
-        nextHref: activity.nextCursor === null ? null : `/admin/logs?${nextQuery}`,
-      },
-    });
-  });
-
-  registerAdminGet(dependencies, "/admin/logs/sessions", (request, response, context) => {
-    const { timeZone } = dependencies.displayService.getSettings();
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/logs-sessions",
-      "Admin sessions",
-      "/admin/logs/sessions",
-      {
-        tabs: adminTabs("logs", "/admin/logs/sessions"),
-        sessions: dependencies.authService
-          .listActiveSessions({ currentSessionId: context.session.id })
-          .map((session) => ({
-            ...session,
-            title: session.current ? "This session" : `Session ${session.id.slice(0, 8)}`,
-            times: [
-              { term: "Signed in", datetime: session.createdAt },
-              { term: "Last used", datetime: session.lastUsedAt },
-              { term: "Signs out if idle", datetime: session.expiresAt },
-              { term: "Signs out by", datetime: session.absoluteExpiresAt },
-            ].map((time) => ({ ...time, label: timestampLabel(time.datetime, timeZone) })),
-          })),
-      },
-    );
-  });
-
-  registerAdminGet(dependencies, "/admin/logs/retention", (request, response, context) => {
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/logs-retention",
-      "Retention",
-      "/admin/logs/retention",
-      {
-        tabs: adminTabs("logs", "/admin/logs/retention"),
-        retention: retentionFormValues(requireSystemService(dependencies).getRetentionSettings()),
-      },
-    );
-  });
+  registerView(dependencies, "/api/admin/logs/views/activity", (_params, request) =>
+    activityView(dependencies, requestUrl(request)),
+  );
+  registerView(dependencies, "/api/admin/logs/views/sessions", (_params, _request, sessionId) =>
+    sessionsView(dependencies, sessionId),
+  );
+  registerView(dependencies, "/api/admin/logs/views/retention", (): RetentionView => ({
+    documentTitle: "Retention · Activity log",
+    tabs: adminTabs("logs", `${LOGS}/retention`),
+    ...retentionView(dependencies),
+  }));
 }
 
 export function registerLogsMutations(dependencies: RegisterSystemMutationsDependencies): void {
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/logs/sessions/:id/revoke",
     "/admin/logs/sessions",
@@ -169,9 +178,9 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
       systemFormFields(form, ["confirm"]);
       if (form.confirm !== "revoke") invalidForm("Confirm that you want to sign this session out.");
       dependencies.authService.revokeSessionById(params.id, actor(context));
-      return params.id === context.session.id ? "/admin/login" : "/admin/logs/sessions";
+      const notice = "Session signed out.";
+      return params.id === context.session.id ? { path: "/admin/login", notice } : { notice };
     },
-    "Session signed out.",
   );
   const saveRetention = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     systemFormFields(form, RETENTION_FIELDS);
@@ -208,26 +217,28 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
       { sessionId: context.session.id },
     );
   };
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/logs/retention",
     "/admin/logs/retention",
     (form, context) => {
       saveRetention(form, context);
     },
-    "Saved. Older records are deleted automatically, a few at a time.",
-    {},
     {
-      // Retention keeps no single revision, so the whole form saves as the form post does.
-      handle: (body, context) => ({
-        resource: retentionFormValues(
-          saveRetention(autosaveFieldStrings(body, RETENTION_FIELDS), context),
-        ),
-      }),
-      current: () => ({
-        current: retentionFormValues(requireSystemService(dependencies).getRetentionSettings()),
-      }),
-      validationFields: retentionValidationFields,
+      notice: "Saved. Older records are deleted automatically, a few at a time.",
+      validate: (form) => requireRevision(form, retentionView(dependencies).revision),
+      autosave: {
+        handle: (body, context) => {
+          saveRetention(autosaveFieldStrings(body, RETENTION_FIELDS), context);
+          const { values: resource, revision } = retentionView(dependencies);
+          return { resource, revision };
+        },
+        current: () => {
+          const { values: current, revision } = retentionView(dependencies);
+          return { current, revision };
+        },
+        validationFields: retentionValidationFields,
+      },
     },
   );
 }

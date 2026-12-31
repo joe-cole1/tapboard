@@ -43,6 +43,13 @@ export function fieldControls(form: HTMLFormElement): Map<string, FieldControl> 
   return controls;
 }
 
+/**
+ * A password, a key, or an address that works like one. It never waits in memory across a lock, so
+ * whoever opens the page next can't send or read it.
+ */
+export const isSecret = (control: FieldControl): boolean =>
+  control.type === "password" || control.dataset.secret !== undefined;
+
 export function readField(control: FieldControl): string {
   if (isCheckbox(control)) return (control as HTMLInputElement).checked ? "true" : "";
   if (control.type === "radio")

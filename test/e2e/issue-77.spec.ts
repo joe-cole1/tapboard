@@ -150,7 +150,7 @@ test("Brew Story follows shared and local display preferences", async ({ browser
 
   // Serving temperature is a System setting (stored with the display settings).
   await admin.goto("/admin/system");
-  const unitsForm = admin.locator('form[action="/admin/system/units"]');
+  const unitsForm = admin.locator('form[action$="/system/actions/units"]');
   const sharedTemperature = unitsForm.locator('input[name="showServingTemperature"]');
   await sharedTemperature.check();
   await saveLive(unitsForm, "Save units and time zone");

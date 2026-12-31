@@ -1,6 +1,7 @@
 import type { VesselGeometryDescriptor } from "../story/types.ts";
 import type {
   ActionLink,
+  ActivityItem,
   AdminBadge,
   Blocker,
   ListFilter,
@@ -174,12 +175,7 @@ export interface TapHistoryTab {
       endLabel: string;
     })[];
     activity: {
-      items: readonly {
-        occurredAt: string;
-        occurredAtLabel: string;
-        sentence: string;
-        actorLabel: string;
-      }[];
+      items: readonly ActivityItem[];
       hasCursor: boolean;
       nextHref: string | null;
     } | null;

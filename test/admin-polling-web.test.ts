@@ -4,6 +4,7 @@ import test, { type TestContext } from "node:test";
 import type { FetchJsonResult, FetchJsonTarget } from "../src/features/signals/fetch-json.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
 const text = (html: string) =>
@@ -130,7 +131,7 @@ void test("the header's value is never shown again, and a new host discards it",
     "/admin/logs",
     "/admin/system",
   ])
-    assert.equal((await admin.get(path)).includes(SECRET), false, path);
+    assert.equal((await admin.get(adminViewPath(path) ?? path)).includes(SECRET), false, path);
   const history = JSON.stringify([
     database.prepare("SELECT * FROM connection_log").all(),
     database.prepare("SELECT * FROM activity_log").all(),

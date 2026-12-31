@@ -52,7 +52,7 @@ test("the public Settings link is a secondary button", async ({ page }) => {
 test("a neutral button drops its border on hover, like every plain .button", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page);
-  await page.goto("/admin/system");
+  await page.goto("/admin/connections");
   const toggle = page.getByRole("button", { name: "Admin menu", exact: true });
   await toggle.hover();
   const hovered = await colours(toggle, ["--accent-hover"]);

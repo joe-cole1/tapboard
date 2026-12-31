@@ -1,144 +1,95 @@
 /// <reference lib="dom" />
 
 import { expect, test, type Page } from "@playwright/test";
-import { signInForEta } from "./helpers.ts";
+import type { AdminSession } from "../../src/shared/web/admin.ts";
+import { saveLive, secondDevice, signIn, waitForAdminView } from "./helpers.ts";
 
-const CALCULATION_FIELDS = ["fallbackFg", "servingSizeMl"] as const;
-const RETENTION_FIELDS = [
-  "activityDays",
-  "rawSeconds",
-  "receiptSeconds",
-  "reconnectSeconds",
-  "outboxDays",
-] as const;
-type SavedSettings = Record<
-  (typeof CALCULATION_FIELDS)[number] | (typeof RETENTION_FIELDS)[number],
-  string
->;
-
-async function login(page: Page): Promise<void> {
-  await signInForEta(page);
-}
-
+/** The value of each named field of a page, once it shows them. */
 async function readFields(page: Page, fields: readonly string[]): Promise<Record<string, string>> {
+  await waitForAdminView(page);
   const values: Record<string, string> = {};
-  for (const field of fields) {
-    values[field] = await page.locator(`input[name="${field}"]`).inputValue();
-  }
+  for (const field of fields)
+    values[field] = await page.locator(`main input[name="${field}"]`).inputValue();
   return values;
 }
 
-async function readSettings(page: Page): Promise<SavedSettings> {
-  await page.goto("/admin/system");
-  const calculation = await readFields(page, CALCULATION_FIELDS);
-  await page.goto("/admin/logs/retention");
-  return { ...calculation, ...(await readFields(page, RETENTION_FIELDS)) } as SavedSettings;
-}
-
-async function restoreSettings(page: Page, original: SavedSettings): Promise<void> {
-  await page.goto("/admin/system");
-  if (new URL(page.url()).pathname === "/admin/login") {
-    await login(page);
-    await page.goto("/admin/system");
-  }
-  await page.locator('input[name="fallbackFg"]').fill(original.fallbackFg);
-  await page.locator('input[name="servingSizeMl"]').fill(original.servingSizeMl);
-  await page.getByRole("button", { name: "Save default values" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Default values saved." })).toBeVisible();
-  await page.goto("/admin/logs/retention");
-  for (const field of RETENTION_FIELDS) {
-    await page.locator(`input[name="${field}"]`).fill(original[field]);
-  }
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Saved. Older records" })).toBeVisible();
-  expect(await readSettings(page)).toEqual(original);
-}
-
-test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/self sign-out and private mobile layout", async ({
+test("System and the Activity log save, filter, sign browsers out, and keep secrets and their width", async ({
+  page,
   browser,
 }) => {
   test.setTimeout(60_000);
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const selectedContext = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  const selectedPage = await selectedContext.newPage();
-  let original: SavedSettings | undefined;
-  let restoreNeeded = false;
+  await signIn(page);
+  const other = await secondDevice(browser);
+  const calculation = page.locator('form[action$="/system/actions/calculation"]');
+  const retention = page.locator('form[action$="/logs/actions/retention"]');
+  const serving = calculation.getByLabel("Default serving size (fl oz)");
+  const activity = retention.getByLabel("Activity log (days)");
+  const save = async (path: string, field: typeof serving, value: string, label: string) => {
+    await page.goto(path);
+    await field.fill(value);
+    await saveLive(path === "/admin/system" ? calculation : retention, label);
+  };
+  await page.goto("/admin/system");
+  await expect(page.getByRole("heading", { name: "System", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Stored records", exact: true })).toBeVisible();
+  const defaults = await readFields(page, ["fallbackFg", "servingSizeMl"]);
+  await page.goto("/admin/logs/retention");
+  const kept = await readFields(page, [
+    "activityDays",
+    "rawSeconds",
+    "receiptSeconds",
+    "reconnectSeconds",
+    "outboxDays",
+  ]);
   try {
-    await login(page);
-    await page.goto("/admin/simulator");
-    const simulation = page.getByRole("switch", { name: "Enable simulation" });
-    if ((await simulation.getAttribute("aria-checked")) === "true") {
-      await simulation.click();
-      await expect(page).toHaveURL(/\/admin\/simulator/u);
-    }
-    await page.goto("/admin/system");
-    await expect(page.getByRole("heading", { name: "System", exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Stored records", exact: true })).toBeVisible();
-    original = await readSettings(page);
-
-    await login(selectedPage);
-    await selectedPage.goto("/admin/logs/sessions");
-    const selectedArticle = selectedPage.getByRole("article").filter({
-      has: selectedPage.getByRole("heading", { name: "This session", exact: true }),
+    // Only the changed field changes, so shared fixtures keep their gravity.
+    const size = defaults.servingSizeMl === "10" ? "16" : "10";
+    await save("/admin/system", serving, size, "Save default values");
+    await page.reload();
+    expect(await readFields(page, ["fallbackFg", "servingSizeMl"])).toEqual({
+      ...defaults,
+      servingSizeMl: size,
     });
-    const selectedAction = await selectedArticle.locator("form").getAttribute("action");
-    expect(selectedAction).toMatch(/^\/admin\/logs\/sessions\/[0-9a-f-]{36}\/revoke$/u);
-
-    await page.goto("/admin/system");
-    // Keep gravity unchanged so shared serving fixtures retain their telemetry epochs.
-    const servingSize = original.servingSizeMl === "10" ? "16" : "10";
-    restoreNeeded = true;
-    await page.getByLabel("Default serving size (fl oz)").fill(servingSize);
-    await page.getByRole("button", { name: "Save default values" }).click();
-    await expect(
-      page.getByRole("status").filter({ hasText: "Default values saved." }),
-    ).toBeVisible();
-    await expect(page.getByLabel("Default serving size (fl oz)")).toHaveValue(servingSize);
-    await expect(page.getByLabel("Final gravity")).toHaveValue(original.fallbackFg);
-
-    await page.goto("/admin/logs/retention");
-    const activityDays = String(
-      Number(original.activityDays) < 3650
-        ? Number(original.activityDays) + 1
-        : Number(original.activityDays) - 1,
-    );
-    await page.getByLabel("Activity log (days)").fill(activityDays);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
-      page.getByRole("status").filter({ hasText: "Saved. Older records" }),
-    ).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/logs\/retention\?/u);
-    await expect(page.getByLabel("Activity log (days)")).toHaveValue(activityDays);
+    const days = String(Number(kept.activityDays) + (Number(kept.activityDays) < 3650 ? 1 : -1));
+    await save("/admin/logs/retention", activity, days, "Save");
+    await page.reload();
+    expect(await readFields(page, Object.keys(kept))).toEqual({ ...kept, activityDays: days });
 
     await page.goto("/admin/logs");
     await page.getByLabel("Show").selectOption("admin");
     await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/\/admin\/logs\?category=admin$/u);
-    const rows = page.locator("#activity tbody tr");
-    expect(await rows.count()).toBeGreaterThan(0);
+    const rows = page.getByRole("table", { name: "Activity log entries" }).locator("tbody tr");
+    await expect(rows.first()).toBeVisible();
     expect(await rows.count()).toBeLessThanOrEqual(50);
     for (const row of await rows.all())
       await expect(row.getByRole("cell").last()).toHaveText("Admin");
 
-    const currentCookies = await context.cookies();
-    const selectedCookies = await selectedContext.cookies();
-    const currentToken = currentCookies.find((cookie) => cookie.name === "tapboard_admin_session");
-    const selectedToken = selectedCookies.find(
-      (cookie) => cookie.name === "tapboard_admin_session",
-    );
-    const selectedCsrf = selectedCookies.find((cookie) => cookie.name === "tapboard_admin_csrf");
-    expect(currentToken).toBeDefined();
-    expect(selectedToken).toBeDefined();
-    expect(selectedCsrf).toBeDefined();
+    const cookies = [...(await page.context().cookies()), ...(await other.context().cookies())];
+    const mine = (await (await page.request.get("/api/admin/session")).json()) as AdminSession;
+    const secrets = cookies
+      .map(({ value }) => value)
+      // The page holds its own request token, as every page of the console does.
+      .filter((value) => value !== mine.csrfToken);
+    expect(secrets.length).toBeGreaterThanOrEqual(3);
     for (const path of [
       "/admin/system",
       "/admin/logs/retention",
       "/admin/logs/sessions",
       "/admin/logs?category=admin",
     ]) {
+      const answers: string[] = [];
+      const reads: Promise<void>[] = [];
+      page.on("response", (response) => {
+        if (/\/api\/admin\/(?:system|logs)\//u.test(response.url()))
+          reads.push(response.text().then((text) => void answers.push(text)));
+      });
       await page.goto(path);
-      const html = await page.content();
+      await waitForAdminView(page);
+      await Promise.all(reads);
+      page.removeAllListeners("response");
+      expect(answers.length, path).toBeGreaterThan(0);
+      const shown = [await page.content(), ...answers].join("\n");
       for (const privateValue of [
         "PRIVATE_MAINTENANCE_NOTE",
         "PRIVATE_DISABLED_NOTE",
@@ -149,13 +100,10 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
         "ISSUE_79_PRIVATE_HA_TOKEN",
         "ISSUE_79_PRIVATE_HEADER_SECRET",
         "https://issue-79-private.invalid/webhook-secret",
-        currentToken!.value,
-        selectedToken!.value,
-        selectedCsrf!.value,
-      ]) {
-        expect(html, path).not.toContain(privateValue);
-      }
-      expect(html).not.toMatch(/session_digest|csrf_digest|details_json/u);
+        ...secrets,
+      ])
+        expect(shown, path).not.toContain(privateValue);
+      expect(shown).not.toMatch(/session_digest|csrf_digest|details_json/u);
       for (const width of [390, 800, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         expect(
@@ -165,36 +113,32 @@ test("Issue 80 System and Logs support no-JS save, Activity filtering, selected/
       }
     }
 
+    // Signing a browser out waits behind a disclosure.
+    const theirs = (await (await other.request.get("/api/admin/logs/views/sessions")).json()) as {
+      sessions: { id: string; isCurrent: boolean }[];
+    };
+    const otherId = theirs.sessions.find(({ isCurrent }) => isCurrent)!.id;
     await page.goto("/admin/logs/sessions");
-    const selectedForm = page.locator(`form[action="${selectedAction!}"]`);
-    // Signing a browser out waits behind a disclosure, which opens without JavaScript.
-    await page
-      .getByRole("article")
-      .filter({ has: selectedForm })
-      .locator("summary", { hasText: "Sign out that browser" })
-      .click();
-    await selectedForm.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("Session signed out.");
-    await expect(page).toHaveURL(/\/admin\/logs\/sessions\?/u);
-    await selectedPage.goto("/admin/logs/sessions");
-    await expect(selectedPage).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Flogs%2Fsessions$/u);
-
-    await restoreSettings(page, original);
-    restoreNeeded = false;
-    await page.goto("/admin/logs/sessions");
-    const currentArticle = page.getByRole("article").filter({
-      has: page.getByRole("heading", { name: "This session", exact: true }),
-    });
-    await currentArticle.locator("summary", { hasText: "Sign out this browser" }).click();
-    await currentArticle.getByRole("button", { name: "Sign out", exact: true }).click();
-    await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
-    await page.goto("/admin/system");
-    await expect(page).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Fsystem$/u);
+    const card = page.getByRole("article").filter({ has: page.locator(`#session-${otherId}`) });
+    await expect(card.getByRole("button", { name: "Sign out", exact: true })).toBeHidden();
+    await card.locator("summary", { hasText: "Sign out that browser" }).click();
+    await card.getByRole("button", { name: "Sign out", exact: true }).click();
+    await expect(page.getByText("Session signed out.")).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await other.goto("/admin/logs/sessions");
+    await expect(other).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Flogs%2Fsessions$/u);
   } finally {
-    try {
-      if (restoreNeeded && original !== undefined) await restoreSettings(page, original);
-    } finally {
-      await Promise.all([context.close(), selectedContext.close()]);
-    }
+    await save("/admin/system", serving, defaults.servingSizeMl!, "Save default values");
+    await save("/admin/logs/retention", activity, kept.activityDays!, "Save");
+    await other.context().close();
   }
+  await page.goto("/admin/logs/sessions");
+  const current = page.getByRole("article").filter({
+    has: page.getByRole("heading", { name: "This session", exact: true }),
+  });
+  await current.locator("summary", { hasText: "Sign out this browser" }).click();
+  await current.getByRole("button", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/login/u);
+  await page.goto("/admin/system");
+  await expect(page).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Fsystem$/u);
 });

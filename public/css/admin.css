@@ -626,21 +626,6 @@
   .admin-shell[data-workspace-enabled="true"] > .admin-sidebar ~ main {
     grid-row: 4;
   }
-  .simulator-note {
-    margin-block-start: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-  }
-  .simulator-note p {
-    margin: 0;
-    font-size: var(--text-compact);
-  }
-  .simulator-note p + p {
-    margin-top: var(--space-1);
-    font-size: var(--text-small);
-  }
   .simulator-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -788,9 +773,6 @@
   }
   .simulator-reset form {
     margin-top: 0;
-  }
-  .simulator-page [hidden] {
-    display: none;
   }
   @media (max-width: 76rem) {
     .simulator-grid {

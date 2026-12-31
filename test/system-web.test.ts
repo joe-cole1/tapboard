@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { DefaultThemeView, DisplaySummaryView } from "../src/shared/web/admin-display.ts";
-import { displayViewPath } from "./fixtures/display-views.ts";
+import type { ActivityView, RetentionView, SystemView } from "../src/shared/web/admin-system.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -143,6 +144,37 @@ function post(
   });
 }
 
+/** An action of a page, as the console sends it. */
+function act(
+  f: Fixture,
+  path: string,
+  fields: Readonly<Record<string, string>>,
+  browser: AdminBrowser,
+  { workspace = "live", ...headers }: Readonly<Record<string, string>> = {},
+): Promise<Response> {
+  return fetch(`${f.base}/api/admin/${path}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      cookie: browser.cookie,
+      origin: ORIGIN,
+      "x-csrf-token": browser.csrf,
+      "x-tapboard-workspace": workspace,
+      ...headers,
+    },
+    body: JSON.stringify(fields),
+  });
+}
+
+/** What the page at an Admin address reads. */
+async function view<View>(f: Fixture, path: string, browser: AdminBrowser): Promise<View> {
+  const response = await get(f, adminViewPath(path)!, browser);
+  assert.equal(response.status, 200, path);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  return (await response.json()) as View;
+}
+const system = (f: Fixture, browser: AdminBrowser) => view<SystemView>(f, "/admin/system", browser);
+
 function location(response: Response): URL {
   assert.equal(response.status, 303);
   const value = response.headers.get("location");
@@ -175,24 +207,6 @@ function activityCount(f: Fixture): number {
     .get()!.count;
 }
 
-function inputValue(html: string, name: string): string {
-  const value = new RegExp(`name="${name}"[^>]*value="([^"]*)"`, "u").exec(html)?.[1];
-  assert.notEqual(value, undefined, `missing rendered ${name} input`);
-  return value!;
-}
-
-function activitySection(html: string): string {
-  const section = /<section id="activity"[\s\S]*?<\/section>/u.exec(html)?.[0];
-  assert.ok(section);
-  return section;
-}
-
-function activityTimes(html: string): string[] {
-  return [...activitySection(html).matchAll(/<time datetime="([^"]+)"/gu)].map(
-    (match) => match[1]!,
-  );
-}
-
 async function assertSignedOut(f: Fixture, browser: AdminBrowser): Promise<void> {
   const response = await get(f, "/admin/system", browser);
   assert.equal(response.status, 303);
@@ -200,7 +214,7 @@ async function assertSignedOut(f: Fixture, browser: AdminBrowser): Promise<void>
   assert.equal(f.auth.validateSession(browser.token), undefined);
 }
 
-void test("System and Logs are authenticated SSR with bounded Activity pagination and private diagnostics", async (context) => {
+void test("System and Logs are authenticated, with bounded Activity pagination and private diagnostics", async (context) => {
   const f = await fixture(context);
   for (const page of [
     "/admin/system",
@@ -214,6 +228,7 @@ void test("System and Logs are authenticated SSR with bounded Activity paginatio
       anonymous.headers.get("location"),
       `/admin/login?next=${encodeURIComponent(page)}`,
     );
+    assert.equal((await get(f, adminViewPath(page)!)).status, 401);
   }
   const now = Date.now();
   for (let index = 0; index < 55; index += 1) {
@@ -230,19 +245,14 @@ void test("System and Logs are authenticated SSR with bounded Activity paginatio
     });
   }
   const browser = await login(f);
-  const systemResponse = await get(f, "/admin/system", browser);
-  assert.equal(systemResponse.status, 200);
-  assert.equal(systemResponse.headers.get("cache-control"), "no-store");
-  const systemHtml = await systemResponse.text();
-  for (const heading of ["System status", "Version", "Database version", "Stored records"]) {
-    assert.ok(systemHtml.includes(heading));
-  }
-  assert.ok(!systemHtml.includes('id="activity"'), "the Activity log moved to Logs");
-  const response = await get(f, "/admin/logs?category=domain", browser);
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("cache-control"), "no-store");
-  const html = await response.text();
-  assert.ok(html.includes("Activity log"));
+  assert.equal((await get(f, "/admin/system", browser)).status, 200);
+  const systemView = await system(f, browser);
+  assert.deepEqual(systemView.status.map(({ label }) => label).slice(0, 2), [
+    "Version",
+    "Database version",
+  ]);
+  assert.ok(systemView.records.some(({ label }) => label === "Activity log entries"));
+  const first = await view<ActivityView>(f, "/admin/logs?category=domain", browser);
   for (const privateValue of [
     PRIVATE_NOTE,
     PRIVATE_ENDPOINT,
@@ -253,57 +263,38 @@ void test("System and Logs are authenticated SSR with bounded Activity paginatio
     f.databasePath,
     browser.token,
   ]) {
-    for (const page of [systemHtml, html]) {
+    for (const page of [systemView, first]) {
       assert.ok(
-        !page.includes(privateValue),
-        "System and Logs HTML must exclude private metadata and session tokens",
+        !JSON.stringify(page).includes(privateValue),
+        "System and Logs must exclude private metadata and session tokens",
       );
     }
   }
-  assert.doesNotMatch(systemHtml + html, /session_digest|csrf_digest|details_json/u);
-  assert.equal(activityTimes(html).length, 50);
-  const olderHref = /href="([^"]+)"[^>]*>Older activity<\/a>/u.exec(activitySection(html))?.[1];
-  assert.ok(olderHref);
-  const olderPath = olderHref.replaceAll("&amp;", "&");
-  const olderUrl = new URL(olderPath, ORIGIN);
+  assert.doesNotMatch(
+    JSON.stringify([systemView, first]),
+    /session_digest|csrf_digest|details_json/u,
+  );
+  const times = ({ items }: ActivityView) => items.map(({ occurredAt }) => occurredAt);
+  assert.equal(first.items.length, 50);
+  assert.equal(first.latestHref, null);
+  assert.ok(first.olderHref);
+  const olderUrl = new URL(first.olderHref, ORIGIN);
   assert.equal(olderUrl.pathname, "/admin/logs");
   assert.equal(olderUrl.searchParams.get("category"), "domain");
   assert.ok(olderUrl.searchParams.get("cursor"));
-  const secondResponse = await get(f, olderPath, browser);
-  assert.equal(secondResponse.status, 200);
-  const secondHtml = await secondResponse.text();
-  const firstTimes = activityTimes(html);
-  const secondTimes = activityTimes(secondHtml);
-  assert.equal(secondTimes.length, 5);
-  assert.equal(new Set([...firstTimes, ...secondTimes]).size, 55);
-  assert.ok(!secondHtml.includes(PRIVATE_ENTITY));
+  const second = await view<ActivityView>(f, first.olderHref, browser);
+  assert.equal(second.items.length, 5);
+  assert.equal(second.olderHref, null);
+  assert.equal(second.latestHref, "/admin/logs?category=domain");
+  assert.equal(new Set([...times(first), ...times(second)]).size, 55);
+  assert.ok(!JSON.stringify(second).includes(PRIVATE_ENTITY));
   for (const query of ["?category=unsupported", "?cursor=not-a-valid-cursor"]) {
-    const invalid = await get(f, `/admin/logs${query}`, browser);
+    const invalid = await get(f, adminViewPath(`/admin/logs${query}`)!, browser);
     assert.equal(invalid.status, 400);
   }
   const publicHtml = await (await get(f, "/")).text();
   assert.ok(!publicHtml.includes(PRIVATE_NOTE));
-  assert.ok(!publicHtml.includes("system-diagnostics-heading"));
-});
-
-void test("every Admin link on System and Logs opens a page", async (context) => {
-  // Regression: System linked "health and pour detection" to /admin/health, which has no page.
-  const f = await fixture(context);
-  const browser = await login(f);
-  const hrefs = new Set<string>();
-  for (const page of [
-    "/admin/system",
-    "/admin/logs",
-    "/admin/logs/sessions",
-    "/admin/logs/retention",
-  ]) {
-    const html = mainContent(await (await get(f, page, browser)).text());
-    for (const match of html.matchAll(/href="(\/admin\/[^"#]*)"/gu)) {
-      hrefs.add(match[1]!.replaceAll("&amp;", "&"));
-    }
-  }
-  assert.ok(hrefs.has("/admin/connections"), "System status links to Connections");
-  for (const href of hrefs) assert.equal((await get(f, href, browser)).status, 200, href);
+  assert.ok(!publicHtml.includes("Stored records"));
 });
 
 void test("System rejects Origin/CSRF failures and unsupported form fields without mutation", async (context) => {
@@ -349,7 +340,6 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
       { inactivityMinutes: "30", absoluteMinutes: "60", expectedRevision: "0" },
     ],
     [`/admin/logs/sessions/${other.id}/revoke`, { confirm: "revoke" }, "/admin/logs/sessions"],
-    ["/admin/system/pin", { currentPin: "1234", newPin: "2345", confirmPin: "2345" }],
   ];
   for (const [path, fields, page] of attempts) {
     assertRejected(
@@ -363,6 +353,20 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     assert.ok(f.auth.validateSession(browser.token));
     assert.ok(f.auth.validateSession(other.token));
   }
+  const pin = { currentPin: "1234", newPin: "2345", confirmPin: "2345" };
+  for (const [fields, headers, status] of [
+    [{ ...pin, unsupported: "must-not-be-used" }, {}, 400],
+    [pin, { origin: "http://other.invalid" }, 403],
+    [pin, { "x-csrf-token": "invalid" }, 403],
+    [pin, { cookie: "" }, 401],
+  ] as const) {
+    const refused = await act(f, "system/actions/pin", fields, browser, headers);
+    assert.equal(refused.status, status);
+    assert.equal(activityCount(f), auditCount);
+    assert.deepEqual(f.auth.getCredentialStatus(), credential);
+  }
+  // A PIN is never taken as a plain form, which could end up in an address or a log.
+  assert.equal((await post(f, "/admin/system/pin", pin, browser)).status, 404);
 });
 
 void test("invalid retention horizons reject every setting atomically while valid saves persist", async (context) => {
@@ -394,8 +398,8 @@ void test("invalid retention horizons reject every setting atomically while vali
   const saved = await post(f, "/admin/logs/retention", valid, browser);
   assert.equal(location(saved).pathname, "/admin/logs/retention");
   assert.ok(location(saved).searchParams.has("notice"));
-  const html = await (await get(f, "/admin/logs/retention", browser)).text();
-  for (const [name, value] of Object.entries(valid)) assert.equal(inputValue(html, name), value);
+  const { values } = await view<RetentionView>(f, "/admin/logs/retention", browser);
+  for (const [name, value] of Object.entries(valid)) assert.equal(String(values[name]), value);
   assert.ok(activityCount(f) > count);
 });
 
@@ -410,31 +414,27 @@ void test("valid calculation defaults save through the real System form and surv
     browser,
   );
   assert.ok(location(response).searchParams.has("notice"));
-  const html = await (await get(f, "/admin/system", browser)).text();
-  assert.equal(inputValue(html, "fallbackFg"), "1.012");
-  assert.equal(inputValue(html, "servingSizeMl"), "12.5");
+  const { calculation } = await system(f, browser);
+  assert.deepEqual([calculation.fallbackFg, calculation.servingSize], ["1.012", "12.5"]);
   assert.ok(activityCount(f) > count);
   const repeated = await post(
     f,
     "/admin/system/calculation",
     {
       units: "us",
-      fallbackFg: inputValue(html, "fallbackFg"),
-      servingSizeMl: inputValue(html, "servingSizeMl"),
+      fallbackFg: calculation.fallbackFg,
+      servingSizeMl: calculation.servingSize,
     },
     browser,
   );
   assert.ok(location(repeated).searchParams.has("notice"));
-  const refreshed = await (await get(f, "/admin/system", browser)).text();
-  assert.equal(inputValue(refreshed, "fallbackFg"), "1.012");
-  assert.equal(inputValue(refreshed, "servingSizeMl"), "12.5");
+  assert.deepEqual((await system(f, browser)).calculation, calculation);
 });
 
 void test("System session-policy forms enforce expected revision and keep the saved policy on conflict", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const initial = await (await get(f, "/admin/system", browser)).text();
-  const expectedRevision = inputValue(initial, "expectedRevision");
+  const expectedRevision = String((await system(f, browser)).sessions.revision);
   const first = await post(
     f,
     "/admin/system/session-policy",
@@ -464,35 +464,32 @@ void test("System session-policy forms enforce expected revision and keep the sa
   assertRejected(stale, /concurrently/u);
   assert.deepEqual(f.auth.getSessionPolicy(), saved);
   assert.equal(activityCount(f), count);
-  const refreshed = await (await get(f, "/admin/system", browser)).text();
-  assert.equal(inputValue(refreshed, "expectedRevision"), String(saved.revision));
-  assert.equal(inputValue(refreshed, "inactivityMinutes"), "120");
-  assert.equal(inputValue(refreshed, "absoluteMinutes"), "240");
+  assert.deepEqual((await system(f, browser)).sessions, {
+    revision: saved.revision,
+    inactivityMinutes: "120",
+    absoluteMinutes: "240",
+  });
 });
 
 void test("System session-policy minute forms round-trip whole milliseconds and reject genuinely fractional milliseconds", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const initial = await (await get(f, "/admin/system", browser)).text();
+  const initial = (await system(f, browser)).sessions;
   const saved = await post(
     f,
     "/admin/system/session-policy",
     {
       inactivityMinutes: String(61_337 / 60_000),
       absoluteMinutes: String(123_457 / 60_000),
-      expectedRevision: inputValue(initial, "expectedRevision"),
+      expectedRevision: String(initial.revision),
     },
     browser,
   );
   assert.ok(location(saved).searchParams.has("notice"));
   assert.equal(f.auth.getSessionPolicy().inactivityMs, 61_337);
   assert.equal(f.auth.getSessionPolicy().absoluteMs, 123_457);
-  const html = await (await get(f, "/admin/system", browser)).text();
-  const rendered = {
-    inactivityMinutes: inputValue(html, "inactivityMinutes"),
-    absoluteMinutes: inputValue(html, "absoluteMinutes"),
-    expectedRevision: inputValue(html, "expectedRevision"),
-  };
+  const { revision, ...minutes } = (await system(f, browser)).sessions;
+  const rendered = { ...minutes, expectedRevision: String(revision) };
   const policy = f.auth.getSessionPolicy();
   const count = activityCount(f);
   const roundTrip = await post(f, "/admin/system/session-policy", rendered, browser);
@@ -571,46 +568,52 @@ void test("changing the PIN through System revokes every previous session and ne
   const browsers = [await login(f), await login(f), await login(f)];
   const current = browsers[0]!;
   const baselineRevision = f.auth.getCredentialStatus().revision;
-  const mismatch = await post(
-    f,
-    "/admin/system/pin",
-    { currentPin: "1234", newPin: "2345", confirmPin: "2346" },
-    current,
-  );
-  assertRejected(mismatch, /match/u);
+  const change = (fields: Readonly<Record<string, string>>) =>
+    act(f, "system/actions/pin", fields, current);
+  const mismatch = await change({ currentPin: "1234", newPin: "2345", confirmPin: "2346" });
+  assert.equal(mismatch.status, 400);
+  assert.match(await mismatch.text(), /The new PINs must match/u);
+  const wrong = await change({ currentPin: "4321", newPin: "2345", confirmPin: "2345" });
+  assert.equal(wrong.status, 400);
+  assert.match(await wrong.text(), /The current PIN is wrong/u);
   assert.equal(f.auth.getCredentialStatus().revision, baselineRevision);
-  const changed = await post(
-    f,
-    "/admin/system/pin",
-    { currentPin: "1234", newPin: "2345", confirmPin: "2345" },
-    current,
-  );
-  assert.equal(location(changed).pathname, "/admin/login");
+  const changed = await change({ currentPin: "1234", newPin: "2345", confirmPin: "2345" });
+  assert.equal(changed.status, 200);
+  assert.deepEqual(await changed.json(), {
+    path: "/admin/login",
+    notice: "PIN changed. Sign in again.",
+  });
   assert.equal(f.auth.getCredentialStatus().revision, (baselineRevision ?? 0) + 1);
   for (const browser of browsers) await assertSignedOut(f, browser);
+  // Its hash would give a four-digit PIN away, so nothing about the change waits for a retry.
+  assert.equal(
+    f.database
+      .prepare<[], { count: number }>("SELECT count(*) AS count FROM admin_idempotency")
+      .get()!.count,
+    0,
+  );
   const newBrowser = await login(f, "2345");
-  const html = await (await get(f, "/admin/system", newBrowser)).text();
-  assert.doesNotMatch(html, /value="(?:1234|2345)"/u);
-  assert.doesNotMatch(f.logs.join("\n"), /1234|2345/u);
+  assert.doesNotMatch(JSON.stringify(await system(f, newBrowser)), /"(?:1234|2345|4321)"/u);
+  assert.doesNotMatch(f.logs.join("\n"), /1234|2345|4321/u);
+  assert.doesNotMatch(JSON.stringify(readActivities(f.database)), /"(?:1234|2345|4321)"/u);
 });
 
 void test("System in Simulation uses normal authentication policy and revokes normal-authority sessions", async (context) => {
   const f = await fixture(context);
   let current = await login(f);
   const prior = await login(f);
-  const enabled = await post(f, "/admin/simulation/enable", {}, current);
-  assert.equal(location(enabled).pathname, "/admin/simulator");
+  const enabled = await act(f, "workspace", { workspace: "simulation" }, current);
+  assert.equal(enabled.status, 200);
   current = browserFromResponse(f, enabled);
   await assertSignedOut(f, prior);
-  const simulationPage = await (await get(f, "/admin/system", current)).text();
-  assert.ok(simulationPage.includes("<strong>Simulation</strong>"));
+  const simulationPage = await system(f, current);
   const saved = await post(
     f,
     "/admin/system/session-policy",
     {
       inactivityMinutes: "120",
       absoluteMinutes: "180",
-      expectedRevision: inputValue(simulationPage, "expectedRevision"),
+      expectedRevision: String(simulationPage.sessions.revision),
     },
     current,
   );
@@ -649,34 +652,27 @@ void test("System in Simulation uses normal authentication policy and revokes no
     "/admin/logs/sessions",
   );
   await assertSignedOut(f, selected);
-  const disabled = await post(f, "/admin/simulation/disable", {}, current);
-  assert.equal(location(disabled).pathname, "/admin/simulator");
+  const disabled = await act(f, "workspace", { workspace: "live" }, current, {
+    workspace: "simulation",
+  });
+  assert.equal(disabled.status, 200);
   current = browserFromResponse(f, disabled);
-  const normalPage = await (await get(f, "/admin/system", current)).text();
-  assert.ok(!normalPage.includes('aria-label="Simulation mode"'));
-  assert.equal(inputValue(normalPage, "inactivityMinutes"), "120");
-  assert.equal(inputValue(normalPage, "absoluteMinutes"), "180");
-  assert.equal(inputValue(normalPage, "expectedRevision"), "1");
+  assert.deepEqual((await system(f, current)).sessions, {
+    revision: 1,
+    inactivityMinutes: "120",
+    absoluteMinutes: "180",
+  });
 });
 
-function mainContent(html: string): string {
-  const main = /<main[\s\S]*?<\/main>/u.exec(html)?.[0];
-  assert.ok(main);
-  return main;
-}
-
-const viewReader =
-  <View>(path: string) =>
-  async (f: Fixture, browser: AdminBrowser): Promise<View> =>
-    (await (await get(f, displayViewPath(path)!, browser)).json()) as View;
-const displaySummary = viewReader<DisplaySummaryView>("/admin/display");
-const defaultTheme = viewReader<DefaultThemeView>("/admin/display/shared");
+const displaySummary = (f: Fixture, browser: AdminBrowser) =>
+  view<DisplaySummaryView>(f, "/admin/display", browser);
+const defaultTheme = (f: Fixture, browser: AdminBrowser) =>
+  view<DefaultThemeView>(f, "/admin/display/shared", browser);
 
 void test("System saves units and serving temperature without touching the default theme", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const initial = await (await get(f, "/admin/system", browser)).text();
-  const expectedDisplayRevision = inputValue(initial, "expectedDisplayRevision");
+  const expectedDisplayRevision = String((await system(f, browser)).units.revision);
   const saved = await post(
     f,
     "/admin/system/units",
@@ -684,9 +680,8 @@ void test("System saves units and serving temperature without touching the defau
     browser,
   );
   assert.ok(location(saved).searchParams.has("notice"));
-  const refreshed = await (await get(f, "/admin/system", browser)).text();
-  assert.match(refreshed, /<option value="metric" selected>/u);
-  assert.match(refreshed, /name="showServingTemperature" value="true" checked/u);
+  const { units } = await system(f, browser);
+  assert.deepEqual([units.unitSystem, units.showServingTemperature], ["metric", true]);
   assert.equal((await displaySummary(f, browser)).theme, "Modern Dark");
 
   // A stale revision is refused and keeps the saved values.
@@ -698,21 +693,18 @@ void test("System saves units and serving temperature without touching the defau
       browser,
     ),
   );
-  assert.match(
-    await (await get(f, "/admin/system", browser)).text(),
-    /<option value="metric" selected>/u,
-  );
+  assert.equal((await system(f, browser)).units.unitSystem, "metric");
 });
 
 void test("Default theme autosave leaves units and serving temperature to System (#226)", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const system = await (await get(f, "/admin/system", browser)).text();
+  const { revision } = (await system(f, browser)).units;
   await post(
     f,
     "/admin/system/units",
     {
-      expectedDisplayRevision: inputValue(system, "expectedDisplayRevision"),
+      expectedDisplayRevision: String(revision),
       unitSystem: "metric",
       showServingTemperature: "true",
     },
@@ -740,21 +732,20 @@ void test("Default theme autosave leaves units and serving temperature to System
     }),
   });
   assert.equal(autosaved.status, 200);
-  const after = await (await get(f, "/admin/system", browser)).text();
-  assert.match(after, /<option value="metric" selected>/u);
-  assert.match(after, /name="showServingTemperature" value="true" checked/u);
+  const { units } = await system(f, browser);
+  assert.deepEqual([units.unitSystem, units.showServingTemperature], ["metric", true]);
   assert.equal((await displaySummary(f, browser)).theme, "Warm Pub");
 });
 
 void test("Default theme saves a custom accent and leaves units to System", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const system = await (await get(f, "/admin/system", browser)).text();
+  const { revision } = (await system(f, browser)).units;
   await post(
     f,
     "/admin/system/units",
     {
-      expectedDisplayRevision: inputValue(system, "expectedDisplayRevision"),
+      expectedDisplayRevision: String(revision),
       unitSystem: "metric",
     },
     browser,
@@ -790,8 +781,5 @@ void test("Default theme saves a custom accent and leaves units to System", asyn
     accent: "#3a7bd5",
     font: "Rye",
   });
-  assert.match(
-    await (await get(f, "/admin/system", browser)).text(),
-    /<option value="metric" selected>/u,
-  );
+  assert.equal((await system(f, browser)).units.unitSystem, "metric");
 });

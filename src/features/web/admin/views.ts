@@ -47,6 +47,19 @@ export function actionForm(input: unknown): Params {
   return autosaveFieldStrings(body, Object.keys(body));
 }
 
+/** A revision for settings that store none: what they are set to. */
+export const revisionOfValues = (values: object): string => Object.values(values).join("|");
+
+/** Refuses a page's save that was read before another device changed the same settings. */
+export function requireRevision(form: Params, revision: string): void {
+  if (form.updatedAt !== revision)
+    throw new ApplicationError({
+      category: "conflict",
+      code: "settings.changed",
+      clientMessage: "These settings changed on another device. Check them, then try again.",
+    });
+}
+
 /** The revision that a form was read at, under the name its own service gives it. */
 const basedOn = (form: Params): string | undefined =>
   form.updatedAt ?? form.expectedRevision ?? form.expectedVersion;
@@ -60,6 +73,8 @@ interface FormActionOptions {
   apiPath?: string;
   /** Limits of the form post, for a form with many fields or a long document. */
   form?: ReadFormOptions;
+  /** The fields that carry a password or a key. Their hash can't be used to guess them. */
+  secrets?: readonly string[];
   /** The largest JSON body, when it is not an autosave's own. */
   maxBytes?: number;
 }
@@ -148,10 +163,12 @@ export function registerFormAction(
         });
         return;
       }
-      sendMutation(response, dependencies.idempotency, request, form, () => {
+      const work = () => {
         options.validate?.(form, params);
         return reply(handler(form, context, params));
-      });
+      };
+      const hasSecret = options.secrets?.some((field) => form[field]);
+      sendMutation(response, dependencies.idempotency, request, form, work, hasSecret);
     } catch (error) {
       throw explainRefusal(error, form, params, options);
     }

@@ -4,6 +4,7 @@ import type { ActionLink, AdminBadge } from "../../src/shared/web/admin.ts";
 import {
   fieldControls,
   fieldLabel,
+  isSecret,
   mergeField,
   readField,
   serverField,
@@ -447,10 +448,12 @@ export function ActionForm({
         api.keepDraft(
           key(),
           new Map(
-            edited(form).map(([name, control]) => [
-              name,
-              { value: readField(control), synced: synced.current.get(name) ?? "" },
-            ]),
+            edited(form)
+              .filter(([, control]) => !isSecret(control))
+              .map(([name, control]) => [
+                name,
+                { value: readField(control), synced: synced.current.get(name) ?? "" },
+              ]),
           ),
         );
       letGo();
@@ -593,7 +596,11 @@ export function ActionForm({
       )}
       {restored && (
         <p class="notice" role="status">
-          What you typed before the lock is back. Save to keep it.
+          What you typed before the lock is back
+          {element.current &&
+            Array.from(fieldControls(element.current).values()).some(isSecret) &&
+            ", except passwords and keys"}
+          . Save to keep it.
         </p>
       )}
       <div class="form-actions">

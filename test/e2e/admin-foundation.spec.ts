@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { AdminSession, ApiError } from "../../src/shared/web/admin.ts";
 import { signIn } from "./helpers.ts";
 
-test("Admin rail uses browser history, focuses main and hands off to public and Eta pages", async ({
+test("Admin rail uses browser history, focuses main and hands off to the public page", async ({
   page,
 }) => {
   const violations: string[] = [];
@@ -22,13 +22,17 @@ test("Admin rail uses browser history, focuses main and hands off to public and 
     "script-src 'self'; style-src 'self'",
   );
   const rail = page.getByRole("navigation", { name: "Admin sections" });
-  // Nine sections, and the pages of Events listed under it.
+  // Nine sections, and the pages of Events and Hardware & Settings listed under them.
   await expect(rail.locator(":scope > ul > li > a")).toHaveCount(9);
   await expect(rail.locator("ul ul a")).toHaveText([
     "Tastings",
     "BJCP Judging",
     "Tap Wars",
     "Mystery Taps",
+    "Connections",
+    "Equipment",
+    "System",
+    "Activity log",
   ]);
   const taps = rail.getByRole("link", { name: "Taps", exact: true });
   await taps.focus();
@@ -143,8 +147,12 @@ test("Sandbox switches workspace in place and rejects an old workspace mutation"
   page,
 }) => {
   test.setTimeout(45_000);
-  await signIn(page);
   // Home opens its own stream, which must not count below.
+  const homeStream = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/admin/events",
+  );
+  await signIn(page);
+  await homeStream;
   await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
   const streams: string[] = [];
   page.on("request", (request) => {
@@ -159,7 +167,7 @@ test("Sandbox switches workspace in place and rejects an old workspace mutation"
         new URL(response.url()).pathname === "/api/admin/workspace" &&
         response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Enter Simulation" }).click();
+    await page.getByRole("switch", { name: "Enable simulation" }).click();
     expect((await entered).ok()).toBe(true);
     await expect(page.locator("[data-admin-workspace]")).toHaveText("Simulation", {
       timeout: 20_000,
@@ -177,9 +185,9 @@ test("Sandbox switches workspace in place and rejects an old workspace mutation"
     expect(stale.status()).toBe(409);
     expect(((await stale.json()) as { error: ApiError }).error.code).toBe("workspace.mismatch");
   } finally {
-    const back = page.getByRole("button", { name: "Return to Live" });
-    if (await back.isVisible()) {
-      await back.click();
+    const enabled = page.getByRole("switch", { name: "Enable simulation" });
+    if (await enabled.isChecked().catch(() => false)) {
+      await enabled.click();
     } else {
       const probe = await page.request.get("/api/admin/session");
       if (probe.ok()) {

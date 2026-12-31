@@ -14,7 +14,7 @@ import {
   type FormBindings,
 } from "./forms.tsx";
 import { Choice } from "../shared/components/Choice.tsx";
-import { Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
+import { ActivityTable, Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
 import { TapSetupFields } from "./TapForms.tsx";
 
 const TAPS = { label: "Taps", href: "/admin/taps" };
@@ -803,29 +803,7 @@ function History({ view, base }: DetailProps<"history">) {
         ) : activity.items.length === 0 ? (
           <p>No activity recorded for this Tap.</p>
         ) : (
-          <table class="table">
-            <caption class="sr-only">Activity for this Tap</caption>
-            <thead>
-              <tr>
-                <th scope="col">Time</th>
-                <th scope="col">What happened</th>
-                <th scope="col">By</th>
-              </tr>
-            </thead>
-            <tbody>
-              {activity.items.map((item, index) => (
-                <tr key={`${item.occurredAt}:${index}`}>
-                  <td>
-                    <time dateTime={item.occurredAt}>{item.occurredAtLabel}</time>
-                  </td>
-                  <td class="table__text" data-label="What happened">
-                    {item.sentence}
-                  </td>
-                  <td data-label="By">{item.actorLabel}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ActivityTable caption="Activity for this Tap" items={activity.items} />
         )}
         <div class="cluster">
           {activity?.nextHref && (

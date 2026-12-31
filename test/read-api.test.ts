@@ -13,6 +13,7 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
 import { equipmentFor } from "./fixtures/equipment.ts";
 
 const START = Date.parse("2026-12-25T18:00:00.000Z");
@@ -413,7 +414,7 @@ void test("a read key is added, changed, replaced and removed in Admin", async (
   const removed = await t.admin.get(path);
   assert.match(removed, /Removed\./u);
   assert.doesNotMatch(removed, /Replace key/u);
-  const activity = await t.admin.get("/admin/logs");
+  const activity = await t.admin.get(adminViewPath("/admin/logs")!);
   for (const sentence of [
     "Bar display added as a key",
     "Bar display settings changed",

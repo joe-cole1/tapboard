@@ -28,11 +28,10 @@ import {
   Tabs,
 } from "./parts.tsx";
 import { ScaleReading, useScaleReading } from "./scale-reading.tsx";
-import { AdminView, type PageProps } from "./view.tsx";
+import { AdminView, HARDWARE, type PageProps } from "./view.tsx";
 
 const LIST = "/admin/keg-room/kegs";
 const API = "/api/admin/kegs";
-const HARDWARE = { label: "Hardware & Settings", href: "/admin/sections/hardware" };
 const PARENTS = [HARDWARE, { label: "Kegs", href: LIST }];
 
 export function Kegs(page: PageProps) {

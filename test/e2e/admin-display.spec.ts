@@ -383,7 +383,7 @@ test("Live and Simulation have their own choices, also when the workspace change
   const workspace = page.locator("[data-admin-workspace]");
   await page.evaluate(() => ((window as unknown as { sameDocument: true }).sameDocument = true));
   await rail.getByRole("link", { name: "Sandbox" }).click();
-  await page.getByRole("button", { name: "Enter Simulation" }).click();
+  await page.getByRole("switch", { name: "Enable simulation" }).click();
   try {
     await expect(workspace).toHaveText("Simulation", { timeout: 20_000 });
     await rail.getByRole("link", { name: "Display Studio" }).click();
@@ -401,7 +401,7 @@ test("Live and Simulation have their own choices, also when the workspace change
     expect(await stored(page, LIVE_KEY)).toEqual({ theme: "warm_pub" });
   } finally {
     await rail.getByRole("link", { name: "Sandbox" }).click();
-    await page.getByRole("button", { name: "Return to Live" }).click();
+    await page.getByRole("switch", { name: "Enable simulation" }).click();
     await expect(workspace).toHaveText("Live", { timeout: 20_000 });
   }
 });

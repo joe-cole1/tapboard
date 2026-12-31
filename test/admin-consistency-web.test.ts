@@ -280,10 +280,9 @@ function pages(room: Taproom): readonly (readonly [string, string, string])[] {
     ["/admin/display/shared", "Default theme · Display Studio", "Default theme"],
     ["/admin/display/this-display", "This display · Display Studio", "This display"],
     ["/admin/system", "System", "System"],
-    ["/admin/logs", "Logs", "Logs"],
-    ["/admin/logs/sessions", "Admin sessions · Logs", "Admin sessions"],
-    ["/admin/logs/retention", "Retention · Logs", "Retention"],
-    ["/admin/simulator", "Simulation", "Simulation"],
+    ["/admin/logs", "Activity log", "Activity log"],
+    ["/admin/logs/sessions", "Admin sessions · Activity log", "Admin sessions"],
+    ["/admin/logs/retention", "Retention · Activity log", "Retention"],
   ];
 }
 
@@ -360,15 +359,14 @@ void test("each page has at most one main button, and Log out is never it", asyn
   }
 });
 
-void test("removing a key, token or session asks before it happens", async (context) => {
+// admin-hardware.spec.ts reads the same of Admin sessions.
+void test("removing a key or token asks before it happens", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   const source = await room.admin.get(`/admin/connections/${room.source.id}`);
   const destination = await room.admin.get(`/admin/connections/${room.destination.id}`);
-  const sessions = await room.admin.get("/admin/logs/sessions");
   for (const [html, action] of [
     [source, "rotate"],
     [destination, "remove"],
-    [sessions, "revoke"],
   ] as const) {
     const at = html.search(new RegExp(`<form[^>]*action="[^"]*/${action}"`, "u"));
     assert.ok(at > 0, action);
@@ -557,11 +555,6 @@ void test("the help beside a setting says what the setting really does", async (
     assert.match(page, /a connection problem on Overview/u, path);
     assert.doesNotMatch(page, /problem on the Connections page/u, path);
   }
-
-  // Only the longer "in any case" time waits; a longer idle time reaches signed-in browsers.
-  const system = await text("/admin/system");
-  assert.match(system, /A longer idle time applies the next time a browser is used/u);
-  assert.match(system, /a longer “in any case” time from the next sign-in/u);
 
   // Logs name the source, never the key's ID.
   const source = await text(`/admin/connections/${room.source.id}`);

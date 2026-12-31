@@ -432,3 +432,24 @@ export async function fillSheet(page: Page, value: string): Promise<void> {
 
 export const submitSheet = (page: Page) =>
   page.getByRole("button", { name: "Submit evaluation", exact: true }).first().click();
+
+/** Turns Simulation on, from Live, and waits for its sample Taps. */
+export async function enterSimulation(page: Page): Promise<void> {
+  await page.goto("/admin/simulator");
+  await page.getByRole("switch", { name: "Enable simulation" }).click();
+  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6, { timeout: 20_000 });
+}
+
+/** Puts the original samples back and returns to Live, so later specs start from there. */
+export async function resetSimulation(page: Page): Promise<void> {
+  await page.goto("/admin/simulator");
+  const power = page.getByRole("switch", { name: "Enable simulation" });
+  if ((await power.getAttribute("aria-checked")) === "false") return;
+  await page
+    .getByRole("switch", { name: "I want to replace my simulation and its history." })
+    .check();
+  await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
+  await expect(page.getByText("Simulation reset.")).toBeVisible();
+  await power.click();
+  await expect(power).toHaveAttribute("aria-checked", "false");
+}

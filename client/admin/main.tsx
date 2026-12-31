@@ -9,7 +9,6 @@ import { Beverages } from "./Beverages.tsx";
 import { Judging, Tastings } from "./Events.tsx";
 import { Home } from "./Home.tsx";
 import { KegRoom } from "./KegRoom.tsx";
-import { Kegs } from "./Kegs.tsx";
 import { MysteryTaps } from "./MysteryTaps.tsx";
 import { Taps } from "./Taps.tsx";
 import { TapWars } from "./TapWars.tsx";
@@ -41,35 +40,42 @@ interface Section {
   parent?: string;
 }
 
-/** Loads Display Studio when it is opened, which few visits do. */
-function LazyDisplayStudio(page: PageProps) {
-  const [Loaded, setLoaded] = useState<{ Page: (props: PageProps) => VNode }>();
-  const [isMissing, setIsMissing] = useState(false);
-  useEffect(() => {
-    // Back can lead here in a document that may not show the preview. A new one may.
-    if (!canFrame) location.reload();
-    else
-      void import("./DisplayStudio.tsx")
-        .then(({ DisplayStudio }) => setLoaded({ Page: DisplayStudio }))
-        .catch(() => setIsMissing(true));
-  }, []);
-  if (Loaded) return <Loaded.Page {...page} />;
-  return (
-    <>
-      <h1>Display Studio</h1>
-      {isMissing ? (
-        <AdminProblem
-          issue={{ kind: "unavailable", message: "Display Studio could not be loaded." }}
-          retry={() => location.reload()}
-        />
-      ) : (
-        <p role="status">Loading…</p>
-      )}
-    </>
-  );
+/** Loads a section when it is opened, so the console starts without it. */
+function lazy(
+  label: string,
+  load: () => Promise<(props: PageProps) => VNode>,
+  /** Whether this document may show the section. Back can lead to one that it may not. */
+  mayShow = true,
+) {
+  return function LazySection(page: PageProps) {
+    const [Loaded, setLoaded] = useState<{ Page: (props: PageProps) => VNode }>();
+    const [isMissing, setIsMissing] = useState(false);
+    useEffect(() => {
+      if (!mayShow) location.reload();
+      else
+        void load()
+          .then((Page) => setLoaded({ Page }))
+          .catch(() => setIsMissing(true));
+    }, []);
+    if (Loaded) return <Loaded.Page {...page} />;
+    return (
+      <>
+        <h1>{label}</h1>
+        {isMissing ? (
+          <AdminProblem
+            issue={{ kind: "unavailable", message: `${label} could not be loaded.` }}
+            retry={() => location.reload()}
+          />
+        ) : (
+          <p role="status">Loading…</p>
+        )}
+      </>
+    );
+  };
 }
 
 const EVENTS_PATH = "/admin/sections/events";
+const HARDWARE_PATH = "/admin/sections/hardware";
 
 const sections: readonly Section[] = [
   { path: "/admin", label: "Home" },
@@ -93,21 +99,43 @@ const sections: readonly Section[] = [
     label: "Insights",
     links: [["Tap history and health", "/admin/taps"]],
   },
-  { path: "/admin/display", label: "Display Studio", Page: LazyDisplayStudio },
   {
-    path: "/admin/sections/hardware",
-    label: "Hardware & Settings",
-    links: [
-      ["Connections", "/admin/connections"],
-      ["Equipment", "/admin/keg-room/kegs"],
-      ["System settings", "/admin/system"],
-      ["Activity log", "/admin/logs"],
-    ],
-    // Kegs are Equipment, and keep the address from when they were part of Keg Room.
-    pagePath: "/admin/keg-room/kegs",
-    Page: Kegs,
+    path: "/admin/display",
+    label: "Display Studio",
+    // The server allows the preview's frame only in a document that was loaded at Display Studio.
+    Page: lazy(
+      "Display Studio",
+      () => import("./DisplayStudio.tsx").then(({ DisplayStudio }) => DisplayStudio),
+      canFrame,
+    ),
   },
-  { path: "/admin/sections/sandbox", label: "Sandbox", links: [["Simulator", "/admin/simulator"]] },
+  { path: HARDWARE_PATH, label: "Hardware & Settings", links: [] },
+  { path: "/admin/connections", label: "Connections", parent: HARDWARE_PATH },
+  {
+    // Kegs are Equipment, and keep the address from when they were part of Keg Room.
+    path: "/admin/keg-room/kegs",
+    label: "Equipment",
+    parent: HARDWARE_PATH,
+    pagePath: "/admin/equipment",
+    Page: lazy("Equipment", () => import("./Equipment.tsx").then(({ Equipment }) => Equipment)),
+  },
+  {
+    path: "/admin/system",
+    label: "System",
+    parent: HARDWARE_PATH,
+    Page: lazy("System", () => import("./System.tsx").then(({ System }) => System)),
+  },
+  {
+    path: "/admin/logs",
+    label: "Activity log",
+    parent: HARDWARE_PATH,
+    Page: lazy("Activity log", () => import("./Logs.tsx").then(({ Logs }) => Logs)),
+  },
+  {
+    path: "/admin/simulator",
+    label: "Sandbox",
+    Page: lazy("Simulation", () => import("./Simulator.tsx").then(({ Simulator }) => Simulator)),
+  },
 ];
 
 function sectionOf(path: string, url: string): Section | undefined {
@@ -276,7 +304,6 @@ function AdminShell({
   const state = api.state.value;
   const workspace = api.workspace.value;
   const generation = api.generation.value;
-  const [error, setError] = useState("");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const section = sectionOf(path, url);
   const home = section?.path === "/admin";
@@ -317,7 +344,6 @@ function AdminShell({
   }, [isBare]);
   useLeavePrompt(api, url);
   useEffect(() => {
-    setError("");
     setIsMenuOpen(false);
   }, [generation, url]);
   const openedUrl = useRef(url);
@@ -452,27 +478,6 @@ function AdminShell({
                       </li>
                     ))}
                   </ul>
-                  {section?.label === "Sandbox" && (
-                    <button
-                      class={primary}
-                      type="button"
-                      onClick={() => {
-                        setError("");
-                        void api
-                          .switchWorkspace(workspace === "live" ? "simulation" : "live")
-                          .catch((failure: unknown) => {
-                            if (!interrupted(failure)) setError(requestMessage(failure));
-                          });
-                      }}
-                    >
-                      {workspace === "live" ? "Enter Simulation" : "Return to Live"}
-                    </button>
-                  )}
-                  {error && (
-                    <p class="error" role="alert">
-                      {error}
-                    </p>
-                  )}
                 </>
               )}
             </main>

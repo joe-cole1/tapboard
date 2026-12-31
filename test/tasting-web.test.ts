@@ -208,7 +208,7 @@ void test("an open tasting survives restart with the same valid session and keep
   const first = await adminApp(ctx, db);
   const initial = await fields(first, root + "/taste?start=1&recipe=1");
   assert.equal(initial.shown_bitterness, "3");
-  await first.post("/admin/system/tasting", { style: "1" });
+  await first.post("/admin/system/tasting", { style: "true" });
   const existingLogin = await first.stopForRestart();
   const reopened = openDatabase(path);
   const second = await adminApp(ctx, reopened, { existingLogin });
@@ -612,7 +612,7 @@ void test("the setup style picker preserves loaded modes and a newly matched bee
     name: "Unmatched fixture",
     style: "House ale",
   });
-  await admin.post("/admin/system/tasting", { recipe: "1", style: "1" });
+  await admin.post("/admin/system/tasting", { recipe: "true", style: "true" });
   for (const [id, expectedStyle] of [
     [beverage.id, false],
     [unmatched.id, true],
@@ -806,8 +806,8 @@ void test("tasting switches apply independently and only a submitted answer chan
   for (const showRecipe of [false, true]) {
     for (const showStyle of [false, true]) {
       await admin.post("/admin/system/tasting", {
-        ...(showRecipe ? { recipe: "1" } : {}),
-        ...(showStyle ? { style: "1" } : {}),
+        ...(showRecipe ? { recipe: "true" } : {}),
+        ...(showStyle ? { style: "true" } : {}),
       });
       assert.deepEqual(repo.guidanceDefaults(), { showRecipe, showStyle });
       const setup = await tasteSetup(admin, root + "/taste");
@@ -934,12 +934,12 @@ void test("System tasting defaults save live through autosave and persist across
   const repo = new TastingRepository(db);
   const saved = await admin.autosave("/admin/system/tasting", {
     recipe: "false",
-    style: "1",
+    style: "true",
   });
   assert.equal(saved.status, 200);
   assert.deepEqual(repo.guidanceDefaults(), { showRecipe: false, showStyle: true });
   const restored = await admin.autosave("/admin/system/tasting", {
-    recipe: "1",
+    recipe: "true",
     style: "false",
   });
   assert.equal(restored.status, 200);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeField } from "../client/admin/form-fields.ts";
+import { isSecret, mergeField, type FieldControl } from "../client/admin/form-fields.ts";
 
 void test("a field follows the server until it is edited, and then only the operator decides", () => {
   // Untouched: another device's value shows.
@@ -13,4 +13,13 @@ void test("a field follows the server until it is edited, and then only the oper
   assert.deepEqual(mergeField("old", "same", "same"), { value: "same", conflict: false });
   // A cleared field is an edit too.
   assert.deepEqual(mergeField("old", "theirs", ""), { value: "", conflict: true });
+});
+
+void test("passwords, PINs and marked fields are secrets, so a lock never keeps them", () => {
+  const control = (type: string, dataset: Record<string, string> = {}) =>
+    ({ type, dataset }) as unknown as FieldControl;
+  assert.equal(isSecret(control("password")), true);
+  assert.equal(isSecret(control("url", { secret: "" })), true);
+  assert.equal(isSecret(control("text")), false);
+  assert.equal(isSecret(control("url")), false);
 });
