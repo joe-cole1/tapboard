@@ -72,6 +72,29 @@ for (const [width, tapNumber] of [
     await page.screenshot({ path: info.outputPath("mapped.png"), fullPage: true });
   });
 
+test("fields chosen before the page's script loads are previewed once it does", async ({
+  page,
+}) => {
+  await signIn(page);
+  const fixture = await createTapFixture(page, 9190);
+  try {
+    const webhook = await addWebhook(page, "Slow script");
+    expect(await webhook.send({ temp: 39.2 })).toBe(202);
+    const script = Promise.withResolvers<void>();
+    await page.route("**/admin-preview.js", async (route) => {
+      await script.promise;
+      await route.continue();
+    });
+    await page.getByRole("link", { name: "Edit mapping" }).click();
+    await row(page, 0).getByLabel("What it is").selectOption({ label: "Temperature, °F" });
+    await row(page, 0).locator("select[name$=_belongs]").selectOption("tap:9190");
+    script.resolve();
+    await expect(row(page, 0).getByText("39.2 → 39.2 °F → Tap 9190 temperature")).toBeVisible();
+  } finally {
+    await retireTapFixture(page, fixture);
+  }
+});
+
 test("a mapping file is picked, checked and loaded into the form", async ({ page }, info) => {
   await signIn(page);
   await addWebhook(page, "From a file");

@@ -3,6 +3,17 @@
 const form = document.querySelector("[data-preview-form]");
 const PAUSE_MS = 400;
 
+/** Whether a field no longer holds what the page was sent with. */
+const isEdited = (field) => {
+  if (field instanceof HTMLSelectElement) {
+    const sent = [...field.options].findIndex(({ defaultSelected }) => defaultSelected);
+    return field.selectedIndex !== Math.max(sent, 0);
+  }
+  if (field.type === "checkbox" || field.type === "radio")
+    return field.checked !== field.defaultChecked;
+  return "defaultValue" in field && field.value !== field.defaultValue;
+};
+
 if (form instanceof HTMLFormElement) {
   let timer;
   let request;
@@ -45,4 +56,6 @@ if (form instanceof HTMLFormElement) {
     window.clearTimeout(timer);
     request?.abort();
   });
+  // What was changed before this script loaded sent no event that it could hear.
+  if ([...form.elements].some(isEdited)) void preview();
 }
