@@ -32,7 +32,9 @@ async function expectCounts(page: Page, view: AdminOverview) {
         .getByRole("region", { name: region, exact: true })
         .getByRole("link", { name: `${label} ${value}`, exact: true });
       await expect(link).toHaveAttribute("href", href);
-      await expect(link).toHaveAttribute("target", "_top");
+      // Keg Room and Kegs open in the console. The other pages are still documents of their own.
+      if (region === "Keg Room") await expect(link).not.toHaveAttribute("target");
+      else await expect(link).toHaveAttribute("target", "_top");
     }
   }
   await expect(
