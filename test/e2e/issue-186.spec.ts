@@ -239,7 +239,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       const fields = page.locator(
         "main :is(input:not([type=hidden], [type=checkbox], [type=radio], [type=color]), select, textarea):visible",
       );
-      expect(await fields.count(), path).toBeGreaterThan(0);
+      await expect(fields.first(), path).toBeVisible();
       for (const field of await fields.all()) {
         const name = `${path} ${await field.evaluate((node) => node.outerHTML.slice(0, 80))}`;
         expect(await field.evaluate(contrastOf, "border" as const), name).toBeGreaterThanOrEqual(3);

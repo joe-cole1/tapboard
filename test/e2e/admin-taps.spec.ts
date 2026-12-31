@@ -1,18 +1,8 @@
 /// <reference lib="dom" />
 
-import { expect, test, type Page } from "@playwright/test";
-import type { AdminSession } from "../../src/shared/web/admin.ts";
+import { expect, test } from "@playwright/test";
 import type { TapSwapView } from "../../src/shared/web/admin-taps.ts";
-import { signIn } from "./helpers.ts";
-
-async function headers(page: Page) {
-  const session = (await (await page.request.get("/api/admin/session")).json()) as AdminSession;
-  return {
-    origin: new URL(page.url()).origin,
-    "x-csrf-token": session.csrfToken,
-    "x-tapboard-workspace": session.workspace,
-  };
-}
+import { adminMutationHeaders, createTapFixture, retireTapFixture, signIn } from "./helpers.ts";
 
 const scaleStream = (url: string) => new URL(url).pathname === "/api/admin/scales/events";
 
@@ -58,7 +48,7 @@ test("Live Scale Check renders a missing reading, receives ticks and closes the 
   page,
 }) => {
   await signIn(page);
-  const auth = await headers(page);
+  const auth = await adminMutationHeaders(page);
   const number = 9142;
   const created = await page.request.post("/api/admin/taps", {
     headers: { ...auth, "idempotency-key": crypto.randomUUID() },
@@ -162,7 +152,7 @@ test("Simulation keeps a stale scale check paused across navigation and resumes 
       "Inspection",
     );
   } finally {
-    const auth = await headers(page);
+    const auth = await adminMutationHeaders(page);
     if (auth["x-tapboard-workspace"] === "simulation") {
       const switched = await page.request.post("/api/admin/workspace", {
         headers: auth,
@@ -170,5 +160,45 @@ test("Simulation keeps a stale scale check paused across navigation and resumes 
       });
       expect(switched.ok()).toBe(true);
     }
+  }
+});
+
+test("a second Tap form saves with the acknowledged revision while the view refresh is held", async ({
+  page,
+}) => {
+  await signIn(page);
+  const id = await createTapFixture(page, 9143);
+  const api = `/api/admin/taps/${id}`;
+  const refresh = `${api}/view/identity`;
+  const release = Promise.withResolvers<void>();
+  const requested = Promise.withResolvers<void>();
+  try {
+    await page.goto(`/admin/taps/${id}/identity`);
+    const name = page.getByLabel("Tap name", { exact: true });
+    const notes = page.getByLabel("Notes", { exact: true });
+    await expect(name).toBeVisible();
+    await page.route(`**${refresh}`, async (route) => {
+      requested.resolve();
+      await release.promise;
+      await route.continue().catch(() => undefined);
+    });
+
+    await name.fill("Revision fixture");
+    await name.dispatchEvent("change");
+    await expect(page.locator("form[data-tap-name-form] output")).toHaveText("Saved");
+    await requested.promise;
+
+    await notes.fill("Saved while the refresh was held");
+    await notes.dispatchEvent("change");
+    await expect(page.locator("form").filter({ has: notes }).locator("output")).toHaveText("Saved");
+    const response = await page.request.get(api);
+    expect(response.ok()).toBe(true);
+    await expect(response.json()).resolves.toMatchObject({
+      tap: { name: "Revision fixture", notes: "Saved while the refresh was held" },
+    });
+  } finally {
+    release.resolve();
+    await page.unroute(`**${refresh}`);
+    await retireTapFixture(page, id);
   }
 });

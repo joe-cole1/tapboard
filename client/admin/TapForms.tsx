@@ -22,7 +22,13 @@ export interface TapActionReply {
   revision?: string | number;
 }
 
+interface TapRevision {
+  acknowledged: string;
+  previous: Set<string>;
+}
+
 export interface FormBindings {
+  revision: { current: TapRevision | undefined };
   api: AdminClient;
   saved: (reply: TapActionReply) => void | Promise<void>;
 }
@@ -77,7 +83,7 @@ export function Badge({ badge }: { badge: TapBadge }) {
   return <span class={`badge badge--${badge.tone}`}>{badge.label}</span>;
 }
 
-export function useTapAction(api: AdminClient, saved: FormBindings["saved"]) {
+export function useTapAction({ api, saved, revision }: FormBindings) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -87,11 +93,19 @@ export function useTapAction(api: AdminClient, saved: FormBindings["saved"]) {
   const queued = useRef<Record<string, string> | undefined>(undefined);
   useEffect(() => () => active.current?.abort(), []);
 
+  function withAcknowledgedRevision(fields: Record<string, string>): Record<string, string> {
+    const known = revision.current;
+    return fields.updatedAt !== undefined && known?.previous.has(fields.updatedAt)
+      ? { ...fields, updatedAt: known.acknowledged }
+      : fields;
+  }
+
   async function submit(action: string, fields: Record<string, string>, coalesce = false) {
     const identity = (data: Record<string, string>) => JSON.stringify([action, data]);
     if (active.current) {
       if (coalesce) {
-        queued.current = submitting.current === identity(fields) ? undefined : fields;
+        queued.current =
+          submitting.current === identity(withAcknowledgedRevision(fields)) ? undefined : fields;
       }
       return;
     }
@@ -103,6 +117,7 @@ export function useTapAction(api: AdminClient, saved: FormBindings["saved"]) {
     try {
       let current = fields;
       for (;;) {
+        current = withAcknowledgedRevision(current);
         const request = identity(current);
         const key = retry.current?.identity === request ? retry.current.key : actionKey();
         submitting.current = request;
@@ -113,6 +128,18 @@ export function useTapAction(api: AdminClient, saved: FormBindings["saved"]) {
         });
         retry.current = undefined;
         if (controller.signal.aborted) return;
+        if (current.updatedAt !== undefined && reply.revision !== undefined) {
+          const acknowledged = String(reply.revision);
+          if (current.updatedAt !== acknowledged) {
+            // Only chain revisions acknowledged in this view. A different base starts a new chain.
+            const previous =
+              revision.current?.acknowledged === current.updatedAt
+                ? revision.current.previous
+                : new Set<string>();
+            previous.add(current.updatedAt);
+            revision.current = { acknowledged, previous };
+          }
+        }
         const next = queued.current;
         queued.current = undefined;
         if (next === undefined) {
@@ -122,8 +149,6 @@ export function useTapAction(api: AdminClient, saved: FormBindings["saved"]) {
           break;
         }
         current = next;
-        if (reply.revision !== undefined)
-          current = { ...current, updatedAt: String(reply.revision) };
       }
     } catch (failure) {
       if (interrupted(failure) || controller.signal.aborted) return;
@@ -147,6 +172,7 @@ export function useTapAction(api: AdminClient, saved: FormBindings["saved"]) {
 export function ActionForm({
   api,
   saved,
+  revision,
   action,
   label,
   fields,
@@ -173,9 +199,13 @@ export function ActionForm({
   tapNameForm?: boolean;
   confirm?: string | undefined;
 }) {
-  const status = useTapAction(api, async (reply) => {
-    await saved(reply);
-    onSuccess?.();
+  const status = useTapAction({
+    api,
+    revision,
+    async saved(reply) {
+      await saved(reply);
+      onSuccess?.();
+    },
   });
   const editingRevision = useRef<string | undefined>(undefined);
   function capture(form: HTMLFormElement): Record<string, string> {

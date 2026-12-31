@@ -278,11 +278,11 @@ export async function signInForEta(page: Page): Promise<void> {
 /** Waits for the Tap projection before tests measure the rendered UI. */
 export async function waitForTapView(page: Page): Promise<void> {
   if (/^\/admin\/taps(?:\/|$)/u.test(new URL(page.url()).pathname)) {
-    await expect(page.locator("main h1")).toBeVisible();
+    await expect(page.locator("main h1[data-tap-view]")).toBeVisible();
   }
 }
 
-async function tapFixtureHeaders(page: Page) {
+export async function adminMutationHeaders(page: Page) {
   const response = await page.request.get("/api/admin/session");
   expect(response.ok()).toBe(true);
   const session = (await response.json()) as AdminSession;
@@ -296,7 +296,7 @@ async function tapFixtureHeaders(page: Page) {
 /** Sets up a Tap for a legacy Connector scenario that runs with scripting disabled. */
 export async function createTapFixture(page: Page, tapNumber: number): Promise<string> {
   const response = await page.request.post("/api/admin/taps", {
-    headers: { ...(await tapFixtureHeaders(page)), "idempotency-key": crypto.randomUUID() },
+    headers: { ...(await adminMutationHeaders(page)), "idempotency-key": crypto.randomUUID() },
     data: { tapNumber },
   });
   expect(response.status()).toBe(201);
@@ -306,7 +306,7 @@ export async function createTapFixture(page: Page, tapNumber: number): Promise<s
 
 export async function retireTapFixture(page: Page, id: string): Promise<void> {
   const response = await page.request.post(`/api/admin/taps/${id}/retire`, {
-    headers: await tapFixtureHeaders(page),
+    headers: await adminMutationHeaders(page),
     data: {},
   });
   expect(response.ok()).toBe(true);

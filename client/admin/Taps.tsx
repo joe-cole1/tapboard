@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { useLocation } from "preact-iso";
 import type {
   NewTapView,
@@ -110,9 +110,16 @@ export function Taps({
     else location.assign(destination.pathname + destination.search);
   }
 
-  const bindings = { api, saved };
+  const revision = useRef<FormBindings["revision"]["current"]>(undefined);
+  const bindings = { api, saved, revision };
   if (view === undefined || (failure instanceof AdminRequestError && failure.status === 404)) {
-    if (!failure) return <p role="status">Loading {mode === "scale" ? "scale check" : "Taps"}…</p>;
+    if (!failure)
+      return (
+        <>
+          <h1>{mode === "scale" ? "Check the scale" : title}</h1>
+          <p role="status">Loading…</p>
+        </>
+      );
     return (
       <>
         <h1>
@@ -175,7 +182,7 @@ function TapList({ view }: { view: TapListView }) {
     <>
       <TapBreadcrumb title="Taps" />
       <header class="page-header">
-        <h1>Taps</h1>
+        <h1 data-tap-view>Taps</h1>
         <p>Every faucet, what it pours and how it is doing.</p>
       </header>
       <div class="header-row">
@@ -345,7 +352,7 @@ function NewTap({ view, ...bindings }: FormBindings & { view: NewTapView }) {
   return (
     <>
       <TapBreadcrumb title="Add Tap" parents={[{ label: "Taps", href: LIST }]} />
-      <h1>Add Tap</h1>
+      <h1 data-tap-view>Add Tap</h1>
       <p>Name the Tap now. You can put a Filled Keg on it and connect its scale afterward.</p>
       <div class="header-row">
         <h2>Tap details</h2>
@@ -378,7 +385,7 @@ function TapSwap({
         title={current ? "Swap the keg" : "Put a keg on"}
         parents={[{ label: "Taps", href: LIST }, ...view.breadcrumbParents]}
       />
-      <h1>{view.documentTitle}</h1>
+      <h1 data-tap-view>{view.documentTitle}</h1>
       {tap.retired ? (
         <p>
           This Tap was retired. <TapLink href={LIST}>All Taps</TapLink>

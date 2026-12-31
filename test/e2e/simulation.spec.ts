@@ -24,7 +24,13 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     );
   });
   await page.goto("/admin/simulator");
-  await page.getByRole("switch", { name: "Enable simulation" }).click();
+  const toggle = page.getByRole("switch", { name: "Enable simulation" });
+  if ((await toggle.getAttribute("aria-checked")) === "true") {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+  }
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(page).toHaveURL(/\/admin\/simulator/u);
   await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
   const sensor = page.locator("[data-simulation-sensor]").first();

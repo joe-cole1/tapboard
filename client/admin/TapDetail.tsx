@@ -33,7 +33,7 @@ export function TapDetail({ view, ...bindings }: FormBindings & { view: TapDetai
     <>
       <TapBreadcrumb title={title} parents={[TAPS, ...(view.breadcrumbParents ?? [])]} />
       <header class="page-header">
-        <h1>{view.header.title}</h1>
+        <h1 data-tap-view>{view.header.title}</h1>
         <Badge badge={view.header.badge} />
       </header>
       <nav class="tabs" aria-label={`${view.tabs.label} pages`}>
@@ -77,9 +77,12 @@ function CardTab({ view, base, action, ...bindings }: DetailProps<"card">) {
   const { assignment, cardMetrics, displayDefaults, identity, publicPreview } = tap;
   const switches = useRef<Record<string, HTMLButtonElement>>({});
   const reset = useRef<string | undefined>(undefined);
-  const status = useTapAction(bindings.api, async () => {
-    await bindings.saved({ path: base });
-    if (reset.current) switches.current[reset.current]?.focus();
+  const status = useTapAction({
+    ...bindings,
+    async saved(reply) {
+      await bindings.saved({ ...reply, path: base });
+      if (reset.current) switches.current[reset.current]?.focus();
+    },
   });
   return (
     <>
@@ -190,6 +193,7 @@ function CardTab({ view, base, action, ...bindings }: DetailProps<"card">) {
             </p>
             <ActionForm
               {...bindings}
+              key={assignment.active?.fillId}
               action={action + "/mystery"}
               label="Save Mystery settings"
               submitClass={secondary}

@@ -88,7 +88,7 @@ export function TapScale({
         title="Check the scale"
         parents={[{ label: "Taps", href: "/admin/taps" }, ...view.breadcrumbParents]}
       />
-      <h1>Check the scale</h1>
+      <h1 data-tap-view>Check the scale</h1>
       <p>
         Tap {tap.number}
         {scale && ` · ${scale.name}`}. You need something whose weight you know, ideally 10 lb (5
