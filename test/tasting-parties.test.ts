@@ -25,6 +25,7 @@ import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { PublicStoryView } from "../src/shared/story/types.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { filledKeg } from "./fixtures/keg-room-views.ts";
 import { beverageTab } from "./fixtures/beverage-views.ts";
 
 const host = "/admin/tasting-parties";
@@ -611,7 +612,7 @@ void test("reject requires confirmation and deletion warnings count retained or 
   assert.match(await admin.post(party.path + "/reject", {}), /error=/u);
   assert.equal(repository.count(party.id), 1);
   assert.match(
-    await admin.get("/admin/keg-room/fills/" + fill.id),
+    (await filledKeg(admin, fill.id)).deletion.impact ?? "",
     /closed links and answers with the beverage \(1 tasting party\)/u,
   );
   fills.deleteFill(fill.id, {

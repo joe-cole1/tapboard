@@ -27,6 +27,7 @@ import {
 import { ADMIN_CSRF_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { filledKeg } from "./fixtures/keg-room-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
 
 const SECRET = "Zanzibar Secret Stout";
@@ -143,7 +144,6 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
   const tap = taps.createTap({ tapNumber: 1 });
   const beer = fill(SECRET);
   const admin = await adminApp(context, database);
-  const page = `/admin/keg-room/fills/${beer.id}`;
   const action = `/admin/fills/${beer.id}/mystery`;
 
   const waiting = async () =>
@@ -151,11 +151,12 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
   // The page offers the switch with the kegs it can put on; admin-tap-pages.spec.ts reads it.
   assert.equal((await waiting()).length, 1);
   assert.doesNotMatch((await waiting())[0]!, /mystery/u);
-  const html = await admin.get(page);
-  assert.ok(
-    html.indexOf(`action="${action}"`) > 0 &&
-      html.indexOf(`action="${action}"`) < html.indexOf(`action="/admin/taps/${tap.id}/assign"`),
-    "the switch comes before the assign buttons",
+  // admin-keg-room.spec.ts checks that the switch comes before the assign buttons.
+  const { inUse } = await filledKeg(admin, beer.id);
+  assert.equal(inUse?.mystery, false);
+  assert.deepEqual(
+    inUse?.emptyTaps.map(({ id }) => id),
+    [tap.id],
   );
   const saved = await admin.autosave(action, {
     updatedAt: fills.getFill(beer.id).updatedAt,
@@ -166,7 +167,7 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
   assert.equal(taps.getFillMystery(beer.id).enabled, true);
   assert.match((await waiting())[0]!, new RegExp(`${SECRET}.*\\(mystery\\)$`, "u"));
   assert.equal((await admin.autosave(action, { mystery: "maybe" })).status, 422);
-  // Without JavaScript the same switch posts the opposite value.
+  // A page from before the update posts the opposite value.
   await admin.post(action, { mystery: "false" });
   assert.equal(taps.getFillMystery(beer.id).enabled, false);
   // The assign form turns it on with the assignment.

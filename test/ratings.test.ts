@@ -9,6 +9,7 @@ import { RatingsService } from "../src/features/ratings/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { filledKeg } from "./fixtures/keg-room-views.ts";
 import { beverageTab } from "./fixtures/beverage-views.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
@@ -191,22 +192,20 @@ void test("only Story projects likes and dislikes never appear publicly", async 
 
 void test("the operator sees and clears the ratings of a keg", async (context) => {
   const { rate, admin, ratings, tap, mysteryTap, fill, mystery, beverage } = await taproom(context);
-  const page = `/admin/keg-room/fills/${fill.id}`;
-  const cells = (html: string) =>
-    [
-      ...html.matchAll(
-        /<th scope="row">([^<]+)<\/th>\s*<td data-label="Guests">(\d+)<\/td>(?:\s*<td data-label="Rated blind">(\d+)<\/td>)?/gu,
-      ),
-    ].map(([, ...cell]) => cell.filter((value) => value !== undefined));
-  assert.match(await admin.get(page), /No ratings yet/u);
+  // admin-keg-room.spec.ts reads the table and "No ratings yet" on the page.
+  const shown = async () => (await filledKeg(admin, fill.id)).ratings;
+  assert.equal(await shown(), null);
   await rate(tap.id, "rating=love_it");
   await rate(tap.id, "rating=love_it");
   await rate(mysteryTap.id, "rating=good");
-  assert.deepEqual(cells(await admin.get(page)), [
-    ["Not for me", "0"],
-    ["Good", "0"],
-    ["Love it", "2"],
-  ]);
+  assert.deepEqual(await shown(), {
+    hasBlind: false,
+    rows: [
+      { label: "Not for me", named: 0, blind: 0 },
+      { label: "Good", named: 0, blind: 0 },
+      { label: "Love it", named: 2, blind: 0 },
+    ],
+  });
   const usage = await beverageTab(admin, beverage.id, "usage");
   assert.deepEqual(usage.ratings, {
     hasBlind: true,
@@ -225,7 +224,7 @@ void test("the operator sees and clears the ratings of a keg", async (context) =
   assert.equal(signedOut.status, 303);
   assert.equal(ratings.forFill(fill.id)[2]!.count, 2);
   await admin.post(clear, {});
-  assert.match(await admin.get(page), /No ratings yet/u);
+  assert.equal(await shown(), null);
   assert.equal(ratings.forFill(mystery.id)[1]!.count, 1);
   assert.match(await admin.get("/admin/logs"), /Pale Ale \(Keg 1\) guest ratings cleared/u);
 });
@@ -237,7 +236,7 @@ void test("deleting a Filled Keg names its ratings and deletes them", async (con
   await rate(mysteryTap.id, "rating=love_it");
   await fills.kickFill(fill.id, {});
   assert.match(
-    await admin.get(`/admin/keg-room/fills/${fill.id}`),
+    (await filledKeg(admin, fill.id)).deletion.impact ?? "",
     /This also deletes 2 guest ratings\./u,
   );
   fills.deleteFill(fill.id, {

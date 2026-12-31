@@ -346,6 +346,48 @@ export async function deleteBeverageFixture(page: Page, id: string, name: string
   expect(response.ok(), await response.text()).toBe(true);
 }
 
+/** Fills a new keg with a new beverage. `remove` takes all three away again. */
+export async function createFilledKegFixture(
+  page: Page,
+  kegNumber: number,
+  name: string,
+): Promise<{ beverageId: string; kegId: string; fillId: string; remove: () => Promise<void> }> {
+  const post = async <T>(path: string, data: object): Promise<T> => {
+    const response = await page.request.post(path, {
+      headers: { ...(await adminMutationHeaders(page)), "idempotency-key": crypto.randomUUID() },
+      data,
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()) as T;
+  };
+  const beverageId = await createBeverageFixture(page, { name });
+  const { keg } = await post<{ keg: { id: string } }>("/api/admin/kegs", {
+    kegNumber,
+    capacityMl: 18_927,
+  });
+  const { fill } = await post<{ fill: { id: string } }>("/api/admin/fills", {
+    beverageId,
+    kegId: keg.id,
+  });
+  return {
+    beverageId,
+    kegId: keg.id,
+    fillId: fill.id,
+    async remove() {
+      // A test may have kicked or deleted the Filled Keg already.
+      const view = await page.request.get(`/api/admin/fills/${fill.id}`);
+      if (view.ok() && ((await view.json()) as { fill: { state: string } }).fill.state !== "ended")
+        await post(`/api/admin/fills/${fill.id}/kick`, {});
+      await deleteBeverageFixture(page, beverageId, name);
+      const response = await page.request.delete(`/api/admin/kegs/${keg.id}`, {
+        headers: await adminMutationHeaders(page),
+        data: { confirmation: `Keg ${kegNumber}` },
+      });
+      expect(response.ok(), await response.text()).toBe(true);
+    },
+  };
+}
+
 export async function adminMutationHeaders(page: Page) {
   const response = await page.request.get("/api/admin/session");
   expect(response.ok()).toBe(true);

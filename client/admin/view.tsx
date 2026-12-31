@@ -109,6 +109,12 @@ export function AdminView<View extends object>({
     };
   }, [api, address, change, reads]);
 
+  // The browser looks for the address's section before this page has any.
+  const isShown = view !== undefined;
+  useEffect(() => {
+    if (isShown && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  }, [isShown]);
+
   function open(address: string, isReplaced = false) {
     const { pathname } = new URL(address, location.origin);
     if (isAdminPage(pathname) || /^\/[tk]\/\d+$/u.test(pathname)) route(address, isReplaced);

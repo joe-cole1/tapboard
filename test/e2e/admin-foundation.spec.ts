@@ -47,6 +47,8 @@ test("signed-in phone tags share the Admin stream and retry a stale CSRF token w
   let streams = 0;
   const attempts: string[] = [];
   page.on("request", (request) => {
+    // The page that signed in can still be opening its own.
+    if (new URL(request.frame().url()).pathname !== "/t/1") return;
     if (new URL(request.url()).pathname === "/api/admin/events") streams += 1;
   });
   await page.route("**/api/admin/taps/*/line-cleaned", async (route) => {

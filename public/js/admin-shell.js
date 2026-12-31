@@ -298,84 +298,10 @@ if (shell) {
         }, 2200);
     });
   });
-
-  // HTML drag enhancement for the On Deck queue. The server remains the
-  // source of truth and the visible Move up/down forms remain available.
-  document.querySelectorAll("[data-admin-reorder]").forEach((queue) => {
-    const list = queue.querySelector("[data-reorder-list]");
-    if (!(list instanceof HTMLElement)) return;
-    const form = queue.querySelector("[data-reorder-form]");
-    const input = form?.querySelector("[name=fillIds]");
-    const status = queue.querySelector("[data-reorder-status]");
-    const help = queue.querySelector("[data-reorder-help]");
-    if (help instanceof HTMLElement) help.hidden = false;
-    let dragging = null;
-    const items = () => [...list.querySelectorAll("[data-reorder-item]")];
-    const updateOrder = () => {
-      if (input)
-        input.value = items()
-          .map((node) => node.dataset.fillId)
-          .filter(Boolean)
-          .join(",");
-    };
-    items().forEach((item) => {
-      const handle = item.querySelector("[data-reorder-handle]");
-      if (!(handle instanceof HTMLElement) || !(item instanceof HTMLElement)) return;
-      handle.draggable = true;
-      handle.hidden = false;
-      handle.addEventListener("keydown", (event) => {
-        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-        event.preventDefault();
-        const sibling =
-          event.key === "ArrowUp" ? item.previousElementSibling : item.nextElementSibling;
-        if (!(sibling instanceof HTMLElement) || !sibling.matches("[data-reorder-item]")) return;
-        if (event.key === "ArrowUp") list.insertBefore(item, sibling);
-        else list.insertBefore(sibling, item);
-        updateOrder();
-        if (status) status.textContent = "Order changed. Saving…";
-        form?.requestSubmit();
-        handle.focus();
-      });
-      handle.addEventListener("dragstart", (event) => {
-        dragging = item;
-        item.classList.add("is-dragging");
-        event.dataTransfer?.setData("text/plain", item.dataset.fillId || "");
-        if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
-      });
-      handle.addEventListener("dragend", () => {
-        item.classList.remove("is-dragging");
-        dragging = null;
-      });
-      item.addEventListener("dragover", (event) => {
-        if (!dragging || dragging === item) return;
-        event.preventDefault();
-        const rect = item.getBoundingClientRect();
-        const after = event.clientY > rect.top + rect.height / 2;
-        list.insertBefore(dragging, after ? item.nextSibling : item);
-      });
-      item.addEventListener("drop", (event) => {
-        event.preventDefault();
-        if (!input || !form) return;
-        updateOrder();
-        if (status) status.textContent = "Order changed. Saving…";
-        form.requestSubmit();
-      });
-    });
-  });
-}
-
-for (const fallback of document.querySelectorAll("form[data-confirm] [data-confirm-fallback]")) {
-  const checkbox = fallback.querySelector('input[name="confirmKick"]');
-  if (!(checkbox instanceof HTMLInputElement)) continue;
-  checkbox.required = false;
-  fallback.hidden = true;
 }
 
 document.addEventListener("submit", (event) => {
   const form = event.target instanceof HTMLFormElement ? event.target : null;
   if (!form || !form.dataset.confirm) return;
-  const confirmed = window.confirm(form.dataset.confirm);
-  const checkbox = form.querySelector('input[name="confirmKick"]');
-  if (checkbox instanceof HTMLInputElement) checkbox.checked = confirmed;
-  if (!confirmed) event.preventDefault();
+  if (!window.confirm(form.dataset.confirm)) event.preventDefault();
 });

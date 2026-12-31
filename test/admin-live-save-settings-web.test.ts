@@ -12,6 +12,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { filledKeg } from "./fixtures/keg-room-views.ts";
 
 function seed(database: DatabaseConnection) {
   const beverages = createBeverageService(database);
@@ -46,11 +47,8 @@ void test("Filled Keg › Featured is a one-click switch that saves live", async
   const admin = await adminApp(context, database);
   const path = `/admin/fills/${active.id}/featured`;
 
-  const page = await admin.get(`/admin/keg-room/fills/${active.id}`);
-  const featured = form(page, path);
-  assert.match(featured, /data-autosave="submit"/u);
-  assert.match(featured, /role="switch" aria-checked="false"/u);
-  assert.match(featured, /name="featured" value="true"/u);
+  // admin-keg-room.spec.ts turns the switch on the page.
+  assert.equal((await filledKeg(admin, active.id)).inUse?.featured, false);
 
   const saved = await admin.autosave(path, {
     updatedAt: fills.getFill(active.id).updatedAt,
@@ -60,14 +58,14 @@ void test("Filled Keg › Featured is a one-click switch that saves live", async
   assert.deepEqual(saved.body.resource, { featured: true });
   assert.equal(saved.body.revision, fills.getFill(active.id).updatedAt);
   assert.equal(fills.getFill(active.id).featured, true);
-  assert.match(await admin.get(`/admin/keg-room/fills/${active.id}`), /aria-checked="true"/u);
+  assert.equal((await filledKeg(admin, active.id)).inUse?.featured, true);
 
   const invalid = await admin.autosave(path, { featured: "maybe" });
   assert.equal(invalid.status, 422);
   assert.ok((invalid.body.fields as Record<string, string>).featured);
   assert.equal(fills.getFill(active.id).featured, true);
 
-  // Without JavaScript the same switch posts the opposite value and lands back on the page.
+  // A page from before the update posts the opposite value and lands back on the page.
   assert.match(await admin.post(path, { featured: "false" }), /notice=/u);
   assert.equal(fills.getFill(active.id).featured, false);
 

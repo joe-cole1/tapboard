@@ -1,4 +1,4 @@
-import { readAction, registerView, actionForm } from "./views.ts";
+import { registerFollowUpAction, registerView } from "./views.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
@@ -393,60 +393,42 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
     view(tapService.getTap(params.id!), requestUrl(request).searchParams.get("next")),
   );
 
-  const swap = async (
-    form: Readonly<Record<string, string>>,
-    sessionId: string,
-    tapId: string,
-    record?: (body: { path: string; notice: string }) => void,
-  ) => {
-    const expectedFillId = form.current ? form.current : null;
-    const nextFillId = form.next === "none" ? null : (form.next ?? "");
-    if (nextFillId === "" || (nextFillId === null && expectedFillId === null))
-      invalidForm("Choose the keg that goes on.");
-    if (expectedFillId !== null && form.confirmKick !== "true")
-      invalidForm("Confirm that you want to kick this keg.");
-    let reply: { path: string; notice: string } | undefined;
-    await swapKeg(
-      dependencies,
-      tapId,
-      {
-        expectedFillId,
-        nextFillId,
-        lineCleaned: form.lineCleaned === "true",
-        mystery: form.mystery === "true",
-      },
-      { sessionId },
-      () => {
-        reply = {
-          path: tapTag(tapService.getTap(tapId).tapNumber),
-          notice:
-            nextFillId === null
-              ? "Keg kicked. The Tap is empty."
-              : `${fillLabel(fillService.getFill(nextFillId))} is on the Tap.`,
-        };
-        record?.(reply);
-      },
-    );
-    return reply!;
-  };
-
-  registerAdminAction(
+  registerFollowUpAction(
     dependencies,
     "/admin/taps/:id/swap",
     (params) => swapPath(params.id ?? ""),
-    (form, context, params) => swap(form, context.session.id, params.id!),
+    async (form, context, params, record) => {
+      const tapId = params.id!;
+      const expectedFillId = form.current ? form.current : null;
+      const nextFillId = form.next === "none" ? null : (form.next ?? "");
+      if (nextFillId === "" || (nextFillId === null && expectedFillId === null))
+        invalidForm("Choose the keg that goes on.");
+      if (expectedFillId !== null && form.confirmKick !== "true")
+        invalidForm("Confirm that you want to kick this keg.");
+      let reply: { path: string; notice: string } | undefined;
+      await swapKeg(
+        dependencies,
+        tapId,
+        {
+          expectedFillId,
+          nextFillId,
+          lineCleaned: form.lineCleaned === "true",
+          mystery: form.mystery === "true",
+        },
+        { sessionId: context.session.id },
+        () => {
+          reply = {
+            path: tapTag(tapService.getTap(tapId).tapNumber),
+            notice:
+              nextFillId === null
+                ? "Keg kicked. The Tap is empty."
+                : `${fillLabel(fillService.getFill(nextFillId))} is on the Tap.`,
+          };
+          record(reply);
+        },
+      );
+      return reply!;
+    },
+    "/api/admin/taps/:id/swap",
   );
-  dependencies.router.post("/api/admin/taps/:id/swap", async (request, response, params) => {
-    const { input, session } = await readAction(dependencies, request);
-    const form = actionForm(input);
-    const idempotency = dependencies.idempotency;
-    const reply = (body: { path: string; notice: string }) => ({ status: 200, body });
-    const result =
-      idempotency === undefined
-        ? reply(await swap(form, session.id, params.id!))
-        : await idempotency.runWithFollowUp(request, form, async (record) =>
-            reply(await swap(form, session.id, params.id!, (body) => record(reply(body)))),
-          );
-    sendJson(response, result.status, result.body);
-  });
 }

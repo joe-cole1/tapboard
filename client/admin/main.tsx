@@ -7,6 +7,7 @@ import { AdminClient, interrupted, requestMessage } from "./session.ts";
 import { PhoneTag } from "./PhoneTag.tsx";
 import { Beverages } from "./Beverages.tsx";
 import { Home } from "./Home.tsx";
+import { KegRoom } from "./KegRoom.tsx";
 import { Taps } from "./Taps.tsx";
 import { isAdminPage, withoutMessage } from "./navigation.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
@@ -27,7 +28,7 @@ const sections: readonly Section[] = [
   { path: "/admin", label: "Home" },
   { path: "/admin/taps", label: "Taps", Page: Taps },
   { path: "/admin/beverages", label: "Beverages", Page: Beverages },
-  { path: "/admin/keg-room", label: "Keg Room" },
+  { path: "/admin/keg-room", label: "Keg Room", Page: KegRoom },
   {
     path: "/admin/sections/events",
     label: "Events",

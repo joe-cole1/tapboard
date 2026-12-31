@@ -18,6 +18,7 @@ import {
 import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
 import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { kegRoom, newFilledKeg } from "./fixtures/keg-room-views.ts";
 import { NOT_ON_SCREEN } from "./fixtures/screen-words.ts";
 import { adminViewPath } from "./fixtures/admin-views.ts";
 import { beverageList, beverageTab, tasteForm } from "./fixtures/beverage-views.ts";
@@ -296,14 +297,17 @@ void test("each page's title names the record, the section and the site", async 
       assert.equal(tag.documentTitle, title, path);
       assert.equal(tag.header.title, h1, path);
     } else if (adminViewPath(path) !== null) {
-      // Lists and Add pages name themselves in the browser. admin-tap-pages.spec.ts and
-      // admin-beverage-pages.spec.ts read those, and the heading of every other Preact page.
+      // Lists and Add pages name themselves in the browser. admin-tap-pages.spec.ts,
+      // admin-beverage-pages.spec.ts and admin-keg-room.spec.ts read those, and the heading of
+      // every other Preact page.
       const view = JSON.parse(await room.admin.get(adminViewPath(path)!)) as {
         documentTitle?: string;
         header?: { title: string };
+        title?: string;
       };
       if (view.documentTitle !== undefined) assert.equal(view.documentTitle, title, path);
-      if (view.header !== undefined) assert.equal(view.header.title, h1, path);
+      const heading = view.header?.title ?? view.title;
+      if (heading !== undefined) assert.equal(heading, h1, path);
     } else {
       const html = await room.admin.get(path);
       assert.equal(titleOf(html), `${title} · Tapboard`, path);
@@ -319,7 +323,8 @@ void test("no page shows internal words, British spelling or metric field labels
   const found: string[] = [];
   for (const [path] of pages(room)) {
     const view = adminViewPath(path);
-    // admin-tap-pages.spec.ts and admin-beverage-pages.spec.ts read the words the browser adds.
+    // admin-tap-pages.spec.ts, admin-beverage-pages.spec.ts and admin-keg-room.spec.ts read the
+    // words the browser adds.
     const text =
       view === null
         ? visibleText(await room.admin.get(path))
@@ -338,8 +343,8 @@ void test("no page shows internal words, British spelling or metric field labels
 void test("each page has at most one main button, and Log out is never it", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   for (const [path] of pages(room)) {
-    // The Preact pages are checked in admin-foundation.spec.ts, admin-tap-pages.spec.ts and
-    // admin-beverage-pages.spec.ts.
+    // The Preact pages are checked in admin-foundation.spec.ts, admin-tap-pages.spec.ts,
+    // admin-beverage-pages.spec.ts and admin-keg-room.spec.ts.
     if (/^\/(t|k)\//u.test(path) || adminViewPath(path) !== null) continue;
     const html = await room.admin.get(path);
     // The Tap Wars page previews the public banner, whose results dialog opens over the page.
@@ -427,11 +432,7 @@ void test("Overview lists exactly the Taps that need attention, in the words of 
 void test("a Keg Room filter shows only its own section", async (context) => {
   const room = await taproom(context, openDatabase(":memory:"));
   const sections = async (query: string) =>
-    [
-      ...(await room.admin.get(`/admin/keg-room${query}`)).matchAll(
-        /id="keg-room-section-([a-z-]+)"/gu,
-      ),
-    ].map((match) => match[1]);
+    (await kegRoom(room.admin, query)).sections.map(({ id }) => id);
   assert.deepEqual(await sections(""), ["available", "on-deck", "on-tap"]);
   assert.deepEqual(await sections("?state=available"), ["available"]);
   assert.deepEqual(await sections("?state=on_deck"), ["on-deck"]);
@@ -444,8 +445,8 @@ void test("an empty list offers one way to add its first record", async (context
   const admin = await adminApp(context, openDatabase(":memory:"));
   const kegs = (await admin.get("/admin/keg-room/kegs")).split("<main")[1]!;
   assert.equal(kegs.split('href="/admin/keg-room/kegs/new"').length - 1, 1);
-  // The Preact pages add their one link in the browser. admin-tap-pages.spec.ts and
-  // admin-beverage-pages.spec.ts count it.
+  // The Preact pages add their one link in the browser. admin-tap-pages.spec.ts,
+  // admin-beverage-pages.spec.ts and admin-keg-room.spec.ts count it.
   const beverages = await beverageList(admin);
   assert.deepEqual(beverages.beverages, []);
   assert.notEqual(beverages.empty.title, "");
@@ -453,9 +454,10 @@ void test("an empty list offers one way to add its first record", async (context
   assert.deepEqual(none.taps, []);
   assert.notEqual(none.empty.title, "");
   assert.equal((await newTap(admin)).suggestedNumber, 1);
-  const fill = await admin.get("/admin/keg-room/fills/new");
-  assert.match(fill, /href="\/admin\/beverages\/new"[^>]*>Add beverage</u);
-  assert.match(fill, /href="\/admin\/keg-room\/kegs\/new"[^>]*>Add Keg</u);
+  assert.deepEqual((await newFilledKeg(admin)).missing?.actions, [
+    { label: "Add beverage", href: "/admin/beverages/new", primary: true },
+    { label: "Add Keg", href: "/admin/keg-room/kegs/new", primary: false },
+  ]);
   const board = publicBootstrap(await admin.get("/")).data;
   assert.equal(board.page, "dashboard");
   if (board.page === "dashboard") assert.deepEqual(board.dashboard.taps, []);

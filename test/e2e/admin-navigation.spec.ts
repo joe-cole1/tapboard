@@ -198,6 +198,8 @@ test("tabs are real links that mark the current page, with and without JavaScrip
         ["/admin/display", "Display", "This display", /\/admin\/display\/this-display$/u],
         ["/admin/logs", "Logs", "Retention", /\/admin\/logs\/retention$/u],
       ] as const) {
+        // Keg Room is a Preact page, which needs JavaScript.
+        if (!javaScriptEnabled && start === "/admin/keg-room") continue;
         await page.goto(start);
         const tabs = page.getByRole("navigation", { name: `${section} pages`, exact: true });
         await tabs.getByRole("link", { name: tab, exact: true }).click();

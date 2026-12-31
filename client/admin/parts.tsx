@@ -18,9 +18,13 @@ export function Tabs({ tabs }: { tabs: PageTabs }) {
       <ul class="tabs__list">
         {tabs.items.map((item) => (
           <li key={item.href}>
-            <a class="tabs__link" href={item.href} aria-current={item.current ? "page" : undefined}>
+            <AdminLink
+              class="tabs__link"
+              href={item.href}
+              current={item.current ? "page" : undefined}
+            >
               {item.label}
-            </a>
+            </AdminLink>
           </li>
         ))}
       </ul>

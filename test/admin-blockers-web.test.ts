@@ -17,6 +17,7 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { filledKeg } from "./fixtures/keg-room-views.ts";
 import { beverageTab } from "./fixtures/beverage-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
@@ -205,15 +206,17 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   const active = fill("Sentence Stout");
   const admin = await adminApp(context, database);
 
-  const activeHtml = await admin.get(`/admin/keg-room/fills/${active.id}`);
-  const activeDelete = section(activeHtml, "delete-filled-keg");
-  assert.deepEqual(blockers(activeDelete), [
-    {
-      text: "This Filled Keg is still in use, so it can't be deleted. Kick it first →",
-      href: "#filled-keg-lifecycle",
-    },
-  ]);
-  assert.doesNotMatch(activeDelete, /<form/u);
+  // admin-keg-room.spec.ts reads the blocker, and the missing form, on the page.
+  assert.deepEqual((await filledKeg(admin, active.id)).deletion, {
+    blockers: [
+      {
+        text: "This Filled Keg is still in use, so it can't be deleted.",
+        linkLabel: "Kick it first",
+        href: "#filled-keg-lifecycle",
+      },
+    ],
+    impact: null,
+  });
 
   const beverageDelete = await beverageTab(admin, active.beverageId, "delete");
   assert.equal(
@@ -237,13 +240,9 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   );
 
   await admin.post(`/admin/fills/${active.id}/kick`, { confirmKick: "true" });
-  const endedDelete = section(
-    await admin.get(`/admin/keg-room/fills/${active.id}`),
-    "delete-filled-keg",
-  );
-  assert.deepEqual(blockers(endedDelete), []);
-  assert.match(endedDelete, /<summary>Delete Filled Keg<\/summary>/u);
-  assert.match(endedDelete, /class="confirm-prompt__value">Sentence Stout — Keg 1</u);
+  const ended = await filledKeg(admin, active.id);
+  assert.deepEqual(ended.deletion.blockers, []);
+  assert.equal(ended.fill.confirmationLabel, "Sentence Stout — Keg 1");
 
   const endedKegDelete = section(
     await admin.get(`/admin/keg-room/kegs/${active.kegId}`),

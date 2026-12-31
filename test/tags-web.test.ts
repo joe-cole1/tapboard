@@ -5,6 +5,7 @@ import { createKegService } from "../src/features/kegs/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { noonOn } from "../src/shared/time-zone.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { newFilledKeg } from "./fixtures/keg-room-views.ts";
 import { tapSwap, tapTab } from "./fixtures/tap-views.ts";
 
 const message = (location: string, kind: "notice" | "error") =>
@@ -206,7 +207,9 @@ void test("a kicked keg says it isn't clean until that is logged, and can be fil
   assert.match(await page(), /Not cleaned since Porter/u);
   assert.match(await f.admin.get("/admin/keg-room/kegs"), /Not cleaned since Porter/u);
   assert.match(await f.admin.get("/api/admin/tags/keg/1"), /Keg cleaned/u);
-  assert.match(await f.admin.get(`/admin/keg-room/fills/new?keg=${f.keg[1]}`), /selected/u);
+  const chosen = await newFilledKeg(f.admin, `?keg=${f.keg[1]}`);
+  assert.equal(chosen.chosenKegId, f.keg[1]);
+  assert.ok(chosen.kegs.some(({ id }) => id === f.keg[1]));
   // Any spelling of the word in the free-text form counts; other work doesn't.
   await f.admin.post(`/admin/kegs/${f.keg[1]}/maintenance`, { maintenanceType: "New lid" });
   assert.match(await page(), /Not cleaned since/u);

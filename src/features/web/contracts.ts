@@ -181,20 +181,34 @@ export type RegisterBeveragePagesDependencies = Pick<
   Partial<Pick<WebRouteDependencies, "liveUpdates">>;
 export type RegisterKegRoomPagesDependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
+  | "idempotency"
   | "authService"
   | "beverageService"
+  | "canonicalOrigin"
   | "dashboardService"
   | "displayService"
   | "fillService"
   | "forecastService"
+  | "kegService"
+  | "logger"
+  | "router"
+  | "tapService"
+  | "ratingsService"
+> &
+  Partial<Pick<WebRouteDependencies, "liveUpdates">>;
+export type RegisterKegPagesDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "dashboardService"
+  | "displayService"
+  | "fillService"
   | "canonicalOrigin"
   | "kegService"
   | "logger"
   | "maintenanceService"
   | "renderer"
   | "router"
-  | "tapService"
-  | "ratingsService"
 >;
 export type RegisterTapPagesDependencies = Pick<
   WebRouteDependencies,
@@ -327,18 +341,26 @@ export type RegisterBeverageMutationsDependencies = Pick<
 >;
 export type RegisterKegRoomMutationsDependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
+  | "idempotency"
   | "authService"
   | "canonicalOrigin"
   | "fillService"
+  | "logger"
+  | "ratingsService"
+  | "router"
+  | "tapService"
+>;
+export type RegisterKegMutationsDependencies = Pick<
+  WebRouteDependencies,
+  | "authService"
+  | "canonicalOrigin"
+  | "displayService"
   | "kegService"
   | "logger"
   | "maintenanceService"
-  | "router"
-  | "tapService"
-  | "ratingsService"
-  | "beverageService"
-  | "displayService"
   | "renderer"
+  | "router"
 >;
 export type RegisterTapMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -402,10 +424,6 @@ export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageSer
 export type ConnectionStateDependencies = Pick<WebRouteDependencies, "displayService">;
 export type RequireOutboundServiceDependencies = Pick<WebRouteDependencies, "outboundService">;
 export type RenderAdminDependencies = Pick<WebRouteDependencies, "displayService" | "renderer">;
-export type RenderNewFillDependencies = Pick<
-  WebRouteDependencies,
-  "beverageService" | "displayService" | "fillService" | "kegService" | "renderer"
->;
 export type RegisterConnectionMappingDependencies = Pick<
   WebRouteDependencies,
   | "authService"

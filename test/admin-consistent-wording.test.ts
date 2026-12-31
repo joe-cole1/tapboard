@@ -13,6 +13,7 @@ import { filterForm, timestampLabel } from "../src/features/web/admin/presentati
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { kegRoom } from "./fixtures/keg-room-views.ts";
 import { beverageList, newBeverage } from "./fixtures/beverage-views.ts";
 import { tapList } from "./fixtures/tap-views.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
@@ -96,12 +97,7 @@ void test("a filter form offers Clear only while filtered and marks the current 
 void test("every list filter renders one Apply button and the same form", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  for (const path of [
-    "/admin/keg-room",
-    "/admin/keg-room/kegs",
-    "/admin/logs",
-    "/admin/connections",
-  ]) {
+  for (const path of ["/admin/keg-room/kegs", "/admin/logs", "/admin/connections"]) {
     const html = await admin.get(path);
     const forms = html.match(/<form class="form filter-form"[\s\S]*?<\/form>/gu) ?? [];
     assert.equal(forms.length, 1, path);
@@ -117,6 +113,8 @@ void test("every list filter renders one Apply button and the same form", async 
   assert.deepEqual([beverages.action, beverages.clearHref], ["/admin/beverages", null]);
   assert.equal((await beverageList(admin, "?q=ipa")).filter.clearHref, "/admin/beverages");
   assert.equal((await tapList(admin)).filter.clearHref, null);
+  assert.equal((await kegRoom(admin)).filter.clearHref, null);
+  assert.equal((await kegRoom(admin, "?state=on_tap")).filter.clearHref, "/admin/keg-room");
   const retired = (await tapList(admin, "?state=retired")).filter;
   assert.equal(retired.clearHref, "/admin/taps");
   assert.deepEqual(

@@ -151,6 +151,40 @@ export function registerFormAction(
   });
 }
 
+/**
+ * Like `registerFormAction`, for an action that goes on after its write, such as telling
+ * Brewfather. `handler` calls `record` inside that write with the reply that a retry gets.
+ */
+export function registerFollowUpAction(
+  dependencies: ViewDependencies,
+  path: string,
+  returnPath: Parameters<typeof registerAdminAction>[2],
+  handler: (
+    form: Params,
+    context: AdminContext,
+    params: Params,
+    record: (reply: AdminActionResult) => void,
+  ) => Promise<AdminActionResult>,
+  apiPath = "/api" + path.replace(/\/([^/]+)$/u, "/actions/$1"),
+): void {
+  registerAdminAction(dependencies, path, returnPath, (form, context, params) =>
+    handler(form, context, params, () => undefined),
+  );
+  dependencies.router.post(apiPath, async (request, response, params) => {
+    const context = await readAction(dependencies, request);
+    const form = actionForm(context.input);
+    const reply = (body: AdminActionResult) => ({ status: 200, body: { ...body } });
+    const { idempotency } = dependencies;
+    const result =
+      idempotency === undefined
+        ? reply(await handler(form, context, params, () => undefined))
+        : await idempotency.runWithFollowUp(request, form, async (record) =>
+            reply(await handler(form, context, params, (body) => record(reply(body)))),
+          );
+    sendJson(response, result.status, result.body);
+  });
+}
+
 export async function readAction(
   dependencies: ViewDependencies,
   request: IncomingMessage,
