@@ -27,7 +27,7 @@ import type { JudgingPage, RecoveryPage } from "../../shared/web/party.ts";
 import { DISCUSSION_SPREAD } from "../../shared/judging/scoring.ts";
 import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
-import { evaluationView } from "./judging-view.ts";
+import { judgeEditor } from "./judging-view.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
 
 type Dependencies = Pick<
@@ -251,7 +251,7 @@ export function registerUnifiedParties(d: Dependencies) {
     const suggestions = [...new Set([...tinted, ...common])];
     const editor =
       guest.entry &&
-      evaluationView(
+      judgeEditor(
         guest.entry,
         guest.evaluation,
         guest.revision,
@@ -288,13 +288,7 @@ export function registerUnifiedParties(d: Dependencies) {
           blocked: guest.blocked,
           receipt: guest.participant && String(guest.participant.receipt).padStart(3, "0"),
           entry: guest.entry && entryView(guest.entry, guest.mystery),
-          editor: editor && {
-            ...editor,
-            judge: editor.judge && {
-              displayName: editor.judge.displayName,
-              status: editor.judge.status,
-            },
-          },
+          editor,
           hasSheet: !!guest.evaluation,
           showScoreForm,
           scoring: guest.scoring,

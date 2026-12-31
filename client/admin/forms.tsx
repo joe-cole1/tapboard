@@ -235,9 +235,8 @@ export function useAction({
       if (!(failure instanceof AdminRequestError)) return;
       setFieldErrors(failure.error.fields ?? {});
       setIsConflict(failure.status === 409);
-      if (failure.status === 409) {
-        // The page shows something that is no longer so, also for a record without a revision.
-        if (failure.error.revision !== undefined) stale?.();
+      if (failure.status === 409 && failure.error.revision !== undefined) {
+        stale?.();
         refresh();
       }
     } finally {
@@ -729,25 +728,5 @@ export function Toggle({
     </div>
   ) : (
     field
-  );
-}
-
-/**
- * An option whose `selected` attribute stays the server's choice while the operator picks
- * another. A plain `selected` prop would move the operator's own pick instead.
- */
-export function Choice({
-  value,
-  selected,
-  children,
-}: {
-  value: string;
-  selected: boolean;
-  children: ComponentChildren;
-}) {
-  return (
-    <option value={value} {...({ defaultSelected: selected } as object)}>
-      {children}
-    </option>
   );
 }

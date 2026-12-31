@@ -4,8 +4,10 @@ import type {
   PartySummary,
   SoloSummary,
 } from "../../src/shared/web/admin-events.ts";
-import { AdminLink, Badge, Breadcrumb, Field, primary, secondary } from "./forms.tsx";
+import { AdminLink, Badge, Breadcrumb, danger, Field, primary, secondary } from "./forms.tsx";
 import { FilterForm, Section, Tabs } from "./parts.tsx";
+import { SoloJudging } from "./SoloJudging.tsx";
+import { removeDraft, unfinishedSheets } from "./sheet-drafts.ts";
 import { AdminView, EVENTS, useOpen, type PageProps } from "./view.tsx";
 
 interface Start {
@@ -38,17 +40,17 @@ const TASTINGS: ListText = {
 
 const JUDGING: ListText = {
   title: "BJCP Judging",
-  intro: "Score a beverage on a BJCP scoresheet, with a party of judges or alone.",
+  intro: "Score a beverage on a BJCP scoresheet, with other judges or alone.",
   starts: [
     {
-      label: "Start judging party",
+      label: "Start judging session",
       href: (id) => `/admin/tasting-parties?beverage=${id}&structured=1`,
     },
   ],
   parties: {
-    active: "Open judging and reviews",
-    none: "No judging is open or waiting for review.",
-    past: "Finished judging",
+    active: "Open sessions and reviews",
+    none: "No judging session is open or waiting for review.",
+    past: "Finished sessions",
     answers: "Scoresheets",
   },
 };
@@ -65,6 +67,7 @@ export function Tastings(page: PageProps) {
 }
 
 export function Judging(page: PageProps) {
+  if (/^\/admin\/tastings\/solo\/./u.test(page.path)) return <SoloJudging {...page} />;
   return <EventList page={page} text={page.path.endsWith("/solo") ? SOLO : JUDGING} />;
 }
 
@@ -85,6 +88,7 @@ function EventList({ page, text }: { page: PageProps; text: ListText }) {
           <Tabs tabs={tabs} />
           {beverages && <StartForm beverages={beverages} starts={text.starts} />}
           {filter && <FilterForm filter={filter} />}
+          {solo && beverages && <Unfinished beverages={beverages} />}
           {parties && (
             <Section
               id="event-parties"
@@ -221,6 +225,54 @@ function Parties({ parties, text }: { parties: readonly PartySummary[]; text: Li
         ))}
       </tbody>
     </table>
+  );
+}
+
+/** Sheets that were started in this browser and never submitted. */
+function Unfinished({ beverages }: { beverages: NonNullable<EventListView["beverages"]> }) {
+  const [sheets, setSheets] = useState(unfinishedSheets);
+  // The other workspace keeps its sheets in the same browser.
+  const names = new Map(beverages.map(({ id, name }) => [id, name]));
+  const here = sheets.flatMap(({ values, ...sheet }) => {
+    const name = names.get(values.beverage ?? "");
+    return name === undefined ? [] : [{ ...sheet, values, name }];
+  });
+  if (here.length === 0) return null;
+  return (
+    <Section
+      id="event-unfinished"
+      title="Unfinished on this device"
+      badge={{ label: String(here.length) }}
+    >
+      <ul class="stack">
+        {here.map(({ id, at, values, name }) => {
+          const query = new URLSearchParams({
+            beverage: values.beverage!,
+            ...(values.fill ? { fill: values.fill } : {}),
+            format: values.format!,
+            styleId: values.styleId!,
+            evaluation: id,
+          });
+          return (
+            <li class="cluster" key={id}>
+              <AdminLink href={`/admin/tastings/solo/start?${query.toString()}`}>{name}</AdminLink>
+              <span class="muted">Last changed {new Date(at).toLocaleString()}</span>
+              <button
+                type="button"
+                class={danger}
+                onClick={() => {
+                  if (!window.confirm(`Discard the unfinished scoresheet for ${name}?`)) return;
+                  removeDraft(`solo:${id}:0`);
+                  setSheets(unfinishedSheets());
+                }}
+              >
+                Discard<span class="sr-only"> the scoresheet for {name}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
   );
 }
 

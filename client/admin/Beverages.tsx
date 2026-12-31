@@ -15,11 +15,11 @@ import {
   AdminLink,
   Badge,
   Breadcrumb,
-  Choice,
   Field,
   secondary,
   type FormBindings,
 } from "./forms.tsx";
+import { Choice } from "../shared/components/Choice.tsx";
 import { FilterForm, Pagination, Section, openRow } from "./parts.tsx";
 import { SavedTasting, Taste } from "./Taste.tsx";
 import { AdminView, type PageProps } from "./view.tsx";

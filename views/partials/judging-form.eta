@@ -38,7 +38,7 @@
           <% for(let point=0;point<=category.max;point++){ %><option value="<%= point %>"<% if(String(score)===String(point)){ %> selected<% } %>><%= point %> / <%= category.max %></option><% } %>
         </select>
       </label>
-      <div data-score-interface hidden>
+      <div class="judging-scale" data-score-interface hidden>
         <div class="judging-scale-heading">
           <output aria-hidden="true" data-score-value>Unanswered</output>
           <button type="button" class="button button--secondary" aria-label="Clear <%= category.label %> score" data-clear-score hidden>Clear</button>

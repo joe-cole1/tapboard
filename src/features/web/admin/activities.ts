@@ -99,7 +99,7 @@ export function registerActivities(d: WebRouteDependencies) {
                   options: [
                     { value: "", label: "Anyone" },
                     { value: "solo", label: "One judge alone" },
-                    { value: "party", label: "A party of judges" },
+                    { value: "party", label: "A judging session" },
                   ],
                 },
               ]

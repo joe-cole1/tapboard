@@ -14,6 +14,7 @@ import { MysteryTaps } from "./MysteryTaps.tsx";
 import { Taps } from "./Taps.tsx";
 import { TapWars } from "./TapWars.tsx";
 import { isAdminPage, withoutMessage } from "./navigation.ts";
+import { dropOldSheets } from "./sheet-drafts.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
 import { AdminLink, primary, secondary } from "./forms.tsx";
 import { PinEntry } from "../shared/components/PinEntry.tsx";
@@ -458,6 +459,7 @@ if (root?.dataset.area === "admin" && initial?.textContent) {
   initial.remove();
   root.replaceChildren();
   const api = new AdminClient(bootstrap);
+  dropOldSheets();
   render(
     <LocationProvider scope="/admin">
       <AdminShell

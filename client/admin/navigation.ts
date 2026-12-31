@@ -7,6 +7,7 @@ const PAGES = [
   /^\/admin\/keg-room(?:\/fills\/[^/]+|\/kegs(?:\/[^/]+(?:\/weigh)?)?)?$/u,
   /^\/admin\/(?:tap-wars|mystery-taps)$/u,
   /^\/admin\/(?:tastings|judging)(?:\/(?:solo|history))?$/u,
+  /^\/admin\/tastings\/solo\/[^/]+$/u,
 ];
 
 export const isAdminPage = (path: string): boolean => PAGES.some((page) => page.test(path));

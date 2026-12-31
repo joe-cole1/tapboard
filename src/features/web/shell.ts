@@ -78,7 +78,7 @@ export function renderShell(
     ...(prefs || admin ? ["/assets/css/dashboard.css"] : []),
     ...(admin || page === "login" ? ["/assets/css/admin.css"] : []),
     ...(admin ? ["/assets/css/admin-console.css"] : []),
-    ...(page === "judging" ? ["/assets/css/judging.css"] : []),
+    ...(page === "judging" || admin ? ["/assets/css/judging.css"] : []),
     ...assets.styles,
   ];
   const simulation = bootstrap.workspace === "simulation";

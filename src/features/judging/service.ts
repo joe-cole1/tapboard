@@ -86,6 +86,10 @@ export class JudgingService {
     return this.#repo.soloHistory();
   }
 
+  isSaved(id: string) {
+    return this.#repo.evaluation(id) !== undefined;
+  }
+
   solo(id: string) {
     const evaluation = this.#repo.evaluation(id);
     if (!evaluation?.snapshot?.entry || evaluation.partyId) missingJudging();

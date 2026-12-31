@@ -191,7 +191,7 @@ const ADMIN_TABS = {
   judging: {
     label: "BJCP Judging",
     items: [
-      { label: "Parties", href: "/admin/judging" },
+      { label: "Sessions", href: "/admin/judging" },
       { label: "Solo", href: "/admin/judging/solo" },
       { label: "History", href: "/admin/judging/history" },
     ],

@@ -3,6 +3,7 @@ import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import type { ReadFormOptions } from "../../../infrastructure/http/form.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError, isApplicationError, type StaleRecord } from "../../../shared/errors.ts";
+import { validationError } from "../../../shared/validation.ts";
 import { requireAdminMutation, requireWorkspace } from "../../admin-api/guards.ts";
 import { sendMutation } from "../../admin-api/idempotency.ts";
 import { requireSession } from "../../auth/http.ts";
@@ -46,6 +47,10 @@ export function actionForm(input: unknown): Params {
   return autosaveFieldStrings(body, Object.keys(body));
 }
 
+/** The revision that a form was read at, under the name its own service gives it. */
+const basedOn = (form: Params): string | undefined =>
+  form.updatedAt ?? form.expectedRevision ?? form.expectedVersion;
+
 interface FormActionOptions {
   notice?: string;
   autosave?: Parameters<typeof registerAdminAction>[6];
@@ -68,14 +73,14 @@ function explainRefusal(
 ): unknown {
   if (!isApplicationError(error)) return error;
   const { category, code, clientMessage } = error;
-  if (category === "conflict" && form.updatedAt !== undefined && record !== undefined) {
+  if (category === "conflict" && basedOn(form) !== undefined && record !== undefined) {
     let stale: StaleRecord;
     try {
       stale = record(params);
     } catch {
       return error;
     }
-    return String(stale.revision) === form.updatedAt
+    return String(stale.revision) === basedOn(form)
       ? error
       : new ApplicationError({ category, code, clientMessage, stale });
   }
@@ -122,6 +127,8 @@ export function registerFormAction(
       options.autosave?.maxBytes ?? options.maxBytes,
     );
     const form = actionForm(context.input);
+    if (Object.keys(form).length > (options.form?.maxFields ?? Infinity))
+      throw validationError("_form", "The form has too many fields.");
     const reply = (result: AdminActionResult | void) => ({
       status: 200,
       body: {

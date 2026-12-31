@@ -6,7 +6,7 @@ import type {
   PartyComparison,
   RecoveryPage,
 } from "../../src/shared/web/party.ts";
-import { Entry, JudgingForm, JudgingReadout } from "./JudgingForm.tsx";
+import { Entry, JudgingForm, JudgingReadout } from "../shared/JudgingForm.tsx";
 
 function capitalize(word: string) {
   return (word[0]?.toUpperCase() ?? "") + word.slice(1);

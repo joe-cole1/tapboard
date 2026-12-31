@@ -13,6 +13,7 @@ import {
   SERVING_FORMATS,
   classification,
 } from "../../shared/judging/scoring.ts";
+import type { JudgeEditor } from "../../shared/web/party.ts";
 import type {
   Evaluation,
   JudgingEntry,
@@ -112,4 +113,10 @@ export function evaluationView(
     bands: QUALITY_BANDS,
     courtesy: COURTESY_MINIMUM,
   };
+}
+
+/** A sheet for a page's data. It names its judge; the rest of the profile is only for a print. */
+export function judgeEditor(...input: Parameters<typeof evaluationView>): JudgeEditor {
+  const { judge, ...editor } = evaluationView(...input);
+  return { ...editor, judge: judge && { displayName: judge.displayName, status: judge.status } };
 }

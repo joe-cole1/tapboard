@@ -31,7 +31,7 @@ test("blind scoring, independent publication, lost first response and shared-dev
     const form = admin.getByRole("form", { name: "Start" });
     const option = form.locator("option").filter({ hasText: "E2E Pale Ale" }).first();
     await form.getByLabel("Beverage").selectOption((await option.getAttribute("value")) ?? "");
-    await form.getByRole("button", { name: "Start judging party" }).click();
+    await form.getByRole("button", { name: "Start judging session" }).click();
     await admin.getByLabel("Judging style").selectOption("18B");
     await admin.getByRole("button", { name: "Set judging style" }).click();
     const setup = admin.locator('form[method="post"][action="/admin/tasting-parties"]').first();

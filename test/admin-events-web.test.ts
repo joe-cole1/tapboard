@@ -11,7 +11,14 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import { combineWithCasual } from "./fixtures/combined-party.ts";
-import { eventList, eventsViewPath, mysteryTaps, tapWars } from "./fixtures/events-views.ts";
+import {
+  eventList,
+  eventsViewPath,
+  mysteryTaps,
+  soloSheet,
+  soloStart,
+  tapWars,
+} from "./fixtures/events-views.ts";
 
 function services() {
   const database = openDatabase(":memory:");
@@ -230,4 +237,125 @@ void test("Tastings and BJCP Judging list their own parties, and an older party 
     [`/admin/tastings/solo?beverage=${beverage}&start=solo`, `/admin/beverages/${beverage}/taste`],
   ] as const)
     assert.deepEqual(JSON.parse(await admin.get(eventsViewPath(from)!)), { moved: to });
+});
+
+const sheetFields = (overall = "8"): Record<string, string> => ({
+  displayName: "Solo Judge",
+  email: "solo-judge@example.test",
+  bjcpId: "SOLO42",
+  "score.aroma": "9",
+  "score.appearance": "3",
+  "score.flavor": "16",
+  "score.mouthfeel": "4",
+  "score.overall": overall,
+  "observation.overall": "Balanced finish.",
+});
+
+void test("a solo scoresheet records its keg at the first save, keeps revisions, and explains a stale save", async (context) => {
+  const { database, onTap } = services();
+  const porter = onTap(1, "Solo Porter").beer;
+  const lager = onTap(2, "Solo Lager").beer;
+  const admin = await adminApp(context, database);
+  const beverage = porter.beverageId;
+
+  const { fillId, setup, editor } = await soloStart(admin, `beverage=${beverage}&format=beer`);
+  assert.equal(fillId, porter.id);
+  assert.equal(setup.format, "beer");
+  const chosen = await soloStart(admin, `beverage=${beverage}&format=mead&styleId=M1A`);
+  assert.equal(chosen.setup.style?.id, "M1A");
+  assert.equal(chosen.editor?.scoring.categories.length, 4);
+  // An untyped drink suggests no style, so there is no sheet yet.
+  assert.equal(editor, null);
+
+  const id = randomUUID();
+  const save = (fields: Record<string, string>, key = randomUUID() as string) =>
+    admin.api("POST", `/api/admin/tastings/solo/${id}/actions/save`, fields, {
+      "idempotency-key": key,
+    });
+  const first = {
+    beverage,
+    fill: porter.id,
+    format: "beer",
+    styleId: "18B",
+    serving: "Draft",
+    entryNumber: "7",
+    submissionId: randomUUID() as string,
+    expectedRevision: "0",
+    ...sheetFields(),
+  };
+  const refused = async (fields: Record<string, string>) => (await save(fields)).status;
+  assert.equal(await refused({ ...first, fill: lager.id }), 400);
+  assert.equal(await refused({ ...first, "score.aroma": "13" }), 400);
+  const tooMany = Object.fromEntries(Array.from({ length: 151 }, (_, index) => [`x${index}`, "1"]));
+  assert.equal(await refused({ ...first, ...tooMany }), 400);
+  assert.equal((await eventList(admin, "/admin/judging/solo")).solo?.length, 0);
+
+  // The longest sheet is well over the usual limit of a JSON body.
+  const long = {
+    ...first,
+    "observation.aroma": "A".repeat(4000),
+    "observation.flavor": "ü".repeat(4000),
+  };
+  const second = {
+    ...long,
+    "observation.mouthfeel": "M".repeat(4000),
+    "observation.appearance": "P".repeat(4000),
+  };
+  const key = randomUUID();
+  const saved = await save(second, key);
+  assert.equal(saved.status, 200, saved.body);
+  assert.deepEqual(JSON.parse(saved.body), {
+    path: `/admin/tastings/solo/${id}`,
+    notice: "Evaluation saved.",
+  });
+  // The answer was lost: the page repeats the request, or the judge submits again after a reload.
+  assert.deepEqual(await save(second, key), saved);
+  assert.equal((await save(second)).status, 200);
+  const view = await soloSheet(admin, id);
+  assert.deepEqual(
+    [view.history, view.editor.revision, view.editor.total, view.beverage.name],
+    [[{ revision: 1, total: 40 }], 1, 40, "Solo Porter"],
+  );
+  assert.deepEqual(view.context.slice(1, 3), [
+    ["Filled Keg", "Keg 1"],
+    ["Tap", "Tap 1"],
+  ]);
+  assert.deepEqual(
+    JSON.parse(
+      await admin.get(
+        eventsViewPath(`/admin/tastings/solo/start?beverage=${beverage}&evaluation=${id}`)!,
+      ),
+    ),
+    { moved: `/admin/tastings/solo/${id}` },
+  );
+
+  const edit = { beverage, submissionId: randomUUID(), expectedRevision: "1", ...sheetFields("5") };
+  assert.equal((await save(edit)).status, 200);
+  // Another device still shows revision 1.
+  const stale = await save({ ...edit, submissionId: randomUUID(), ...sheetFields("10") });
+  assert.equal(stale.status, 409);
+  const { error } = JSON.parse(stale.body) as {
+    error: { revision: number; current: { total: number } };
+  };
+  assert.deepEqual([error.revision, error.current.total], [2, 37]);
+
+  const older = await soloSheet(admin, id, "?revision=1");
+  assert.deepEqual([older.older?.revision, older.older?.total, older.editor.total], [1, 40, 37]);
+  // The page names the judge. What identifies them further is only on a print that asks for it.
+  for (const text of [JSON.stringify([view, older]), stale.body]) {
+    assert.doesNotMatch(text, /solo-judge@example\.test|SOLO42/u);
+  }
+  assert.match(
+    await admin.get(`/admin/tastings/solo/${id}/print?email=1`),
+    /solo-judge@example\.test/u,
+  );
+  // A page from before the update still posts its form.
+  const posted = await admin.post(`/admin/tastings/solo/${id}`, {
+    ...edit,
+    submissionId: randomUUID(),
+    expectedRevision: "2",
+    ...sheetFields("1"),
+  });
+  assert.equal(posted, `/admin/tastings/solo/${id}?notice=Evaluation%20saved.`);
+  assert.equal((await soloSheet(admin, id)).editor.total, 33);
 });

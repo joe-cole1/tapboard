@@ -9,7 +9,6 @@ import {
   AdminLink,
   Badge,
   Breadcrumb,
-  Choice,
   danger,
   Field,
   primary,
@@ -17,6 +16,7 @@ import {
   Toggle,
   type FormBindings,
 } from "./forms.tsx";
+import { Choice } from "../shared/components/Choice.tsx";
 import {
   Blockers,
   Confirmation,

@@ -1,5 +1,20 @@
 import type { ComponentChildren } from "preact";
+import { useLayoutEffect, useRef } from "preact/hooks";
+import { Choice } from "./components/Choice.tsx";
 import type { EntryView, JudgeEditor, JudgingPage } from "../../src/shared/web/party.ts";
+
+/** What the page does for a sheet in the console. The guest page's sheet is run by `judging.js`. */
+export interface SheetControl {
+  /** Each category's score as it stands. An empty one is unanswered. */
+  readonly scores: Readonly<Record<string, string>>;
+  readonly score: (category: string, value: string) => void;
+  readonly edited: () => void;
+  readonly submit: () => void;
+  readonly pending: boolean;
+  readonly profile: { readonly isSaved: boolean; readonly clear: () => void };
+  /** What the last save said, above its button. */
+  readonly status: ComponentChildren;
+}
 
 export function Entry({ entry }: { readonly entry: EntryView }) {
   const format =
@@ -84,12 +99,12 @@ function Select({
   return (
     <label class="field">
       {label}
-      <select name={name} defaultValue={value ?? ""}>
+      <select name={name}>
         <option value="">{placeholder}</option>
         {options.map((option) => (
-          <option value={option} key={option}>
+          <Choice value={option} selected={option === value} key={option}>
             {option}
-          </option>
+          </Choice>
         ))}
       </select>
     </label>
@@ -125,19 +140,136 @@ function Notes({
   );
 }
 
+/** The keys that move a slider, so also the ones that can choose the zero it already shows. */
+const SLIDER_KEYS = /^(?:Home|End|Arrow(?:Left|Right|Up|Down)|Page(?:Up|Down))$/u;
+
+function CategoryScale({
+  label,
+  max,
+  value = "",
+  change,
+}: {
+  readonly label: string;
+  readonly max: number;
+  readonly value?: string | undefined;
+  readonly change?: ((value: string) => void) | undefined;
+}) {
+  const scale = useRef<HTMLInputElement>(null);
+  const unanswered = value === "";
+  useLayoutEffect(() => {
+    if (change) scale.current?.setCustomValidity(unanswered ? "Choose a whole-point score." : "");
+  }, [unanswered]);
+  const step = (by: number) =>
+    change && (() => change(String(Math.max(0, Math.min(max, Number(value) + by)))));
+  const chooseZero = change && (() => unanswered && change(scale.current!.value));
+  return (
+    <div class="judging-scale" data-score-interface hidden={!change}>
+      <div class="judging-scale-heading">
+        <output aria-hidden="true" data-score-value>
+          {!change
+            ? "Unanswered"
+            : unanswered
+              ? `Unanswered · ${max} points possible`
+              : `${value} / ${max}`}
+        </output>
+        <button
+          type="button"
+          class="button button--secondary button--touch"
+          aria-label={"Clear " + label + " score"}
+          data-clear-score
+          hidden={unanswered}
+          onClick={
+            change &&
+            (() => {
+              change("");
+              scale.current?.focus();
+            })
+          }
+        >
+          Clear
+        </button>
+      </div>
+      <div class="judging-points">
+        <button
+          type="button"
+          class="button button--secondary button--touch"
+          aria-label={"Decrease " + label}
+          data-step="-1"
+          onClick={step(-1)}
+        >
+          −
+        </button>
+        <input
+          ref={scale}
+          type="range"
+          min="0"
+          max={max}
+          step="1"
+          aria-label={label + " score"}
+          data-scale
+          {...(change
+            ? {
+                value: value || "0",
+                "aria-valuetext": unanswered ? "Unanswered" : `${value} out of ${max}`,
+                onInput: (event: { currentTarget: HTMLInputElement }) =>
+                  change(event.currentTarget.value),
+                // A tap or key at the end where the slider already stands chooses that zero.
+                onPointerUp: chooseZero,
+                onKeyUp: (event: KeyboardEvent) => SLIDER_KEYS.test(event.key) && chooseZero!(),
+              }
+            : { defaultValue: "0" })}
+        />
+        <button
+          type="button"
+          class="button button--secondary button--touch"
+          aria-label={"Increase " + label}
+          data-step="1"
+          onClick={step(1)}
+        >
+          +
+        </button>
+      </div>
+      <div class="judging-scale-endpoints" aria-hidden="true">
+        <span>0</span>
+        <span>{max}</span>
+      </div>
+    </div>
+  );
+}
+
 export function JudgingForm({
   editor,
   party,
   path,
+  control,
 }: {
   readonly editor: JudgeEditor;
-  readonly party: JudgingPage;
+  readonly party: Pick<JudgingPage, "setupFields" | "scoreDraftKey" | "allowGuess">;
   readonly path: string;
+  readonly control?: SheetControl;
 }) {
   const { fields, sheet, judge, scoring } = editor;
+  const review = useRef<HTMLDialogElement>(null);
+  const scored = control
+    ? scoring.categories.flatMap(({ key, label, max }) => {
+        const score = control.scores[key];
+        return score ? [{ label, max, score }] : [];
+      })
+    : [];
+  const total = scored.reduce((sum, { score }) => sum + Number(score), 0);
+  const band = editor.bands.find(({ minimum }) => total >= minimum)?.label;
   return (
     <form
       method="post"
+      onInput={control?.edited}
+      onSubmit={
+        control &&
+        ((event) => {
+          event.preventDefault();
+          review.current?.close();
+          control.submit();
+        })
+      }
       action={path}
       class="form judging-form"
       data-judging-form
@@ -222,7 +354,8 @@ export function JudgingForm({
               type="button"
               class="button button--secondary button--touch"
               data-clear-profile
-              hidden
+              hidden={!control?.profile.isSaved}
+              onClick={control?.profile.clear}
             >
               Clear saved judge profile
             </button>
@@ -234,71 +367,39 @@ export function JudgingForm({
         const name = "observation." + key;
         const observation = fields[name] ?? sheet?.observations[key] ?? "";
         return (
-          <fieldset class="card fieldset judging-category" data-category key={key}>
+          <fieldset
+            class="card fieldset judging-category"
+            data-category
+            data-unanswered={control && !control.scores[key] ? "" : undefined}
+            key={key}
+          >
             <legend>{label}</legend>
-            <label class="field" data-score-fallback>
+            <label class="field" data-score-fallback hidden={!!control}>
               {label} score
               <select
                 name={"score." + key}
-                required
+                required={!control}
                 data-score
-                defaultValue={score === undefined ? "" : String(score)}
+                {...(control ? { value: control.scores[key] ?? "" } : {})}
               >
                 <option value="">Unanswered</option>
                 {Array.from({ length: max + 1 }, (_, point) => (
-                  <option key={point} value={point}>
+                  <Choice
+                    key={point}
+                    value={String(point)}
+                    selected={!control && String(point) === String(score)}
+                  >
                     {point} / {max}
-                  </option>
+                  </Choice>
                 ))}
               </select>
             </label>
-            <div data-score-interface hidden>
-              <div class="judging-scale-heading">
-                <output aria-hidden="true" data-score-value>
-                  Unanswered
-                </output>
-                <button
-                  type="button"
-                  class="button button--secondary button--touch"
-                  aria-label={"Clear " + label + " score"}
-                  data-clear-score
-                  hidden
-                >
-                  Clear
-                </button>
-              </div>
-              <div class="judging-points">
-                <button
-                  type="button"
-                  class="button button--secondary button--touch"
-                  aria-label={"Decrease " + label}
-                  data-step="-1"
-                >
-                  −
-                </button>
-                <input
-                  type="range"
-                  min="0"
-                  max={max}
-                  defaultValue="0"
-                  step="1"
-                  aria-label={label + " score"}
-                  data-scale
-                />
-                <button
-                  type="button"
-                  class="button button--secondary button--touch"
-                  aria-label={"Increase " + label}
-                  data-step="1"
-                >
-                  +
-                </button>
-              </div>
-              <div class="judging-scale-endpoints" aria-hidden="true">
-                <span>0</span>
-                <span>{max}</span>
-              </div>
-            </div>
+            <CategoryScale
+              label={label}
+              max={max}
+              value={control?.scores[key]}
+              change={control && ((value) => control.score(key, value))}
+            />
             <details>
               <summary>Judging guidance</summary>
               <p>{guidance}</p>
@@ -371,6 +472,7 @@ export function JudgingForm({
         />
       )}
       <p class="notice" role="status" data-judging-status hidden />
+      {control?.status}
       <div class="judging-progress">
         {editor.bands.map((band) => (
           <span hidden data-band={band.minimum} key={band.minimum}>
@@ -378,23 +480,59 @@ export function JudgingForm({
           </span>
         ))}
         <output data-progress aria-live="polite">
-          {editor.total === undefined ? "No scores selected" : editor.total + " / 50"}
+          {control
+            ? `${total} / 50 · ${scored.length} of ${scoring.categories.length} scored` +
+              (scored.length === scoring.categories.length ? ` · ${band}` : "")
+            : editor.total === undefined
+              ? "No scores selected"
+              : editor.total + " / 50"}
         </output>
         <div class="cluster">
-          <button class="button button--secondary button--touch" type="button" data-review hidden>
+          <button
+            class="button button--secondary button--touch"
+            type="button"
+            data-review
+            hidden={!control}
+            onClick={
+              control &&
+              ((event) => event.currentTarget.form!.reportValidity() && review.current!.showModal())
+            }
+          >
             Review
           </button>
-          <button class="button button--primary button--touch" type="submit">
+          <button
+            class="button button--primary button--touch"
+            type="submit"
+            disabled={control?.pending}
+          >
             Submit evaluation
           </button>
         </div>
       </div>
-      <dialog data-judging-review aria-labelledby="judge-review-title">
+      <dialog ref={review} data-judging-review aria-labelledby="judge-review-title">
         <h2 id="judge-review-title">Review evaluation</h2>
-        <dl data-review-scores />
-        <p data-review-warning />
+        <dl data-review-scores>
+          {scored.map(({ label, max, score }) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>
+                {score} / {max}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <p data-review-warning>
+          {control &&
+            `Total ${total} / 50 · ${band}.` +
+              (total < editor.courtesy ? ` The BJCP courtesy minimum is ${editor.courtesy}.` : "")}
+        </p>
         <div class="cluster">
-          <button type="button" class="button button--secondary button--touch" data-review-close>
+          <button
+            type="button"
+            class="button button--secondary button--touch"
+            data-review-close
+            onClick={control && (() => review.current!.close())}
+          >
             Continue editing
           </button>
           <button type="submit" class="button button--primary button--touch">
@@ -406,7 +544,11 @@ export function JudgingForm({
   );
 }
 
-export function JudgingReadout({ editor }: { readonly editor: JudgeEditor }) {
+export function JudgingReadout({
+  editor,
+}: {
+  readonly editor: Pick<JudgeEditor, "sheet" | "total" | "rank" | "scoring">;
+}) {
   const { sheet } = editor;
   if (!sheet) return null;
   return (
