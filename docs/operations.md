@@ -266,9 +266,17 @@ Use `up -d` and not `start`, which would bring back the version that ran before.
 
 Restore a Simulation copy the same way, with `node src/operator/restore.ts --simulation`. A backup from an earlier schema is upgraded; an older image refuses a backup with a newer schema, and this version refuses one from before the starting schema. A restore also brings back the PIN and Admin sessions from backup time: if the PIN changed or sessions were revoked since, [set the PIN](#initialize-and-update) afterwards, which sets the PIN and revokes every session. Never use `down --volumes` as part of a restore. Browser restore and key escrow are outside Tapboard.
 
+## Set up the displays
+
+**Admin → Display Studio** has two pages. **Default theme** is for every screen: the Tapboard name, theme, font, accent color, what to do with more than six Taps, what the Tap cards show, the order of the Taps and the bottom line. Each change saves by itself. **This display** gives the browser you are using its own theme, font, accent, units, serving temperature and layout. Those choices stay in that browser and aren't in a backup. **Reset to default theme** removes them. A browser that refuses storage says so and keeps following the default theme. Live and Simulation keep separate choices.
+
+Both pages show your Taps as guests see them now, at the size of a phone, a tablet or a TV. A Mystery Tap stays hidden there too. While no Tap is on display, the preview shows a sample card.
+
+**Tap order** changes only the dashboard. **Move up** and **Move down** move a Tap one place, on every screen at once. A hidden Tap keeps its place for when it returns, and a new Tap goes last. **Use number order** starts over. Admin, phone tags and device addresses keep going by Tap number. If another device changed the order first, your move is refused and the page shows the new order.
+
 ## Show what is brewing
 
-One line under the Tap cards shows what comes next: **On Deck**, **Conditioning**, **Cold crashing** and **Fermenting**, in that order. Choose the groups under **Admin → Display → Default theme → Bottom line**; only On Deck is on at first. A group without a beer isn't shown, and when nothing is left the line disappears and the Tap cards use its space.
+One line under the Tap cards shows what comes next: **On Deck**, **Conditioning**, **Cold crashing** and **Fermenting**, in that order. Choose the groups under **Admin → Display Studio → Default theme → Bottom line**; only On Deck is on at first. A group without a beer isn't shown, and when nothing is left the line disappears and the Tap cards use its space.
 
 **Which batches.** Only beverages in Tapboard. Under **Admin → Beverages**, tick the Brewfather batches to add; **Mystery** there keeps a batch's name from guests from the first moment. The list has the statuses chosen under **Admin → Connections → Brewfather**: Fermenting, Conditioning and Completed at first.
 
@@ -418,7 +426,7 @@ docker compose logs -f --tail=200 tapboard
 
 ## Tasting history and upgrades
 
-Run `operator:backup` before the first start on schema 10. Schema 10 adds short-lived Admin action replies to prevent duplicate writes on retry. Schema 9 adds line and unbound signal targets while preserving existing mappings and credentials. The Activities migration preserves legacy parties, answers, decisions and signed browser receipts. Schema 8 adds independent judging publication snapshots, carries forward existing explicit Story publications and closes any previously active discussion rounds. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
+Run `operator:backup` before the first start on schema 11. Schema 11 adds a place on the display for each Tap, empty until you move one, so nothing moves on upgrade. Schema 10 adds short-lived Admin action replies to prevent duplicate writes on retry. Schema 9 adds line and unbound signal targets while preserving existing mappings and credentials. The Activities migration preserves legacy parties, answers, decisions and signed browser receipts. Schema 8 adds independent judging publication snapshots, carries forward existing explicit Story publications and closes any previously active discussion rounds. Keep the verified backup from the previous version. To roll back, stop the service, preserve the newer database, then restore the earlier backup with its matching release. Changes made since that backup will be absent.
 
 Start a tasting from the beverage’s **Flavor** tab at any time. **Public tasting** is on by default. The latest public tasting supplies flavor results to the guest Story when the drink is on tap and Flavor is visible. Turn the switch off to save the result in Admin only.
 
