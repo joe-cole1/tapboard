@@ -94,6 +94,11 @@
     max-height: 100%;
   }
 
+  /* A name without a second line under it sits in the middle of its row. */
+  .admin-console .library-cell__name:last-child {
+    grid-row: 1 / span 2;
+  }
+
   .admin-console .header-row {
     align-items: center;
   }
