@@ -304,6 +304,30 @@ const pair = (cookies: readonly string[], name: string) =>
   cookies.find((cookie) => cookie.startsWith(`${name}=`))?.split(";", 1)[0] ?? "";
 const BLOCKED = "Too many wrong PINs. Try again later.";
 
+/** Keeps cookies as a browser does, and sends each only under its own path. */
+function cookieJar() {
+  const kept = new Map<string, { name: string; path: string; value: string }>();
+  return {
+    keep(cookies: readonly string[]) {
+      for (const cookie of cookies) {
+        const [pairOf = "", ...attributes] = cookie.split("; ");
+        const [name = "", value = ""] = pairOf.split("=");
+        const path = attributes.find((text) => text.startsWith("Path="))!.slice("Path=".length);
+        if (attributes.includes("Max-Age=0")) kept.delete(name + path);
+        else kept.set(name + path, { name, path, value });
+      }
+    },
+    forget(name: string) {
+      for (const [key, cookie] of kept) if (cookie.name === name) kept.delete(key);
+    },
+    header: (address: string) =>
+      Array.from(kept.values())
+        .filter(({ path }) => path === "/" || address === path || address.startsWith(`${path}/`))
+        .map(({ name, value }) => `${name}=${value}`)
+        .join("; "),
+  };
+}
+
 void test("a forged X-Forwarded-For does not get more tries", async (context) => {
   const { signIn } = await site(context, []);
   for (let host = 1; host <= 5; host += 1)
@@ -318,7 +342,7 @@ void test("behind a trusted proxy each visitor counts alone, and the owner keeps
   const owner = await signIn(PIN, "203.0.113.1");
   assert.equal(owner.says, "/admin");
   const recognized = owner.cookies.find((cookie) => cookie.startsWith("tapboard_admin_browser="))!;
-  for (const attribute of ["HttpOnly", "SameSite=Strict", "Path=/admin/login", "Max-Age=31536000"])
+  for (const attribute of ["HttpOnly", "SameSite=Strict", "Path=/", "Max-Age=31536000"])
     assert.ok(recognized.split("; ").includes(attribute), attribute);
 
   for (let attempt = 0; attempt < 5; attempt += 1) await signIn(WRONG, "203.0.113.1");
@@ -375,3 +399,58 @@ void test("a PIN change needs the session that started it", async (context) => {
   await assert.rejects(change);
   assert.equal((await signIn(PIN, {})).authenticated, true);
 });
+
+for (const isFromBefore of [false, true])
+  void test(`a known browser unlocks and changes its PIN while a stranger blocks its address${isFromBefore ? ", with the cookie of an older version" : ""}`, async (context) => {
+    const { base, database, signIn } = await site(context, ["127.0.0.1"]);
+    const jar = cookieJar();
+    const ADDRESS = "203.0.113.40";
+    const post = async (path: string, body: object) => {
+      const cookie = jar.header(path);
+      const response = await fetch(base + path, {
+        method: "POST",
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          "x-csrf-token": /tapboard_admin_csrf=([^;]+)/u.exec(cookie)?.[1] ?? "",
+          "x-tapboard-workspace": "live",
+          "x-forwarded-for": ADDRESS,
+          ...(cookie === "" ? {} : { cookie }),
+        },
+        body: JSON.stringify(body),
+      });
+      jar.keep(response.headers.getSetCookie());
+      return response.status;
+    };
+    const first = await signIn(PIN, ADDRESS);
+    jar.keep(
+      isFromBefore
+        ? first.cookies
+            .filter((cookie) => !cookie.includes("Max-Age=0"))
+            .map((cookie) =>
+              cookie.startsWith("tapboard_admin_browser=")
+                ? cookie.replace("Path=/;", "Path=/admin/login;")
+                : cookie,
+            )
+        : first.cookies,
+    );
+    if (isFromBefore) {
+      // The old cookie is known at its own address, and the sign-in there replaces it.
+      const again = await signIn(PIN, ADDRESS, jar.header("/admin/login"));
+      assert.equal(again.says, "/admin");
+      jar.keep(again.cookies);
+      assert.equal(count(database, "known_browsers"), 1);
+    }
+    // Two cookies with one name would make every cookie unreadable.
+    assert.equal(jar.header("/admin/login").split("tapboard_admin_browser=").length, 2);
+
+    for (let attempt = 0; attempt < 5; attempt += 1) await signIn(WRONG, ADDRESS);
+    assert.equal((await signIn(PIN, ADDRESS)).says, BLOCKED);
+    jar.forget("tapboard_admin_session");
+    assert.equal(await post("/api/admin/unlock", { pin: PIN }), 200);
+    const pins = { currentPin: PIN, newPin: "5678", confirmPin: "5678" };
+    assert.equal(await post("/api/admin/system/actions/pin", pins), 200);
+    jar.forget("tapboard_admin_session");
+    assert.equal(await post("/api/admin/unlock", { pin: "5678" }), 200);
+    assert.equal(count(database, "known_browsers"), 1);
+  });

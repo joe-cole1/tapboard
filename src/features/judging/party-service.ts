@@ -594,6 +594,7 @@ export class PartyJudgingService {
         isDecided:
           (!!ctx.party.decision || shown.casualCount === 0) && ctx.session.decision !== "pending",
         entryNumber: ctx.session.snapshot.entry?.entryNumber,
+        format: ctx.session.snapshot.entry?.format,
         axes: ctx.party.beer ? axes : otherAxes,
         code: ctx.party.code,
         name: shown.identity ? ctx.session.snapshot.name : null,

@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { addHomeAssistant, signIn } from "./helpers.ts";
+import { addHomeAssistant, signIn, waitForAdminView } from "./helpers.ts";
 import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
 
 // A sensor that is already in Home Assistant, from picking it to a reading, as the operator does it.
@@ -58,6 +58,7 @@ for (const [width, tapNumber] of [
       await expect(page.getByText("Mapping saved.")).toBeVisible();
       await expect(async () => {
         await page.goto(path);
+        await waitForAdminView(page);
         await expect(page.getByText(/^Last reading/u)).toBeVisible({ timeout: 200 });
       }).toPass();
       await expect(page.getByRole("row", { name: /sensor\.keg_1_weight 23\.5/u })).toBeVisible();

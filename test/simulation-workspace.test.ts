@@ -93,7 +93,8 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     });
     const set = response.headers.getSetCookie();
     if (set.length) {
-      cookies = set.map((c) => c.split(";")[0]).join("; ");
+      const kept = set.filter((c) => !c.includes("Max-Age=0"));
+      cookies = kept.map((c) => c.split(";")[0]).join("; ");
       csrf = /tapboard_admin_csrf=([^;]+)/.exec(cookies)?.[1] ?? "";
     }
     return response;

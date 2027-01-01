@@ -83,6 +83,12 @@ export interface JudgeEditor {
   readonly courtesy: number;
 }
 
+/** One part of a scoresheet, as its own format names it. */
+export type ScoreCategory = Pick<
+  JudgeEditor["scoring"]["categories"][number],
+  "key" | "label" | "max"
+>;
+
 export type GuestJudgingResult = Pick<
   Statistics,
   "headline" | "classification" | "count" | "consensus" | "average" | "categories"
@@ -160,6 +166,8 @@ export interface GuestRefusal {
   readonly error: {
     readonly code: string;
     readonly message: string;
+    /** What is wrong with a field, by its name. */
+    readonly fields?: Readonly<Record<string, string>>;
     readonly current?: GuestPage;
     readonly retryAfterSeconds?: number;
   };

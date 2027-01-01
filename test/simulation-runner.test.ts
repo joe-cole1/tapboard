@@ -20,6 +20,7 @@ import {
   readSettings,
 } from "../src/features/simulation/repository.ts";
 import {
+  SAMPLE_POLLING_MAPPING,
   SAMPLE_TANK_MAPPING,
   SimulationRunner,
   SIMULATION_OUNCE_ML,
@@ -317,10 +318,14 @@ void test("sample Taps send pressure, and Taps 3 and 4 pour through a flow meter
     // Tap 4's meter is read every 10 s, so its pour closes after 25 s without flow.
     h.advance(30_000);
     assert.equal(h.errors.length, 0);
-    for (const sensor of [scaleAndFlow, flowOnly]) {
+    // Tap 4's meter counts whole pulses, so its pour can be off by one.
+    for (const [sensor, offMl] of [
+      [scaleAndFlow, 1e-6],
+      [flowOnly, 0.2],
+    ] as const) {
       const pours = newPours(h.database, sensor.tapId);
       assert.equal(pours.length, 1);
-      assert.ok(Math.abs(pours[0]!.canonical_volume_ml - 12 * SIMULATION_OUNCE_ML) < 1e-6);
+      assert.ok(Math.abs(pours[0]!.canonical_volume_ml - 12 * SIMULATION_OUNCE_ML) < offMl);
       const publicVolumeMl = h.detectorService.diagnostics(sensor.tapId).measurement!
         .publicVolumeMl!;
       // Tap 3's scale gives its volume; Tap 4 has only its recorded pours.
@@ -350,7 +355,7 @@ void test("Tap 4's flow meter answers with its own JSON, read like a real addres
     assert.equal(h.pollingService.getSettings(sourceId).intervalSeconds, 10);
     assert.deepEqual(
       [...h.signalService.lastMessage(sourceId)!.fields.keys()],
-      ["device", "flow.total_ml", "line.temp_c", "line.psi"],
+      ["device", "flow.pulses", "flow.total_ml", "line.temp_c", "line.psi"],
     );
     assert.deepEqual(h.signalService.lastValues(sourceId).get(1)?.reading.target, {
       kind: "line",
@@ -358,7 +363,7 @@ void test("Tap 4's flow meter answers with its own JSON, read like a real addres
     });
     assert.deepEqual(
       h.signalService.discoverChannels(sourceId).map(({ channel }) => channel),
-      ["device"],
+      ["device", "flow.total_ml"],
     );
     const read = count(h.database, "telemetry_measurements", tapId);
     h.advance(30_000);
@@ -367,6 +372,43 @@ void test("Tap 4's flow meter answers with its own JSON, read like a real addres
     h.runner.pour(tapId, 64);
     h.advance(80_000);
     assert.equal(count(h.database, "pours"), 1);
+    assert.deepEqual(h.errors, []);
+    // The meter counts pulses, and the mapping gives each one its volume.
+    const flow = h.signalService.lastValues(sourceId).get(0)!;
+    const poured = newPours(h.database, tapId)[0]!.canonical_volume_ml;
+    assert.ok(Math.abs(poured - 64 * SIMULATION_OUNCE_ML) < 1, `${poured} ml`);
+    assert.ok(Math.abs(flow.input - poured / 0.2) < 1, `${flow.input} pulses`);
+    assert.ok(Math.abs(flow.reading.value - poured) < 0.01);
+  } finally {
+    h.close();
+  }
+});
+
+void test("a sample workspace from before the pulses still records Tap 4's pours", () => {
+  const h = harness();
+  try {
+    h.seed();
+    const { tapId, sourceId } = h.runner.listSensors()[3]!;
+    h.signalService.saveMapping(
+      sourceId,
+      {
+        timeField: null,
+        rows: SAMPLE_POLLING_MAPPING.rows.map((row) =>
+          row.metric === "pulses"
+            ? { ...row, field: "flow.total_ml", metric: "dispensed_volume", scale: 1 }
+            : row,
+        ),
+      },
+      { revision: h.signalService.getInput(sourceId).revision, taken: {} },
+      { actorType: "system" },
+    );
+    h.runner.start();
+    h.advance(40_500);
+    h.runner.pour(tapId, 16);
+    h.advance(60_000);
+    const poured = newPours(h.database, tapId).map((pour) => pour.canonical_volume_ml);
+    assert.equal(poured.length, 1);
+    assert.ok(Math.abs(poured[0]! - 16 * SIMULATION_OUNCE_ML) < 1, `${poured[0]} ml`);
     assert.deepEqual(h.errors, []);
   } finally {
     h.close();

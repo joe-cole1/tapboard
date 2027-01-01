@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { parseCanonicalOrigin } from "../../../infrastructure/http/security/origin.ts";
 import { ApplicationError, type StaleRecord } from "../../../shared/errors.ts";
 import { readEntry } from "../../../shared/judging/entry.ts";
-import { wholePoint } from "../../../shared/judging/scoring.ts";
+import { SCORESHEETS, wholePoint } from "../../../shared/judging/scoring.ts";
 import { TASTING_AXES } from "../../../shared/story/flavor/recipe-flavor.ts";
 import {
   hasPartyResult,
@@ -217,6 +217,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
       },
       styleSource: style?.source ?? null,
       result: null,
+      categories: null,
     };
   }
 
@@ -258,6 +259,10 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
       },
       styleSource: null,
       result: view.result && guestResult(view.result),
+      categories:
+        view.result && view.format
+          ? SCORESHEETS[view.format].categories.map(({ key, label, max }) => ({ key, label, max }))
+          : null,
     };
   }
 

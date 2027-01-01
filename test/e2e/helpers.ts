@@ -193,6 +193,7 @@ export async function addHomeAssistant(page: Page, name: string): Promise<string
   const { pathname } = new URL(page.url());
   await expect(async () => {
     await page.goto(pathname);
+    await waitForAdminView(page);
     await expect(page.getByText("Connected to Home Assistant").first()).toBeVisible({
       timeout: 200,
     });
@@ -294,6 +295,8 @@ export async function waitForAdminView(page: Page): Promise<void> {
     0,
   );
   await expect(page.locator("main h1").first()).toBeVisible();
+  // A page whose record could not be read has nothing to measure.
+  await expect(page.getByRole("heading", { name: "Admin page unavailable" })).toHaveCount(0);
 }
 
 /** The words, names and hints the page shows, without addresses in code. */

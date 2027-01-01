@@ -1,10 +1,9 @@
 import { registerFollowUpAction, registerView } from "./views.ts";
-import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { readJsonBody } from "../../../infrastructure/http/security/body.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import type { AdminTag, TagAction } from "../../../shared/web/admin.ts";
 import { AdminIdempotency, sendMutation } from "../../admin-api/idempotency.ts";
-import { requireMutationAuth, requireSession } from "../../auth/http.ts";
+import { requireMutationAuth } from "../../auth/http.ts";
 import { sendAdminShell } from "./shell.ts";
 import { redirect } from "../../../infrastructure/http/html.ts";
 import type { AdminFillView } from "../../fills/types.ts";
@@ -304,10 +303,7 @@ function registerKegTag(dependencies: RegisterTagPagesDependencies): void {
   registerAdminGet(dependencies, "/k/:number", (_request, response) =>
     sendAdminShell(dependencies, response),
   );
-  dependencies.router.get("/api/admin/tags/keg/:number", (request, response, params) => {
-    requireSession(request, dependencies.authService, false);
-    sendJson(response, 200, { ...tag(params.number) });
-  });
+  registerView(dependencies, "/api/admin/tags/keg/:number", (params) => tag(params.number));
   const clean = (id: string, by: { actorType: "admin"; sessionId: string }) => ({
     notice: maintenanceService.logKeg(id, KEG_CLEANED, { skipRepeats: true }, by)
       ? "Keg logged as cleaned."

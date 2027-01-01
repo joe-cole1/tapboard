@@ -8,6 +8,7 @@ import {
   act,
   addConnection,
   connectionPage,
+  connectionRevision,
   saveConnection,
   statusOf,
 } from "./fixtures/connection-views.ts";
@@ -83,7 +84,14 @@ void test("a destination's settings and switches save live, and a secret header 
 void test("a save from an outdated page changes nothing, on every form of a destination", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database, { secretKey: SECRET_KEY });
-  const page = await addConnection(admin, "webhook", { label: "Receiver", webhookUrl: ENDPOINT });
+  const page = await addConnection(admin, "webhook", {
+    label: "Receiver",
+    webhookUrl: ENDPOINT,
+    static_header_0_name: "X-Kept",
+    static_header_0_value: "yes",
+    secret_header_0_name: "X-Key",
+    secret_header_0_value: "PRIVATE-HEADER",
+  });
   const { revision } = (await connectionPage(admin, page)).destination!;
   await saveConnection(admin, page, "settings", { label: "Newer" });
   const now = (await connectionPage(admin, page)).destination!.revision;
@@ -96,13 +104,21 @@ void test("a save from an outdated page changes nothing, on every form of a dest
   ] as const) {
     const refused = await act(admin, `${page}/${action}`, { updatedAt: revision, ...values });
     assert.equal(refused.status, 409, action);
-    const { error } = JSON.parse(refused.raw) as { error: { revision: string } };
+    const { error } = JSON.parse(refused.raw) as {
+      error: { revision: string; current: Record<string, unknown> };
+    };
     assert.equal(error.revision, now, action);
+    if (action === "endpoint" || action === "headers") {
+      assert.equal(error.current.label, "Newer", action);
+      assert.deepEqual(error.current.staticHeaders, [{ name: "X-Kept", value: "yes" }], action);
+      assert.deepEqual(error.current.secretHeaders, ["X-Key"], action);
+    }
+    assert.equal(refused.raw.includes("PRIVATE") || refused.raw.includes(ENDPOINT), false, action);
   }
   const { name, power, destination } = await connectionPage(admin, page);
   assert.deepEqual(
     [name, power!.isOn, destination!.isRequired, destination!.staticHeaders],
-    ["Newer", false, false, []],
+    ["Newer", false, false, [{ name: "X-Kept", value: "yes" }]],
   );
 });
 
@@ -112,7 +128,10 @@ void test("Brewfather: the switch saves live and the account form keeps it", asy
   const status = () => createBeverageService(database).getBrewfatherStatus().account;
   const page = "/admin/connections/default";
   const account = (userId: string) =>
-    act(admin, "/admin/connections/brewfather/account", { userId });
+    act(admin, "/admin/connections/brewfather/account", {
+      userId,
+      updatedAt: status()?.updatedAt ?? "",
+    });
 
   assert.equal(
     (await act(admin, `${page}/enabled`, { enabled: "true", updatedAt: "" })).status,
@@ -152,7 +171,11 @@ void test("Brewfather: the account form and the switch keep the batch statuses, 
     moved: page,
   });
 
-  await act(admin, "/admin/connections/brewfather/account", { userId: "brewer-two" });
+  const changed = await act(admin, "/admin/connections/brewfather/account", {
+    userId: "brewer-two",
+    updatedAt: await connectionRevision(admin, page, "account"),
+  });
+  assert.equal(changed.status, 200, changed.said);
   assert.deepEqual(saved(), ["Fermenting"]);
   await saveConnection(admin, page, "enabled", { enabled: "false" });
   assert.deepEqual(saved(), ["Fermenting"]);

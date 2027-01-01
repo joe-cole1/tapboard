@@ -1,9 +1,12 @@
 /// <reference lib="dom" />
 
 import { devices, expect, test, type Page } from "@playwright/test";
+import type { BeverageListView } from "../../src/shared/web/admin-beverages.ts";
 import {
   adminMutationHeaders,
+  createBeverageFixture,
   createTapFixture,
+  deleteBeverageFixture,
   logOut,
   retireTapFixture,
   signIn,
@@ -254,6 +257,104 @@ test("leaving asks about an unsaved edit, and never about a saved one", async ({
   }
 });
 
+test("a click while a save is on its way waits until the server has stored it", async ({
+  page,
+}) => {
+  await signIn(page);
+  const taken = await createTapFixture(page, 9181);
+  const id = await createTapFixture(page, 9182);
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type() === "beforeunload" ? "beforeunload" : dialog.message());
+    void (answer ? dialog.accept() : dialog.dismiss());
+  });
+  const identity = new RegExp(`/admin/taps/${id}/identity$`, "u");
+  const tab = (name: string) => page.getByRole("link", { name, exact: true });
+  let release = () => {};
+  /** Keeps every save from the server until `release`. */
+  const hold = async () => {
+    release();
+    await page.unrouteAll({ behavior: "wait" });
+    const held = Promise.withResolvers<void>();
+    release = held.resolve;
+    await page.route(`**/api/admin/taps/${id}/actions/*`, async (route) => {
+      await held.promise;
+      await route.continue();
+    });
+  };
+  try {
+    await page.goto("/admin/taps");
+    await page.locator(`a[href^="/admin/taps/${id}"]`).first().click();
+    await tab("Identity").click();
+    const notes = notesOf(page);
+    const number = page.getByLabel("Tap number");
+    const saving = page.locator("[data-autosave-state=saving]");
+
+    // Refused: the page stays, with what was typed and the reason.
+    await hold();
+    await number.fill("9181");
+    await page.getByRole("switch", { name: /update my devices/u }).click();
+    await expect(saving).toHaveCount(1);
+    await tab("Maintenance").click();
+    await expect(page).toHaveURL(identity);
+    release();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page).toHaveURL(identity);
+    await expect(number).toHaveValue("9181");
+    await number.fill("9182");
+    await number.blur();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    // Stored: the page opens that was chosen last.
+    await hold();
+    await notes.fill("Two clicks");
+    await tab("Maintenance").click();
+    await tab("History").click();
+    await expect(page).toHaveURL(identity);
+    release();
+    await expect(page).toHaveURL(/\/history$/u);
+    expect(await savedNotes(page, id)).toBe("Two clicks");
+
+    // Back waits too.
+    await tab("Identity").click();
+    await hold();
+    await notes.fill("Going back");
+    await notes.blur();
+    await expect(saving).toHaveCount(1);
+    await page.goBack();
+    await expect(notes).toHaveValue("Going back");
+    release();
+    await expect(page).toHaveURL(/\/history$/u);
+    expect(await savedNotes(page, id)).toBe("Going back");
+
+    // No answer: it asks. A link that loads another document can't wait, so the browser asks.
+    await tab("Identity").click();
+    await hold();
+    await notes.fill("No answer");
+    await notes.blur();
+    await expect(saving).toHaveCount(1);
+    expect(asked).toEqual([]);
+    await page.locator(".admin-brand").click();
+    await expect.poll(() => asked).toEqual(["beforeunload"]);
+    await tab("Maintenance").click();
+    await expect.poll(() => asked.length).toBe(2);
+    expect(asked[1]).toBe("Leave without saving?");
+    await expect(page).toHaveURL(identity);
+    answer = true;
+    await tab("Maintenance").click();
+    await expect(page).toHaveURL(/\/maintenance$/u);
+    release();
+    await expect.poll(() => savedNotes(page, id)).toBe("No answer");
+  } finally {
+    answer = true;
+    release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await retireTapFixture(page, id);
+    await retireTapFixture(page, taken);
+  }
+});
+
 test("a message leaves the address, so loading the page again does not repeat it", async ({
   page,
 }) => {
@@ -320,8 +421,31 @@ test("on a phone the menu opens from the header, and choosing a page closes it",
 test("everything to press on an Admin page is at least 48px high", async ({ page }) => {
   await signIn(page);
   const id = await createTapFixture(page, 9176);
+  const beverage = await createBeverageFixture(page, { name: "Large Buttons" });
+  // No Brewfather account answers here, so its batches are added to the page's own data.
+  await page.route("**/api/admin/beverages/views/list*", async (route) => {
+    const response = await route.fetch();
+    const view = (await response.json()) as BeverageListView;
+    const batch = { sourceBatchId: "b1", name: "Batch", number: "1", status: "Fermenting" };
+    const coming = {
+      brewing: [],
+      readyToKeg: [],
+      readyToKegMore: 0,
+      candidates: [{ ...batch, style: null }],
+      notOffered: [],
+    };
+    await route.fulfill({ response, json: { ...view, coming } });
+  });
   try {
-    for (const path of ["", "/taps", "/taps/new", `/taps/${id}/identity`, `/taps/${id}/sensors`]) {
+    for (const path of [
+      "",
+      "/taps",
+      "/taps/new",
+      `/taps/${id}/identity`,
+      `/taps/${id}/sensors`,
+      "/beverages",
+      `/beverages/${beverage}/presentation`,
+    ]) {
       await page.goto(`/admin${path}`);
       await expect(
         page.getByRole("status").filter({ hasText: /^(?:Loading|Checking)/u }),
@@ -338,8 +462,18 @@ test("everything to press on an Admin page is at least 48px high", async ({ page
           .filter(([, height]) => height < 47.5),
       );
       expect(small, path).toEqual([]);
+      if (path !== "/beverages") continue;
+      const mystery = page.getByRole("checkbox", { name: "Keep Batch a mystery" });
+      const box = await mystery.evaluate((tick: HTMLInputElement) => {
+        const { width, height } = tick.labels![0]!.getBoundingClientRect();
+        return { width, height };
+      });
+      expect(box.height).toBeGreaterThanOrEqual(48);
+      expect(box.width).toBeGreaterThanOrEqual(48);
     }
   } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await deleteBeverageFixture(page, beverage, "Large Buttons");
     await retireTapFixture(page, id);
   }
 });

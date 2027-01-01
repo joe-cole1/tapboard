@@ -121,6 +121,7 @@ export function renderNotFound({
 </head>
 <body data-workspace-enabled="${simulation}">
   <a class="skip-link" href="#main-content">Skip to content</a>
+  <div data-area="public">
   ${
     simulation
       ? '<div class="workspace-banner" role="note" aria-label="Simulation mode"><strong>Simulation</strong><span>Sample workspace · saved separately</span><a href="/admin/simulator">Simulation controls</a></div>'
@@ -135,6 +136,7 @@ export function renderNotFound({
     <h1>Page not found</h1>
     <p>There is nothing at this address.</p>
   </main>
+  </div>
 </body>
 </html>`;
 }

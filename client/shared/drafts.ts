@@ -11,8 +11,17 @@ export type Fields = Record<string, string>;
 /** What the browser refused to store, so it is newer than what is stored. It ends with the page. */
 const memory = new Map<string, string>();
 
-/** Whether everything written here will still be there after the page closes. */
-export const isStored = (): boolean => memory.size === 0;
+/** Whether what is written here will still be there after the page closes. */
+export function isStored(): boolean {
+  if (memory.size > 0) return false;
+  try {
+    localStorage.setItem(PREFIX + "test", "");
+    localStorage.removeItem(PREFIX + "test");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function read(key: string): unknown {
   try {

@@ -85,7 +85,10 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
       }),
     ),
   };
-  await act(admin, "/admin/connections/brewfather/account", { userId: "brewer" });
+  await act(admin, "/admin/connections/brewfather/account", {
+    userId: "brewer",
+    updatedAt: "",
+  });
   const { endpointUrl, id: webhookId } = await addKey(admin, "json-webhook", {
     name: "Fridge",
     keyPlace: "address",

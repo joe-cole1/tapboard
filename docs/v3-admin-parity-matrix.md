@@ -40,7 +40,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.3 · Beverages, Keg Room and Kegs
 
-- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. The JSON views and actions sit beside the existing `/api/admin/*` routes, which stay compatible. The form posts of older pages still work. A refused one leads to the new page with the reason in its address.
+- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. The JSON views and actions sit beside the existing `/api/admin/*` routes, which stay compatible. Most form posts of older pages still work, and a refused one leads to the new page with the reason in its address. The [others](#qc-old-pages-and-accepted-differences) need a reload first.
 - Beverages and Keg Room are separate sections. Physical Kegs belong to Equipment, inside Hardware & Settings, and keep their `/admin/keg-room/kegs` addresses. Keg Room holds Filled Kegs and History.
 - Every form checks the revision of the record it shows, and every save moves it. This is new for a Beverage's tasting style, recipe import, unlink and deletion, a Filled Keg's Featured and Mystery, and a Keg's number, size, status and empty weight. Create, kick, On Deck moves, stage changes, maintenance and Scale Check steps take an `Idempotency-Key`.
 - Weighing listens to `/api/admin/scales/events` only while a scale is being read. It says so when it loses the scale, opens the stream again, and offers no weight meanwhile.
@@ -59,7 +59,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.4 · Events
 
-- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. `GET /admin/judging`, `/admin/judging/history` and `/admin/mystery-taps` are new. The form posts of older pages still work. A refused one leads to the new page with the reason in its address.
+- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. `GET /admin/judging`, `/admin/judging/history` and `/admin/mystery-taps` are new. Most form posts of older pages still work, and a refused one leads to the new page with the reason in its address. The [others](#qc-old-pages-and-accepted-differences) need a reload first.
 - Casual tastings and BJCP judging are separate pages, and a new party is one or the other. A party that already holds both sections keeps both and appears in both lists.
 - A scoresheet checks its `submissionId` and revision, and a party or session checks its version. A stale one gets `409` with what the form already shows. Creating, closing, approving, rejecting, publishing and every Tap War action take an `Idempotency-Key`, so a retry after a timeout never publishes twice.
 - While the host score guard is on, the session's JSON holds no score, name or count that the page may not show. A blind entry keeps its number until every section stops accepting submissions.
@@ -99,7 +99,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.6 · Hardware & Settings and Sandbox
 
-**Implemented.** Every page, address, query parameter, bookmark and `/admin/integrations` redirect in the lists below is served by the Preact console. It reads JSON views and saves through JSON actions beside them. The form posts of older pages still work. A refused one leads to the new page with the reason in its address.
+**Implemented.** Every page, address, query parameter, bookmark and `/admin/integrations` redirect in the lists below is served by the Preact console. It reads JSON views and saves through JSON actions beside them. Most form posts of older pages still work, and a refused one leads to the new page with the reason in its address. The [others](#qc-old-pages-and-accepted-differences) need a reload first.
 
 - Hardware & Settings opens into Connections, Equipment, System and Activity log. Sandbox opens the simulator. The pages are named **System**, **Activity log** and **Simulation**.
 - New in Connections: the **Live Payload Inspector** (the last message's fields with type, number and time, a click to map one, and the outbound preview), one **Test connection** button, and **Taps that use it**, where the device that decides the level, the temperature and the pours of each Tap is chosen with the Tap page's own save.
@@ -139,6 +139,29 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 - Owner-approved drop: the guests' live discussion script, which no page had used since PR 2. Live discussion returns in `v3.1.0`.
 - Corrected here: a recovery link's secret leaves the address before any other code runs. "Unanswered" no longer breaks inside the word on a phone. A Retention value out of range is shown beside its field again. An unexpected error in Admin names its entry in the log again. The message after a Tap Wars vote fades again.
 - Coverage lives in [guest judging](../test/e2e/guest-judging.spec.ts), [guest tasting](../test/e2e/guest-tasting.spec.ts) and [public shell](../test/e2e/public-shell.spec.ts) browser tests, with [guest forms](../test/guest-forms.test.ts) and [print](../test/judging-print.test.ts) server tests.
+
+### QC: old pages and accepted differences
+
+An Admin page from `v1.2.0` that is still open after the update can't send these forms. Nothing is half-saved, and a reload fixes it. PR 5 deletes the other form posts too.
+
+- 18 addresses are gone:
+  - `POST /admin/tastings/solo/start/sheet` and `POST /admin/system/pin`
+  - `POST /admin/connections/new/{scale,json-webhook,read-key,maintenance-key}`
+  - `POST /admin/connections/:id/{rotate,mapping/find,mapping/load}`
+  - `POST /admin/simulation/{enable,disable,reset,pour,sensor,load,noise}`
+  - `POST /admin/connections/:id/{mapping/preview,format/preview}`, whose buttons were dropped in PR 4.6
+- 9 addresses refuse the old page, because they ask for the record's revision in `updatedAt`:
+  - `POST /admin/connections/:id/{filter,format,live-state,mapping,polling,scope}`
+  - `POST /admin/beverages/:id/{tasting-style,delete,unlink}`
+
+New with the QC: a changed Brewfather account, removing its key, and importing a recipe file answer `409` when the record changed meanwhile. So does a Tap's form after its keg was swapped, moved, taken off or kicked, its level was reset, or its display settings were reset.
+
+Owner-approved differences:
+
+- The switches on a Tap's **Public card** have no Undo. The same switch, or **Reset**, takes a change back.
+- A dashboard that rotates its pages has **Previous** and **Next**.
+- Three texts for guests are new: **Refresh this page**, **Return to your evaluation** and **Return to my evaluation**.
+- The sign-in page has no "Admin" line above its title.
 
 ## Template inventory
 

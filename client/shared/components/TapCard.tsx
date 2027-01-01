@@ -266,6 +266,7 @@ export function TapCard({
           href={story}
           aria-label={label}
           aria-describedby={describedBy}
+          aria-keyshortcuts={previewEnabled ? "Shift+Space" : undefined}
         />
       )}
     </>

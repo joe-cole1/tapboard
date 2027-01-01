@@ -437,6 +437,14 @@ void test("a Keg form that is behind another device's change saves nothing, what
     assert.equal(refused.status, 409);
     assert.equal(refused.body.error?.code, "keg.changed");
     assert.equal(refused.body.error?.revision, revision, "the form learns what it lost to");
+    assert.deepEqual(refused.body.error?.current, {
+      kegNumber: 4,
+      label: "Dented",
+      capacityMl: 19_000,
+      currentTareG: kegs.getKeg(id).keg.currentTareG,
+      isActive: true,
+      updatedAt: revision,
+    });
   }
   const { keg } = kegs.getKeg(id);
   assert.deepEqual([keg.label, keg.kegNumber, keg.isActive], ["Dented", 4, true]);

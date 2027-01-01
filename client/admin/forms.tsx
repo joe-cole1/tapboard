@@ -40,6 +40,8 @@ export interface FormBindings {
   done: (reply: ActionReply) => void;
   /** Reads the page's data again. */
   refresh: () => void;
+  /** Waits until the page shows the data it last asked for. False if it could not be read. */
+  drawn: () => Promise<boolean>;
 }
 
 export const primary = "button button--primary button--touch";
@@ -118,7 +120,8 @@ export function useAction({
   stale,
   lost,
   settled,
-}: Omit<FormBindings, "done"> & {
+  isSave = () => true,
+}: Omit<FormBindings, "done" | "drawn"> & {
   /** One request was stored, even if a newer edit already waits behind it. */
   acknowledged?: (fields: Readonly<Record<string, string>>) => void;
   /** The request was based on an older record than the server's. */
@@ -127,6 +130,8 @@ export function useAction({
   lost?: ((message: string) => void) | undefined;
   /** Nothing is on its way anymore. */
   settled?: () => void;
+  /** Whether leaving the page has to wait for the answer. */
+  isSave?: () => boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -171,6 +176,7 @@ export function useAction({
     active.current = true;
     // A new build must not reload the page under a save, or under one that waits behind it.
     const release = api.holdReload();
+    const answered = isSave() ? api.trackSave() : undefined;
     setPending(true);
     clearError();
     setNotice("");
@@ -212,6 +218,7 @@ export function useAction({
         const next = queued.current;
         queued.current = undefined;
         if (next === undefined) {
+          answered?.(reply.error === undefined);
           if (unmounted.current) return;
           setNotice(reply.notice ?? "");
           setError(reply.error ?? "");
@@ -246,6 +253,7 @@ export function useAction({
       queued.current = undefined;
       setPending(false);
       settled?.();
+      answered?.(false);
       release();
     }
   }
@@ -261,6 +269,7 @@ export function ActionForm({
   done,
   revision,
   refresh,
+  drawn,
   action,
   label,
   fields,
@@ -306,7 +315,8 @@ export function ActionForm({
   const refused = useRef<string | undefined>(undefined);
   const release = useRef<(() => void) | undefined>(undefined);
   const [conflicts, setConflicts] = useState<readonly string[]>([]);
-  const [restored, setRestored] = useState(false);
+  /** What a lock did to the edits: they are back, without the secrets, or only secrets were typed. */
+  const [restored, setRestored] = useState<"all" | "partly" | "nothing">();
   /** The units of the amounts in the form. */
   const units = useRef(fields?.units);
   const [isConverted, setIsConverted] = useState(false);
@@ -319,16 +329,23 @@ export function ActionForm({
   const submitButton = useRef<HTMLButtonElement>(null);
   const [undo, setUndo] = useState<ReadonlyMap<string, string>>();
   const basis = JSON.stringify([fields?.updatedAt, fields?.current]);
+  /** Another device can change the units or the keg while the form is open. */
+  const draftName = useRef("");
+  draftName.current = [action, label, fields?.current, fields?.units].join("|");
 
   const status = useAction({
     api,
     revision,
     refresh,
+    isSave: () => element.current !== null && fieldControls(element.current).size > 0,
     async saved(reply) {
       await (leaves ? done : saved)(reply);
+      // Until the page shows what was saved, starting over would bring the old values back. A
+      // self-saving form can't wait, because its next edit would.
+      const isShown = autosave || (await drawn());
       const form = element.current;
       if (!form) return;
-      if (!autosave) startOver(form);
+      if (!autosave && isShown) startOver(form);
       const accepted = acknowledge === undefined ? undefined : fieldControls(form).get(acknowledge);
       if (accepted) writeField(accepted, "");
       if (isEdited(form)) return;
@@ -414,6 +431,7 @@ export function ActionForm({
   function noteInput(form: HTMLFormElement) {
     dropUndo();
     setIsConverted(false);
+    setRestored((known) => (known === "nothing" ? undefined : known));
     for (const [name, control] of fieldControls(form)) chosen.current.set(name, readField(control));
     if (isEdited(form)) release.current ??= api.holdReload();
     else letGo();
@@ -422,8 +440,7 @@ export function ActionForm({
   useLayoutEffect(() => {
     const form = element.current!;
     // A message leaves the address once it is read, so the address is only known when it's needed.
-    const key = () =>
-      [withoutMessage(location.href), action, label, fields?.current, fields?.units].join("|");
+    const key = () => `${withoutMessage(location.href)}|${draftName.current}`;
     const controls = fieldControls(form);
     for (const [name, control] of controls) {
       rendered.current.set(name, serverField(control));
@@ -432,7 +449,7 @@ export function ActionForm({
     const draft = api.takeDraft(key());
     if (draft) {
       const changed: string[] = [];
-      for (const [name, { value, synced: before }] of draft) {
+      for (const [name, { value, synced: before }] of draft.fields) {
         const control = controls.get(name);
         if (!control) continue;
         if (mergeField(before, serverField(control), value).conflict) changed.push(name);
@@ -441,10 +458,13 @@ export function ActionForm({
       // What the page shows beside the form can depend on it. One event for all of it, because a
       // field's own event can change the field next to it.
       form.dispatchEvent(new Event("input", { bubbles: true }));
-      if (isEdited(form)) {
+      const isBack = isEdited(form);
+      if (isBack) {
         release.current ??= api.holdReload();
         if (autosave) setConflicts(changed);
-        setRestored(true);
+      }
+      if (isBack || draft.isSecretDropped) {
+        setRestored(!isBack ? "nothing" : draft.isSecretDropped ? "partly" : "all");
         form.closest("details")?.setAttribute("open", "");
       }
     }
@@ -452,18 +472,20 @@ export function ActionForm({
     return () => {
       forget();
       window.clearTimeout(undoTimer.current);
-      if (api.state.peek() === "locked")
+      if (api.state.peek() === "locked") {
+        const typed = edited(form);
+        const kept = typed.filter(([, control]) => !isSecret(control));
         api.keepDraft(
           key(),
           new Map(
-            edited(form)
-              .filter(([, control]) => !isSecret(control))
-              .map(([name, control]) => [
-                name,
-                { value: readField(control), synced: synced.current.get(name) ?? "" },
-              ]),
+            kept.map(([name, control]) => [
+              name,
+              { value: readField(control), synced: synced.current.get(name) ?? "" },
+            ]),
           ),
+          kept.length < typed.length,
         );
+      }
       letGo();
     };
   }, []);
@@ -542,7 +564,7 @@ export function ActionForm({
     // The button leaves with the reason for it, so the focus moves to what the save says.
     if (autosave && document.activeElement === submitButton.current) output.current?.focus();
     setConflicts([]);
-    setRestored(false);
+    setRestored(undefined);
     dropUndo();
     sending.current = capture(form);
     void status.submit(action, sending.current, autosave);
@@ -557,7 +579,7 @@ export function ActionForm({
     // Autosave waited for this answer, so other fields may still hold an edit.
     if (isEdited(form)) save(form);
     else {
-      setRestored(false);
+      setRestored(undefined);
       letGo();
     }
   }
@@ -632,11 +654,9 @@ export function ActionForm({
       )}
       {restored && (
         <p class="notice" role="status">
-          What you typed before the lock is back
-          {element.current &&
-            Array.from(fieldControls(element.current).values()).some(isSecret) &&
-            ", except passwords and keys"}
-          . Save to keep it.
+          {restored === "nothing"
+            ? "The lock removed the password, key or PIN you typed. Type it again."
+            : `What you typed before the lock is back${restored === "partly" ? ", except passwords and keys" : ""}. Save to keep it.`}
         </p>
       )}
       <div class="form-actions">

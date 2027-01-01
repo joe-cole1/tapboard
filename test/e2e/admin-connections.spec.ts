@@ -2,9 +2,11 @@
 
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import type { ConnectionsView } from "../../src/shared/web/admin-connections.ts";
+import type { ConnectionsView, ConnectionView } from "../../src/shared/web/admin-connections.ts";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
 import {
+  addAddress,
+  addHomeAssistant,
   addReceiver,
   addWebhook,
   adminMutationHeaders,
@@ -37,6 +39,17 @@ const named = async (page: Page, name: string) => {
   const list = await page.request.get("/api/admin/connections/views/list?q=" + name);
   return ((await list.json()) as ConnectionsView).connections;
 };
+
+/** Keeps the page's own reads waiting, and counts them. */
+async function holdViews(page: Page, held: Promise<void>) {
+  let reads = 0;
+  await page.route("**/view", async (route) => {
+    reads += 1;
+    await held;
+    await route.continue();
+  });
+  return () => reads;
+}
 
 /** Lets the next save reach the server, and loses its reply. */
 async function loseReply(page: Page, path: string): Promise<void> {
@@ -551,6 +564,43 @@ test("no answer ever holds a saved secret, and another address asks for it again
   expect(leaks).toEqual([]);
 });
 
+test("a saved form keeps the new values until the page shows them", async ({ page }) => {
+  await signIn(page);
+  leaveFreely(page);
+  await addAddress(page, "Moved scale", "http://device.example/old");
+  const [added] = await named(page, "Moved scale");
+  const path = added!.href;
+  try {
+    await page.goto(path);
+    const address = page.getByRole("textbox", { name: "Address", exact: true });
+    await expect(address).toHaveValue("http://device.example/old");
+    const held = Promise.withResolvers<void>();
+    const reads = await holdViews(page, held.promise);
+    await address.fill("http://device.example/new");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(reads).toBeGreaterThan(0);
+    // The reply is here and the page's data is not.
+    await page.waitForTimeout(300);
+    await expect(address).toHaveValue("http://device.example/new");
+    held.resolve();
+    await expect(page.getByText("Settings saved.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled();
+    await expect(address).toHaveValue("http://device.example/new");
+
+    // The data can't be read: the old address must not come back either.
+    await page.unrouteAll({ behavior: "wait" });
+    await page.route("**/view", (route) => route.abort());
+    await address.fill("http://device.example/newest");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Tapboard could not be reached. Try again.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled();
+    await expect(address).toHaveValue("http://device.example/newest");
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await removeConnection(page, path);
+  }
+});
+
 test("a change whose answer was lost happens once", async ({ page }) => {
   await signIn(page);
   leaveFreely(page);
@@ -808,4 +858,80 @@ test("ADR-0010 g: Taplist.io gets each Tap's level with its own method, address 
   await expect(page.getByText("Secret value: Saved")).toHaveCount(1);
   expect(await page.content()).not.toMatch(/E2E_TAPLIST_KEY|current-keg/u);
   await removeConnection(page, pathname);
+});
+
+test("removing a saved key, token or header asks first", async ({ page }) => {
+  await signIn(page);
+  const name = `Secret keeper ${Date.now()}`;
+  const path = await addHomeAssistant(page, name);
+  const removals: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /remove/u.test(request.url()))
+      removals.push(new URL(request.url()).pathname);
+  });
+  const remove = async (summary: string, button: string, address: string) => {
+    const confirm = page.getByRole("button", { name: button });
+    const ask = page.locator("summary").filter({ hasText: new RegExp(`^${summary}$`, "u") });
+    await expect(ask).toBeVisible();
+    await expect(confirm).toBeHidden();
+    await ask.click();
+    await expect(confirm).toBeVisible();
+    expect(removals).toEqual([]);
+    await confirm.click();
+    await expect.poll(() => removals).toEqual([address]);
+    removals.length = 0;
+  };
+  try {
+    const headers = page.locator("summary", { hasText: "Extra headers" });
+    await headers.click();
+    await page.getByRole("button", { name: "Add secret header" }).click();
+    await page.locator('[name="secret_header_0_name"]').fill("X-Proxy-Key");
+    await page.locator('[name="secret_header_0_value"]').fill("fixture-proxy-key");
+    await page.getByRole("button", { name: "Save headers" }).click();
+    await expect(page.getByText("Headers saved.")).toBeVisible();
+    await page.goto(path);
+    await headers.click();
+    await remove(
+      "Remove value",
+      "Remove value and stop sending",
+      `/api${path}/header-secret/actions/remove`,
+    );
+    await expect(page.getByText(/^Secret header value removed\./u)).toBeVisible();
+    await remove(
+      "Remove token",
+      "Remove token and stop sending",
+      `/api${path}/token/actions/remove`,
+    );
+    await expect(page.locator("summary", { hasText: "Remove token" })).toHaveCount(0);
+
+    // A Brewfather key would be tried with Brewfather, so the page only gets the look of one.
+    await page.route(`**/api${path}/view*`, async (route) => {
+      const response = await route.fetch();
+      const view = (await response.json()) as ConnectionView;
+      const brewfather = {
+        revision: "1",
+        canStoreSecrets: true,
+        isKeySaved: true,
+        statuses: [],
+        lastDataUpdate: null,
+        linkedBeverages: 0,
+        links: { refreshed: 0, waiting: 0, failed: 0 },
+        oldestRefresh: null,
+        candidates: 0,
+      } satisfies ConnectionView["brewfather"];
+      await route.fulfill({ response, json: { ...view, destination: undefined, brewfather } });
+    });
+    await page.route("**/connections/brewfather/actions/remove-key", (route) =>
+      route.fulfill({ json: { path, notice: "API key removed." } }),
+    );
+    await page.goto(path);
+    await remove(
+      "Remove API key",
+      "Remove API key and stop updates",
+      "/api/admin/connections/brewfather/actions/remove-key",
+    );
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await removeConnection(page, path);
+  }
 });

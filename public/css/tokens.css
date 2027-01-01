@@ -157,4 +157,8 @@
     outline: 3px solid var(--accent-strong);
     outline-offset: 3px;
   }
+  /* A script moves the focus here when a page opens. The whole page needs no ring of its own. */
+  main:focus-visible {
+    outline: none;
+  }
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createBeverageService } from "../src/features/beverages/service.ts";
+import { createDisplaySettingsService } from "../src/features/display/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
@@ -182,10 +183,84 @@ void test("every Tap save moves the revision, so a form opened before it can't o
   }
   assert.equal(taps.getAssignmentMystery(tap.id).enabled, true);
 
+  // A refused save of the Tap's details learns all of them.
+  const late = await act("update", { tapNumber: "9", enabled: "true", units: "us" }, "2020-01-01");
+  assert.equal(late.status, 409, late.body);
+  assert.deepEqual((JSON.parse(late.body) as { error: { current: unknown } }).error.current, {
+    tapNumber: 6,
+    name: null,
+    enabled: true,
+    gasType: null,
+    servingPressureKpa: null,
+    lineLengthMm: null,
+    lineDiameterMm: null,
+    notes: null,
+    updatedAt: revision(),
+  });
+
   // The Filled Keg page changes the same Mystery setting, so it moves the revision too.
   const opened = revision();
   await new Promise((resolve) => setTimeout(resolve, 2));
   await admin.post(`/admin/fills/${fill.id}/mystery`, { mystery: "false" });
   assert.equal((await act("mystery", { enabled: "true" }, opened)).status, 409);
   assert.equal(taps.getAssignmentMystery(tap.id).enabled, false);
+});
+
+void test("putting a keg on, taking it off, moving it and resetting its level move the revision", async (context) => {
+  const database = openDatabase(":memory:");
+  const taps = createTapService(database);
+  const beverages = createBeverageService(database);
+  const fills = createFillService(database, { assignmentPort: taps.asFillAssignmentPort() });
+  const [first, second] = [1, 2].map((kegNumber) => {
+    const { beverage } = beverages.createCustomBeverage({ name: `Beer ${kegNumber}` });
+    const keg = createKegService(database).createKeg({ kegNumber, capacityMl: 19_000 });
+    return fills.createFill({ beverageId: beverage.id, kegId: keg.id });
+  });
+  const tap = taps.createTap({ tapNumber: 6 });
+  const other = taps.createTap({ tapNumber: 7 });
+  const admin = await adminApp(context, database);
+  const revision = (id = tap.id) => taps.getTap(id).updatedAt;
+  const act = async (action: string, values: Record<string, string>, updatedAt = revision()) => {
+    const path = `/api/admin/taps/${tap.id}/actions/${action}`;
+    return (await admin.api("POST", path, { ...values, updatedAt })).status;
+  };
+  const onTap = (id = tap.id) => taps.getTap(id).activeAssignment?.fillId;
+  /** A page opened before `change` can neither take the keg off nor reset its level. */
+  const moves = async (what: string, change: () => unknown, ids = [tap.id]) => {
+    const opened = ids.map((id) => [id, revision(id)] as const);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const status = await change();
+    if (typeof status === "number") assert.equal(status, 200, what);
+    for (const [id, before] of opened) assert.notEqual(revision(id), before, what);
+    const keg = onTap();
+    for (const action of ["unassign", "rebaseline"])
+      assert.equal(await act(action, {}, opened[0]![1]), 409, `${action} after ${what}`);
+    assert.equal(onTap(), keg, what);
+  };
+
+  await moves("a first keg", () => act("assign", { fillId: first!.id }));
+  await moves("a level reset", () => act("rebaseline", {}));
+  await moves("taking it off", () => act("unassign", {}));
+  await moves("another keg", () => act("assign", { fillId: second!.id }));
+  await moves("a move away", () => act("move", { targetTapId: other.id }), [tap.id, other.id]);
+  assert.deepEqual([onTap(), onTap(other.id)], [undefined, second!.id]);
+  // Its first keg moves a Tap's revision by itself, so this goes to one that had a keg before.
+  await moves("a move back", () => taps.moveFill({ fillId: second!.id }, { targetTapId: tap.id }), [
+    tap.id,
+    other.id,
+  ]);
+  assert.equal(onTap(), second!.id);
+  await moves("taking that off", () => act("unassign", {}));
+  await moves("a keg put back", () => act("assign", { fillId: first!.id }));
+  await moves("the end of its keg", () =>
+    admin.post(`/admin/fills/${first!.id}/kick`, { confirmKick: "true" }),
+  );
+  assert.equal(onTap(), undefined);
+
+  const display = createDisplaySettingsService(database);
+  await moves("its own card", () => display.setTapCardOverride(tap.id, { showAbv: false }));
+  const same = revision();
+  display.setTapCardOverride(tap.id, { showAbv: false });
+  assert.equal(revision(), same, "a save that changes nothing");
+  await moves("the shared card", () => display.clearTapCardOverride(tap.id));
 });

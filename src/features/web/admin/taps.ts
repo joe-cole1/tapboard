@@ -395,11 +395,20 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
           };
         },
         current: (params) => {
-          const current = dependencies.tapService.getTap(params.id!);
-          return {
-            current: { name: current.name, updatedAt: current.updatedAt },
-            revision: current.updatedAt,
-          };
+          const {
+            tapNumber,
+            name,
+            enabled,
+            gasType,
+            servingPressureKpa,
+            lineLengthMm,
+            lineDiameterMm,
+            notes,
+            updatedAt,
+          } = dependencies.tapService.getTap(params.id!);
+          const details = { tapNumber, name, enabled, gasType, notes };
+          const line = { servingPressureKpa, lineLengthMm, lineDiameterMm };
+          return { current: { ...details, ...line, updatedAt }, revision: updatedAt };
         },
         validationFields: validationFieldsFor(["updatedAt", "name", ...TAP_DETAIL_FIELDS]),
       },

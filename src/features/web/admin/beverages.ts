@@ -478,7 +478,13 @@ export function registerBeverageMutations(
       );
       return { notice: `Recipe imported (${RECIPE_FILE_FORMAT_NAMES[format]}).` };
     },
-    recipeFileLimits,
+    {
+      ...recipeFileLimits,
+      validate: (form, params) => {
+        checkBeverageRevision(dependencies.beverageService, params.id!, form);
+      },
+      record,
+    },
   );
   registerFormAction(
     dependencies,

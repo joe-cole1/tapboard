@@ -397,5 +397,13 @@ export function registerTastings(d: WebRouteDependencies) {
         ? "Tasting deleted."
         : "This tasting has already been deleted.",
     }),
+    {
+      record: (params) => {
+        const tasting = service.history(params.id!).find(({ id }) => id === params.tastingId);
+        if (!tasting) missing();
+        const { updatedAt } = tasting;
+        return { current: { updatedAt }, revision: updatedAt };
+      },
+    },
   );
 }

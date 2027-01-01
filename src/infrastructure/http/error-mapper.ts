@@ -26,6 +26,22 @@ export function sendJson(
   response.end(payload);
 }
 
+/**
+ * What is wrong with the field that was refused, by its name. The shared validators give one
+ * message for every field and keep the rule in the reason: "must be a string", or a sentence of
+ * its own.
+ */
+export function fieldErrors(
+  error: unknown,
+  { code, message }: { readonly code: string; readonly message: string },
+): Readonly<Record<string, string>> | undefined {
+  const { field, reason } = (isApplicationError(error) && error.details) || {};
+  if (typeof field !== "string") return undefined;
+  if (code !== "validation.invalid_value" || typeof reason !== "string")
+    return { [field]: message };
+  return { [field]: /^[A-Z]/u.test(reason) ? reason : `This ${reason}.` };
+}
+
 export function sendHttpError(
   error: unknown,
   response: ServerResponse,
@@ -37,21 +53,13 @@ export function sendHttpError(
   const report = reportFailure(error, { operation: "http.request", logger });
   if (canonical || !isApplicationError(error)) {
     const details = isApplicationError(error) ? error.details : undefined;
-    const field = details?.field;
-    // The shared validators give one message for every field and keep the rule in the reason:
-    // "must be a string", or a sentence of its own.
-    const fieldMessage =
-      report.code === "validation.invalid_value" && typeof details?.reason === "string"
-        ? /^[A-Z]/u.test(details.reason)
-          ? details.reason
-          : `This ${details.reason}.`
-        : report.message;
+    const fields = fieldErrors(error, report);
     const retryAfterSeconds = details?.retryAfterSeconds;
     const revision = details?.revision;
     const payload: ApiError = {
       code: report.code,
       message: isAdmin ? adminFailureMessage(report, report.message) : report.message,
-      ...(typeof field === "string" ? { fields: { [field]: fieldMessage } } : {}),
+      ...(fields ? { fields } : {}),
       ...(typeof retryAfterSeconds === "number" ? { retryAfterSeconds } : {}),
       ...(typeof revision === "number" ? { revision } : {}),
       ...(details?.workspace === "live" || details?.workspace === "simulation"

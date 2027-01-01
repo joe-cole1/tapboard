@@ -102,7 +102,7 @@ export interface KegView {
 
 export interface KegWeighView {
   readonly documentTitle: string;
-  readonly keg: { readonly id: string; readonly number: number };
+  readonly keg: { readonly id: string; readonly number: number; readonly updatedAt: string };
   /** The beverage that Tapboard thinks is still in it. */
   readonly holds: string | null;
   readonly saved: { readonly grams: number; readonly label: string };

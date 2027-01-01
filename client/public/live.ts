@@ -18,11 +18,14 @@ export function connectPublic(
   receive: (name: LiveEventName, tapId?: string, target?: string) => void,
   setOffline: (value: boolean) => void,
   stale: (workspaceChanged: boolean) => void,
+  /** The server is this page's build again, after `stale` stopped the page. */
+  restored: () => void,
 ): () => void {
   let position = bootstrap.livePosition;
   let source: EventSource | undefined;
   let reconnect = 0;
   let silence = 0;
+  let isStale = false;
 
   function lost(): void {
     window.clearTimeout(silence);
@@ -50,10 +53,13 @@ export function connectPublic(
       if (hello.workspace !== bootstrap.workspace || hello.buildId !== bootstrap.buildId) {
         // A reload soon after the last one is refused, so this asks again when it reconnects.
         lost();
+        isStale = true;
         stale(hello.workspace !== bootstrap.workspace);
         return;
       }
       setOffline(false);
+      if (isStale) restored();
+      isStale = false;
     });
     for (const name of [...events, "resync"] as const) {
       stream.addEventListener(name, (event: MessageEvent<string>) => {

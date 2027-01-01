@@ -130,6 +130,9 @@ for (const width of [768, 1024, 1280]) {
       await waitForAdminView(page);
       if (path === "/admin/overview")
         await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+      // The fixture has no ended Filled Keg, unless another spec ended one.
+      if (TABLE_PAGES.includes(path) && !path.endsWith("state=ended"))
+        await expect(page.locator("main table tbody tr").first(), path).toBeVisible();
       expect.soft(await brokenCells(page), `${path} at ${width}px`).toEqual([]);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

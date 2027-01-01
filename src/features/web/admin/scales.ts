@@ -141,7 +141,7 @@ function registerWeighing(dependencies: RegisterScalePagesDependencies): void {
         : checkEmptyWeight({ capacityMl: keg.capacityMl, savedG: keg.currentTareG, weightG });
     return {
       documentTitle: `Weigh Keg ${keg.kegNumber} · Kegs`,
-      keg: { id: keg.id, number: keg.kegNumber },
+      keg: { id: keg.id, number: keg.kegNumber, updatedAt: keg.updatedAt },
       holds:
         fillService.listFills({ kegId: keg.id }).find((fill) => fill.state !== "ended")
           ?.beverageName ?? null,
@@ -212,38 +212,49 @@ function registerWeighing(dependencies: RegisterScalePagesDependencies): void {
     { apiPath: "/api/admin/kegs/:id/actions/weigh-read" },
   );
 
-  registerFormAction(dependencies, "/admin/kegs/:id/weigh", weighPath, (form, context, params) => {
-    const { keg } = kegService.getKeg(params.id!);
-    const weightG = numberIn(formValues(form), "weight");
-    if (weightG === null) return invalidForm("Weigh the keg again.", "weight");
-    if (numberIn(formValues(form), "saved") !== keg.currentTareG)
-      throw conflict(
-        "scales.weight_changed",
-        "The saved weight changed since you opened this page. Weigh the keg again.",
+  registerFormAction(
+    dependencies,
+    "/admin/kegs/:id/weigh",
+    weighPath,
+    (form, context, params) => {
+      const { keg } = kegService.getKeg(params.id!);
+      const weightG = numberIn(formValues(form), "weight");
+      if (weightG === null) return invalidForm("Weigh the keg again.", "weight");
+      if (numberIn(formValues(form), "saved") !== keg.currentTareG)
+        throw conflict(
+          "scales.weight_changed",
+          "The saved weight changed since you opened this page. Weigh the keg again.",
+        );
+      const answer = checkEmptyWeight({
+        capacityMl: keg.capacityMl,
+        savedG: keg.currentTareG,
+        weightG,
+      });
+      const refusal = refusalOf(answer);
+      if (refusal !== null) return invalidForm(refusal, "weight");
+      if (answer === "ask" && form.confirmed !== "true")
+        return invalidForm("Tick the box to say that the keg is empty.", "confirmed");
+      const scale = scaleService.list().find((item) => item.tapId === form.tap);
+      kegService.updateKeg(
+        keg.id,
+        {
+          currentTareG: Math.round(weightG),
+          reason: scale === undefined ? "Weighed" : `Weighed on Tap ${scale.tapNumber}`,
+        },
+        actor(context),
       );
-    const answer = checkEmptyWeight({
-      capacityMl: keg.capacityMl,
-      savedG: keg.currentTareG,
-      weightG,
-    });
-    const refusal = refusalOf(answer);
-    if (refusal !== null) return invalidForm(refusal, "weight");
-    if (answer === "ask" && form.confirmed !== "true")
-      return invalidForm("Tick the box to say that the keg is empty.", "confirmed");
-    const scale = scaleService.list().find((item) => item.tapId === form.tap);
-    kegService.updateKeg(
-      keg.id,
-      {
-        currentTareG: Math.round(weightG),
-        reason: scale === undefined ? "Weighed" : `Weighed on Tap ${scale.tapNumber}`,
+      return {
+        path: kegPath(keg.id),
+        notice: `Empty weight saved: ${measurementText("weight", weightG, unitsOf(displayService))}.`,
+      };
+    },
+    {
+      record: (params) => {
+        const { currentTareG, updatedAt } = kegService.getKeg(params.id!).keg;
+        return { current: { currentTareG }, revision: updatedAt };
       },
-      actor(context),
-    );
-    return {
-      path: kegPath(keg.id),
-      notice: `Empty weight saved: ${measurementText("weight", weightG, unitsOf(displayService))}.`,
-    };
-  });
+    },
+  );
 }
 
 /** Why a weight can't be an empty keg's, or null when it can. */

@@ -45,7 +45,7 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   // Preview eligibility is queried separately from the shared public projection.
   dependencies.router.get("/api/admin/display/access", (request, response) => {
     // Guests ask as well, so "no" is an answer and not an error in their browser's console.
-    const signedIn = adminContext(request, dependencies.authService) !== undefined;
+    const signedIn = adminContext(request, dependencies.authService, false) !== undefined;
     sendJson(response, 200, { signedIn });
   });
   registerPartyRoutes(dependencies, registerUnifiedParties(dependencies));

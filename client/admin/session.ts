@@ -15,6 +15,12 @@ type MutationMethod = "POST" | "PUT" | "PATCH" | "DELETE";
 /** What the operator had typed, by field, with the server's value it was typed over. */
 export type FormDraft = ReadonlyMap<string, { readonly value: string; readonly synced: string }>;
 
+interface KeptDraft {
+  readonly fields: FormDraft;
+  /** A password, key or PIN was typed too. It is never kept, so the page has to say so. */
+  readonly isSecretDropped: boolean;
+}
+
 type SessionState = "loading" | "ready" | "switching" | "locked" | "unavailable";
 
 const RELOAD_RETRY_MS = 5_000;
@@ -85,8 +91,9 @@ export class AdminClient {
   #silence = 0;
   #reload = 0;
   #reloadHolds = 0;
-  readonly #drafts = new Map<string, FormDraft>();
+  readonly #drafts = new Map<string, KeptDraft>();
   readonly #forms = new Set<() => boolean>();
+  readonly #saves = new Set<Promise<boolean>>();
 
   constructor(bootstrap: { workspace: Workspace; buildId: string; livePosition: string }) {
     this.workspace.value = bootstrap.workspace;
@@ -187,12 +194,38 @@ export class AdminClient {
     return Array.from(this.#forms).some((isUnsaved) => isUnsaved());
   }
 
-  /** A lock removes the page's data, so what was typed waits here, in memory only. */
-  keepDraft(form: string, draft: FormDraft): void {
-    if (draft.size > 0) this.#drafts.set(form, draft);
+  /** Counts a save as on its way, until the returned function says whether it was stored. */
+  trackSave(): (isStored: boolean) => void {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    this.#saves.add(promise);
+    return (isStored) => {
+      this.#saves.delete(promise);
+      resolve(isStored);
+    };
   }
 
-  takeDraft(form: string): FormDraft | undefined {
+  isSaving(): boolean {
+    return this.#saves.size > 0;
+  }
+
+  /** Whether all saves on their way were stored, or undefined if one still isn't after `ms`. */
+  async settleSaves(ms: number): Promise<boolean | undefined> {
+    const late = new Promise<undefined>((resolve) => window.setTimeout(resolve, ms));
+    let isStored = true;
+    while (this.#saves.size > 0) {
+      const settled = await Promise.race([late, Promise.all(this.#saves)]);
+      if (settled === undefined) return undefined;
+      isStored &&= settled.every(Boolean);
+    }
+    return isStored;
+  }
+
+  /** A lock removes the page's data, so what was typed waits here, in memory only. */
+  keepDraft(form: string, fields: FormDraft, isSecretDropped = false): void {
+    if (fields.size > 0 || isSecretDropped) this.#drafts.set(form, { fields, isSecretDropped });
+  }
+
+  takeDraft(form: string): KeptDraft | undefined {
     const draft = this.#drafts.get(form);
     this.#drafts.delete(form);
     return draft;

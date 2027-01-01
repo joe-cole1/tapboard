@@ -31,6 +31,11 @@
     overflow-wrap: anywhere;
   }
 
+  /* Clear of the focused field's ring above it and of the next field's label. */
+  .judging-form .field__error {
+    margin-block: var(--space-2);
+  }
+
   .judging-form fieldset {
     min-inline-size: 0;
   }
@@ -180,6 +185,7 @@
     .judging-print * {
       color: black;
       background: white;
+      border-color: gray;
     }
 
     .judging-print .taste-sheet {

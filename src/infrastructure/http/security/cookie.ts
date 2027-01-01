@@ -93,7 +93,13 @@ export function clearCsrfCookie(options: Pick<CookieSerializeOptions, "secure"> 
   ].join("; ");
 }
 
-/** Sent only with the sign-in form, and kept after signing out. */
+/**
+ * Versions before 3.0.0 kept this cookie for the sign-in form alone. Two cookies with one name
+ * can't be read, so each reply with the new one also removes that one.
+ */
+export const CLEAR_OLD_BROWSER_COOKIE = `${ADMIN_BROWSER_COOKIE}=; HttpOnly; Path=/admin/login; SameSite=Strict; Max-Age=0`;
+
+/** Kept after signing out. Signing in, unlocking and changing the PIN all read it. */
 export function serializeBrowserCookie(
   token: string,
   options: Pick<CookieSerializeOptions, "secure"> = {},
@@ -102,7 +108,7 @@ export function serializeBrowserCookie(
   return [
     `${ADMIN_BROWSER_COOKIE}=${token}`,
     "HttpOnly",
-    "Path=/admin/login",
+    "Path=/",
     "SameSite=Strict",
     ...(options.secure === true ? ["Secure"] : []),
     `Max-Age=${ADMIN_BROWSER_SECONDS}`,

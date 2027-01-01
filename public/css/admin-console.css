@@ -59,17 +59,13 @@
     display: none;
   }
 
-  /* Opening a page moves the focus here. The whole page needs no ring of its own. */
-  .admin-console-main:focus {
-    outline: none;
-  }
-
   /* Admin is used on a wall tablet, so everything to press is at least 48px high. */
   :is(.admin-console, .admin-pin-curtain)
     :is(
       .button,
       .choice,
       .disclosure > summary,
+      .fill-glass-picker > summary,
       .library-cell__name,
       .switch,
       .tabs__link,

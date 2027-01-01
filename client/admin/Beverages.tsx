@@ -300,12 +300,10 @@ function BeverageList({ view, ...bindings }: FormBindings & { view: BeverageList
                     </td>
                     <td data-label="Status">{candidate.status}</td>
                     <td data-label="Mystery">
-                      <input
-                        type="checkbox"
-                        name={`mystery${row}`}
-                        value="true"
-                        aria-label={`Keep ${candidate.name} a mystery`}
-                      />
+                      <label class="choice">
+                        <input type="checkbox" name={`mystery${row}`} value="true" />
+                        <span class="sr-only">Keep {candidate.name} a mystery</span>
+                      </label>
                     </td>
                   </tr>
                 ))}

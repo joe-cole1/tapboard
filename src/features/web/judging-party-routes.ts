@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { reportFailure } from "../../infrastructure/diagnostics.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
-import { sendJson } from "../../infrastructure/http/error-mapper.ts";
+import { fieldErrors, sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { redirect } from "../../infrastructure/http/html.ts";
 import { clientAddress } from "../../infrastructure/http/security/client-address.ts";
 import { parseCookieHeader } from "../../infrastructure/http/security/cookie.ts";
@@ -518,7 +518,10 @@ export function registerUnifiedParties(d: Dependencies) {
     // The page that sent the form still has what was typed, so only its new state goes back.
     if (sendsJson(request)) {
       const current = guestPage(request, response, code, guest);
-      return reply(response, failure.status, { error: { code: failure.code, message, current } });
+      const fields = fieldErrors(error, { code: failure.code, message });
+      return reply(response, failure.status, {
+        error: { code: failure.code, message, ...(fields ? { fields } : {}), current },
+      });
     }
     let safe = draft;
     if (draft.operation === "casual") {

@@ -111,3 +111,20 @@ void test("only Display Studio can embed its same-origin preview", () => {
   assert.equal(securityResponseHeaders("/admin/display/preview")["x-frame-options"], "SAMEORIGIN");
   assert.match(header("/", true)!, /connect-src 'self' ws:\/\/127\.0\.0\.1:5173/u);
 });
+
+void test("the headers belong to the page that an odd address leads to", () => {
+  const header = (target: string) => securityResponseHeaders(target)["content-security-policy"]!;
+  for (const target of [
+    "/admin/display/..",
+    "/admin/display/../taps",
+    "/admin/display/%2e%2e/taps",
+  ])
+    assert.match(header(target), /frame-src 'none'/u, target);
+  // An address with two slashes names a host first, so the page is what comes after it.
+  assert.match(header("//admin/display/preview"), /frame-ancestors 'none'/u);
+  assert.match(header("//host/admin/display/preview"), /frame-ancestors 'self'/u);
+  assert.match(header("/admin//display/preview"), /frame-ancestors 'self'/u);
+  // No page is served for these.
+  for (const target of ["", "//", "http://[", "/admin/display/preview".padEnd(9_000, "x")])
+    assert.match(header(target), /frame-ancestors 'none'/u, target.slice(0, 30));
+});

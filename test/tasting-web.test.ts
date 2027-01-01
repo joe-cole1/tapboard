@@ -331,6 +331,17 @@ void test("an intervening tasting refuses stale prefill evidence and asks for no
   );
   assert.deepEqual([staleEdit.status, staleEdit.revision], [409, undefined]);
   assert.equal(repo.latest(beverage.id)?.note, "Saved first");
+
+  // A page that still shows the tasting as it was can't delete it, and learns to read it again.
+  const remove = (revision: string) =>
+    admin.api("POST", `/api${root}/tastings/${blind.id}/actions/delete`, { revision });
+  const now = repo.latest(beverage.id)!.updatedAt;
+  const refusal = await remove(edit.revision!);
+  assert.equal(refusal.status, 409, refusal.body);
+  assert.equal((JSON.parse(refusal.body) as { error: { revision: string } }).error.revision, now);
+  assert.equal(repo.count(), 1);
+  assert.equal((await remove(now)).status, 200);
+  assert.equal(repo.count(), 0);
 });
 
 void test("an edit carries the style its page can show, and saves it only when it is on", async (ctx) => {

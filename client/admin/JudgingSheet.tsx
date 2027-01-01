@@ -128,8 +128,9 @@ function Sheet({
     if (submission.current.sent !== undefined && submission.current.sent !== sent)
       submission.current.id = actionKey();
     submission.current.sent = sent;
-    submitted.current = JSON.stringify(values);
-    keep(values);
+    const kept = sheet.keepable(values);
+    submitted.current = JSON.stringify(kept);
+    keep(kept);
     void status.submit(action, {
       ...values,
       submissionId: submission.current.id,
@@ -156,6 +157,7 @@ function Sheet({
           ...sheet.control,
           submit: () => submit(editor.revision),
           pending: status.pending,
+          errors: status.fieldErrors,
           status: (
             <>
               {status.error && (

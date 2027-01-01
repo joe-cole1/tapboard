@@ -1,7 +1,7 @@
 import type { AdminBadge } from "./admin.ts";
 import type { PartySummary } from "./admin-events.ts";
 import type { JudgingSetup } from "./admin-judging.ts";
-import type { GuestJudgingResult, PartyComparison } from "./party.ts";
+import type { GuestJudgingResult, PartyComparison, ScoreCategory } from "./party.ts";
 
 /** A keg that guests can taste from, or the beverage itself while none is on tap. */
 export interface PartyServing {
@@ -102,4 +102,6 @@ export interface PartyPresentationView {
   readonly comparison: PartyComparison | null;
   readonly styleSource: string | null;
   readonly result: GuestJudgingResult | null;
+  /** The scoresheet's own names for what `result` adds up. */
+  readonly categories: readonly ScoreCategory[] | null;
 }

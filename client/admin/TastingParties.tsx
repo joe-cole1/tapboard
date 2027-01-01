@@ -672,7 +672,7 @@ function Presentation({ view, refresh }: { view: PartyPresentationView; refresh:
       )}
       {view.message && <p class="notice">{view.message}</p>}
       {view.comparison && <Comparison title="Party result" {...view.comparison} />}
-      {view.result && <JudgingResult result={view.result} />}
+      {view.result && <JudgingResult result={view.result} categories={view.categories} />}
       <div class="cluster party-section">
         {!isFull && (
           <AdminLink class={secondary} href={view.backHref}>

@@ -685,6 +685,7 @@ function Recipe({ view, action, ...bindings }: Tab<"recipe">) {
             {...bindings}
             leaves
             action={`${action}/recipe-import`}
+            fields={{ updatedAt: beverage.updatedAt }}
             label="Import recipe"
             submitClass={secondary}
           >

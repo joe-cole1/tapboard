@@ -1,4 +1,5 @@
 import type { ServerResponse } from "node:http";
+import { requestPathname } from "../request-path.ts";
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "x-content-type-options": "nosniff",
@@ -13,8 +14,8 @@ export function securityResponseHeaders(
   target = "/",
   viteDev = false,
 ): Readonly<Record<string, string>> {
-  const [pathname = ""] = target.split("?", 1);
-  const route = "/" + pathname.split("/").filter(Boolean).join("/");
+  // The router's own reading of the address, so the headers belong to the page that it serves.
+  const route = "/" + (requestPathname(target) ?? "").split("/").filter(Boolean).join("/");
   const preview = route === "/admin/display/preview";
   const display = !preview && (route === "/admin/display" || route.startsWith("/admin/display/"));
   return {

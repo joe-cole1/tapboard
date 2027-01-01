@@ -4,6 +4,7 @@ import { redirect } from "../../../infrastructure/http/html.ts";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
 import { clientAddress } from "../../../infrastructure/http/security/client-address.ts";
 import {
+  CLEAR_OLD_BROWSER_COOKIE,
   parseBrowserCookie,
   parseCsrfCookie,
   parseSessionCookie,
@@ -98,6 +99,7 @@ export function registerAdminFoundation(dependencies: WebRouteDependencies): voi
     response.setHeader("set-cookie", [
       result.cookie,
       result.browserCookie,
+      CLEAR_OLD_BROWSER_COOKIE,
       csrfCookie(result.csrfToken, result.absoluteExpiresAt),
     ]);
     sendJson(response, 200, { ...sessionBody(result.csrfToken) });

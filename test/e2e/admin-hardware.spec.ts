@@ -7,6 +7,7 @@ import {
   enterSimulation,
   logOut,
   resetSimulation,
+  saveLive,
   secondDevice,
   signIn,
   unlock,
@@ -120,6 +121,46 @@ test("an edit survives a lock, but a PIN never does", async ({ page }) => {
   await unlock(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("System");
   for (const label of labels) await expect(page.getByLabel(label, { exact: true })).toHaveValue("");
+  // Nothing else was typed, so only the page can say that the PIN is gone.
+  const dropped = page.getByText(/The lock removed the password, key or PIN/u);
+  await expect(dropped).toBeVisible();
+  await page.getByLabel("Current PIN", { exact: true }).fill("1");
+  await expect(dropped).toHaveCount(0);
+});
+
+test("an edit survives a lock after another device changed the units", async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  leaveFreely(page);
+  const other = await secondDevice(browser);
+  await other.goto("/admin/system");
+  const form = other.locator('form[action$="/system/actions/units"]');
+  const choose = async (units: string) => {
+    await form.getByLabel("Units").selectOption(units);
+    await saveLive(form, "Save units and time zone");
+  };
+  await expect(form.getByLabel("Units")).toHaveValue("us");
+  try {
+    await page.goto("/admin/keg-room/kegs");
+    await page
+      .getByRole("link", { name: /^Open /u })
+      .first()
+      .click();
+    await expect(page.getByLabel(/^Capacity \(gal/u)).toBeVisible();
+    await choose("metric");
+    await expect(page.getByLabel(/^Capacity \(L/u)).toBeVisible({ timeout: 15_000 });
+    // The units belong to this field's form, and it saves only once the field is left.
+    const number = page.getByLabel("Keg number", { exact: true });
+    await number.fill("4321");
+    await logOut(page);
+    await unlock(page);
+    await expect(number).toHaveValue("4321");
+  } finally {
+    await choose("us");
+    await other.context().close();
+  }
 });
 
 test("empty lists say so, and a wrong address shows the way back", async ({ page }) => {

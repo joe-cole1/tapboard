@@ -26,7 +26,17 @@ void test("a save based on an older revision gets the record it lost to, and ano
 
   const lost = await admin.api("POST", path, { updatedAt: identity.updatedAt, name: "Patio" });
   assert.equal(lost.status, 409);
-  assert.deepEqual(failure(lost.body).current, { name: "Porch", updatedAt: revision });
+  assert.deepEqual(failure(lost.body).current, {
+    tapNumber: 1,
+    name: "Porch",
+    enabled: true,
+    gasType: null,
+    notes: null,
+    servingPressureKpa: null,
+    lineLengthMm: null,
+    lineDiameterMm: null,
+    updatedAt: revision,
+  });
   assert.equal(failure(lost.body).revision, revision);
 
   const taken = await admin.api("POST", path, {

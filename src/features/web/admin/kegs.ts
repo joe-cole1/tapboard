@@ -394,10 +394,11 @@ export function registerKegMutations(dependencies: RegisterKegMutationsDependenc
           };
         },
         current: (params) => {
-          const current = dependencies.kegService.getKeg(params.id!).keg;
+          const { kegNumber, label, capacityMl, currentTareG, isActive, updatedAt } =
+            dependencies.kegService.getKeg(params.id!).keg;
           return {
-            current: { label: current.label, updatedAt: current.updatedAt },
-            revision: current.updatedAt,
+            current: { kegNumber, label, capacityMl, currentTareG, isActive, updatedAt },
+            revision: updatedAt,
           };
         },
         validationFields: validationFieldsFor(["updatedAt", "label", ...KEG_SETTINGS_FIELDS]),

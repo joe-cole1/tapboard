@@ -29,7 +29,7 @@ import {
   validateUpdateDisplaySettingsInput,
 } from "./display-validation.ts";
 import { findTapById } from "../taps/repository.ts";
-import { touchTapIfUpdatedAt } from "../taps/repository.ts";
+import { touchTap, touchTapIfUpdatedAt } from "../taps/repository.ts";
 
 export interface DisplayActorOptions {
   readonly actorId?: string;
@@ -250,6 +250,7 @@ export function createDisplaySettingsService(database: DatabaseExecutor): Displa
           at,
         );
         if (result.changed) {
+          touchTap(database, tapId, at);
           logTapCardActivity(database, tapId, { tap_id: tapId }, actor, at);
         }
         return result.current;
@@ -297,6 +298,7 @@ export function createDisplaySettingsService(database: DatabaseExecutor): Displa
         if (current === undefined) return false;
         const at = timestamp(actor.now);
         deleteTapCardDisplayOverride(database, tapId);
+        touchTap(database, tapId, at);
         logTapCardActivity(database, tapId, { tap_id: tapId, cleared: true }, actor, at);
         return true;
       });

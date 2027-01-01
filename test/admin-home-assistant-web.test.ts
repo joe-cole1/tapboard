@@ -103,6 +103,13 @@ void test("a sensor is picked by name and its readings arrive", async (context) 
     /^23\.5 → .* → Tap 1 level\. Home Assistant gives this in kg\.$/u,
   );
   assert.equal(preview.rows[1]!.preview, "Not in Home Assistant.");
+  // A pulse has no unit of its own: the scale says how much one is.
+  for (const pulses of ["pulses:ml", "pulses_delta:ml"])
+    assert.doesNotMatch(
+      (await previewMapping(admin, page, rows([WEIGHT, pulses, "1"]))).rows[0]!.preview,
+      /Home Assistant gives this in/u,
+      pulses,
+    );
 
   const saved = await save(
     [WEIGHT, "total_weight:kg", "1"],

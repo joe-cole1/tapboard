@@ -68,7 +68,7 @@ export function Print({ page }: { readonly page: PrintPage }) {
           <h1>BJCP Scoring · Party summary</h1>
           {name && <p>{name}</p>}
           {summary.result && (
-            <JudgingResult result={summary.result}>
+            <JudgingResult result={summary.result} categories={page.scoring.categories}>
               <Spread result={summary.result} />
             </JudgingResult>
           )}

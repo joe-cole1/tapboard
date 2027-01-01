@@ -359,6 +359,7 @@ function unitWarning(row: MappingRow, unit: string | undefined): string {
   return unit === undefined ||
     unit === "" ||
     row.metric === "pulses" ||
+    row.metric === "pulses_delta" ||
     row.scale !== 1 ||
     HOME_ASSISTANT_UNITS[unit] === row.unit
     ? ""

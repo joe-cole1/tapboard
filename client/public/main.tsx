@@ -186,13 +186,22 @@ function BoardApp({
         setPreviewEnabled(signedIn);
       })
       .catch(() => undefined);
-    const disconnect = connectPublic(bootstrap, receive, setOffline, (workspaceChanged) => {
-      stopped.current = true;
-      loading.current?.abort();
-      navigation.current?.abort();
-      if (workspaceChanged) window.location.reload();
-      else reload();
-    });
+    const disconnect = connectPublic(
+      bootstrap,
+      receive,
+      setOffline,
+      (workspaceChanged) => {
+        stopped.current = true;
+        loading.current?.abort();
+        navigation.current?.abort();
+        if (workspaceChanged) window.location.reload();
+        else reload();
+      },
+      () => {
+        stopped.current = false;
+        receive("resync");
+      },
+    );
 
     async function navigate(url: URL, push: boolean) {
       navigation.current?.abort();
