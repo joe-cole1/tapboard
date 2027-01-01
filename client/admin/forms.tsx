@@ -2,6 +2,7 @@ import { cloneElement, createContext, type ComponentChildren, type VNode } from 
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ActionLink, AdminBadge } from "../../src/shared/web/admin.ts";
 import type { IssuedKey } from "../../src/shared/web/admin-connections.ts";
+import { actionKey } from "../shared/action-key.ts";
 import {
   fieldControls,
   fieldLabel,
@@ -14,13 +15,7 @@ import {
   writeField,
   type FieldControl,
 } from "./form-fields.ts";
-import {
-  actionKey,
-  AdminRequestError,
-  interrupted,
-  requestMessage,
-  type AdminClient,
-} from "./session.ts";
+import { AdminRequestError, interrupted, requestMessage, type AdminClient } from "./session.ts";
 import { linkTarget, withoutMessage } from "./navigation.ts";
 
 export interface ActionReply {

@@ -248,7 +248,7 @@ test("solo beer, mead and cider scoresheets fit mobile and tablet and print in l
           new URLSearchParams({ beverage: beverageId!, format, styleId: style }).toString(),
       );
       await page.getByRole("button", { name: "Start evaluation" }).click();
-      await expect(page.locator("[data-score]")).toHaveCount(categories);
+      await expect(page.getByRole("slider")).toHaveCount(categories);
       await expect(
         page.getByRole("slider", { name: /^Aroma(?: \/ Bouquet)? score$/u }),
       ).toHaveAttribute("aria-valuetext", "Unanswered");

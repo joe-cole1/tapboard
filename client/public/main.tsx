@@ -353,33 +353,24 @@ if (root && element?.textContent) {
       );
       document.getElementById("main-content")?.focus();
     } else {
+      let recovery = "";
+      if (data.page === "recovery" && data.party.landing) {
+        // The private token leaves the address before anything else loads.
+        recovery = location.hash.slice(1);
+        history.replaceState(null, "", location.pathname);
+        // Another link opened on this page changes only the part after the #.
+        window.addEventListener("hashchange", () => location.reload());
+      }
       void import("./Party.tsx")
-        .then(({ Party, Judging, Recovery }) => {
+        .then(({ Guest }) => {
           render(
             <>
               {banner}
-              {data.page === "party" ? (
-                <Party initial={data.party} />
-              ) : data.page === "judging" ? (
-                <Judging party={data.party} />
-              ) : (
-                <Recovery party={data.party} />
-              )}
+              <Guest initial={data} recovery={recovery} />
             </>,
             root,
           );
           document.getElementById("main-content")?.focus();
-          // These same-origin form enhancements also serve the legacy Admin judging and print pages.
-          for (const file of data.page === "recovery"
-            ? ["judging-party"]
-            : data.page === "judging"
-              ? ["judging-party", "judging", "tasting-party"]
-              : ["tasting-party"]) {
-            const script = document.createElement("script");
-            script.type = "module";
-            script.src = "/assets/js/" + file + ".js";
-            document.body.append(script);
-          }
         })
         .catch(reload);
     }

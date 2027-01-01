@@ -5,11 +5,11 @@ import type {
   SoloStartView,
 } from "../../src/shared/web/admin-judging.ts";
 import type { JudgeEditor } from "../../src/shared/web/party.ts";
+import { actionKey } from "../shared/action-key.ts";
 import { Choice } from "../shared/components/Choice.tsx";
 import { Entry, JudgingReadout } from "../shared/JudgingForm.tsx";
 import { AdminLink, Breadcrumb, Field, primary, secondary, type FormBindings } from "./forms.tsx";
 import { JudgingSheet } from "./JudgingSheet.tsx";
-import { actionKey } from "./session.ts";
 import { readDraft, writeDraft } from "./sheet-drafts.ts";
 import { AdminView, EVENTS, useOpen, type PageProps } from "./view.tsx";
 
