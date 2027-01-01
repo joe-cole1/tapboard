@@ -193,10 +193,8 @@ void test("BeerXML's fourth step, aging, is kept", () => {
 void test("the page reads a file, shows the choice and adds it, and explains a lost list", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  assert.match(
-    await admin.post("/admin/beverages/from-file", { recipeFile: "<RECIPES>" }),
-    /^\/admin\/beverages\/from-file\?error=/u,
-  );
+  const unread = await admin.refused("/admin/beverages/from-file", { recipeFile: "<RECIPES>" });
+  assert.match(unread.message, /not well-formed XML/u);
   const list = await admin.post("/admin/beverages/from-file", {
     recipeFile: beerXml("Amber &lt;b&gt;", "Bitter"),
   });
@@ -209,8 +207,8 @@ void test("the page reads a file, shows the choice and adds it, and explains a l
     ],
   );
   const file = waiting.id;
-  const nothing = await admin.post("/admin/beverages/from-file/add", { file });
-  assert.match(decodeURIComponent(nothing), new RegExp(`file=${file}.*at least one`, "u"));
+  const nothing = await admin.refused("/admin/beverages/from-file/add", { file });
+  assert.match(nothing.message, /at least one/u);
   assert.match(
     await admin.post("/admin/beverages/from-file/add", { file, recipe0: "true", recipe1: "true" }),
     /^\/admin\/beverages\?notice=2/u,

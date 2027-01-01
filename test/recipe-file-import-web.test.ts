@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -121,24 +122,20 @@ function postImport(
   options: { readonly origin?: string; readonly csrf?: string | null } = {},
 ): Promise<Response> {
   const csrf = options.csrf === undefined ? browser.csrf : options.csrf;
-  return fetch(`${f.base}/admin/beverages/${f.beverageId}/recipe-import`, {
+  return fetch(`${f.base}/api/admin/beverages/${f.beverageId}/actions/recipe-import`, {
     method: "POST",
-    redirect: "manual",
     headers: {
-      "content-type": "application/x-www-form-urlencoded",
+      "content-type": "application/json",
+      "x-tapboard-workspace": "live",
+      "idempotency-key": randomUUID(),
+      ...(csrf === null ? {} : { "x-csrf-token": csrf }),
       // Encoding the next multi-megabyte payload can outlast the idle socket.
       connection: "close",
       cookie: browser.cookie,
       origin: options.origin ?? ORIGIN,
     },
-    body: new URLSearchParams({ ...(csrf === null ? {} : { _csrf: csrf }), recipeFile }),
+    body: JSON.stringify({ recipeFile }),
   });
-}
-
-function redirectMessage(response: Response, kind: "notice" | "error"): string {
-  assert.equal(response.status, 303);
-  const location = new URL(response.headers.get("location") ?? "", ORIGIN);
-  return location.searchParams.get(kind) ?? "";
 }
 
 async function page(f: Fixture, path: string, cookie?: string): Promise<string> {
@@ -199,9 +196,11 @@ void test("Admin imports a BeerXML file with no Brewfather account; Story shows 
   received = "";
 
   const response = await postImport(f, browser, BEERXML);
-  const location = new URL(response.headers.get("location") ?? "", ORIGIN);
-  assert.equal(location.pathname, `/admin/beverages/${f.beverageId}/recipe`);
-  assert.equal(redirectMessage(response, "notice"), "Recipe imported (BeerXML).");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    path: `/admin/beverages/${f.beverageId}/recipe`,
+    notice: "Recipe imported (BeerXML).",
+  });
   assert.ok(
     await waitFor(`event: fill.updated\ndata: {"tapId":"${f.tapId}"}`, Date.now() + 5_000),
     "the import publishes fill.updated for the beverage's tap",
@@ -242,17 +241,20 @@ void test("recipe import refuses a missing CSRF token, a foreign Origin, oversiz
   const f = await fixture(context);
   const browser = await login(f);
   for (const [response, message] of [
-    [await postImport(f, browser, BEERXML, { csrf: null }), /could not be authorized/u],
-    [await postImport(f, browser, BEERXML, { csrf: "wrong" }), /could not be authorized/u],
+    [await postImport(f, browser, BEERXML, { csrf: null }), /request token expired/u],
+    [await postImport(f, browser, BEERXML, { csrf: "wrong" }), /request token expired/u],
     [
       await postImport(f, browser, BEERXML, { origin: "https://evil.example" }),
-      /could not be authorized/u,
+      /must come from Tapboard/u,
     ],
-    [await postImport(f, browser, "{".repeat(5_400_000)), /too large/u],
+    [await postImport(f, browser, "{".repeat(10_600_000)), /too large/u],
     [await postImport(f, browser, `${BEERXML}${" ".repeat(5_242_880)}`), /larger than 5 MiB/u],
     [await postImport(f, browser, "<RECIPES><RECIPE>"), /not well-formed XML/u],
   ] as const)
-    assert.match(redirectMessage(response, "error"), message);
+    assert.match(
+      ((await response.json()) as { error: { message: string } }).error.message,
+      message,
+    );
   assert.equal(count(f, "beverage_source_recipe_snapshots"), 0);
 });
 

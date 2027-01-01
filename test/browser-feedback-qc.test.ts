@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -402,21 +403,21 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
   assert.ok(router);
   const route = router;
   async function request(path: string, values?: Record<string, string>): Promise<CapturedResponse> {
-    const body =
-      values === undefined
-        ? ""
-        : new URLSearchParams({ _csrf: login.csrfToken!, ...values }).toString();
+    const body = values === undefined ? "" : JSON.stringify(values);
     const input = Object.assign(Readable.from(body ? [Buffer.from(body)] : []), {
       method: values === undefined ? "GET" : "POST",
       url: path,
       headers: {
         cookie: `tapboard_admin_session=${login.session!}`,
         origin,
-        "content-type": "application/x-www-form-urlencoded",
+        "content-type": "application/json",
+        "x-csrf-token": login.csrfToken!,
+        "x-tapboard-workspace": "live",
+        "idempotency-key": randomUUID(),
       },
     });
     const response = new CapturedResponse();
-    await route.handle(input as IncomingMessage, response as unknown as ServerResponse);
+    await route.handle(input as unknown as IncomingMessage, response as unknown as ServerResponse);
     return response;
   }
   const detail = await request(`/api/admin/taps/${tap.id}/view`);
@@ -431,9 +432,11 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
   assert.ok(card.tap.publicPreview);
   const events = await request("/api/public/events");
   events.chunks.length = 0;
-  const featured = await request(`/admin/fills/${fill.id}/featured`, { featured: "true" });
-  assert.equal(featured.status, 303);
-  assert.match(featured.headers.location ?? "", /notice=/u);
+  const featured = await request(`/api/admin/fills/${fill.id}/actions/featured`, {
+    updatedAt: fills.getFill(fill.id).updatedAt,
+    featured: "true",
+  });
+  assert.equal(featured.status, 200, featured.chunks.join(""));
   assert.equal(fills.getFill(fill.id).featured, true);
   assert.equal(events.chunks.length, 1);
   const [frame] = events.chunks;
@@ -450,25 +453,36 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
   const beforeInvalidFeatured = activityCount.get()?.count;
   const malformedFeaturedValues: Record<string, string>[] = [{}, { featured: "garbage" }];
   for (const values of malformedFeaturedValues) {
-    const invalidFeatured = await request(`/admin/fills/${fill.id}/featured`, values);
-    assert.match(invalidFeatured.headers.location ?? "", /error=/u);
+    const invalidFeatured = await request(`/api/admin/fills/${fill.id}/actions/featured`, {
+      updatedAt: fills.getFill(fill.id).updatedAt,
+      ...values,
+    });
+    assert.ok(invalidFeatured.status >= 400 && invalidFeatured.status < 500);
     assert.equal(fills.getFill(fill.id).featured, true);
     assert.equal(activityCount.get()?.count, beforeInvalidFeatured);
     assert.deepEqual(events.chunks, []);
   }
-  const unconfirmed = await request(`/admin/fills/${fill.id}/kick`, {});
-  assert.match(unconfirmed.headers.location ?? "", /error=/u);
+  const unconfirmed = await request(`/api/admin/fills/${fill.id}/actions/kick`, {
+    updatedAt: fills.getFill(fill.id).updatedAt,
+  });
+  assert.ok(unconfirmed.status >= 400 && unconfirmed.status < 500);
   assert.equal(fills.getFill(fill.id).endedAt, null);
   assert.equal(taps.getTap(tap.id).activeAssignment?.fillId, fill.id);
   assert.deepEqual(events.chunks, []);
-  const kicked = await request(`/admin/fills/${fill.id}/kick`, { confirmKick: "true" });
-  assert.match(kicked.headers.location ?? "", /notice=/u);
+  const kicked = await request(`/api/admin/fills/${fill.id}/actions/kick`, {
+    updatedAt: fills.getFill(fill.id).updatedAt,
+    confirmKick: "true",
+  });
+  assert.equal(kicked.status, 200);
   assert.notEqual(fills.getFill(fill.id).endedAt, null);
   assert.equal(taps.getTap(tap.id).activeAssignment, null);
 
   events.chunks.length = 0;
-  const endedUpdate = await request(`/admin/fills/${fill.id}/featured`, { featured: "false" });
-  assert.match(endedUpdate.headers.location ?? "", /error=/u);
+  const endedUpdate = await request(`/api/admin/fills/${fill.id}/actions/featured`, {
+    updatedAt: fills.getFill(fill.id).updatedAt,
+    featured: "false",
+  });
+  assert.ok(endedUpdate.status >= 400 && endedUpdate.status < 500);
   assert.equal(fills.getFill(fill.id).featured, true);
   assert.deepEqual(events.chunks, []);
 });

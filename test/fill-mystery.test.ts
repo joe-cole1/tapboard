@@ -158,16 +158,15 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
     inUse?.emptyTaps.map(({ id }) => id),
     [tap.id],
   );
-  const saved = await admin.autosave(action, {
+  const saved = await admin.act(action, {
     updatedAt: fills.getFill(beer.id).updatedAt,
     mystery: "true",
   });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.body.resource, { mystery: true });
+  assert.equal((await filledKeg(admin, beer.id)).inUse?.mystery, true);
   assert.equal(taps.getFillMystery(beer.id).enabled, true);
   assert.match((await waiting())[0]!, new RegExp(`${SECRET}.*\\(mystery\\)$`, "u"));
-  assert.equal((await admin.autosave(action, { mystery: "maybe" })).status, 422);
-  // A page from before the update posts the opposite value.
+  assert.equal((await admin.refused(action, { mystery: "maybe" })).status, 400);
   await admin.post(action, { mystery: "false" });
   assert.equal(taps.getFillMystery(beer.id).enabled, false);
   // The assign form turns it on with the assignment.

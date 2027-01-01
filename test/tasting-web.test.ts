@@ -22,18 +22,26 @@ import {
   tasteForm,
   tasteSetup,
 } from "./fixtures/beverage-views.ts";
+import { systemPage } from "./fixtures/hardware-views.ts";
 
 type Admin = Awaited<ReturnType<typeof adminApp>>;
 
 const fields = async (admin: Admin, path: string) => tasteFields(await tasteForm(admin, path));
 
-/** A form post, and the page it leads to without its message. */
+/** A form, and the page it leads to without its message. */
 async function send(admin: Admin, path: string, values: Record<string, string>) {
   const target = new URL(await admin.post(path, values), "http://example.test");
   assert.equal(target.searchParams.get("error"), null);
   target.searchParams.delete("notice");
   return target.pathname + target.search;
 }
+
+/** Saves the System page's Tasting defaults as it shows them now. */
+const tastingDefaults = async (admin: Admin, values: Record<string, string>) =>
+  admin.post("/admin/system/tasting", {
+    updatedAt: (await systemPage(admin)).tasting.revision,
+    ...values,
+  });
 
 /** What the page's own save answers when it is refused. */
 async function refused(admin: Admin, root: string, values: Record<string, string>, id?: string) {
@@ -208,7 +216,7 @@ void test("an open tasting survives restart with the same valid session and keep
   const first = await adminApp(ctx, db);
   const initial = await fields(first, root + "/taste?start=1&recipe=1");
   assert.equal(initial.shown_bitterness, "3");
-  await first.post("/admin/system/tasting", { style: "true" });
+  await tastingDefaults(first, { style: "true" });
   const existingLogin = await first.stopForRestart();
   const reopened = openDatabase(path);
   const second = await adminApp(ctx, reopened, { existingLogin });
@@ -229,7 +237,7 @@ void test("an open tasting survives restart with the same valid session and keep
   const beforeDate = repo.latest(beverage.id)!.tastedAt;
   const edit = await fields(second, root + "/taste?tasting=" + initial.id);
   assert.equal(edit.initial_bitterness, "3");
-  await second.post(saved, { ...edit, bitterness: "3", note: "green sample" });
+  await second.post(saved + "/save", { ...edit, bitterness: "3", note: "green sample" });
   const latest = repo.latest(beverage.id)!;
   assert.equal(latest.note, "green sample");
   assert.equal(latest.axes.bitterness?.recipeStop, 3);
@@ -279,10 +287,11 @@ void test("Admin tasting names the field of each refused answer and stores nothi
     (await errors({ ...f, body: "0", note: "é".repeat(1001) })).note ?? "",
     /2,000 bytes/u,
   );
+  await errors({ ...f, body: "5" });
   // An older page's form post goes to Flavor with the same message.
-  assert.match(await admin.post(post, full), /\/flavor\?error=.*three/u);
-  assert.match(await admin.post(post, { ...f, body: "5" }), /error=/u);
-  assert.match(await admin.post(post, { ...f, body: "1", _csrf: "bad" }), /error=/u);
+  assert.match(await admin.postForm(post, full), /\/flavor\?error=.*three/u);
+  assert.match(await admin.postForm(post, { ...f, body: "5" }), /error=/u);
+  assert.match(await admin.postForm(post, { ...f, body: "1", _csrf: "bad" }), /error=/u);
   assert.equal(new TastingRepository(db).count(), 0);
 });
 
@@ -313,7 +322,7 @@ void test("an intervening tasting refuses stale prefill evidence and asks for no
   assert.equal(repo.latest(beverage.id)?.axes.body?.answer, "blind");
 
   const edit = await fields(admin, root + "/taste?tasting=" + blind.id);
-  await admin.post(saved, { ...edit, body: "3", note: "Saved first" });
+  await admin.post(saved + "/save", { ...edit, body: "3", note: "Saved first" });
   const staleEdit = await refused(
     admin,
     root,
@@ -411,7 +420,7 @@ void test("editing only a previous tasting's note preserves its skipped bars", a
   const edit = await fields(admin, root + "/taste?tasting=" + id);
   assert.equal(edit.shown_roast, "0");
   assert.equal(edit.initial_roast, undefined);
-  await admin.post(root + "/tastings/" + id, { ...edit, note: "Only changed the note" });
+  await admin.post(root + "/tastings/" + id + "/save", { ...edit, note: "Only changed the note" });
   const latest = repo.latest(beer.id);
   assert.equal(latest?.note, "Only changed the note");
   assert.equal(latest?.tastedAt, date);
@@ -496,8 +505,7 @@ void test("an off-tap public tasting appears once tapped and private tastings st
   assert.equal(nextPublic.prefillId, form.id);
   assert.equal(nextPublic.initial_body, "1");
   assert.equal(nextPublic.initial, "pine");
-  const posted = await admin.submit(post, { ...nextPublic, body: "1", word_pine: "1" });
-  assert.equal(posted.status, 303);
+  await admin.post(post, { ...nextPublic, body: "1", word_pine: "1" });
   assert.equal(new TastingRepository(db).latest(beverage.id)?.axes.body?.answer, "kept");
 });
 
@@ -612,7 +620,7 @@ void test("the setup style picker preserves loaded modes and a newly matched bee
     name: "Unmatched fixture",
     style: "House ale",
   });
-  await admin.post("/admin/system/tasting", { recipe: "true", style: "true" });
+  await tastingDefaults(admin, { recipe: "true", style: "true" });
   for (const [id, expectedStyle] of [
     [beverage.id, false],
     [unmatched.id, true],
@@ -718,7 +726,10 @@ void test("a deleted beverage renders the Admin 404, while cider only offers thr
   await admin.post(root + "/tastings", { ...f, body: "1" });
   db.prepare("DELETE FROM beverages WHERE id=?").run(beverage.id);
   // An older page's form post leads to the beverage's page, which says that it is gone.
-  const missing = await admin.api("GET", await admin.post(root + "/tastings", { ...f, body: "1" }));
+  const missing = await admin.api(
+    "GET",
+    await admin.postForm(root + "/tastings", { ...f, body: "1" }),
+  );
   assert.equal(missing.status, 404);
   assert.match(missing.body, /Page not found/u);
   assert.equal((await refused(admin, root, { ...f, body: "1" })).status, 404);
@@ -805,7 +816,7 @@ void test("tasting switches apply independently and only a submitted answer chan
   const root = "/admin/beverages/" + beverage.id;
   for (const showRecipe of [false, true]) {
     for (const showStyle of [false, true]) {
-      await admin.post("/admin/system/tasting", {
+      await tastingDefaults(admin, {
         ...(showRecipe ? { recipe: "true" } : {}),
         ...(showStyle ? { style: "true" } : {}),
       });
@@ -848,7 +859,7 @@ void test("tasting switches apply independently and only a submitted answer chan
   const compared = await calibrationBar(admin, "Bitterness");
   assert.deepEqual([compared.allToday.n, compared.allToday.exact, compared.styleOnly], [2, 1, 1]);
   assert.equal(compared.today.n, 0);
-  await admin.post(saved, {
+  await admin.post(saved + "/save", {
     ...(await fields(admin, otherRoot + "/taste?tasting=" + repo.latest(other.id)!.id)),
     bitterness: "4",
     note: "Added later",
@@ -928,20 +939,18 @@ void test("a private BJCP choice survives opening from either page and reaches g
   await unset();
 });
 
-void test("System tasting defaults save live through autosave and persist across reloads", async (ctx) => {
+void test("System tasting defaults save live and persist across reloads", async (ctx) => {
   const db = openDatabase(":memory:");
   const admin = await adminApp(ctx, db);
   const repo = new TastingRepository(db);
-  const saved = await admin.autosave("/admin/system/tasting", {
+  await tastingDefaults(admin, {
     recipe: "false",
     style: "true",
   });
-  assert.equal(saved.status, 200);
   assert.deepEqual(repo.guidanceDefaults(), { showRecipe: false, showStyle: true });
-  const restored = await admin.autosave("/admin/system/tasting", {
+  await tastingDefaults(admin, {
     recipe: "true",
     style: "false",
   });
-  assert.equal(restored.status, 200);
   assert.deepEqual(repo.guidanceDefaults(), { showRecipe: true, showStyle: false });
 });

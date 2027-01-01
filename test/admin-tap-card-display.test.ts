@@ -26,12 +26,6 @@ const session = {
   absoluteExpiresAt: "2027-08-01T00:00:00.000Z",
 };
 
-function form(values: Readonly<Record<string, string>>, csrf = CSRF_TOKEN): URLSearchParams {
-  const result = new URLSearchParams(values);
-  if (csrf.length > 0) result.set("_csrf", csrf);
-  return result;
-}
-
 const TEST_NAME = "admin Tap-card settings render and persist shared and tri-state Tap changes";
 
 void test(TEST_NAME, async (context) => {
@@ -98,7 +92,7 @@ void test(TEST_NAME, async (context) => {
       return tapCardSettings;
     },
     getTapCardOverride: () => tapOverride ?? undefined,
-    setTapCardOverride(_tapId: unknown, input: unknown) {
+    autosaveTapCardOverride(_tapId: unknown, _updatedAt: unknown, input: unknown) {
       overrideCalls.push(input);
       const value = input as NonNullable<typeof tapOverride>;
       if (
@@ -120,7 +114,7 @@ void test(TEST_NAME, async (context) => {
           updatedAt: "2026-08-01T00:00:00.000Z",
         };
       }
-      return tapOverride ?? undefined;
+      return { updatedAt: "2026-08-01T00:00:00.000Z" };
     },
     clearTapCardOverride: () => true,
     getEffectiveTapCardSettings: () => ({
@@ -319,24 +313,32 @@ void test(TEST_NAME, async (context) => {
   assert.doesNotMatch(publicPreview, /private-card-id/);
   assert.doesNotMatch(publicPreview, /private-fill-id/);
 
+  /** A page's form, sent as its page sends it. */
   async function post(path: string, values: Readonly<Record<string, string>>, csrf = CSRF_TOKEN) {
-    return fetch(`${base}${path}`, {
+    const response = await fetch(`${base}/api${path.replace(/\/([^/]+)$/u, "/actions/$1")}`, {
       method: "POST",
-      redirect: "manual",
-      headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-      body: form(values, csrf),
+      headers: {
+        cookie,
+        origin: ORIGIN,
+        "content-type": "application/json",
+        "x-tapboard-workspace": "live",
+        ...(csrf === "" ? {} : { "x-csrf-token": csrf }),
+      },
+      body: JSON.stringify(values),
     });
+    const { path: next, notice } = (await response.json()) as { path?: string; notice?: string };
+    return { status: response.status, path: next, notice };
   }
 
   const sharedResponse = await post("/admin/display/tap-card", {
-    expectedRevision: "1",
+    updatedAt: "1",
     showAbv: "true",
     showOg: "true",
     showFg: "true",
     remainingMode: "pours",
   });
-  assert.equal(sharedResponse.status, 303);
-  assert.match(sharedResponse.headers.get("location") ?? "", /^\/admin\/display\/shared\?notice=/u);
+  assert.equal(sharedResponse.status, 200);
+  assert.equal(sharedResponse.path, "/admin/display/shared");
   assert.deepEqual(sharedCalls.at(-1), {
     expectedRevision: 1,
     showAbv: true,
@@ -348,17 +350,16 @@ void test(TEST_NAME, async (context) => {
   });
 
   const overrideResponse = await post(`/admin/taps/${TAP_ID}/display`, {
+    updatedAt: "2026-08-01T00:00:00.000Z",
     showAbv: "inherit",
     showIbu: "show",
     showOg: "hide",
     showFg: "inherit",
     showSrm: "hide",
   });
-  assert.equal(overrideResponse.status, 303);
-  assert.match(
-    overrideResponse.headers.get("location") ?? "",
-    new RegExp(`^/admin/taps/${TAP_ID}\\?notice=`),
-  );
+  assert.equal(overrideResponse.status, 200);
+  assert.equal(overrideResponse.path, `/admin/taps/${TAP_ID}`);
+  assert.ok(overrideResponse.notice);
   assert.deepEqual(overrideCalls.at(-1), {
     showAbv: null,
     showIbu: true,
@@ -368,22 +369,29 @@ void test(TEST_NAME, async (context) => {
   });
 
   // A switch posts only its own metric, and only that metric changes.
-  const switchResponse = await post(`/admin/taps/${TAP_ID}/display`, { showOg: "show" });
-  assert.equal(switchResponse.status, 303);
-  assert.match(switchResponse.headers.get("location") ?? "", /\?notice=/u);
+  const switchResponse = await post(`/admin/taps/${TAP_ID}/display`, {
+    updatedAt: "2026-08-01T00:00:00.000Z",
+    showOg: "show",
+  });
+  assert.equal(switchResponse.status, 200);
+  assert.ok(switchResponse.notice);
   assert.deepEqual(overrideCalls.at(-1), { showOg: true });
-  const resetResponse = await post(`/admin/taps/${TAP_ID}/display`, { showIbu: "inherit" });
-  assert.equal(resetResponse.status, 303);
+  const resetResponse = await post(`/admin/taps/${TAP_ID}/display`, {
+    updatedAt: "2026-08-01T00:00:00.000Z",
+    showIbu: "inherit",
+  });
+  assert.equal(resetResponse.status, 200);
   assert.deepEqual(overrideCalls.at(-1), { showIbu: null });
 
   const inheritResponse = await post(`/admin/taps/${TAP_ID}/display`, {
+    updatedAt: "2026-08-01T00:00:00.000Z",
     showAbv: "inherit",
     showIbu: "inherit",
     showOg: "inherit",
     showFg: "inherit",
     showSrm: "inherit",
   });
-  assert.equal(inheritResponse.status, 303);
+  assert.equal(inheritResponse.status, 200);
   assert.deepEqual(overrideCalls.at(-1), {
     showAbv: null,
     showIbu: null,
@@ -398,12 +406,12 @@ void test(TEST_NAME, async (context) => {
     const response = await post(
       "/admin/display/tap-card",
       {
-        expectedRevision: String(tapCardSettings.revision),
+        updatedAt: String(tapCardSettings.revision),
         remainingMode: "percent",
       },
       csrf,
     );
-    assert.equal(response.status, 303);
+    assert.equal(response.status, 403);
   }
   assert.deepEqual([sharedCalls.length, overrideCalls.length], callCounts);
 });

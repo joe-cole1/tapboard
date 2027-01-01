@@ -8,9 +8,6 @@ import { adminApp } from "./fixtures/admin-app.ts";
 import { keg, kegList, newFilledKeg, newKeg } from "./fixtures/keg-room-views.ts";
 import { tapSwap, tapTab } from "./fixtures/tap-views.ts";
 
-const message = (location: string, kind: "notice" | "error") =>
-  new URL(location, "http://x").searchParams.get(kind) ?? "";
-
 /** Tap 1 pours Porter, Tap 2 is free, Tap 3 is off; Stout waits On Deck and Cider beside it. */
 async function taproom(context: TestContext) {
   const database = openDatabase(":memory:");
@@ -64,7 +61,9 @@ async function taproom(context: TestContext) {
          FROM tap_line_maintenance_records m JOIN taps t ON t.id = m.tap_id ORDER BY m.rowid`,
       ),
     swap: (tap: number, values: Record<string, string>) =>
-      admin.post(`/admin/taps/${tapId(tap)}/swap`, values),
+      admin.post(`/api/admin/taps/${tapId(tap)}/swap`, values),
+    swapRefused: async (tap: number, values: Record<string, string>) =>
+      (await admin.refused(`/api/admin/taps/${tapId(tap)}/swap`, values)).message,
   };
 }
 
@@ -137,7 +136,7 @@ void test("a swap kicks, logs the cleaning and puts the next keg on in one step"
     lineCleaned: "true",
     mystery: "true",
   };
-  assert.match(message(await f.swap(1, values), "error"), /Confirm/u);
+  assert.match(await f.swapRefused(1, values), /Confirm/u);
   assert.equal(f.ended("Porter"), false);
 
   const done = await f.swap(1, { ...values, confirmKick: "true" });
@@ -152,8 +151,8 @@ void test("a swap kicks, logs the cleaning and puts the next keg on in one step"
   assert.equal(assignment.mystery?.enabled, true);
 
   // Pressed twice: the second one names a keg that is gone.
-  const again = await f.swap(1, { ...values, confirmKick: "true", next: "none" });
-  assert.match(message(again, "error"), /Nothing changed/u);
+  const again = await f.swapRefused(1, { ...values, confirmKick: "true", next: "none" });
+  assert.match(again, /Nothing changed/u);
   assert.equal(f.onTap(1), f.fill.Stout);
   assert.equal(f.lines().length, 1);
 });
@@ -162,13 +161,13 @@ void test("a swap that can't finish changes nothing at all", async (context) => 
   const f = await taproom(context);
   await f.swap(2, { current: "", next: f.fill.Cider! });
   assert.equal(f.onTap(2), f.fill.Cider);
-  const failed = await f.swap(1, {
+  const failed = await f.swapRefused(1, {
     current: f.fill.Porter!,
     confirmKick: "true",
     lineCleaned: "true",
     next: f.fill.Cider!,
   });
-  assert.notEqual(message(failed, "error"), "");
+  assert.match(failed, /already assigned/u);
   assert.equal(f.ended("Porter"), false);
   assert.equal(f.onTap(1), f.fill.Porter);
   assert.equal(f.onTap(2), f.fill.Cider);
@@ -177,7 +176,7 @@ void test("a swap that can't finish changes nothing at all", async (context) => 
 
 void test("a swap can leave the Tap empty, and an empty Tap needs a keg", async (context) => {
   const f = await taproom(context);
-  assert.match(message(await f.swap(2, { current: "", next: "none" }), "error"), /Choose/u);
+  assert.match(await f.swapRefused(2, { current: "", next: "none" }), /Choose/u);
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
   assert.equal(f.ended("Porter"), true);
   assert.equal(f.onTap(1), undefined);
@@ -185,11 +184,11 @@ void test("a swap can leave the Tap empty, and an empty Tap needs a keg", async 
 
 void test("cleaning buttons count a second press once and can log every line", async (context) => {
   const f = await taproom(context);
-  const press = (lines: string) =>
-    f.admin.post(`/admin/taps/${f.tapId(1)}/line-cleaned`, { lines });
-  assert.match(message(await press("this"), "notice"), /Line logged/u);
-  assert.match(message(await press("this"), "notice"), /Already logged/u);
-  assert.match(message(await press("all"), "notice"), /All lines/u);
+  const press = async (lines: string) =>
+    (await f.admin.act(`/api/admin/taps/${f.tapId(1)}/line-cleaned`, { lines })).body.notice ?? "";
+  assert.match(await press("this"), /Line logged/u);
+  assert.match(await press("this"), /Already logged/u);
+  assert.match(await press("all"), /All lines/u);
   assert.deepEqual(
     f
       .lines()
@@ -239,16 +238,22 @@ void test("a button pressed after the sign-in ended says so, and leads back to t
 void test("a button for a keg or Tap that is gone answers with a page", async (context) => {
   const f = await taproom(context);
   const gone = "00000000-0000-4000-8000-000000000000";
-  const keg = await f.admin.post(`/admin/kegs/${gone}/cleaned`, {});
+  const keg = await f.admin.postForm(`/admin/kegs/${gone}/cleaned`, {});
   assert.match(keg, /^\/admin\/keg-room\/kegs\?error=/u);
-  const tap = await f.admin.post(`/admin/taps/${gone}/line-cleaned`, { lines: "this" });
+  const tap = await f.admin.postForm(`/admin/taps/${gone}/line-cleaned`, { lines: "this" });
   assert.match(tap, /^\/admin\/taps\?error=/u);
+  // The page's own buttons stay where they are and say why.
+  for (const [path, values] of [
+    [`/api/admin/kegs/${gone}/cleaned`, {}],
+    [`/api/admin/taps/${gone}/line-cleaned`, { lines: "this" }],
+  ] as const)
+    assert.equal((await f.admin.refused(path, values)).status, 404, path);
 });
 
 void test("a keg kicked right after a cleaning can be logged as cleaned again", async (context) => {
   const f = await taproom(context);
   const press = async () =>
-    message(await f.admin.post(`/admin/kegs/${f.keg[1]}/cleaned`, {}), "notice");
+    (await f.admin.act(`/api/admin/kegs/${f.keg[1]}/cleaned`, {})).body.notice ?? "";
   assert.match(await press(), /logged as cleaned/u);
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
   assert.match(await press(), /logged as cleaned/u);
@@ -260,15 +265,16 @@ void test("a cleaning is logged for the day it was done, never for tomorrow", as
   const f = await taproom(context);
   const day = (offset: number) =>
     new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
-  const log = (values: Record<string, string>) =>
-    f.admin.post(`/admin/taps/${f.tapId(1)}/maintenance`, {
-      maintenanceType: "line_cleaned",
-      ...values,
-    });
+  const maintenance = `/admin/taps/${f.tapId(1)}/maintenance`;
+  const cleaned = { maintenanceType: "line_cleaned" };
   for (const performedOn of [day(2), "2026-02-30", "yesterday"])
-    assert.notEqual(message(await log({ performedOn }), "error"), "", performedOn);
+    assert.match(
+      (await f.admin.refused(maintenance, { ...cleaned, performedOn })).fields?.performedOn ?? "",
+      /day/u,
+      performedOn,
+    );
   assert.deepEqual(f.lines(), []);
-  await log({ performedOn: day(-2), allLines: "true" });
+  await f.admin.post(maintenance, { ...cleaned, performedOn: day(-2), allLines: "true" });
   assert.equal(f.lines().length, 3);
   assert.ok(f.lines().every(({ at }) => at === `${day(-2)}T12:00:00.000Z`));
 });

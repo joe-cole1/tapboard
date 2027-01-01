@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
+import type { GuestReply } from "../../src/shared/web/party.ts";
 
 async function signIn(page: Page) {
   await page.goto("/admin/login");
@@ -103,7 +103,7 @@ test("blind scoring, independent publication, lost first response and shared-dev
     const cookie = (await third.cookies(share)).find(
       (item) => item.name === "tapboard_party_browser",
     )!;
-    const formBody = new URLSearchParams({
+    const answer = JSON.stringify({
       operation: "structured",
       submissionId: randomUUID(),
       expectedRevision: "0",
@@ -120,10 +120,10 @@ test("blind scoring, independent publication, lost first response and shared-dev
         method: "POST",
         headers: {
           origin: baseURL,
-          "content-type": "application/x-www-form-urlencoded",
+          "content-type": "application/json",
           cookie: "tapboard_party_browser=" + browserProof,
         },
-        body: formBody,
+        body: answer,
       });
     const dropped = await send(cookie.value);
     expect(dropped.status).toBe(200);
@@ -132,9 +132,10 @@ test("blind scoring, independent publication, lost first response and shared-dev
     const replacementLinks = new Set<string>();
     for (const response of replays) {
       expect(response.status).toBe(200);
-      const page = publicBootstrap(await response.text()).data;
-      expect(page.page).toBe("recovery");
-      if (page.page !== "recovery") throw new Error("Expected an authorized recovery response.");
+      const page = (await response.json()) as GuestReply;
+      expect("page" in page && page.page).toBe("recovery");
+      if (!("page" in page) || page.page !== "recovery")
+        throw new Error("Expected an authorized recovery response.");
       expect(page.party.receipt).toBe("003");
       if (page.party.recoveryLink) replacementLinks.add(page.party.recoveryLink);
     }

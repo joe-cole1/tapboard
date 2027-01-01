@@ -492,7 +492,7 @@ void test("a custom recipe saves back from its editor unchanged", async (context
     (await beverageTab(room.admin, room.porter.beverage.id, "recipe")).customRecipeJson!;
   const before = await editor();
   assert.match(before, /Irish moss/u);
-  const saved = await room.admin.autosave(`${path}/recipe`, {
+  const saved = await room.admin.act(`${path}/recipe`, {
     updatedAt: room.porter.beverage.updatedAt,
     recipeJson: before,
   });

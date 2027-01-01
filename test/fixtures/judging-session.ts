@@ -61,12 +61,13 @@ export async function session(context: TestContext, options: Record<string, stri
     const cookies = [opened.headers["set-cookie"]].flat() as string[];
     return cookies.map((item) => item.split(";")[0]).join("; ");
   };
+  /** A form of a page from before the update. PR 5 removes these. */
   const post = async (cookie: string, path: string, fields: Record<string, string>) =>
     admin.request("POST", `/party/${code}/${path}`, {
       headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(fields).toString(),
     });
-  /** The same as a guest's page sends it. */
+  /** A form as the guest's page sends it. */
   const send = async (cookie: string, path: string, fields: Record<string, string>) => {
     const sent = await admin.request("POST", `/party/${code}/${path}`, {
       headers: { cookie, origin: ORIGIN, "content-type": "application/json" },
@@ -75,7 +76,7 @@ export async function session(context: TestContext, options: Record<string, stri
     return { ...sent, json: JSON.parse(sent.body) as GuestReply & Partial<GuestRefusal> };
   };
   const judge = async (number: number, flavor = "16") => {
-    const sent = await post(await guest(), "scoring", {
+    const sent = await send(await guest(), "scoring", {
       submissionId: randomUUID(),
       expectedRevision: "0",
       ...sheet(number, flavor),

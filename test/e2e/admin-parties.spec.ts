@@ -10,7 +10,7 @@ async function answer(browser: Browser, link: string, choices: Record<string, st
     expect((await guest.request.get(link)).ok()).toBe(true);
     const sent = await guest.request.post(`${link}/casual`, {
       headers: { origin: new URL(link).origin },
-      form: { id: randomUUID(), ...choices },
+      data: { id: randomUUID(), ...choices },
     });
     expect(sent.status()).toBe(200);
   } finally {

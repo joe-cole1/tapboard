@@ -233,7 +233,7 @@ void test("a host who looks at the scores first is on record, and can still judg
 });
 
 void test("a blind party with one section open keeps the entry number and holds the Story back", async (context) => {
-  const { database, admin, act, id, party, code, guest, post, judge, view, control, done } =
+  const { database, admin, act, id, party, code, guest, send, judge, view, control, done } =
     await session(context, { hostOptOut: "true" });
   combineWithCasual(database, id);
   for (const number of [1, 2, 3]) await judge(number);
@@ -254,7 +254,7 @@ void test("a blind party with one section open keeps the entry number and holds 
   assert.doesNotMatch(JSON.stringify(hidden), /Secret Stout/u);
   assert.doesNotMatch((await admin.request("GET", `/party/${code}`)).body, /Secret Stout/u);
 
-  assert.equal((await post(await guest(), "casual", { id: randomUUID(), body: "2" })).status, 200);
+  assert.equal((await send(await guest(), "casual", { id: randomUUID(), body: "2" })).status, 200);
   assert.equal((await act(`/${id}/actions/end`, { section: "casual" })).status, 200);
   assert.equal((await partyPresentation(admin, party)).title, "Secret Stout");
   assert.ok((await view()).judging?.review?.story.offer);

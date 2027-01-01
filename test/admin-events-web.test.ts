@@ -165,7 +165,7 @@ void test("Tastings and BJCP Judging list their own parties, and an older party 
   display.updateSettings({ ...settings, expectedRevision: revision, timeZone: "Pacific/Auckland" });
   const admin = await adminApp(context, database);
   const start = async (beer: typeof porter, fields: Record<string, string>) => {
-    const location = await admin.post("/admin/tasting-parties", {
+    const location = await admin.post("/api/admin/tasting-parties/actions/start", {
       id: randomUUID(),
       beverage: beer.beer.beverageId,
       fill: beer.beer.id,
@@ -356,7 +356,7 @@ void test("a solo scoresheet records its keg at the first save, keeps revisions,
     /solo-judge@example\.test/u,
   );
   // A page from before the update still posts its form.
-  const posted = await admin.post(`/admin/tastings/solo/${id}`, {
+  const posted = await admin.postForm(`/admin/tastings/solo/${id}`, {
     ...edit,
     submissionId: randomUUID(),
     expectedRevision: "2",
@@ -480,14 +480,14 @@ void test("a party starts, closes and is approved once, however often it is aske
     const page = await admin.request("GET", `/party/${code}`);
     const cookies = [page.headers["set-cookie"]].flat() as string[];
     const cookie = cookies.map((item) => item.split(";")[0]).join("; ");
-    const answer = new URLSearchParams({ id: randomUUID(), body: "2" });
+    const answer = JSON.stringify({ id: randomUUID(), body: "2" });
     const sent = await admin.request("POST", `/party/${code}/casual`, {
       headers: {
         cookie,
         origin: "http://127.0.0.1:3000",
-        "content-type": "application/x-www-form-urlencoded",
+        "content-type": "application/json",
       },
-      body: answer.toString(),
+      body: answer,
     });
     assert.equal(sent.status, 200, sent.body.slice(0, 200));
   }
@@ -536,7 +536,7 @@ void test("watching a party never extends the Admin session", async (context) =>
   const { database, onTap } = services();
   const porter = onTap(1, "Watched Porter");
   const admin = await adminApp(context, database);
-  const started = await admin.post("/admin/tasting-parties", {
+  const started = await admin.post("/api/admin/tasting-parties/actions/start", {
     id: randomUUID(),
     beverage: porter.beer.beverageId,
     fill: porter.beer.id,

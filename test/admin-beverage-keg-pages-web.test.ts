@@ -81,16 +81,17 @@ void test("the Beverage page is six link tabs, and each form returns to its own 
   assert.equal(colourPicker.colourLabels.inherited, "Matches SRM");
 
   const back = (location: string, tab: string) =>
-    assert.match(location, new RegExp(`^${base}${tab}\\?(notice|error)=`, "u"), tab);
+    assert.match(location, new RegExp(`^${base}${tab}\\?notice=`, "u"), tab);
   back(await admin.post(`${base}/update`, { name: "Tabbed Pale", abv: "5.1" }), "");
   back(await admin.post(`${base}/update`, { description: "Hazy." }), "/presentation");
   back(await admin.post(`${base}/update`, { srm: "exact", srmExact: "7.5" }), "/presentation");
   back(await admin.post(`${base}/update`, { displayColor: "" }), "/presentation");
   back(await admin.post(`${base}/recipe`, { recipeJson: "" }), "/recipe");
-  back(await admin.post(`${base}/create-fill`, { kegId: "" }), "/usage");
-  // A refused deletion stays on Delete; a deletion goes back to the list.
+  assert.ok((await admin.refused(`${base}/create-fill`, { kegId: "" })).fields?.kegId);
+  // A deletion that names another beverage is refused; a deletion goes back to the list.
   const updatedAt = beverages.getBeverage(id).beverage.updatedAt;
-  back(await admin.post(`${base}/delete`, { updatedAt, confirmationName: "Wrong" }), "/delete");
+  await admin.refused(`${base}/delete`, { updatedAt, confirmationName: "Wrong" });
+  assert.equal(beverages.getBeverage(id).beverage.updatedAt, updatedAt);
   assert.match(
     await admin.post(`${base}/delete`, { updatedAt, confirmationName: "Tabbed Pale" }),
     /^\/admin\/beverages\?notice=/u,
@@ -122,7 +123,7 @@ void test("Beverage settings save live: identity, the colour picker, and the rec
   const effective = () => beverages.getBeverage(id).effectivePresentation;
 
   // Info saves its own fields; the rest of the Beverage stays as it is.
-  const identity = await admin.autosave(path("update"), {
+  const identity = await admin.act(path("update"), {
     updatedAt: revision(),
     name: "Live Amber Ale",
     abv: "5.6",
@@ -133,66 +134,67 @@ void test("Beverage settings save live: identity, the colour picker, and the rec
   assert.equal(effective().srm, 12);
   assert.equal(effective().description, "Kept");
   // A value the service rejects comes back against its field.
-  const invalid = await admin.autosave(path("update"), { updatedAt: revision(), abv: "500" });
-  assert.equal(invalid.status, 422);
-  assert.ok(Object.hasOwn(invalid.body.fields as object, "abv"));
+  const invalid = await admin.refused(path("update"), { updatedAt: revision(), abv: "500" });
+  assert.equal(invalid.status, 400);
+  assert.ok(Object.hasOwn(invalid.fields ?? {}, "abv"));
 
   // A swatch posts its number; "Exact value" posts the number field, read only then.
-  const swatch = await admin.autosave(path("update"), {
+  const swatch = await admin.act(path("update"), {
     updatedAt: revision(),
     srm: "20",
     srmExact: "99",
   });
   assert.equal(swatch.status, 200);
   assert.equal(effective().srm, 20);
-  const answer = swatch.body.resource as Record<string, unknown>;
-  assert.equal(answer.srm, "20");
-  assert.equal(answer.resolvedColor, "#530C00");
-  assert.equal(answer.colourOverridden, false);
-  const exact = await admin.autosave(path("update"), {
+  const picker = async () => (await beverageTab(admin, id, "presentation")).colourPicker;
+  const chosen = ({ swatches }: Awaited<ReturnType<typeof picker>>) =>
+    swatches.filter(({ selected }) => selected).map(({ value }) => value);
+  const swatched = await picker();
+  assert.deepEqual(chosen(swatched), ["20"]);
+  assert.equal(swatched.colour, "#530C00");
+  assert.equal(swatched.colourOverridden, false);
+  const exact = await admin.act(path("update"), {
     updatedAt: revision(),
     srm: "exact",
     srmExact: "7.5",
   });
   assert.equal(exact.status, 200);
   assert.equal(effective().srm, 7.5);
-  assert.equal((exact.body.resource as Record<string, unknown>).srm, "exact");
+  assert.equal((await picker()).exactSelected, true);
 
   // A picked colour overrides SRM until the reset clears it. Neither touches the glass.
-  const picked = await admin.autosave(path("update"), {
+  const picked = await admin.act(path("update"), {
     updatedAt: revision(),
     displayColor: "#123abc",
   });
   assert.equal(picked.status, 200);
   assert.equal(effective().displayColor, "#123abc");
-  assert.equal((picked.body.resource as Record<string, unknown>).colourOverridden, true);
-  const reset = await admin.autosave(path("update"), { updatedAt: revision(), displayColor: "" });
+  assert.equal((await picker()).colourOverridden, true);
+  const reset = await admin.act(path("update"), { updatedAt: revision(), displayColor: "" });
   assert.equal(reset.status, 200);
   assert.equal(effective().displayColor, null);
-  assert.equal((reset.body.resource as Record<string, unknown>).colourOverridden, false);
+  assert.equal((await picker()).colourOverridden, false);
   assert.equal(effective().fillGlass, "tulip_glass");
 
   // A stale revision is a conflict, never a silent overwrite.
-  const stale = await admin.autosave(path("update"), {
+  const stale = await admin.refused(path("update"), {
     updatedAt: "2000-01-01T00:00:00.000Z",
     displayColor: "#000000",
   });
   assert.equal(stale.status, 409);
   assert.equal(effective().displayColor, null);
 
-  // Plain form posts also enforce updatedAt and reject stale saves without overwriting.
-  const stalePostUpdate = await admin.post(path("update"), {
+  const staleName = await admin.refused(path("update"), {
     updatedAt: "2000-01-01T00:00:00.000Z",
-    name: "Stale Post Name",
+    name: "Stale Name",
   });
-  assert.match(stalePostUpdate, /\?error=.*changed/u);
+  assert.match(staleName.message, /changed/u);
   assert.equal(effective().name, "Live Amber Ale");
-
-  const stalePostRecipe = await admin.post(path("recipe"), {
+  const staleRecipe = await admin.refused(path("recipe"), {
     updatedAt: "2000-01-01T00:00:00.000Z",
     recipeJson: '{"notes":"Stale"}',
   });
-  assert.match(stalePostRecipe, /\?error=.*changed/u);
+  assert.match(staleRecipe.message, /changed/u);
   assert.equal(beverages.getBeverage(id).customRecipe, undefined);
 
   // The custom recipe saves live, beyond the usual 16 KiB JSON limit, and rejects bad JSON.
@@ -207,15 +209,15 @@ void test("Beverage settings save live: identity, the colour picker, and the rec
   };
   const recipeJson = JSON.stringify(recipe);
   assert.ok(recipeJson.length > 16_384);
-  const savedRecipe = await admin.autosave(path("recipe"), { updatedAt: revision(), recipeJson });
+  const savedRecipe = await admin.act(path("recipe"), { updatedAt: revision(), recipeJson });
   assert.equal(savedRecipe.status, 200);
   assert.equal(beverages.getBeverage(id).customRecipe?.ingredients.length, 100);
   assert.equal(savedRecipe.body.revision, revision());
-  const badRecipe = await admin.autosave(path("recipe"), {
+  const badRecipe = await admin.refused(path("recipe"), {
     updatedAt: revision(),
     recipeJson: "{",
   });
-  assert.equal(badRecipe.status, 422);
+  assert.equal(badRecipe.status, 400);
   assert.equal(beverages.getBeverage(id).customRecipe?.ingredients.length, 100);
 });
 
@@ -238,21 +240,21 @@ void test("a linked Beverage's colour picker overrides and resets Brewfather's S
   assert.ok(!fields.includes("srm") && !fields.includes("displayColor"));
 
   // A swatch overrides SRM without a mode; the picker's reset posts the mode alone.
-  const srm = await admin.autosave(path, { updatedAt: revision(), srm: "9" });
+  const srm = await admin.act(path, { updatedAt: revision(), srm: "9" });
   assert.equal(srm.status, 200);
   assert.equal(overrides()?.overrideSrmPresent, true);
   assert.equal(overrides()?.srm, 9);
-  assert.equal((srm.body.resource as Record<string, unknown>).srmOverridden, true);
-  const colour = await admin.autosave(path, { updatedAt: revision(), displayColor: "#abcdef" });
+  assert.equal((await beverageTab(admin, id, "presentation")).colourPicker.srmOverridden, true);
+  const colour = await admin.act(path, { updatedAt: revision(), displayColor: "#abcdef" });
   assert.equal(colour.status, 200);
   assert.equal(overrides()?.overrideDisplayColorPresent, true);
   // An empty exact SRM clears it for this beverage rather than reading as 0.
-  const cleared = await admin.autosave(path, { updatedAt: revision(), srm: "exact", srmExact: "" });
+  const cleared = await admin.act(path, { updatedAt: revision(), srm: "exact", srmExact: "" });
   assert.equal(cleared.status, 200);
   assert.equal(overrides()?.overrideSrmPresent, true);
   assert.equal(overrides()?.srm, null);
   for (const field of ["srmMode", "displayColorMode"]) {
-    const reset = await admin.autosave(path, { updatedAt: revision(), [field]: "inherit" });
+    const reset = await admin.act(path, { updatedAt: revision(), [field]: "inherit" });
     assert.equal(reset.status, 200, field);
   }
   assert.equal(overrides()?.overrideSrmPresent, false);
@@ -277,13 +279,13 @@ void test("a linked Beverage's colour picker overrides and resets Brewfather's S
   }
   assert.equal(overrides()?.overrideAbvPresent, false);
 
-  // Plain form post to /presentation also checks updatedAt and rejects stale saves.
-  const stalePresentationPost = await admin.post(path, {
+  // A stale revision is refused here too.
+  const stale = await admin.refused(path, {
     updatedAt: "2000-01-01T00:00:00.000Z",
     nameMode: "value",
     name: "Stale Linked Override",
   });
-  assert.match(stalePresentationPost, /\?error=.*changed/u);
+  assert.match(stale.message, /changed/u);
   assert.equal(overrides()?.overrideNamePresent, false);
 });
 
@@ -341,7 +343,7 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   assert.deepEqual((await kegPage(admin, empty.id)).deletion.blockers, []);
   assert.deepEqual([view.holds?.label, view.holds?.state], ["Kegged Kölsch", "Available"]);
 
-  // An older page's label form saves on its own (it used to fail on a missing number).
+  // The label saves on its own (it used to fail on a missing number).
   const labelled = await admin.post(action, { updatedAt: current().keg.updatedAt, label: "New" });
   assert.match(labelled, new RegExp(`^${page}\\?notice=`, "u"));
   assert.equal(current().keg.label, "New");
@@ -350,13 +352,11 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
     await admin.post(`/admin/kegs/${keg.id}/maintenance`, { maintenanceType: "Cleaned" }),
     new RegExp(`^${page}\\?notice=`, "u"),
   );
-  assert.match(
-    await admin.post(`/admin/kegs/${keg.id}/delete`, { confirmation: "wrong" }),
-    new RegExp(`^${page}\\?error=`, "u"),
-  );
+  const undeleted = await admin.refused(`/admin/kegs/${keg.id}/delete`, { confirmation: "wrong" });
+  assert.equal(undeleted.status, 409);
 
   // Live: the details form saves its whole form and answers with the new revision.
-  const details = await admin.autosave(action, {
+  const details = await admin.act(action, {
     updatedAt: current().keg.updatedAt,
     units: "metric",
     kegNumber: "6",
@@ -367,7 +367,7 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   assert.equal(details.body.revision, current().keg.updatedAt);
   assert.equal(current().keg.kegNumber, 6);
   assert.equal(current().keg.capacityMl, 20_000);
-  const taken = await admin.autosave(action, {
+  const taken = await admin.refused(action, {
     updatedAt: current().keg.updatedAt,
     kegNumber: "5",
   });
@@ -375,23 +375,21 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
 
   // A reason alone changes nothing; it is recorded with the tare change, then clears.
   const before = current().keg.updatedAt;
-  const reasonOnly = await admin.autosave(action, {
+  const reasonOnly = await admin.act(action, {
     units: "metric",
     updatedAt: before,
     currentTareG: String(current().keg.currentTareG / 1000),
     reason: "Weighed empty",
   });
   assert.equal(reasonOnly.status, 200);
-  assert.deepEqual(reasonOnly.body.resource, {});
   assert.equal(current().keg.updatedAt, before);
-  const tare = await admin.autosave(action, {
+  const tare = await admin.act(action, {
     units: "metric",
     updatedAt: before,
     currentTareG: "4.3",
     reason: "Weighed empty",
   });
   assert.equal(tare.status, 200);
-  assert.deepEqual(tare.body.resource, { reason: "" });
   assert.equal(current().keg.currentTareG, 4300);
   assert.equal(
     current().tareHistory.find((item) => item.newTareG === 4300)?.reason,
@@ -399,7 +397,7 @@ void test("Keg detail forms save live, return to the Keg, and keep a reason for 
   );
 
   // The label keeps its revision check.
-  const staleLabel = await admin.autosave(action, {
+  const staleLabel = await admin.refused(action, {
     updatedAt: "2000-01-01T00:00:00.000Z",
     label: "Stale",
   });

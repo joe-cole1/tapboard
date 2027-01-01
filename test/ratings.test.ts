@@ -224,7 +224,7 @@ void test("the operator sees and clears the ratings of a keg", async (context) =
   });
   assert.equal(signedOut.status, 303);
   assert.equal(ratings.forFill(fill.id)[2]!.count, 2);
-  await admin.post(clear, {});
+  await admin.post(`/api/admin/fills/${fill.id}/actions/clear-ratings`, {});
   assert.equal(await shown(), null);
   assert.equal(ratings.forFill(mystery.id)[1]!.count, 1);
   assert.match(

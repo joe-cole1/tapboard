@@ -1,9 +1,14 @@
 /// <reference lib="dom" />
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import type { AdminSession } from "../../src/shared/web/admin.ts";
 
-import { closeCurrentWar, saveLive, signInByForm, startWar } from "./helpers.ts";
+import {
+  adminMutationHeaders,
+  closeCurrentWar,
+  saveLive,
+  signInByForm,
+  startWar,
+} from "./helpers.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 
@@ -265,22 +270,21 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
 
   // Race one legitimate vote against Stop. Either serial ordering is valid:
   // the vote is included exactly once, or it is rejected after completion.
-  // Stop goes to the address that a page left open from before the new Admin posts to.
-  const { csrfToken: stopCsrf } = (await (
-    await admin.request.get("/api/admin/session")
-  ).json()) as AdminSession;
+  const stopHeaders = {
+    ...(await adminMutationHeaders(admin)),
+    "idempotency-key": crypto.randomUUID(),
+  };
   const [raceVote, raceStop] = await Promise.all([
     page.request.post(votePath, {
       form: { side: "2" },
       headers: { Origin: new URL(page.url()).origin, Accept: "application/json" },
     }),
-    admin.request.post(`/admin/tap-wars/${war.id}/stop`, {
-      form: { _csrf: stopCsrf },
-      headers: { Origin: new URL(admin.url()).origin },
-      maxRedirects: 0,
+    admin.request.post(`/api/admin/tap-wars/${war.id}/actions/stop`, {
+      data: {},
+      headers: stopHeaders,
     }),
   ]);
-  expect(raceStop.status()).toBe(303);
+  expect(raceStop.status()).toBe(200);
   expect([200, 409]).toContain(raceVote.status());
   await expect(page.locator("[data-tap-wars-vote]")).toHaveCount(0);
   await expect(page.locator("[data-tap-wars-participant]")).toHaveCount(0);

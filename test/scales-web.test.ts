@@ -12,9 +12,6 @@ import { keg, kegWeigh, newKeg } from "./fixtures/keg-room-views.ts";
 import { tapScale, tapTab } from "./fixtures/tap-views.ts";
 
 const LB = 453.59237;
-const message = (location: string, kind: "notice" | "error") =>
-  new URL(location, "http://x").searchParams.get(kind);
-
 /** Tap 1 has a keg on a webhook's scale; Tap 2 is free and has a telemetry scale. */
 async function taproom(context: TestContext) {
   const database = openDatabase(":memory:");
@@ -108,23 +105,23 @@ void test("an empty keg is weighed on a free Tap's scale", async (context) => {
 
   assert.match((await reading())!.detail!, /has not sent a weight yet/u);
   assert.match(
-    message(await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap }), "error")!,
+    (await f.admin.refused(`/api/admin/kegs/${f.empty.id}/actions/weigh-read`, { tap })).message,
     /sent no weight/u,
   );
   await f.bench(0, 4_700, 4_400);
   assert.equal((await reading())!.state, "Not steady yet");
   assert.match(
-    message(await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap }), "error")!,
+    (await f.admin.refused(`/api/admin/kegs/${f.empty.id}/actions/weigh-read`, { tap })).message,
     /not steady/u,
   );
   assert.match(
-    await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap, anyway: "true" }),
+    await f.admin.post(`/api/admin/kegs/${f.empty.id}/actions/weigh-read`, { tap, anyway: "true" }),
     /weight=4400&rough=1/u,
   );
   await f.bench(4_400, 4_410);
   assert.equal((await reading())!.state, "Steady");
 
-  const found = await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap });
+  const found = await f.admin.post(`/api/admin/kegs/${f.empty.id}/actions/weigh-read`, { tap });
   assert.match(found, /weight=4400&notice/u);
   const review = await kegWeigh(f.admin, found);
   assert.equal(review.reading, null, "nothing listens to the scale any more");
@@ -147,18 +144,16 @@ void test("an empty keg is weighed on a free Tap's scale", async (context) => {
 void test("a surprising weight needs a tick, an impossible one is refused, and an old page saves nothing", async (context) => {
   const f = await taproom(context);
   const tap = f.tapId(2);
-  const save = async (values: Record<string, string>) =>
-    message(
-      await f.admin.post(`/admin/kegs/${f.empty.id}/weigh`, { tap, saved: "4309", ...values }),
-      "error",
-    );
-  assert.match((await save({ weight: "6350" }))!, /Tick the box/u);
-  assert.match((await save({ weight: "18000", confirmed: "true" }))!, /too heavy/u);
-  assert.match((await save({ weight: "12", confirmed: "true" }))!, /too light/u);
-  assert.match((await save({ weight: "", confirmed: "true" }))!, /again/u);
-  assert.match((await save({ weight: "4400", saved: "4000" }))!, /changed/u);
+  const weigh = `/admin/kegs/${f.empty.id}/weigh`;
+  const refusal = async (values: Record<string, string>) =>
+    (await f.admin.refused(weigh, { tap, saved: "4309", ...values })).message;
+  assert.match(await refusal({ weight: "6350" }), /Tick the box/u);
+  assert.match(await refusal({ weight: "18000", confirmed: "true" }), /too heavy/u);
+  assert.match(await refusal({ weight: "12", confirmed: "true" }), /too light/u);
+  assert.match(await refusal({ weight: "", confirmed: "true" }), /again/u);
+  assert.match(await refusal({ weight: "4400", saved: "4000" }), /changed/u);
   assert.equal(createKegService(f.database).getKeg(f.empty.id).keg.currentTareG, 4_309);
-  assert.equal(await save({ weight: "6350", confirmed: "true" }), null);
+  await f.admin.post(weigh, { tap, saved: "4309", weight: "6350", confirmed: "true" });
   assert.equal(createKegService(f.database).getKeg(f.empty.id).keg.currentTareG, 6_350);
 });
 
@@ -178,10 +173,8 @@ void test("only free scales and the keg's own are offered", async (context) => {
   assert.equal(own.scale, null, "two scales are free, so the page asks which");
   assert.equal(own.holds, "Porter");
   assert.match(
-    message(
-      await f.admin.post(`/admin/kegs/${f.empty.id}/weigh/read`, { tap: f.tapId(1) }),
-      "error",
-    )!,
+    (await f.admin.refused(`/api/admin/kegs/${f.empty.id}/actions/weigh-read`, { tap: f.tapId(1) }))
+      .message,
     /not free/u,
   );
 });
@@ -200,11 +193,8 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   assert.notEqual(before.fillPercent, null);
 
   assert.equal((await tapScale(f.admin, page)).step, "start");
-  assert.match(
-    message(await f.admin.post(`${page}/empty`, {}), "error")!,
-    /Start the check first/u,
-  );
-  await f.admin.post(`${page}/start`, {});
+  assert.match((await f.admin.refused(`/api${page}/empty`, {})).message, /Start the check first/u);
+  await f.admin.post(`/api${page}/start`, {});
   assert.equal((await card()).health, "degraded");
   assert.match(await f.admin.get("/api/admin/overview"), /Scale is being checked/u);
   assert.equal((await tapTab(f.admin, tap, "sensors")).tap.identity.levelPaused, true);
@@ -214,19 +204,23 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   const emptied = await tapScale(f.admin, page);
   assert.equal(emptied.reading?.state, "Steady");
   const { key } = emptied.scale!;
-  const known = await f.admin.post(`${page}/empty`, { on: key });
+  const known = await f.admin.post(`/api${page}/empty`, { on: key });
   assert.match(known, /empty=-0\.8/u);
   assert.equal((await tapScale(f.admin, known)).step, "known");
   assert.match(
-    message(
-      await f.admin.post(`${page}/known`, { on: key, empty: "-0.8", known: "20", units: "us" }),
-      "error",
-    )!,
+    (
+      await f.admin.refused(`/api${page}/known`, {
+        on: key,
+        empty: "-0.8",
+        known: "20",
+        units: "us",
+      })
+    ).message,
     /hardly noticed/u,
     "the weight was never put on",
   );
   await f.garage(8);
-  const result = await f.admin.post(`${page}/known`, {
+  const result = await f.admin.post(`/api${page}/known`, {
     on: key,
     empty: "-0.8",
     known: "20",
@@ -236,7 +230,7 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   assert.equal(wrong.step, "result");
   assert.equal(wrong.result?.isRight, false);
   const params = new URL(result, "http://x").searchParams;
-  const corrected = await f.admin.post(`${page}/correct`, {
+  const corrected = await f.admin.post(`/api${page}/correct`, {
     on: key,
     empty: params.get("empty")!,
     loaded: params.get("loaded")!,
@@ -248,13 +242,14 @@ void test("a wrong scale under a keg is corrected without a pour, and guests see
   assert.equal(verify.step, "verify");
   assert.equal(verify.reading?.weight, "20 lb");
   assert.match(
-    message(await f.admin.post(`${page}/empty`, { on: key }), "error")!,
+    (await f.admin.refused(`/api${page}/empty`, { on: key })).message,
     /changed since/u,
     "the old half of a check doesn't mix with the new mapping",
   );
   assert.equal((await card()).fillPercent, before.fillPercent, "the last level stays");
 
-  await f.admin.post(`${page}/done`, {});
+  const { pausedAt } = (await tapScale(f.admin, page)).tap;
+  await f.admin.post(`/api${page}/done`, { pause: pausedAt! });
   const factor = (20 * LB) / 1_000 / 8.8;
   await f.garage(20 / factor - 0.8);
   const after = await card();
@@ -270,10 +265,14 @@ void test("a mapping edited during a check, or a device with its own calibration
   const { key } = (await tapScale(f.admin, page)).scale!;
   await f.map("2");
   assert.match(
-    message(
-      await f.admin.post(`${page}/correct`, { on: key, empty: "1", loaded: "9", known: "9000" }),
-      "error",
-    )!,
+    (
+      await f.admin.refused(`/api${page}/correct`, {
+        on: key,
+        empty: "1",
+        loaded: "9",
+        known: "9000",
+      })
+    ).message,
     /changed since/u,
   );
   assert.equal(f.one<{ scale: number }>("SELECT scale FROM signal_mappings").scale, 2);
@@ -281,11 +280,11 @@ void test("a mapping edited during a check, or a device with its own calibration
   const bench = `/admin/taps/${f.tapId(2)}/scale`;
   await f.bench(500, 500, 500);
   const benchKey = (await tapScale(f.admin, bench)).scale!.key;
-  await f.admin.post(`${bench}/empty`, { on: benchKey });
+  await f.admin.post(`/api${bench}/empty`, { on: benchKey });
   await f.bench(9_500, 9_500, 9_500);
   const { result } = await tapScale(
     f.admin,
-    await f.admin.post(`${bench}/known`, {
+    await f.admin.post(`/api${bench}/known`, {
       on: benchKey,
       empty: "500",
       known: "10",
