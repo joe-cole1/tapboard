@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import type { Statistics } from "../../src/shared/judging/types.ts";
 import type { GuestJudgingResult, PartyComparison } from "../../src/shared/web/party.ts";
 
 export function capitalize(word: string) {
@@ -214,5 +215,27 @@ export function JudgingResult({
         })}
       </dl>
     </section>
+  );
+}
+
+/** The rows that only a host sees. */
+export function Spread({
+  result,
+}: {
+  readonly result: Pick<Statistics, "median" | "minimum" | "maximum">;
+}) {
+  return (
+    <>
+      <div>
+        <dt>Median</dt>
+        <dd>{result.median}</dd>
+      </div>
+      <div>
+        <dt>Range</dt>
+        <dd>
+          {result.minimum}–{result.maximum}
+        </dd>
+      </div>
+    </>
   );
 }

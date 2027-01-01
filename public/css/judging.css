@@ -37,7 +37,7 @@
 
   /* The category's name on the left of its card, and its score on the right. */
   .judging-form fieldset.judging-category {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(min-content, 1fr);
     gap: var(--space-2) var(--space-3);
     align-items: center;
     padding: var(--space-4);
@@ -114,6 +114,8 @@
   }
 
   .judging-scale-heading output {
+    /* On a phone a long category name wraps before this breaks inside a word. */
+    overflow-wrap: normal;
     font-weight: var(--weight-strong);
     text-align: end;
   }
@@ -186,6 +188,7 @@
       padding: 0;
     }
 
+    .judging-print .workspace-banner,
     .judging-no-print {
       display: none;
     }

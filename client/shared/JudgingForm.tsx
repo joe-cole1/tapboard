@@ -17,10 +17,27 @@ export interface SheetControl {
   readonly status: ComponentChildren;
 }
 
-export function Entry({ entry }: { readonly entry: EntryView }) {
+export function Entry({
+  entry,
+  isPrinted,
+}: {
+  readonly entry: EntryView;
+  /** Paper can't open the declarations. */
+  readonly isPrinted?: boolean;
+}) {
   const format =
     entry.format === "cider" ? "Cider / Perry" : entry.format === "mead" ? "Mead" : "Beer";
   const unknown = entry.declarations.filter(({ value }) => value === "Unknown").length;
+  const declarations = (
+    <dl class="judging-declaration-list">
+      {entry.declarations.map(({ label, value }) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
   return (
     <>
       <p>
@@ -34,19 +51,15 @@ export function Entry({ entry }: { readonly entry: EntryView }) {
         </p>
       )}
       {entry.ingredients && <p>Special ingredients · {entry.ingredients}</p>}
-      {entry.declarations.length > 0 && (
-        <details class="judging-declarations">
-          <summary>Entry declarations{unknown > 0 && " · " + unknown + " unknown"}</summary>
-          <dl class="judging-declaration-list">
-            {entry.declarations.map(({ label, value }) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
-      )}
+      {entry.declarations.length > 0 &&
+        (isPrinted ? (
+          declarations
+        ) : (
+          <details class="judging-declarations">
+            <summary>Entry declarations{unknown > 0 && " · " + unknown + " unknown"}</summary>
+            {declarations}
+          </details>
+        ))}
     </>
   );
 }
@@ -482,7 +495,9 @@ export function JudgingForm({
 export function JudgingReadout({
   editor,
 }: {
-  readonly editor: Pick<JudgeEditor, "sheet" | "total" | "rank" | "scoring">;
+  readonly editor: Pick<JudgeEditor, "sheet" | "total" | "rank"> & {
+    readonly scoring: Pick<JudgeEditor["scoring"], "categories">;
+  };
 }) {
   const { sheet } = editor;
   if (!sheet) return null;

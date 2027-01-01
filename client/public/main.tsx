@@ -361,12 +361,16 @@ if (root && element?.textContent) {
         // Another link opened on this page changes only the part after the #.
         window.addEventListener("hashchange", () => location.reload());
       }
-      void import("./Party.tsx")
-        .then(({ Guest }) => {
+      const page =
+        data.page === "print"
+          ? import("./Print.tsx").then(({ Print }) => <Print page={data.print} />)
+          : import("./Party.tsx").then(({ Guest }) => <Guest initial={data} recovery={recovery} />);
+      void page
+        .then((content) => {
           render(
             <>
               {banner}
-              <Guest initial={data} recovery={recovery} />
+              {content}
             </>,
             root,
           );

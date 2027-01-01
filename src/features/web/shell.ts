@@ -139,6 +139,12 @@ export function renderNotFound({
 </html>`;
 }
 
+const BODY_ATTRIBUTES: { readonly [page in ShellPage["page"]]?: string } = {
+  login: ' class="admin-shell admin-palette"',
+  admin: ' class="admin-palette"',
+  print: ' class="judging-print"',
+};
+
 interface PageOptions {
   readonly title: string;
   readonly stylesheet: string;
@@ -153,7 +159,7 @@ export function renderShell(
   const { page } = bootstrap.data;
   const admin = page === "admin";
   const area = admin ? "admin" : "public";
-  const party = page === "party" || page === "judging" || page === "recovery";
+  const party = page === "party" || page === "judging" || page === "recovery" || page === "print";
   const prefs = page === "dashboard" || page === "story";
   const guest = prefs || page === "preview";
   const styles = [
@@ -162,7 +168,7 @@ export function renderShell(
     ...(guest || admin ? ["/assets/css/dashboard.css"] : []),
     ...(admin || page === "login" ? ["/assets/css/admin.css"] : []),
     ...(admin ? ["/assets/css/admin-console.css"] : []),
-    ...(page === "judging" || admin ? ["/assets/css/judging.css"] : []),
+    ...(page === "judging" || page === "print" || admin ? ["/assets/css/judging.css"] : []),
     ...assets.styles,
   ];
   const simulation = bootstrap.workspace === "simulation";
@@ -181,7 +187,7 @@ export function renderShell(
   <script src="/assets/js/public-reload.js"></script>
   ${assets.scripts.map((src) => `<script type="module" data-${area}-entry src="${html(src)}"></script>`).join("\n  ")}
 </head>
-<body${page === "login" ? ' class="admin-shell admin-palette"' : admin ? ' class="admin-palette"' : ""} data-workspace-enabled="${simulation}">
+<body${BODY_ATTRIBUTES[page] ?? ""} data-workspace-enabled="${simulation}">
   <a class="skip-link" href="#main-content">Skip to content</a>
   <div id="tapboard-root" data-area="${area}"><main id="main-content" tabindex="-1"><p>Enable JavaScript to use Tapboard.</p></main></div>
   <script type="application/json" id="tapboard-bootstrap">${bootstrapJson(bootstrap)}</script>

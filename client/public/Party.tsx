@@ -29,6 +29,7 @@ import {
   JudgingResult,
   StyleRange,
 } from "../shared/PartyResult.tsx";
+import { usePrivatePage } from "./private-page.ts";
 
 type Section = "casual" | "scoring";
 
@@ -115,10 +116,6 @@ export function Guest({
   const isSending = useRef(false);
   const main = useRef<HTMLElement>(null);
   const { page, failure } = view;
-  const isPrivate = page.page !== "party";
-  const conceal = () => {
-    main.current!.hidden = true;
-  };
 
   useEffect(() => {
     const offline = () => setConnection(lost(true).message);
@@ -134,21 +131,7 @@ export function Guest({
     };
   }, []);
 
-  // A shared phone's page cache must not show a participant's sheet again.
-  useEffect(() => {
-    if (!isPrivate) return;
-    const restored = (event: PageTransitionEvent) => {
-      if (!event.persisted) return;
-      conceal();
-      window.location.reload();
-    };
-    window.addEventListener("pagehide", conceal);
-    window.addEventListener("pageshow", restored);
-    return () => {
-      window.removeEventListener("pagehide", conceal);
-      window.removeEventListener("pageshow", restored);
-    };
-  }, [isPrivate]);
+  usePrivatePage(main, page.page !== "party");
 
   useLayoutEffect(() => {
     if (view.count === 0) return;
@@ -209,7 +192,7 @@ export function Guest({
           for (const key of keys()) if (key.startsWith(page.party.partyScope)) remove(key);
           writeProfile(null);
         }
-        conceal();
+        main.current!.hidden = true;
         window.location.replace(reply.redirect);
         return false;
       }

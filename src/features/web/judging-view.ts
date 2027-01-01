@@ -91,18 +91,20 @@ export function setupView(
   };
 }
 
-export function evaluationView(
+export function judgeEditor(
   entry: JudgingEntry,
   evaluation?: Evaluation,
   revision?: Revision,
   fields: Readonly<Record<string, string>> = {},
   mystery = false,
-) {
+): JudgeEditor {
+  const judge = evaluation?.judge;
   return {
     fields,
     entry: entryView(entry, mystery),
     scoring: SCORESHEETS[entry.format],
-    judge: evaluation?.judge,
+    // It names its judge. The rest of the profile is only for a print.
+    judge: judge && { displayName: judge.displayName, status: judge.status },
     revision: revision?.revision ?? 0,
     sheet: revision?.sheet,
     total: revision?.total,
@@ -115,12 +117,6 @@ export function evaluationView(
     bands: QUALITY_BANDS,
     courtesy: COURTESY_MINIMUM,
   };
-}
-
-/** A sheet for a page's data. It names its judge; the rest of the profile is only for a print. */
-export function judgeEditor(...input: Parameters<typeof evaluationView>): JudgeEditor {
-  const { judge, ...editor } = evaluationView(...input);
-  return { ...editor, judge: judge && { displayName: judge.displayName, status: judge.status } };
 }
 
 /** What guests see of a published result: never one judge's own score. */

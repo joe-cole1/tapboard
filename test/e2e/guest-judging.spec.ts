@@ -330,6 +330,48 @@ test("a newer revision or closed scoring keeps what a guest is typing", async ({
   }
 });
 
+test("a batch prints each scoresheet on its own page, and no print opens without access", async ({
+  page,
+  browser,
+}) => {
+  const host = await secondDevice(browser);
+  const name = "Paper Porter";
+  const id = await createBeverageFixture(host, { name });
+  try {
+    const party = await startGuestParty(host, id, JUDGED);
+    for (const judge of ["Ada", "Ben", "Cleo"]) {
+      const phone = await browser.newContext();
+      const guest = await phone.newPage();
+      await guest.goto(party.link);
+      await guest.getByLabel("Display name").fill(judge);
+      await fillSheet(guest, "3");
+      await submitSheet(guest);
+      await expect(saved(guest)).toBeVisible();
+      await phone.close();
+    }
+    await party.closeScoring();
+    await host.reload();
+    await host.getByRole("link", { name: "Print all accepted sheets" }).click();
+    await expect(host.getByRole("heading", { level: 1 })).toHaveText(
+      "BJCP Scoring · Party summary",
+    );
+    await expect(host.getByRole("heading", { name: "BJCP Scoresheet" })).toHaveCount(3);
+    await expect(host.getByText("Range")).toBeVisible();
+    for (const format of ["Letter", "A4"]) {
+      const pdf = (await host.pdf({ format })).toString("latin1");
+      expect(pdf.match(/\/Type\s*\/Page\b/gu)).toHaveLength(4);
+    }
+
+    const refused = await page.goto(`${party.link}/print`);
+    expect(refused!.status()).toBe(404);
+    await expect(page.getByRole("alert")).toHaveText("This evaluation is unavailable.");
+    await expect(page.getByText("Ada")).toHaveCount(0);
+  } finally {
+    await deleteBeverageFixture(host, id, name);
+    await host.context().close();
+  }
+});
+
 test("a guest judges in Simulation too, and a page from there is not one of Live", async ({
   page,
   browser,
@@ -364,6 +406,13 @@ test("a guest judges in Simulation too, and a page from there is not one of Live
     await expect(guest.getByText("Scored 1 throughout")).toBeVisible();
     const seen = (await Promise.all(answers)).join() + (await guest.content());
     expect(seen).not.toMatch(/Simulated Stout|sam@example/u);
+    await guest.getByRole("link", { name: "Print my evaluation" }).click();
+    await expect(guest.getByRole("heading", { name: "BJCP Scoresheet" })).toBeVisible();
+    const banner = guest.getByRole("note", { name: "Simulation mode" });
+    await expect(banner).toBeVisible();
+    await guest.emulateMedia({ media: "print" });
+    await expect(banner).toBeHidden();
+    await expect(guest.getByText("Scored 1 throughout")).toBeVisible();
     expect(errors).toEqual([]);
   } finally {
     await phone.close();

@@ -117,6 +117,36 @@ export interface JudgingPage {
   readonly publicationVersion?: number | null;
 }
 
+export interface PrintedSheet extends Pick<JudgeEditor, "sheet" | "total" | "rank" | "revision"> {
+  readonly kind: string;
+  readonly judge: Pick<JudgeProfile, "displayName" | "status"> & {
+    readonly credentials: readonly string[];
+    /** Empty unless the print asks for it. So is the BJCP ID. */
+    readonly email: string;
+    readonly bjcpId: string;
+  };
+}
+
+/** Scoresheets to print: one, or every accepted one of a session after its `summary`. */
+export interface PrintPage {
+  /** Empty while the guests may not know the drink. */
+  readonly name: string | null;
+  readonly date: string;
+  readonly entry: EntryView;
+  readonly scoring: Pick<JudgeEditor["scoring"], "categories">;
+  readonly options: {
+    readonly sheet: string | null;
+    readonly revision: string | null;
+    readonly email: boolean;
+    readonly bjcpId: boolean;
+  };
+  readonly summary: {
+    readonly result:
+      (GuestJudgingResult & Pick<Statistics, "median" | "minimum" | "maximum">) | null;
+  } | null;
+  readonly sheets: readonly PrintedSheet[];
+}
+
 /** The reply to a guest's form: the page to go on with, or the address of another one. */
 export type GuestReply = GuestPage | { readonly redirect: string };
 

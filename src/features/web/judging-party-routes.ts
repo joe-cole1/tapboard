@@ -1,7 +1,6 @@
 import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { missingJudging } from "../judging/service.ts";
 import { LIVE_JUDGING_DISCUSSION } from "../judging/lifecycle.ts";
-import { printJudging } from "./admin/party-judging.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { reportFailure } from "../../infrastructure/diagnostics.ts";
@@ -26,6 +25,7 @@ import type { GuestPage, GuestRefusal, GuestReply, JudgingPage } from "../../sha
 import { readGuestForm, sendsJson } from "./guest-forms.ts";
 import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
+import { printJudging } from "./judging-print.ts";
 import { guestResult, judgeEditor } from "./judging-view.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
 
@@ -37,7 +37,6 @@ type Dependencies = Pick<
   | "trustedProxies"
   | "router"
   | "displayService"
-  | "renderer"
   | "storyService"
   | "partyJudgingService"
 >;
@@ -607,14 +606,24 @@ export function registerUnifiedParties(d: Dependencies) {
     });
 
   d.router.get("/party/:code/print", (request, response, { code }) => {
-    const view = service.guestPrint(code!, cookieValues(request).credential);
+    let print: ReturnType<typeof service.guestPrint>;
+    try {
+      print = service.guestPrint(code!, cookieValues(request).credential);
+    } catch (error) {
+      const { status, code } = reportFailure(error, { operation: "tasting_party.print" });
+      const message =
+        error instanceof ApplicationError
+          ? error.clientMessage
+          : "The evaluation could not be read. Try again.";
+      return errorPage(request, response, status, code, message);
+    }
     printJudging(
       d,
       response,
-      view.snapshot,
-      [{ evaluation: view.evaluation, revision: view.revision }],
+      print.snapshot,
+      [{ evaluation: print.evaluation, revision: print.revision }],
       requestUrl(request).searchParams,
-      { mystery: view.mystery, hideIdentity: view.hideIdentity },
+      { mystery: print.mystery, hideIdentity: print.hideIdentity },
     );
   });
 

@@ -1,17 +1,11 @@
-import type { ServerResponse } from "node:http";
-import { sendHtml } from "../../../infrastructure/http/html.ts";
+import { entryView } from "../../../shared/judging/entry.ts";
 import {
   COURTESY_MINIMUM,
   SCORESHEETS,
   textField,
   wholePoint,
 } from "../../../shared/judging/scoring.ts";
-import type {
-  Evaluation,
-  JudgingSnapshot,
-  Revision,
-  Statistics,
-} from "../../../shared/judging/types.ts";
+import type { Evaluation, Revision, Statistics } from "../../../shared/judging/types.ts";
 import { requireUuid, validationError } from "../../../shared/validation.ts";
 import type { MovedView } from "../../../shared/web/admin-beverages.ts";
 import type {
@@ -23,7 +17,8 @@ import type {
 } from "../../../shared/web/admin-judging.ts";
 import { missingJudging } from "../../judging/service.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
-import { evaluationView, guestResult, judgeEditor } from "../judging-view.ts";
+import { printJudging } from "../judging-print.ts";
+import { guestResult, judgeEditor } from "../judging-view.ts";
 import { requestUrl } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
 import { contextFacts, judgingFormLimits, revisionRequest, soloPath } from "./judging.ts";
@@ -78,41 +73,6 @@ const EVENTS: Readonly<Record<string, string>> = {
 };
 /** What a host may read before scoring. The rest would tell how the other judges are doing. */
 const GUARDED_EVENTS = ["override", "revoke", "scoring_closed"];
-
-export function printJudging(
-  d: Pick<WebRouteDependencies, "renderer">,
-  response: ServerResponse,
-  snapshot: JudgingSnapshot,
-  rows: readonly { evaluation: Evaluation; revision: Revision }[],
-  query: URLSearchParams,
-  options: { mystery?: boolean; hideIdentity?: boolean; result?: unknown; batch?: boolean } = {},
-) {
-  const documents = snapshot.entry
-    ? rows.map(({ evaluation, revision }) => ({
-        editor: evaluationView(snapshot.entry!, evaluation, revision, {}, options.mystery),
-        email: query.get("email") === "1" ? evaluation.judge.email : "",
-        bjcpId: query.get("bjcpId") === "1" ? evaluation.judge.bjcpId : "",
-        date: snapshot.evaluatedAt.slice(0, 10),
-        kind: revision.kind,
-      }))
-    : [];
-  sendHtml(
-    response,
-    200,
-    d.renderer.render("/public/judging-print", {
-      name: options.hideIdentity ? null : snapshot.name,
-      documents,
-      result: options.result,
-      batch: options.batch,
-      sheetFilter: query.get("sheet"),
-      revisionFilter: query.get("revision"),
-      mystery: options.mystery,
-      email: query.get("email") === "1",
-      bjcpId: query.get("bjcpId") === "1",
-    }),
-    { "x-robots-tag": "noindex, nofollow" },
-  );
-}
 
 export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
   const party = d.partyJudgingService;
@@ -207,7 +167,7 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
       context: contextFacts(session.snapshot, zone),
       judging: entry && {
         badge: judgingBadge({ scoring: session.scoring, judgingDecision: session.decision }),
-        entry: evaluationView(entry).entry,
+        entry: entryView(entry),
         categories: SCORESHEETS[entry.format].categories,
         isBlind: !!session.blind,
         isOpen,
@@ -472,10 +432,14 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
       rows = [{ evaluation: rows[0]!.evaluation, revision: selected }];
     }
     if (!rows.length) missingJudging();
-    printJudging(d, response, summary.session.snapshot, rows, query, {
-      result: idFilter ? null : summary.stats,
-      batch: !idFilter,
-    });
+    printJudging(
+      d,
+      response,
+      summary.session.snapshot,
+      rows,
+      query,
+      idFilter ? {} : { summary: { result: summary.stats ?? null } },
+    );
   });
 
   registerAdminGet(d, soloPath + "/:id/print", (request, response, _ctx, params) => {
