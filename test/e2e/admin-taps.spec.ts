@@ -114,7 +114,7 @@ test("Simulation keeps a stale scale check paused across navigation and resumes 
   await signIn(page);
   const rail = page.getByRole("navigation", { name: "Admin sections" });
   await rail.getByRole("link", { name: "Sandbox" }).click();
-  await page.getByRole("button", { name: "Enter Simulation" }).click();
+  await page.getByRole("switch", { name: "Enable simulation" }).click();
   await expect(page.locator("[data-admin-workspace]")).toHaveText("Simulation", {
     timeout: 20_000,
   });

@@ -7,12 +7,7 @@ import type { PublicDashboardView, PublicTapCardView } from "../src/features/das
 import { tapWarPercentages } from "../src/features/tap-wars/service.ts";
 import type { PublicTapWarView } from "../src/features/tap-wars/types.ts";
 import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
-import {
-  ADMIN_THEME_COLORS,
-  displayThemeColors,
-  type ThemeColor,
-} from "../src/features/display/palette.ts";
-import { adminBreadcrumbs, adminNav } from "../src/features/web/admin/layout.ts";
+import { displayThemeColors, type ThemeColor } from "../src/features/display/palette.ts";
 import { withoutTags } from "./fixtures/without-tags.ts";
 
 const hostile = '<script>alert(1)</script>" onmouseover="alert(2)';
@@ -436,34 +431,6 @@ void test("live header patches update the public brand and leave the Offline sta
   );
   assert.doesNotMatch(patch, /offline|connectivity/u);
   assert.doesNotMatch(patch, /replaceChildren|innerHTML/u);
-});
-
-void test("Admin shell exposes all independently reachable navigation seams", () => {
-  const breadcrumbs = adminBreadcrumbs("/admin/overview", "/admin/overview", "Overview");
-  const nav = adminNav("/admin/overview", breadcrumbs);
-  const html = createRenderer().render("/admin/overview", {
-    page: {
-      title: "Overview",
-      path: "/admin/overview",
-      breadcrumbs,
-      csrfToken: "safe",
-      themeColors: ADMIN_THEME_COLORS,
-    },
-    nav,
-    attention: [],
-    healthSummary: "All Taps are healthy.",
-    taps: [],
-    kegRoom: [],
-    connectivity: { label: "Connected", tone: "healthy" },
-    connections: [],
-  });
-  for (const item of nav.groups.flatMap((group) => group.items)) {
-    assert.match(html, new RegExp(`href="${item.href}"`, "u"));
-  }
-  assert.match(html, /aria-current="page"/u);
-  assert.match(html, /Skip to content/u);
-  assert.match(html, />Connections<\/h2>/u);
-  assert.match(html, /All Taps are healthy\./u);
 });
 
 const SPLITS = [

@@ -7,6 +7,7 @@ import { opensHere, withoutMessage } from "./navigation.ts";
 import { AdminRequestError, interrupted, requestMessage, type AdminClient } from "./session.ts";
 
 export const EVENTS = { label: "Events", href: "/admin/sections/events" };
+export const HARDWARE = { label: "Hardware & Settings", href: "/admin/sections/hardware" };
 
 /** Opens an address in the console, or as a document of its own when this document can't show it. */
 export function useOpen(): (address: string, isReplaced?: boolean) => void {

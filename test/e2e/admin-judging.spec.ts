@@ -4,8 +4,10 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import {
   createBeverageFixture,
   deleteBeverageFixture,
+  enterSimulation,
   fillSheet,
   logOut,
+  resetSimulation,
   signIn,
   submitSheet,
   unlock,
@@ -289,9 +291,7 @@ test("a session ends for one guest or for all of them, after a confirmation", as
 
 test("Simulation has its own judging session to review", async ({ page }) => {
   await signIn(page);
-  await page.goto("/admin/simulator");
-  await page.getByRole("switch", { name: "Enable simulation" }).click();
-  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
+  await enterSimulation(page);
   try {
     await page.goto("/admin/judging");
     await waitForAdminView(page);
@@ -303,13 +303,6 @@ test("Simulation has its own judging session to review", async ({ page }) => {
     await main.getByRole("button", { name: "Approve scoresheet" }).first().click();
     await expect(main.getByText("Approved for publication")).toHaveCount(1);
   } finally {
-    await page.goto("/admin/simulator");
-    await page
-      .getByRole("switch", { name: "I want to replace my simulation and its history." })
-      .check();
-    await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("reset");
-    await page.getByRole("switch", { name: "Enable simulation" }).click();
-    await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
+    await resetSimulation(page);
   }
 });

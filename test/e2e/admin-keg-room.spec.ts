@@ -7,7 +7,9 @@ import {
   adminMutationHeaders,
   createFilledKegFixture,
   createTapFixture,
+  enterSimulation,
   logOut,
+  resetSimulation,
   retireTapFixture,
   secondDevice,
   signIn,
@@ -453,9 +455,7 @@ test("pours and ratings read as tables, and older pours open in place", async ({
 test("Simulation has its own Keg Room, and a kick there leaves Live alone", async ({ page }) => {
   await signIn(page);
   const live = await (await page.request.get("/api/admin/keg-room/views/list")).text();
-  await page.goto("/admin/simulator");
-  await page.getByRole("switch", { name: "Enable simulation" }).click();
-  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
+  await enterSimulation(page);
   try {
     await page.goto("/admin/keg-room");
     const onTap = page.getByRole("table", { name: "On Tap Filled Kegs" });
@@ -471,14 +471,7 @@ test("Simulation has its own Keg Room, and a kick there leaves Live alone", asyn
     await expect(page.getByText("Keg kicked.")).toBeVisible();
     await expect(onTap.locator("tr[data-fill-id]")).toHaveCount(5);
   } finally {
-    await page.goto("/admin/simulator");
-    await page
-      .getByRole("switch", { name: "I want to replace my simulation and its history." })
-      .check();
-    await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
-    await expect(page.getByRole("status")).toContainText("reset");
-    await page.getByRole("switch", { name: "Enable simulation" }).click();
-    await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
+    await resetSimulation(page);
   }
   const ids = (text: string) =>
     (JSON.parse(text) as KegRoomView).sections.flatMap(({ fills }) => fills.map(({ id }) => id));

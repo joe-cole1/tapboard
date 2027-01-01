@@ -257,9 +257,15 @@ export async function addEquipment(page: Page, name: string, kind = "Keezer or f
   return { name, path: new URL(page.url()).pathname };
 }
 
+/** Picks a field of the last message, which gives it a row of its own to say what it is. */
+export async function mapField(page: Page, field: string): Promise<void> {
+  await page.getByRole("button", { name: `Map ${field}`, exact: true }).click();
+}
+
 /** Maps the first field a connection offers to Equipment. */
 export async function belongsTo(page: Page, connection: string, equipment: string, what: string) {
   await page.goto(`${connection}/mapping`);
+  await page.getByRole("button", { name: /^Map /u }).first().click();
   const row = page.getByRole("group", { name: "Field 1", exact: true });
   await row.getByLabel("What it is").selectOption({ label: what });
   await row.getByLabel("Belongs to").selectOption(`equipment:${equipment}`);
@@ -267,8 +273,8 @@ export async function belongsTo(page: Page, connection: string, equipment: strin
   await expect(page.getByText("Mapping saved.")).toBeVisible();
 }
 
-/** Establish a session for tests of the remaining Eta routes with scripting disabled. */
-export async function signInForEta(page: Page): Promise<void> {
+/** Signs in with the form itself, which also works for a browser without JavaScript. */
+export async function signInByForm(page: Page): Promise<void> {
   const response = await page.request.post("/admin/login", {
     headers: { origin: new URL((await page.request.get("/healthz")).url()).origin },
     form: { pin: "1234" },
@@ -432,3 +438,24 @@ export async function fillSheet(page: Page, value: string): Promise<void> {
 
 export const submitSheet = (page: Page) =>
   page.getByRole("button", { name: "Submit evaluation", exact: true }).first().click();
+
+/** Turns Simulation on, from Live, and waits for its sample Taps. */
+export async function enterSimulation(page: Page): Promise<void> {
+  await page.goto("/admin/simulator");
+  await page.getByRole("switch", { name: "Enable simulation" }).click();
+  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6, { timeout: 20_000 });
+}
+
+/** Puts the original samples back and returns to Live, so later specs start from there. */
+export async function resetSimulation(page: Page): Promise<void> {
+  await page.goto("/admin/simulator");
+  const power = page.getByRole("switch", { name: "Enable simulation" });
+  if ((await power.getAttribute("aria-checked")) === "false") return;
+  await page
+    .getByRole("switch", { name: "I want to replace my simulation and its history." })
+    .check();
+  await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
+  await expect(page.getByText("Simulation reset.")).toBeVisible();
+  await power.click();
+  await expect(power).toHaveAttribute("aria-checked", "false");
+}

@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { enterSimulation, resetSimulation, signIn } from "./helpers.ts";
 
 test.use({ viewport: { width: 390, height: 844 } });
 
@@ -15,15 +15,7 @@ async function fitsThePhone(page: Page): Promise<void> {
 
 // Other files expect the original samples, also when this one fails halfway.
 test.afterEach(async ({ page }) => {
-  await page.goto("/admin/simulator");
-  if ((await page.locator("[data-simulation-sensor]").count()) === 0) return;
-  await page
-    .getByRole("switch", { name: "I want to replace my simulation and its history." })
-    .check();
-  await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("reset");
-  await page.getByRole("switch", { name: "Enable simulation" }).click();
-  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
+  await resetSimulation(page);
 });
 
 test("on a phone: check a scale, swap a keg, log the cleanings and weigh a keg", async ({
@@ -33,13 +25,13 @@ test("on a phone: check a scale, swap a keg, log the cleanings and weigh a keg",
 }) => {
   test.setTimeout(120_000);
   await signIn(page);
-  await page.goto("/admin/simulator");
-  await page.getByRole("switch", { name: "Enable simulation" }).click();
-  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
+  await enterSimulation(page);
   const simulator = await context.newPage();
   const putOnScale = async (what: string): Promise<void> => {
     await simulator.goto("/admin/simulator");
     const sensor = simulator.locator("[data-simulation-sensor]").first();
+    // The box is open already while something unusual is on the scale.
+    await expect(sensor).toBeVisible();
     const select = sensor.getByLabel("Standing on Tap 1's scale");
     if (!(await select.isVisible())) await sensor.getByText("On the scale").click();
     await select.selectOption({ label: what });

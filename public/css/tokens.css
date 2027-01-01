@@ -13,8 +13,8 @@
  * Breakpoints (media queries cannot read custom properties, so the values are repeated):
  *   40rem   phones: single-column grids and stacked rows (dashboard, story, recipe sheet, tables)
  *   48rem   small tablets: Admin, Tap Wars and story layouts stack
- *   60rem   tablets: the Admin sidebar becomes a drawer and the header stacks; wide tables
- *           stack (and, as a container query on Admin's <main>, below 48rem beside the sidebar)
+ *   60rem   tablets: the sign-in header stacks; wide tables stack (and, as a container query on
+ *           Admin's <main>, below 48rem beside the menu)
  *           (min-width: 60.0625rem starts just past it)
  *   120rem  TVs and 4K displays: type scales with the screen, columns follow the Tap count
  * Component-fit widths, used by one layout each:
@@ -84,8 +84,6 @@
     --z-raised: 1;
     --z-raised-control: 2;
     --z-fixed: 10;
-    --z-drawer-backdrop: 19;
-    --z-drawer: 20;
     --z-skip-link: 100;
     /* Transition durations. */
     --duration-fast: 150ms;

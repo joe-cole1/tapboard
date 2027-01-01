@@ -8,31 +8,24 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import {
+  act,
+  addConnection,
+  connectionKinds,
+  connectionList,
+  connectionPage,
+  filterPage,
+  liveStatePage,
+  mappingPage,
+  previewMapping,
+  saveConnection,
+  statusOf,
+} from "./fixtures/connection-views.ts";
 import { equipmentFor } from "./fixtures/equipment.ts";
 import { startFakeBroker, toFakeBroker, type FakeBrokerOptions } from "./fixtures/fake-broker.ts";
 
 const SECRET_KEY = Buffer.alloc(32, 9).toString("base64url");
 const PASSWORD = "PRIVATE-PASSWORD";
-const ADD = "/admin/connections/new/mqtt";
-
-const unescaped = (html: string) =>
-  html
-    .replaceAll("&#39;", "'")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
-const text = (html: string) =>
-  unescaped(html.replace(/<(script|style|option)[\s\S]*?<\/\1>/gu, " ").replace(/<[^>]*>/gu, " "))
-    .replace(/\s+/gu, " ")
-    .trim();
-const error = (html: string) =>
-  text(/<p class="error"[^>]*>([\s\S]*?)<\/p>/u.exec(html)?.[1] ?? "");
-const values = (html: string, name: RegExp) =>
-  [...html.matchAll(/<input[^>]*>/gu)]
-    .map(([tag]) => tag)
-    .filter((tag) => name.test(/ name="([^"]*)"/u.exec(tag)?.[1] ?? ""))
-    .map((tag) => unescaped(/ value="([^"]*)"/u.exec(tag)?.[1] ?? ""));
 
 async function until(what: string, holds: () => boolean | Promise<boolean>): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
@@ -62,8 +55,8 @@ async function taproom(context: TestContext, brokerOptions: FakeBrokerOptions = 
       }),
   });
   context.after(() => broker.close());
-  const add = async (more: Record<string, string> = {}) => {
-    const location = await admin.post(ADD, {
+  const add = (more: Record<string, string> = {}) =>
+    addConnection(admin, "mqtt", {
       label: "Cellar",
       url: "mqtt://broker.lan",
       username: "tapboard",
@@ -72,18 +65,9 @@ async function taproom(context: TestContext, brokerOptions: FakeBrokerOptions = 
       enabled: "on",
       ...more,
     });
-    return /\/admin\/connections\/[0-9a-f-]{36}/u.exec(location)![0];
-  };
-  const revision = async (page: string) =>
-    /name="revision" value="([^"]*)"/u.exec(await admin.get(page))![1]!;
-  const save = async (page: string, form: Record<string, string>) =>
-    admin.submit(page, { revision: await revision(page), ...form });
-  const badge = async (page: string) =>
-    text(
-      /<section aria-labelledby="connection-status-heading">([\s\S]*?)<form/u.exec(
-        await admin.get(page),
-      )![1]!,
-    );
+  const save = (page: string, action: string, form: Record<string, string>) =>
+    saveConnection(admin, page, action, form);
+  const badge = (page: string) => statusOf(admin, page);
   return { admin, broker, network, database, tap, tank, add, save, badge };
 }
 
@@ -106,128 +90,138 @@ const LIVE = {
 
 void test("a broker is added, and nothing connects before there is something to do", async (context) => {
   const { admin, broker, add, badge } = await taproom(context);
-  assert.match(
-    text(await admin.get("/admin/connections/new")),
-    /MQTT broker Reads sensors from a broker you run, sends live state to it, or both\./u,
+  assert.equal(
+    (await connectionKinds(admin)).kinds.find(({ label }) => label === "MQTT broker")?.text,
+    "Reads sensors from a broker you run, sends live state to it, or both.",
   );
-  const form = await admin.get(ADD);
-  assert.doesNotMatch(text(form), /Pour|Extra headers/u, "a broker gets no events");
   const page = await add();
   assert.equal(
     await badge(page),
-    "Status Waiting for first data Nothing to do yet. Choose topics to read, or turn on live state.",
+    "Waiting for first data: Nothing to do yet. Choose topics to read, or turn on live state.",
   );
-  const shown = await admin.get(page);
-  assert.deepEqual(values(shown, /^url$/u), ["mqtt://broker.lan:1883"]);
-  assert.deepEqual(values(shown, /^username$/u), ["tapboard"]);
-  assert.deepEqual(values(shown, /^password$/u), [""]);
-  assert.doesNotMatch(shown, /PRIVATE/u);
-  assert.match(text(await admin.get("/admin/connections")), /Cellar MQTT broker · Gets nothing/u);
+  const shown = await connectionPage(admin, page);
+  assert.deepEqual(shown.destination!.broker, {
+    url: "mqtt://broker.lan:1883",
+    username: "tapboard",
+    isPasswordSaved: true,
+  });
+  assert.doesNotMatch(JSON.stringify(shown), /PRIVATE/u);
+  const [listed] = (await connectionList(admin)).connections;
+  assert.deepEqual([listed?.name, listed?.about], ["Cellar", "MQTT broker · Gets nothing"]);
   assert.equal(broker.logins.length, 0);
-  assert.match(await admin.post(`${page}/test`, {}), /Test%20worked|Test\+worked/u);
+  assert.equal((await act(admin, `${page}/test`)).said, "Test worked.");
   assert.deepEqual(broker.logins, [{ username: "tapboard", password: PASSWORD }]);
   assert.deepEqual(broker.published, []);
 });
 
 void test("the add form refuses what a broker can't have", async (context) => {
   const { admin } = await taproom(context);
-  const refused = async (more: Record<string, string>) =>
-    decodeURIComponent(
-      (await admin.post(ADD, { label: "Cellar", url: "mqtt://broker.lan", ...more })).replaceAll(
-        "+",
-        " ",
-      ),
-    );
-  assert.match(await refused({ url: "" }), /error=Enter the broker's address/u);
-  assert.match(await refused({ url: "http://broker.lan" }), /error=/u);
+  const refused = async (more: Record<string, string>) => {
+    const answer = await act(admin, "/admin/connections/new/mqtt", {
+      label: "Cellar",
+      url: "mqtt://broker.lan",
+      ...more,
+    });
+    assert.equal(answer.status, 400, answer.said);
+    return answer;
+  };
+  assert.match((await refused({ url: "" })).fields!.url!, /Enter the broker's address/u);
+  await refused({ url: "http://broker.lan" });
   const inAddress = await refused({ url: `mqtt://tapboard:${PASSWORD}@broker.lan` });
-  assert.match(inAddress, /error=/u);
-  assert.doesNotMatch(inAddress, /PRIVATE/u);
-  assert.match(await refused({ password: PASSWORD }), /error=.*user name/u);
+  assert.doesNotMatch(inAddress.raw, /PRIVATE/u);
+  assert.match((await refused({ password: PASSWORD })).said, /user name/u);
 });
 
 void test("topics are found, chosen and then feed the Tap", async (context) => {
   const { admin, broker, add, save, badge } = await taproom(context);
   const page = await add();
-  assert.match(text(await admin.get(page)), /Choose topics No topics chosen yet\./u);
-  const mapping = `${page}/mapping`;
-  const wrong = await admin.submit(`${mapping}/find`, { ...WEIGHT, topicFilter: "scales#" });
-  assert.match(error(wrong.body), /Enter a topic, such as scale\/#/u);
+  const before = (await connectionPage(admin, page)).latest!;
+  assert.equal(before.mapping.label, "Choose topics");
+  assert.match(before.nothingYet, /^No topics chosen yet\./u);
+  const find = (topicFilter: string) => act(admin, `${page}/mapping/find`, { topicFilter });
+  assert.match((await find("scales#")).said, /Enter a topic, such as scale\/#/u);
 
   broker.publish("scales/keg-1", '{"kg":20.5,"name":"PRIVATE"}', true);
   broker.publish("scales/keg-2", "18", true);
-  const found = await admin.submit(`${mapping}/find`, {
-    ...WEIGHT,
-    row_0_field: "typed/before",
-    row_1_field: "",
-    row_1_is: "",
-    topicFilter: "scales/#",
-  });
-  assert.equal(found.status, 200);
-  assert.match(
-    text(found.body),
-    /scales\/keg-1\.kg 20\.5 Stored by the broker, not counted scales\/keg-1\.name Text .*scales\/keg-2 18/u,
+  const found = await find("scales/#");
+  assert.deepEqual([found.status, found.said], [200, "Choose a field above to map it."]);
+  const view = await mappingPage(admin, page);
+  assert.deepEqual(
+    view
+      .received!.fields.map(({ field, type, value, note }) => [field, type, value, note])
+      .sort(([left], [right]) => String(left).localeCompare(String(right))),
+    [
+      ["scales/keg-1.kg", "Number", "20.5", "Stored by the broker, not counted"],
+      ["scales/keg-1.name", "Text", "", "Stored by the broker, not counted"],
+      ["scales/keg-2", "Number", "18", "Stored by the broker, not counted"],
+    ],
   );
-  assert.doesNotMatch(found.body, /PRIVATE/u);
-  assert.deepEqual(values(found.body, /^row_\d_field$/u).slice(0, 3), [
-    "typed/before",
-    "scales/keg-1.kg",
-    "scales/keg-2",
-  ]);
-  const preview = await admin.submit(`${mapping}/preview`, WEIGHT);
+  assert.doesNotMatch(JSON.stringify(view), /PRIVATE/u);
   assert.match(
-    text(preview.body),
-    /20\.5 → .* → Tap 1 level\. The broker had stored this message, so Tapboard waits for the next one\./u,
+    (await previewMapping(admin, page, WEIGHT)).rows[0]!.preview,
+    /^20\.5 → .* → Tap 1 level\. The broker had stored this message, so Tapboard waits for the next one\.$/u,
   );
 
-  assert.equal((await save(mapping, WEIGHT)).status, 303);
-  assert.deepEqual(values(await admin.get(mapping), /^row_0_field$/u), ["scales/keg-1.kg"]);
+  assert.equal((await save(page, "mapping", WEIGHT)).status, 200);
+  assert.equal((await mappingPage(admin, page)).rows[0]?.field, "scales/keg-1.kg");
   await until("only that topic is read", () => broker.subscriptions.at(-1)?.[0] === "scales/keg-1");
   assert.deepEqual(broker.subscriptions.at(-1), ["scales/keg-1"]);
-  await until("the stored message is shown", async () =>
-    /scales\/keg-1\.kg 20\.5, stored by the broker, not counted Nothing/u.test(
-      text(await admin.get(page)),
-    ),
-  );
-  assert.match(await badge(page), /Waiting for first data No readings yet\./u);
+  await until("the stored message is shown", async () => {
+    const [row] = (await connectionPage(admin, page)).latest!.rows;
+    return (
+      row?.field === "scales/keg-1.kg" &&
+      row.received === "20.5, stored by the broker, not counted" &&
+      row.becomes === null
+    );
+  });
+  assert.equal(await badge(page), "Waiting for first data: No readings yet.");
 
   broker.publish("scales/keg-1", '{"kg":19.5}', true);
-  await until("the reading arrived", async () => /Status Working/u.test(await badge(page)));
-  const shown = text(await admin.get(page));
-  assert.match(shown, /Status Working Last reading/u);
-  assert.match(shown, /First reading for Tap 1.*Connected to the broker/u);
-  assert.match(text(await admin.get("/admin/connections")), /MQTT broker · Gives Tap 1 level/u);
-  assert.doesNotMatch(await admin.get(page), /PRIVATE/u);
+  await until("the reading arrived", async () => /^Working/u.test(await badge(page)));
+  const shown = await connectionPage(admin, page);
+  assert.match(shown.statusNote, /^Last reading/u);
+  const sentences = shown.history.map(({ sentence }) => sentence);
+  const first = sentences.findIndex((sentence) => sentence.startsWith("First reading for Tap 1"));
+  const connected = sentences.findIndex((sentence) =>
+    sentence.startsWith("Connected to the broker"),
+  );
+  assert.ok(first >= 0 && connected > first, sentences.join(" | "));
+  assert.equal(
+    (await connectionList(admin)).connections[0]?.about,
+    "MQTT broker · Gives Tap 1 level",
+  );
+  assert.doesNotMatch(JSON.stringify(shown), /PRIVATE/u);
 });
 
 void test("a mapping refuses the topics Tapboard sends to", async (context) => {
   const { admin, add, save } = await taproom(context);
   const page = await add();
-  const own = await save(`${page}/mapping`, {
+  const own = await save(page, "mapping", {
     ...WEIGHT,
     row_0_field: "tapboard/tap/1/state.level.percent",
     row_0_is: "fill_percentage:percent",
   });
-  assert.equal(own.status, 200);
-  assert.match(error(own.body), /Not saved\. Tapboard itself sends to tapboard\/tap\/1\/state/u);
-  const wild = await save(`${page}/mapping`, { ...WEIGHT, row_0_field: "scales/+" });
-  assert.match(error(wild.body), /stands for more than one topic/u);
-  assert.match(text(await admin.get(page)), /No topics chosen yet/u);
+  assert.notEqual(own.status, 200);
+  assert.match(own.said, /Tapboard itself sends to tapboard\/tap\/1\/state/u);
+  const wild = await save(page, "mapping", { ...WEIGHT, row_0_field: "scales/+" });
+  assert.notEqual(wild.status, 200);
+  assert.match(wild.said, /stands for more than one topic/u);
+  assert.match((await connectionPage(admin, page)).latest!.nothingYet, /No topics chosen yet/u);
 });
 
 void test("live state goes to one topic for each Tap and chosen Equipment, and is cleaned up", async (context) => {
   const { admin, broker, tap, tank, add, save } = await taproom(context);
   const page = await add();
-  const live = `${page}/live-state`;
-  assert.match(text(await admin.get(live)), /Turn on live state and save to see them/u);
-  const bad = await save(live, { ...LIVE, topicWord: "two words" });
-  assert.match(error(bad.body), /Not saved\..*topic word/iu);
-  const saved = await save(live, {
+  assert.deepEqual((await liveStatePage(admin, page)).broker?.topics, []);
+  const bad = await save(page, "live-state", { ...LIVE, topicWord: "two words" });
+  assert.equal(bad.status, 400);
+  assert.match(bad.said, /topic word/iu);
+  const saved = await save(page, "live-state", {
     ...LIVE,
     discovery: "on",
     [`equipment_${tank.id}`]: "on",
   });
-  assert.equal(saved.status, 303);
+  assert.equal(saved.status, 200, saved.said);
   const state = `tapboard/tap/${tap.id}/state`;
   const tankState = `tapboard/equipment/${tank.id}/state`;
   await until(
@@ -238,32 +232,41 @@ void test("live state goes to one topic for each Tap and chosen Equipment, and i
   assert.equal(message.type, "tapboard.state");
   assert.equal(message.target, "tap");
   assert.ok(broker.retained.has(`homeassistant/device/tapboard_${tap.id}/config`));
-  const shown = text(await admin.get(live));
-  assert.ok(shown.includes(`Tap 1: Left ${state}`) && shown.includes(`CO2 tank ${tankState}`));
-  assert.match(text(await admin.get(page)), /Status Working/u);
+  const { topics } = (await liveStatePage(admin, page)).broker!;
+  assert.deepEqual(
+    topics.filter(({ topic }) => topic === state || topic === tankState),
+    [
+      { label: "Tap 1: Left", topic: state },
+      { label: "CO2 tank", topic: tankState },
+    ],
+  );
+  assert.match(await statusOf(admin, page), /^Working/u);
 
   // The filter only has Taps, because a broker gets no events.
-  assert.doesNotMatch(text(await admin.get(`${page}/filter`)), /Health warnings/u);
-  assert.equal((await save(`${page}/filter`, { taps: "chosen" })).status, 303);
+  assert.equal((await filterPage(admin, page)).events, null);
+  assert.equal((await save(page, "filter", { taps: "chosen" })).status, 200);
   await until("the Tap is gone", () => !broker.retained.has(state));
   assert.ok(broker.retained.has(tankState), "and the Equipment isn't");
   assert.equal(broker.retained.has(`homeassistant/device/tapboard_${tap.id}/config`), false);
 
-  assert.match(text(await admin.get(page)), /deletes what it stored on the broker/u);
-  await admin.post(`${page}/remove`, {});
+  assert.match(
+    (await connectionPage(admin, page)).remove!.impact,
+    /deletes what it stored on the broker/u,
+  );
+  await act(admin, `${page}/remove`);
   await until("nothing is left", () => broker.retained.size === 0);
   await until("it left", () => broker.connected === 0);
-  assert.match(text(await admin.get(page)), /Removed\./u);
+  assert.equal((await connectionPage(admin, page)).statusNote, "Removed.");
 });
 
 void test("saving a setting doesn't tell the broker that Tapboard was gone", async (context) => {
   const { broker, tap, add, save } = await taproom(context);
   const page = await add();
-  await save(`${page}/live-state`, LIVE);
+  await save(page, "live-state", LIVE);
   const state = `tapboard/tap/${tap.id}/state`;
   await until("it is stored", () => broker.retained.has(state));
   const before = broker.logins.length;
-  assert.equal((await save(`${page}/filter`, { taps: "chosen" })).status, 303);
+  assert.equal((await save(page, "filter", { taps: "chosen" })).status, 200);
   await until("the Tap is gone", () => !broker.retained.has(state));
   await until("the old connection left", () => broker.connected === 1);
   assert.equal(broker.logins.length, before + 1);
@@ -278,8 +281,8 @@ void test("a broker that lost everything gets it again, also when it refuses a t
   const { broker, tap, add, save, badge } = await taproom(context);
   const page = await add();
   broker.behaviour.forbidden.add("scales/keg-1");
-  await save(`${page}/mapping`, WEIGHT);
-  await save(`${page}/live-state`, LIVE);
+  await save(page, "mapping", WEIGHT);
+  await save(page, "live-state", LIVE);
   const state = `tapboard/tap/${tap.id}/state`;
   await until("it is stored", () => broker.retained.has(state));
   assert.match(await badge(page), /Needs attention/u);
@@ -291,23 +294,19 @@ void test("a broker that lost everything gets it again, also when it refuses a t
 void test("a topic word is refused when a mapped topic lies below it", async (context) => {
   const { admin, add, save } = await taproom(context);
   const page = await add();
-  assert.equal((await save(`${page}/mapping`, WEIGHT)).status, 303);
-  const taken = await save(`${page}/live-state`, { ...LIVE, topicWord: "scales" });
-  assert.match(
-    error(taken.body),
-    /Not saved\. This connection reads scales\/keg-1, .*Choose another topic word\./u,
-  );
-  assert.equal((await save(`${page}/live-state`, LIVE)).status, 303);
-  assert.equal((await save(`${page}/mapping`, WEIGHT)).status, 303);
-  assert.deepEqual(values(await admin.get(`${page}/live-state`), /^topicWord$/u), ["tapboard"]);
+  assert.equal((await save(page, "mapping", WEIGHT)).status, 200);
+  const taken = await save(page, "live-state", { ...LIVE, topicWord: "scales" });
+  assert.match(taken.said, /This connection reads scales\/keg-1, .*Choose another topic word\./u);
+  assert.equal((await save(page, "live-state", LIVE)).status, 200);
+  assert.equal((await save(page, "mapping", WEIGHT)).status, 200);
+  assert.equal((await liveStatePage(admin, page)).broker?.topicWord, "tapboard");
 });
 
 void test("the readings have no key to replace, and stop only with their connection", async (context) => {
   const { admin, add, save } = await taproom(context);
   const page = await add();
-  await save(`${page}/mapping`, WEIGHT);
-  const refused = decodeURIComponent(await admin.post(`${page}/rotate`, {}));
-  assert.match(refused, /it has no key to replace/u);
+  await save(page, "mapping", WEIGHT);
+  assert.match((await act(admin, `${page}/rotate`)).said, /it has no key to replace/u);
   const id = page.split("/").at(-1)!;
   const disabled = await admin.api("POST", `/api/admin/telemetry/sources/${id}/disable`);
   assert.equal(disabled.status, 409);
@@ -316,18 +315,17 @@ void test("the readings have no key to replace, and stop only with their connect
 void test("a broker with nothing left to do keeps no old status", async (context) => {
   const { broker, add, save, badge } = await taproom(context);
   const page = await add();
-  const live = `${page}/live-state`;
   const off = { ...LIVE, enabled: "" };
-  const idle = /Waiting for first data Nothing to do yet\./u;
-  await save(live, LIVE);
-  await until("it works", async () => /Status Working/u.test(await badge(page)));
-  assert.equal((await save(live, off)).status, 303);
+  const idle = /Waiting for first data: Nothing to do yet\./u;
+  await save(page, "live-state", LIVE);
+  await until("it works", async () => /^Working/u.test(await badge(page)));
+  assert.equal((await save(page, "live-state", off)).status, 200);
   await until("it has nothing to do", async () => idle.test(await badge(page)));
 
   await broker.close();
-  await save(live, LIVE);
+  await save(page, "live-state", LIVE);
   await until("it can't be reached", async () => /Needs attention/u.test(await badge(page)));
-  await save(live, off);
+  await save(page, "live-state", off);
   await until("it has nothing to do", async () => idle.test(await badge(page)));
 });
 
@@ -335,10 +333,10 @@ void test("two connections can't send to the same topics", async (context) => {
   const { add, save } = await taproom(context);
   const first = await add();
   const second = await add({ label: "Other" });
-  assert.equal((await save(`${first}/live-state`, LIVE)).status, 303);
-  const taken = await save(`${second}/live-state`, LIVE);
-  assert.match(error(taken.body), /Cellar already sends live state to tapboard/u);
-  assert.equal((await save(`${second}/live-state`, { ...LIVE, topicWord: "bar" })).status, 303);
+  assert.equal((await save(first, "live-state", LIVE)).status, 200);
+  const taken = await save(second, "live-state", LIVE);
+  assert.match(taken.said, /Cellar already sends live state to tapboard/u);
+  assert.equal((await save(second, "live-state", { ...LIVE, topicWord: "bar" })).status, 200);
 });
 
 void test("the password stays with its broker, and a refused one says so", async (context) => {
@@ -346,27 +344,27 @@ void test("the password stays with its broker, and a refused one says so", async
     login: { username: "tapboard", password: PASSWORD },
   });
   const page = await add();
-  await save(`${page}/live-state`, LIVE);
-  await until("it works", async () => /Status Working/u.test(await badge(page)));
+  await save(page, "live-state", LIVE);
+  await until("it works", async () => /^Working/u.test(await badge(page)));
   const signIn = (more: Record<string, string>) =>
-    admin.post(`${page}/endpoint`, { url: "mqtt://broker.lan", username: "tapboard", ...more });
+    save(page, "endpoint", { url: "mqtt://broker.lan", username: "tapboard", ...more });
 
   await signIn({});
   await until("it signed in again", () => broker.connected === 1);
   const before = broker.logins.length;
   await signIn({ url: "mqtt://other.lan" });
-  assert.match(await badge(page), /Needs attention The password is missing/u);
+  assert.match(await badge(page), /Needs attention: The password is missing/u);
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(broker.logins.length, before, "nobody else is told the password");
-  assert.doesNotMatch(await admin.get(page), /placeholder="Saved"/u);
+  assert.equal((await connectionPage(admin, page)).destination!.broker!.isPasswordSaved, false);
 
   await signIn({ password: "wrong" });
-  assert.match(await badge(page), /Off Tapboard stopped it while something was missing/u);
-  await admin.post(`${page}/enabled`, { enabled: "true" });
+  assert.match(await badge(page), /Off: Tapboard stopped it while something was missing/u);
+  await save(page, "enabled", { enabled: "true" });
   await until("it was refused", async () =>
-    /Needs attention The broker refused the user name or password/u.test(await badge(page)),
+    /Needs attention: The broker refused the user name or password/u.test(await badge(page)),
   );
   await signIn({ password: PASSWORD });
-  await until("it works again", async () => /Status Working/u.test(await badge(page)));
-  assert.doesNotMatch(await admin.get(page), /PRIVATE|wrong/u);
+  await until("it works again", async () => /^Working/u.test(await badge(page)));
+  assert.doesNotMatch(JSON.stringify(await connectionPage(admin, page)), /PRIVATE|wrong/u);
 });

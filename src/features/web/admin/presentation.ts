@@ -119,43 +119,19 @@ export function pourHistoryEntry(
   };
 }
 
-/** A status label, rendered by `views/partials/status-badge.eta`. */
+/** A status label. */
 export interface StatusBadge {
   readonly label: string;
   /** A `badge--*` variant; none for a neutral badge. */
   readonly tone?: string;
-  /** Live save replaces the label with this field of the saved resource. */
-  readonly labelField?: string;
-  /** Live save replaces the tone with this field of the saved resource. */
-  readonly toneField?: string;
 }
 
-/** The top of an Admin page, rendered by `views/partials/page-header.eta`. */
+/** The top of an Admin page. */
 export interface PageHeader {
   readonly title: string;
-  /** Live save replaces the title with this field of the saved resource. */
-  readonly titleField?: string;
   readonly badge?: StatusBadge;
   readonly intro?: string;
-  /** A link that ends the intro sentence. */
-  readonly introLink?: { readonly label: string; readonly href: string };
   readonly updated?: { readonly datetime: string; readonly label: string };
-}
-
-/** A linked count, rendered by `views/partials/stat-tiles.eta`. */
-export interface StatTile {
-  readonly label: string;
-  readonly value: string | number;
-  readonly href: string;
-}
-
-/** A form that saves as its fields change, rendered by `views/partials/autosave-attributes.eta`. */
-export interface AutosaveForm {
-  readonly action: string;
-  readonly mode: "blur" | "submit";
-  readonly resource: string;
-  readonly fields: string;
-  readonly statusId?: string;
 }
 
 /**

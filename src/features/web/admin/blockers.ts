@@ -2,7 +2,7 @@
  * Plain-language lines for what stops a permanent Admin action (delete, retire, disable).
  *
  * Every line says why the action is blocked and links to where it is fixed or, for a permanent
- * blocker, to the alternative. `views/partials/permanent-action.eta` renders them.
+ * blocker, to the alternative.
  */
 
 import { connectionPath, ORDINALS } from "./connection-presentation.ts";

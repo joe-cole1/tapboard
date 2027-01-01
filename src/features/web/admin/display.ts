@@ -25,7 +25,6 @@ import {
 import { invalidForm } from "./forms.ts";
 import {
   autosaveFieldStrings,
-  registerAdminAction,
   registerAdminGet,
   requiredAutosaveField,
   validationFieldsFor,
@@ -185,6 +184,7 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
   // Units, serving temperature and the time zone are edited on the System page but stored
   // with the display settings; every other field keeps its current value.
   const unitsFields = [
+    "updatedAt",
     "expectedDisplayRevision",
     "unitSystem",
     "showServingTemperature",
@@ -194,8 +194,7 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
     const current = dependencies.displayService.getSettings();
     return dependencies.displayService.updateSettings(
       {
-        // Named apart from the System page's other expectedRevision fields.
-        expectedRevision: Number(form.expectedDisplayRevision),
+        expectedRevision: Number(form.updatedAt ?? form.expectedDisplayRevision),
         tapboardName: current.tapboardName,
         theme: current.theme,
         font: current.font,
@@ -214,28 +213,31 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
     showServingTemperature: settings.showServingTemperature,
     timeZone: settings.timeZone,
   });
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/system/units",
     "/admin/system",
     (form, context) => {
       saveUnits(form, context);
     },
-    "Units and time zone saved.",
-    {},
     {
-      // The display service checks the revision, so a stale one answers 409.
-      handle: (body, context) => {
-        const fields = autosaveFieldStrings(body, unitsFields);
-        requiredAutosaveField(fields, "expectedDisplayRevision");
-        const updated = saveUnits(fields, context);
-        return { resource: unitsView(updated), revision: updated.revision };
+      notice: "Units and time zone saved.",
+      autosave: {
+        // The display service checks the revision, so a stale one (a Default theme save counts)
+        // answers 409.
+        handle: (body, context) => {
+          const fields = autosaveFieldStrings(body, unitsFields);
+          if (fields.updatedAt === undefined)
+            requiredAutosaveField(fields, "expectedDisplayRevision");
+          const updated = saveUnits(fields, context);
+          return { resource: unitsView(updated), revision: updated.revision };
+        },
+        current: () => {
+          const current = dependencies.displayService.getSettings();
+          return { current: unitsView(current), revision: current.revision };
+        },
+        validationFields: validationFieldsFor(unitsFields),
       },
-      current: () => {
-        const current = dependencies.displayService.getSettings();
-        return { current: unitsView(current), revision: current.revision };
-      },
-      validationFields: validationFieldsFor(unitsFields),
     },
   );
   const tapCardFields = [

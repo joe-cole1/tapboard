@@ -14,6 +14,7 @@ import {
 import { adminApp } from "./fixtures/admin-app.ts";
 import { defaultTheme } from "./fixtures/display-views.ts";
 import { tapWars } from "./fixtures/events-views.ts";
+import { retentionPage, systemPage } from "./fixtures/hardware-views.ts";
 import { filledKeg } from "./fixtures/keg-room-views.ts";
 
 function seed(database: DatabaseConnection) {
@@ -28,18 +29,6 @@ function seed(database: DatabaseConnection) {
     return fills.createFill({ beverageId: beverage.beverage.id, kegId: keg.id });
   };
   return { fills, taps, fill };
-}
-
-/** The value a rendered hidden or text input carries. */
-function inputValue(html: string, name: string): string {
-  const match = new RegExp(`name="${name}"[^>]*value="([^"]*)"`, "u").exec(html);
-  assert.ok(match, `input ${name}`);
-  return match[1]!;
-}
-
-/** The `<form>` that posts to `action`, or "" when the page has none. */
-function form(html: string, action: string): string {
-  return new RegExp(`<form[^>]*action="${action}"[\\s\\S]*?</form>`, "u").exec(html)?.[0] ?? "";
 }
 
 void test("Filled Keg › Featured is a one-click switch that saves live", async (context) => {
@@ -133,9 +122,7 @@ void test("System › Calculation defaults save live and keep the whole form", a
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const path = "/admin/system/calculation";
-  const page = await admin.get("/admin/system");
-  assert.match(form(page, path), /data-autosave="blur"/u);
-  assert.match(form(page, path), /data-autosave-fallback>Save default values/u);
+  const { revision } = (await systemPage(admin)).calculation;
 
   const saved = await admin.autosave(path, {
     units: "metric",
@@ -144,11 +131,23 @@ void test("System › Calculation defaults save live and keep the whole form", a
   });
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body.resource, { fallbackFg: 1.012, servingSizeMl: "355" });
-  assert.equal(saved.body.revision, undefined);
-  const after = await admin.get("/admin/system");
-  assert.equal(inputValue(after, "fallbackFg"), "1.012");
+  const after = (await systemPage(admin)).calculation;
+  assert.equal(after.fallbackFg, "1.012");
   // The page itself follows the Units setting, which is US here.
-  assert.equal(inputValue(after, "servingSizeMl"), "12");
+  assert.equal(after.servingSize, "12");
+  assert.equal(after.revision, saved.body.revision);
+  // A page that was opened before this save can't overwrite it.
+  const older = await admin.api("POST", "/api/admin/system/actions/calculation", {
+    updatedAt: revision,
+    units: "us",
+    fallbackFg: "1.02",
+    servingSizeMl: "16",
+  });
+  assert.equal(older.status, 409);
+  assert.equal(
+    (JSON.parse(older.body) as { error: { revision: string } }).error.revision,
+    after.revision,
+  );
 
   const invalid = await admin.autosave(path, {
     units: "metric",
@@ -166,14 +165,14 @@ void test("System › Calculation defaults save live and keep the whole form", a
   assert.deepEqual(Object.keys(outOfRange.body.fields as object), ["servingSizeMl"]);
   const partial = await admin.autosave(path, { units: "metric", servingSizeMl: "300" });
   assert.equal(partial.status, 422);
-  assert.equal(inputValue(await admin.get("/admin/system"), "servingSizeMl"), "12");
+  assert.deepEqual((await systemPage(admin)).calculation, after);
 });
 
 void test("System › Units save live with the display revision", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const path = "/admin/system/units";
-  const revision = inputValue(await admin.get("/admin/system"), "expectedDisplayRevision");
+  const revision = String((await systemPage(admin)).units.revision);
 
   const saved = await admin.autosave(path, {
     expectedDisplayRevision: revision,
@@ -186,10 +185,10 @@ void test("System › Units save live with the display revision", async (context
     showServingTemperature: true,
     timeZone: "UTC",
   });
-  const page = await admin.get("/admin/system");
-  assert.equal(inputValue(page, "expectedDisplayRevision"), String(saved.body.revision));
+  const { units } = await systemPage(admin);
+  assert.equal(units.revision, saved.body.revision);
   assert.notEqual(String(saved.body.revision), revision);
-  assert.match(page, /<option value="metric" selected>/u);
+  assert.equal(units.unitSystem, "metric");
 
   const stale = await admin.autosave(path, {
     expectedDisplayRevision: revision,
@@ -198,7 +197,7 @@ void test("System › Units save live with the display revision", async (context
   });
   assert.equal(stale.status, 409);
   assert.equal(stale.body.revision, saved.body.revision);
-  assert.match(await admin.get("/admin/system"), /<option value="metric" selected>/u);
+  assert.equal((await systemPage(admin)).units.unitSystem, "metric");
 
   const invalid = await admin.autosave(path, {
     expectedDisplayRevision: String(saved.body.revision),
@@ -212,9 +211,7 @@ void test("System › Session lifetimes save live, check the revision and never 
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const path = "/admin/system/session-policy";
-  const page = await admin.get("/admin/system");
-  assert.match(form(page, path), /data-autosave-revision="expectedRevision"/u);
-  const revision = inputValue(form(page, path), "expectedRevision");
+  const revision = String((await systemPage(admin)).sessions.revision);
 
   const saved = await admin.autosave(path, {
     expectedRevision: revision,
@@ -224,9 +221,9 @@ void test("System › Session lifetimes save live, check the revision and never 
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body.resource, { inactivityMinutes: 20, absoluteMinutes: 600 });
   assert.notEqual(String(saved.body.revision), revision);
-  const after = form(await admin.get("/admin/system"), path);
-  assert.equal(inputValue(after, "inactivityMinutes"), "20");
-  assert.equal(inputValue(after, "expectedRevision"), String(saved.body.revision));
+  const after = (await systemPage(admin)).sessions;
+  assert.equal(after.inactivityMinutes, "20");
+  assert.equal(after.revision, saved.body.revision);
 
   const stale = await admin.autosave(path, {
     expectedRevision: revision,
@@ -260,15 +257,14 @@ void test("System › Session lifetimes save live, check the revision and never 
   });
   assert.equal(notNumber.status, 422);
   assert.deepEqual(Object.keys(notNumber.body.fields as object), ["inactivityMinutes"]);
-  assert.equal(inputValue(form(await admin.get("/admin/system"), path), "inactivityMinutes"), "20");
+  assert.equal((await systemPage(admin)).sessions.inactivityMinutes, "20");
 });
 
 void test("Logs › Retention saves live as a whole form", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const path = "/admin/logs/retention";
-  const page = await admin.get(path);
-  assert.match(form(page, path), /data-autosave="blur"/u);
+  const page = await retentionPage(admin);
   const fields = [
     "activityDays",
     "rawSeconds",
@@ -278,7 +274,7 @@ void test("Logs › Retention saves live as a whole form", async (context) => {
     "dailyRollupDays",
     "outboxDays",
   ];
-  const values = Object.fromEntries(fields.map((field) => [field, inputValue(page, field)]));
+  const values = Object.fromEntries(fields.map((field) => [field, String(page.values[field])]));
   const activityDays = String(Number(values.activityDays) + 1);
 
   const saved = await admin.autosave(path, { ...values, activityDays });
@@ -293,7 +289,13 @@ void test("Logs › Retention saves live as a whole form", async (context) => {
       }),
     ),
   );
-  assert.equal(inputValue(await admin.get(path), "activityDays"), activityDays);
+  assert.equal(String((await retentionPage(admin)).values.activityDays), activityDays);
+  // A page that was opened before this save can't overwrite it.
+  const older = await admin.api("POST", "/api/admin/logs/actions/retention", {
+    ...values,
+    updatedAt: page.revision,
+  });
+  assert.equal(older.status, 409);
 
   // Duplicate checks must outlast individual readings and late readings.
   const invalid = await admin.autosave(path, {
@@ -307,7 +309,7 @@ void test("Logs › Retention saves live as a whole form", async (context) => {
     receiptSeconds:
       "Keep duplicate checks at least as long as individual readings and late readings.",
   });
-  assert.equal(inputValue(await admin.get(path), "receiptSeconds"), values.receiptSeconds);
+  assert.equal((await retentionPage(admin)).values.receiptSeconds, values.receiptSeconds);
   // A field out of range is reported on that field.
   const outOfRange = await admin.autosave(path, { ...values, outboxDays: "4000" });
   assert.equal(outOfRange.status, 422);
@@ -318,7 +320,7 @@ void test("Display › Default theme saves live, keeps System's units and shares
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const path = "/admin/display/shared";
-  const unitsRevision = inputValue(await admin.get("/admin/system"), "expectedDisplayRevision");
+  const unitsRevision = String((await systemPage(admin)).units.revision);
   const units = await admin.autosave("/admin/system/units", {
     expectedDisplayRevision: unitsRevision,
     unitSystem: "metric",
@@ -362,9 +364,21 @@ void test("Display › Default theme saves live, keeps System's units and shares
   assert.match(after.stylesheet, /accent=%233a7bd5&font=all$/u);
   assert.match(await admin.get("/"), /data-theme="warm_pub"[^>]*data-accent="#3a7bd5"/u);
   // Units and serving temperature stay as System set them.
-  const system = await admin.get("/admin/system");
-  assert.match(system, /<option value="metric" selected>/u);
-  assert.match(system, /name="showServingTemperature" value="true" checked/u);
+  const system = await systemPage(admin);
+  assert.equal(system.units.unitSystem, "metric");
+  assert.equal(system.units.showServingTemperature, true);
+  assert.equal(system.units.revision, saved.body.revision);
+  // The other direction: a System page from before this theme save is refused too.
+  const olderUnits = await admin.api("POST", "/api/admin/system/actions/units", {
+    updatedAt: revision,
+    unitSystem: "us",
+    timeZone: "UTC",
+  });
+  assert.equal(olderUnits.status, 409);
+  assert.equal(
+    (JSON.parse(olderUnits.body) as { error: { revision: unknown } }).error.revision,
+    saved.body.revision,
+  );
 
   // Errors land on the field that caused them and change nothing.
   const current = String(saved.body.revision);

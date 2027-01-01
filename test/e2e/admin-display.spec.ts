@@ -126,6 +126,30 @@ test("the preview draws each size at its own width, asks the server for nothing 
   expect(asked).toEqual([]);
 });
 
+test("a narrower window never scrolls sideways before the preview fits it again", async ({
+  page,
+}) => {
+  // Fits the preview once and never again, as if the page were looked at before it could.
+  await page.addInitScript(() => {
+    window.addEventListener("resize", (event) => event.stopImmediatePropagation(), true);
+    window.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  });
+  await signIn(page);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await openShared(page);
+  await expect(page.locator("[data-display-frame]")).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 900 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    ),
+  ).toBe(0);
+});
+
 test("the preview only believes this page", async ({ page }) => {
   await signIn(page);
   await openShared(page);
@@ -383,7 +407,7 @@ test("Live and Simulation have their own choices, also when the workspace change
   const workspace = page.locator("[data-admin-workspace]");
   await page.evaluate(() => ((window as unknown as { sameDocument: true }).sameDocument = true));
   await rail.getByRole("link", { name: "Sandbox" }).click();
-  await page.getByRole("button", { name: "Enter Simulation" }).click();
+  await page.getByRole("switch", { name: "Enable simulation" }).click();
   try {
     await expect(workspace).toHaveText("Simulation", { timeout: 20_000 });
     await rail.getByRole("link", { name: "Display Studio" }).click();
@@ -401,7 +425,7 @@ test("Live and Simulation have their own choices, also when the workspace change
     expect(await stored(page, LIVE_KEY)).toEqual({ theme: "warm_pub" });
   } finally {
     await rail.getByRole("link", { name: "Sandbox" }).click();
-    await page.getByRole("button", { name: "Return to Live" }).click();
+    await page.getByRole("switch", { name: "Enable simulation" }).click();
     await expect(workspace).toHaveText("Live", { timeout: 20_000 });
   }
 });

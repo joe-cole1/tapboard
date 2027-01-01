@@ -24,12 +24,12 @@ export default defineConfig(({ command }) => ({
       },
       output: {
         // One chunk for what the entries share, with the dashboard that the preview draws too. More
-        // chunks would make the guests' download larger.
+        // chunks would make the guests' download larger. The router and signals are Admin's alone.
         codeSplitting: {
           groups: [
             {
               name: "shared",
-              test: /node_modules|client\/(?:shared|public\/(?:Dashboard|display))|src\/shared/,
+              test: /node_modules\/preact\/|client\/(?:shared|public\/(?:Dashboard|display))|src\/shared/,
               minShareCount: 2,
             },
           ],

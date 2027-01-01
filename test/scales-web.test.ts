@@ -7,6 +7,7 @@ import { createMachineKeyService } from "../src/features/machine-keys/service.ts
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { addKey, saveConnection } from "./fixtures/connection-views.ts";
 import { keg, kegWeigh, newKeg } from "./fixtures/keg-room-views.ts";
 import { tapScale, tapTab } from "./fixtures/tap-views.ts";
 
@@ -31,24 +32,21 @@ async function taproom(context: TestContext) {
   await admin.post("/admin/fills/create", { beverageId, kegId: full.id });
   const fillId = one<{ id: string }>("SELECT id FROM fills").id;
 
-  const added = await admin.submit("/admin/connections/new/json-webhook", {
+  const { endpointUrl, href: webhook } = await addKey(admin, "json-webhook", {
     name: "Garage scale",
     keyPlace: "address",
   });
-  const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
-  const revision = async () =>
-    /name="revision" value="([^"]+)"/u.exec(
-      await admin.get(`/admin/connections/${webhookId}/mapping`),
-    )![1]!;
-  const map = async (scale: string) =>
-    admin.post(`/admin/connections/${webhookId}/mapping`, {
-      revision: await revision(),
+  const address = new URL(endpointUrl).pathname;
+  const map = async (scale: string) => {
+    const { status, said } = await saveConnection(admin, webhook, "mapping", {
       timeField: "",
       row_0_field: "w",
       row_0_is: "total_weight:kg",
       row_0_belongs: "tap:1",
       row_0_scale: scale,
     });
+    assert.equal(status, 200, said);
+  };
   await map("1");
   const { source, initialToken } = new TelemetryService({
     database,

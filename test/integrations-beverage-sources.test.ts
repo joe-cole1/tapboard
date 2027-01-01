@@ -5,8 +5,9 @@ import test from "node:test";
 
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import { brewfatherRefreshNotice } from "../src/features/web/admin/connections.ts";
+import { brewfatherRefreshNotice } from "../src/features/web/admin/connection-actions.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { connectionPage } from "./fixtures/connection-views.ts";
 
 const NOW = "2026-12-01T00:00:00.000Z";
 
@@ -33,18 +34,13 @@ void test("the Brewfather page says how many linked beverages are refreshed, wai
       )
       .run(state, `2026-12-0${index + 1}T15:00:00.000Z`, batch);
   }
-  const html = await (await adminApp(context, database)).get("/admin/connections/default");
-  const shown = Object.fromEntries(
-    [...html.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]*)<\/dd>/gu)].map((match): [string, string] => [
-      match[1] ?? "",
-      match[2] ?? "",
-    ]),
+  const { brewfather } = await connectionPage(
+    await adminApp(context, database),
+    "/admin/connections/default",
   );
-  assert.equal(shown["Linked beverages"], "5");
-  assert.equal(shown["Refreshed"], "2");
-  assert.equal(shown["Waiting for a refresh"], "1");
-  assert.equal(shown["Failed"], "2");
-  assert.match(shown["Oldest refresh"] ?? "", /^Dec 1, 2026/u);
+  assert.equal(brewfather!.linkedBeverages, 5);
+  assert.deepEqual(brewfather!.links, { refreshed: 2, waiting: 1, failed: 2 });
+  assert.match(brewfather!.oldestRefresh!.label, /^Dec 1, 2026/u);
 });
 
 void test("a manual refresh reports what it did and what is left", () => {

@@ -1,1 +1,0 @@
-<% if (it.page.notice) { %><p class="notice" role="status"><%= it.page.notice %></p><% } %><% if (it.page.error) { %><p class="error" role="alert"><%= it.page.error %></p><% } %>

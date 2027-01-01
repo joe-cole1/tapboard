@@ -96,30 +96,28 @@ export class WorkspaceApplication implements Application, SimulationController {
           this.#revision = settings.revision;
           registerSimulationRoutes({
             router: this.#controls,
-            renderer: this.#renderer(),
             authService: services.authService,
+            idempotency: services.idempotency,
             ...(this.#config.canonicalExternalOrigin
               ? { canonicalOrigin: this.#config.canonicalExternalOrigin }
               : {}),
             controller: this,
-            logger: this.#logger,
           });
         },
       },
     );
   }
 
-  #renderer(simulation?: boolean): Renderer {
+  #renderer(simulation: boolean): Renderer {
     const renderer = this.#options.createRenderer?.() ?? createRenderer();
     return {
       render: (view, data) => {
-        const enabled = simulation ?? this.#enabled;
         const workspace = {
-          enabled,
+          enabled: simulation,
           revision: this.#context.getStore()?.revision ?? this.#revision,
           changing: this.#changing,
         };
-        const service = enabled ? this.#simulation : this.#live;
+        const service = simulation ? this.#simulation : this.#live;
         const display = service?.displayService.getSettings();
         const page = typeof data.page === "object" && data.page !== null ? data.page : {};
         return renderer.render(view, {
@@ -216,14 +214,15 @@ export class WorkspaceApplication implements Application, SimulationController {
             this.#requireLive().authService,
             this.#config.canonicalExternalOrigin,
             this.#enabled ? "simulation" : "live",
+            // The route decides that, because a page also asks some questions by itself.
+            false,
           );
         }
         if (
           path === "/api/public/workspace" ||
           path === "/api/admin/simulation" ||
           path === "/api/admin/workspace" ||
-          path === "/admin/simulator" ||
-          path.startsWith("/admin/simulation/")
+          path.startsWith("/api/admin/simulation/")
         ) {
           await this.#controls.handle(request, response);
           return;
@@ -240,13 +239,13 @@ export class WorkspaceApplication implements Application, SimulationController {
         const simulation = this.#enabled && !machine && path !== "/healthz";
         if (
           simulation &&
-          ((path.startsWith("/admin/connections") &&
+          ((/^(?:\/api)?\/admin\/connections(?:\/|$)/u.test(path) &&
             request.method !== "GET" &&
-            // These only draw the form again; saving it is refused.
-            !/^\/admin\/connections\/[^/]+\/(?:mapping\/(?:preview|load)|format\/preview)$/u.test(
+            // These only answer what the form would do; saving it is refused.
+            !/^\/api\/admin\/connections\/[^/]+\/(?:mapping\/actions\/(?:preview|load)|format\/actions\/preview)$/u.test(
               path,
             )) ||
-            path.startsWith("/admin/connections/new") ||
+            /^(?:\/api)?\/admin\/connections\/(?:views\/)?new/u.test(path) ||
             path.includes("/brewfather") ||
             path.startsWith("/api/admin/outbound"))
         ) {

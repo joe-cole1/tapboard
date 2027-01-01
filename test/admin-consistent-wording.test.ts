@@ -13,6 +13,8 @@ import { filterForm, timestampLabel } from "../src/features/web/admin/presentati
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { connectionList, connectionPage } from "./fixtures/connection-views.ts";
+import { activityPage, sessionsPage, systemPage } from "./fixtures/hardware-views.ts";
 import { kegList, kegRoom } from "./fixtures/keg-room-views.ts";
 import { beverageList, newBeverage } from "./fixtures/beverage-views.ts";
 import { tapList } from "./fixtures/tap-views.ts";
@@ -30,17 +32,17 @@ void test("Overview, the Connections list and a connection's page use the same s
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const beverages = () => createBeverageService(database);
-  assert.doesNotMatch(await admin.get("/admin/connections"), />Brewfather<\/a>/u, "not set up");
+  assert.deepEqual((await connectionList(admin)).connections, [], "not set up");
   for (const [label, overview, configure] of [
     ["Needs attention", 1, () => beverages().setBrewfatherAccount({ userId: "brewer" })],
     ["Off", 0, () => beverages().setBrewfatherSyncEnabled(false)],
   ] as const) {
     configure();
-    const list = await admin.get("/admin/connections");
-    const page = await admin.get("/admin/connections/default");
+    const [listed] = (await connectionList(admin)).connections;
+    const page = await connectionPage(admin, "/admin/connections/default");
     const home = JSON.parse(await admin.get("/api/admin/overview")) as AdminOverview;
-    assert.equal(/<td><span[^>]*class="badge[^"]*">([^<]+)</u.exec(list)?.[1], label);
-    assert.match(page, new RegExp(`data-autosave-text="statusLabel"[^>]*>${label}</span>`, "u"));
+    assert.deepEqual([listed?.name, listed?.badge.label], ["Brewfather", label]);
+    assert.deepEqual(page.badge, listed?.badge);
     assert.equal(
       home.connections.find(({ label }) => label === "Needs attention")?.value,
       overview,
@@ -48,18 +50,22 @@ void test("Overview, the Connections list and a connection's page use the same s
   }
 });
 
-void test("Admin dates read as text in <time>, never as raw ISO", async (context) => {
+void test("Admin dates come with the words to show, never as raw ISO alone", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  for (const path of ["/admin/logs", "/admin/logs/sessions", "/admin/system", "/admin/overview"]) {
-    const html = await admin.get(path);
-    assert.doesNotMatch(visibleText(html), ISO_TIMESTAMP, path);
+  const times = (await sessionsPage(admin)).sessions.flatMap((session) => session.times);
+  const entries = (await activityPage(admin)).items;
+  const { lastCleanup } = await systemPage(admin);
+  assert.ok(times.length > 0 && entries.length > 0);
+  for (const { datetime, label } of [
+    ...times,
+    ...entries.map((item) => ({ datetime: item.occurredAt, label: item.occurredAtLabel })),
+    ...(lastCleanup === null ? [] : [lastCleanup]),
+  ]) {
+    assert.match(datetime, ISO_TIMESTAMP);
+    assert.match(label, /^[A-Z][a-z]{2} \d{1,2}, \d{4}, /u);
   }
-  const sessions = await admin.get("/admin/logs/sessions");
-  assert.match(
-    sessions,
-    /<time datetime="\d{4}-\d{2}-\d{2}T[^"]+">[A-Z][a-z]{2} \d{1,2}, \d{4}, /u,
-  );
+  assert.doesNotMatch(visibleText(await admin.get("/admin/overview")), ISO_TIMESTAMP);
   assert.equal(timestampLabel("2026-11-26T04:18:00.000Z", "UTC"), "Nov 26, 2026, 4:18 AM UTC");
 });
 
@@ -94,25 +100,19 @@ void test("a filter form offers Clear only while filtered and marks the current 
   );
 });
 
-void test("every list filter renders one Apply button and the same form", async (context) => {
+void test("every list filter offers Clear only while it filters", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  for (const path of ["/admin/logs", "/admin/connections"]) {
-    const html = await admin.get(path);
-    const forms = html.match(/<form class="form filter-form"[\s\S]*?<\/form>/gu) ?? [];
-    assert.equal(forms.length, 1, path);
-    const form = forms.join("");
-    assert.match(form, /method="get"/u, path);
-    assert.match(form, /role="search" aria-label="[^"]+"/u, path);
-    assert.deepEqual(form.match(/<button[^>]*>[^<]*<\/button>/gu), [
-      '<button class="button button--secondary button--small" type="submit">Apply</button>',
-    ]);
-  }
-  // The Preact pages build their form from the same filter; admin-tap-pages.spec.ts reads it.
+  // The pages build their form from this; admin-tap-pages.spec.ts reads it.
+  const connections = (await connectionList(admin)).filter;
+  assert.deepEqual([connections.action, connections.clearHref], ["/admin/connections", null]);
+  assert.equal((await connectionList(admin, "?status=off")).filter.clearHref, "/admin/connections");
   const beverages = (await beverageList(admin)).filter;
   assert.deepEqual([beverages.action, beverages.clearHref], ["/admin/beverages", null]);
   assert.equal((await beverageList(admin, "?q=ipa")).filter.clearHref, "/admin/beverages");
   assert.equal((await tapList(admin)).filter.clearHref, null);
+  assert.equal((await activityPage(admin)).filter.clearHref, null);
+  assert.equal((await activityPage(admin, "?category=admin")).filter.clearHref, "/admin/logs");
   assert.equal((await kegRoom(admin)).filter.clearHref, null);
   assert.equal((await kegList(admin)).filter.clearHref, null);
   assert.equal((await kegList(admin, "?status=inactive")).filter.clearHref, "/admin/keg-room/kegs");
@@ -152,14 +152,4 @@ void test("Admin and public pages carry the favicon and theme-color, and the ico
   }
   const icon = await admin.get("/assets/svg/favicon.svg");
   assert.match(icon, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"/u);
-});
-
-void test("sidebar group labels are not headings, so each page's <h1> comes first", async (context) => {
-  const database = openDatabase(":memory:");
-  const admin = await adminApp(context, database);
-  const html = await admin.get("/admin/equipment");
-  const headings = [...html.matchAll(/<h([1-6])\b/gu)].map((match) => match[1]);
-  assert.equal(headings[0], "1");
-  assert.equal(headings.filter((level) => level === "1").length, 1);
-  assert.match(html, /<ul aria-labelledby="[^"]+">/u);
 });

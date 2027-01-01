@@ -141,11 +141,13 @@ export type RegisterConnectionPagesDependencies = Pick<
   | "maintenanceKeyService"
   | "pollingService"
   | "readKeyService"
-  | "renderer"
   | "router"
   | "signalService"
   | "tapService"
   | "telemetryService"
+  | "idempotency"
+  | "publicShell"
+  | "liveUpdates"
 >;
 export type RegisterEquipmentPagesDependencies = Pick<
   WebRouteDependencies,
@@ -154,8 +156,10 @@ export type RegisterEquipmentPagesDependencies = Pick<
   | "displayService"
   | "equipmentService"
   | "healthService"
+  | "idempotency"
+  | "liveUpdates"
   | "logger"
-  | "renderer"
+  | "publicShell"
   | "router"
 >;
 export type RegisterBeveragePagesDependencies = Pick<
@@ -291,7 +295,7 @@ export type RegisterSystemPagesDependencies = Pick<
   | "isReady"
   | "liveUpdates"
   | "logger"
-  | "renderer"
+  | "publicShell"
   | "router"
   | "systemService"
   | "partyJudgingService"
@@ -315,11 +319,14 @@ export type RegisterSystemMutationsDependencies = Pick<
   WebRouteDependencies,
   | "authService"
   | "canonicalOrigin"
+  | "idempotency"
   | "logger"
+  | "publicShell"
   | "router"
   | "systemService"
   | "tastingService"
   | "partyJudgingService"
+  | "trustedProxies"
 >;
 export type RegisterBeverageMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -387,11 +394,13 @@ export type RegisterConnectionMutationsDependencies = Pick<
   | "maintenanceKeyService"
   | "pollingService"
   | "readKeyService"
-  | "renderer"
   | "router"
   | "signalService"
   | "tapService"
   | "telemetryService"
+  | "database"
+  | "idempotency"
+  | "publicShell"
 >;
 export type RegisterTapWarsMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -424,9 +433,7 @@ export type RenderTapDetailDependencies = Pick<
   Partial<Pick<WebRouteDependencies, "liveUpdates">>;
 export type RequireSystemServiceDependencies = Pick<WebRouteDependencies, "systemService">;
 export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageService">;
-export type ConnectionStateDependencies = Pick<WebRouteDependencies, "displayService">;
 export type RequireOutboundServiceDependencies = Pick<WebRouteDependencies, "outboundService">;
-export type RenderAdminDependencies = Pick<WebRouteDependencies, "displayService" | "renderer">;
 export type RegisterConnectionMappingDependencies = Pick<
   WebRouteDependencies,
   | "authService"
@@ -437,18 +444,15 @@ export type RegisterConnectionMappingDependencies = Pick<
   | "homeAssistantSensors"
   | "logger"
   | "mqttSensors"
-  | "renderer"
   | "router"
   | "signalService"
   | "tapService"
+  | "idempotency"
+  | "publicShell"
+  | "liveUpdates"
 >;
 export type TargetDependencies = Pick<WebRouteDependencies, "equipmentService" | "tapService">;
-export type MaintenanceKeyDetailDependencies = Pick<
-  WebRouteDependencies,
-  "canonicalOrigin" | "maintenanceKeyService"
->;
-export type ReadKeyDetailDependencies = TargetDependencies &
-  Pick<WebRouteDependencies, "readKeyService">;
+export type ReadKeyDependencies = TargetDependencies & Pick<WebRouteDependencies, "readKeyService">;
 export type ConnectionOutputsDependencies = Pick<
   WebRouteDependencies,
   "displayService" | "equipmentService" | "tapService"
@@ -461,7 +465,9 @@ export type RegisterConnectionOutputsDependencies = ConnectionOutputsDependencie
     | "connectionService"
     | "logger"
     | "outboundService"
-    | "renderer"
+    | "idempotency"
+    | "publicShell"
+    | "liveUpdates"
     | "router"
   >;
 export type RegisterAdminFormPageDependencies = Pick<
@@ -495,8 +501,4 @@ export type SendTapWarsVoteErrorDependencies = Pick<WebRouteDependencies, "publi
 export type AdminTapWarsPageDataDependencies = Pick<
   WebRouteDependencies,
   "displayService" | "publicTapWarsService" | "tapService" | "tapWarsService"
->;
-export type MachineKeyPageDataDependencies = Pick<
-  WebRouteDependencies,
-  "canonicalOrigin" | "displayService"
 >;

@@ -37,7 +37,8 @@ export const JUDGING = [EVENTS, { label: "BJCP Judging", href: "/admin/judging" 
 
 /** Starting a party or a judging session, one party, and what guests see of it on a screen. */
 export function TastingParties(opened: PageProps) {
-  const [url, setUrl] = useState(opened.url);
+  // A choice made here is only in the address, also when the page opens again after a lock.
+  const [url, setUrl] = useState(location.pathname + location.search);
   const page = { ...opened, url, resource: `${api(opened.path)}/view` };
   if (page.path === PARTIES)
     return (
@@ -213,9 +214,16 @@ function Identity({
   help: string;
   change?: (isShown: boolean) => void;
 }) {
+  const area = useRef<HTMLDivElement>(null);
+  const read = () => {
+    const toggle = area.current?.querySelector("input");
+    if (toggle) change?.(toggle.checked);
+  };
+  // A draft from before a lock comes back without an event. The same goes for the fields below.
+  useEffect(read);
   if (serving.isMystery) return <p class="muted">Mystery hides the drink’s name and details.</p>;
   return (
-    <div onChange={(event) => change?.((event.target as HTMLInputElement).checked)}>
+    <div ref={area} onChange={read}>
       <Toggle name="identity" checked>
         Show the name and details
         {help && <small>{help}</small>}
@@ -227,6 +235,10 @@ function Identity({
 function CasualFields({ view, serving }: { view: PartyStartView; serving: PartyServing }) {
   const [hasPredictions, setHasPredictions] = useState(false);
   const [hasName, setHasName] = useState(!serving.isMystery);
+  const predictions = useRef<HTMLDivElement>(null);
+  const readPredictions = () =>
+    setHasPredictions(predictions.current?.querySelector("input")?.checked ?? false);
+  useEffect(readPredictions);
   const help = [
     serving.fillId && STAYS_VISIBLE,
     view.isBeer ? "When predictions are hidden, guests see only the beer name if shown." : "",
@@ -242,7 +254,7 @@ function CasualFields({ view, serving }: { view: PartyStartView; serving: PartyS
         (serving.hidesFlavor ? (
           <p class="muted">Mystery hides the flavor profile, so engine predictions are hidden.</p>
         ) : (
-          <div onChange={(event) => setHasPredictions((event.target as HTMLInputElement).checked)}>
+          <div ref={predictions} onChange={readPredictions}>
             <Toggle name="predictions">Show engine predictions</Toggle>
           </div>
         ))}
@@ -271,13 +283,13 @@ function CasualFields({ view, serving }: { view: PartyStartView; serving: PartyS
 
 function Retention({ days }: { days: number | null }) {
   const [isTimed, setIsTimed] = useState(false);
+  const access = useRef<HTMLSelectElement>(null);
+  const read = () => setIsTimed(access.current!.value === "timed");
+  useEffect(read);
   return (
     <>
       <Field label="Guest result access">
-        <select
-          name="retention"
-          onChange={(event) => setIsTimed(event.currentTarget.value === "timed")}
-        >
+        <select ref={access} name="retention" onChange={read}>
           <Choice value="default" selected>
             Use default · {days ? `${days} days after closure` : "Until revoked"}
           </Choice>
@@ -285,7 +297,7 @@ function Retention({ days }: { days: number | null }) {
           <option value="timed">Expire after a number of days</option>
         </select>
       </Field>
-      {isTimed && (
+      <div hidden={!isTimed}>
         <Field label="Days after voting closes">
           <input
             name="retentionDays"
@@ -293,10 +305,11 @@ function Retention({ days }: { days: number | null }) {
             min={1}
             max={36500}
             required
+            disabled={!isTimed}
             defaultValue={String(days ?? 90)}
           />
         </Field>
-      )}
+      </div>
     </>
   );
 }

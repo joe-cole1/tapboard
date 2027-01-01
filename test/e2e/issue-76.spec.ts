@@ -3,10 +3,10 @@
 import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
 
 import { refreshMeasuredTap, saveLive } from "./helpers.ts";
-import { adminMutationHeaders, signInForEta, waitForAdminView } from "./helpers.ts";
+import { adminMutationHeaders, signInByForm, waitForAdminView } from "./helpers.ts";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
-  if (options.manualSubmit) return signInForEta(page);
+  if (options.manualSubmit) return signInByForm(page);
   await page.goto("/admin/login");
   await expect(page).toHaveURL(/\/admin\/login$/u);
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
@@ -89,29 +89,11 @@ test("public bootstrap renders through the compiled client and keeps private API
   await context.close();
 });
 
-test("Eta Admin navigation and mutations work without JavaScript", async ({ browser }) => {
+test("every Admin address asks for JavaScript, which the console needs", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await login(page, { manualSubmit: true });
-  for (const [route, activeHref] of [
-    ["integrations", "/admin/connections"],
-    ["equipment", "/admin/equipment"],
-    ["system", "/admin/system"],
-    ["logs", "/admin/logs"],
-    ["simulator", "/admin/simulator"],
-  ] as const) {
-    await page.goto(`/admin/${route}`);
-    await expect(page.locator('nav[aria-label="Admin"] a[aria-current="page"]')).toHaveAttribute(
-      "href",
-      activeHref,
-    );
-    await expect(page.locator("main h1")).toBeVisible();
-  }
-  await page.goto("/admin/connections");
-  await expect(page.getByText("PRIVATE_BREWFATHER_API_KEY")).toHaveCount(0);
-  await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
-  await expect(page.locator("body")).not.toContainText("tbk_");
-  // The Preact pages, also at their old addresses, ask for JavaScript.
+  // Also the old addresses.
   for (const route of [
     "taps",
     "beverages",
@@ -120,15 +102,14 @@ test("Eta Admin navigation and mutations work without JavaScript", async ({ brow
     "tap-wars",
     "mystery-taps",
     "display",
+    "equipment",
+    "system",
+    "logs",
+    "simulator",
   ]) {
     await page.goto(`/admin/${route}`);
     await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
   }
-  await page.goto("/admin/system");
-  await page.getByRole("button", { name: "Log out" }).click();
-  await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
-  await page.goto("/admin");
-  await expect(page).toHaveURL(/\/admin\/login$/u);
   await context.close();
 });
 
@@ -209,35 +190,10 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
   await context.close();
 });
 
-test("mobile Admin navigation is modal while open and Beverage rows have a safe full-row click target", async ({
-  browser,
-}) => {
+test("Beverage rows have a safe full-row click target", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await login(page);
-  await page.goto("/admin/system");
-
-  const sidebar = page.locator("[data-admin-sidebar]");
-  await expect(sidebar).toHaveJSProperty("inert", true);
-  await expect(sidebar).toHaveAttribute("aria-hidden", "true");
-
-  const menu = page.getByRole("button", { name: "Admin menu", exact: true });
-  await menu.click();
-  await expect(sidebar).toHaveJSProperty("inert", false);
-  await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");
-  await expect(page.locator("main")).toHaveJSProperty("inert", true);
-  await expect(menu).toHaveAttribute("aria-expanded", "true");
-  await expect(sidebar.getByRole("link", { name: "Overview" })).toBeFocused();
-  // The menu button stays in the trap as the drawer's close control; focus then wraps to the
-  // drawer's last control, Log out, which sits under the navigation.
-  await page.keyboard.press("Shift+Tab");
-  await expect(menu).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("button", { name: "Log out", exact: true })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(sidebar).toHaveJSProperty("inert", true);
-  await expect(page.locator("main")).toHaveJSProperty("inert", false);
-
   await page.setViewportSize({ width: 1180, height: 900 });
   await page.goto("/admin/beverages");
   const firstRow = page.locator("tr[data-row-href]").first();
@@ -351,14 +307,14 @@ test("targeted updates preserve the graphic node and On Deck updates do not rebu
   // account starts with sync off, so turn it on and back off, leaving it as it was.
   const sync = admin.getByRole("switch", { name: "Turned on" });
   const syncStatus = admin
-    .locator('form[action="/admin/connections/default/enabled"]')
+    .locator('form[action$="/default/actions/enabled"]')
     .locator("[data-autosave-status]");
-  await expect(sync).toHaveAttribute("aria-checked", "false");
+  await expect(sync).not.toBeChecked();
   await sync.click();
-  await expect(sync).toHaveAttribute("aria-checked", "true");
+  await expect(sync).toBeChecked();
   await headerRefresh;
   await sync.click();
-  await expect(sync).toHaveAttribute("aria-checked", "false");
+  await expect(sync).not.toBeChecked();
   await expect(syncStatus).toHaveAttribute("data-autosave-state", "saved");
   expect(
     await publicPage.evaluate(

@@ -32,9 +32,7 @@ async function expectCounts(page: Page, view: AdminOverview, timeout = 8_000) {
         .getByRole("region", { name: region, exact: true })
         .getByRole("link", { name: `${label} ${value}`, exact: true });
       await expect(link).toHaveAttribute("href", href, { timeout });
-      // Keg Room and Kegs open in the console. The other pages are still documents of their own.
-      if (region === "Keg Room") await expect(link).not.toHaveAttribute("target");
-      else await expect(link).toHaveAttribute("target", "_top");
+      await expect(link).not.toHaveAttribute("target");
     }
   }
   await expect(
@@ -109,7 +107,7 @@ test("Simulation Home uses its own inventory and links attention and connection 
   const rail = page.getByRole("navigation", { name: "Admin sections" });
   await rail.getByRole("link", { name: "Sandbox" }).click();
   try {
-    await page.getByRole("button", { name: "Enter Simulation" }).click();
+    await page.getByRole("switch", { name: "Enable simulation" }).click();
     await expect(page.locator("[data-admin-workspace]")).toHaveText("Simulation", {
       timeout: 20_000,
     });
@@ -213,7 +211,7 @@ test("a Home read canceled during navigation cannot restore data after workspace
     );
     await rail.getByRole("link", { name: "Sandbox" }).click();
     await canceled;
-    const enter = page.getByRole("button", { name: "Enter Simulation" });
+    const enter = page.getByRole("switch", { name: "Enable simulation" });
     await enter.click();
     await expect(page.locator("[data-admin-workspace]")).toHaveText("Simulation", {
       timeout: 20_000,
@@ -224,7 +222,7 @@ test("a Home read canceled during navigation cannot restore data after workspace
     await expect(page.getByRole("table", { name: "On tap" })).toContainText("Sample Quiet Tap");
     await expect(page.getByText(/Measured fixture beer/u)).toHaveCount(0);
     await rail.getByRole("link", { name: "Sandbox" }).click();
-    await page.getByRole("button", { name: "Return to Live" }).click();
+    await page.getByRole("switch", { name: "Enable simulation" }).click();
     await expect(page.locator("[data-admin-workspace]")).toHaveText("Live");
   } finally {
     release.resolve();

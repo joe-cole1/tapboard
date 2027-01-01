@@ -1,3 +1,7 @@
+import type { IncomingMessage } from "node:http";
+import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
+import { parseBrowserCookie } from "../../../infrastructure/http/security/cookie.ts";
+import type { SystemView } from "../../../shared/web/admin-system.ts";
 import { wholePoint } from "../../../shared/judging/scoring.ts";
 import { connectionsBadge } from "./connection-presentation.ts";
 import { CURRENT_SCHEMA_VERSION } from "../../../infrastructure/database/migrations.ts";
@@ -5,14 +9,17 @@ import { clientAddress } from "../../../infrastructure/http/security/client-addr
 import { ApplicationError } from "../../../shared/errors.ts";
 import { APPLICATION_VERSION } from "../../../infrastructure/version.ts";
 import type { SystemService } from "../../system/index.ts";
+import { registerAdminGet, autosaveFieldStrings, validationFieldsFor } from "./http.ts";
+import { actor, cookieValue, type AdminContext } from "./context.ts";
+import { sendAdminShell } from "./shell.ts";
 import {
-  registerAdminGet,
-  registerAdminAction,
-  autosaveFieldStrings,
-  validationFieldsFor,
-} from "./http.ts";
-import { actor, type AdminContext } from "./context.ts";
-import { renderAdmin } from "./layout.ts";
+  actionForm,
+  readAction,
+  registerFormAction,
+  registerView,
+  requireRevision,
+  revisionOfValues,
+} from "./views.ts";
 import { invalidForm } from "./forms.ts";
 import { timestampLabel } from "./presentation.ts";
 import {
@@ -21,6 +28,7 @@ import {
   measurementInput,
   unitLabel,
   unitSystemOf,
+  type UnitSystem,
 } from "./units.ts";
 import { TIME_ZONES } from "../../../shared/time-zone.ts";
 import type {
@@ -60,78 +68,135 @@ export function timeZoneGroups(
   return [...groups].map(([label, options]) => ({ label, options }));
 }
 
+/** The settings of this page that store no revision, as its forms show them. */
+function calculationView(
+  service: SystemService,
+  unitSystem: UnitSystem,
+): Omit<SystemView["calculation"], "servingUnit" | "units"> {
+  const calculation = service.getCalculationSettings();
+  return {
+    revision: revisionOfValues(calculation),
+    fallbackFg: String(calculation.fallbackFg),
+    servingSize: measurementInput("pourVolume", calculation.servingSizeMl, unitSystem),
+  };
+}
+
+function tastingView({
+  tastingService,
+}: Pick<RegisterSystemPagesDependencies, "tastingService">): SystemView["tasting"] {
+  const { showRecipe: recipe, showStyle: style } = tastingService.guidanceDefaults();
+  return { revision: revisionOfValues({ recipe, style }), recipe, style };
+}
+
+function guestRetentionView({
+  partyJudgingService,
+}: Pick<RegisterSystemPagesDependencies, "partyJudgingService">): SystemView["guestRetention"] {
+  const days = String(partyJudgingService.defaults() ?? "");
+  return { revision: `days:${days}`, days };
+}
+
+function systemView(
+  dependencies: RegisterSystemPagesDependencies,
+  request: IncomingMessage,
+): SystemView {
+  const service = requireSystemService(dependencies);
+  const { counts, retention, storage } = service.getDiagnostics();
+  const isReady = dependencies.isReady?.() ?? true;
+  const display = dependencies.displayService.getSettings();
+  const unitSystem = unitSystemOf(display);
+  const clients = dependencies.liveUpdates.stats();
+  const policy = dependencies.authService.getSessionPolicy();
+  const fact = (label: string, value: string | number) => ({ label, value: String(value) });
+  return {
+    badge: isReady
+      ? { label: "Ready", tone: "healthy" }
+      : { label: "Unavailable", tone: "degraded" },
+    status: [
+      fact("Version", APPLICATION_VERSION),
+      fact("Database version", CURRENT_SCHEMA_VERSION),
+      fact(
+        "Connections",
+        connectionsBadge(
+          dependencies.dashboardService.getHeader().connectivity,
+          dependencies.connectionService.list(),
+        ).label,
+      ),
+      fact("Open displays", clients.public.clients),
+      fact("Open Admin pages", clients.admin.clients),
+      fact(
+        "Database size",
+        `${((storage.pageCount * storage.pageSizeBytes) / 1_000_000).toFixed(1)} MB`,
+      ),
+    ],
+    records: [
+      fact("Activity log entries", counts.activity),
+      fact("Individual readings", counts.rawTelemetry),
+      fact("Duplicate checks", counts.ingestReceipts),
+      fact("Hourly and daily averages", counts.telemetryRollups),
+      fact("Deliveries waiting", counts.outboxPending),
+      fact("Deliveries sending now", counts.outboxLeased),
+      fact("Deliveries trying again", counts.outboxRetry),
+      fact("Finished deliveries", counts.outboxTerminal),
+      fact(
+        "Last cleanup",
+        retention.lastOutcome === "completed"
+          ? "Finished"
+          : retention.lastOutcome === "failed"
+            ? "Failed. Tapboard will try again."
+            : "Not yet",
+      ),
+    ],
+    lastCleanup:
+      retention.lastRunAt === null
+        ? null
+        : {
+            datetime: retention.lastRunAt,
+            label: timestampLabel(retention.lastRunAt, display.timeZone),
+          },
+    calculation: {
+      ...calculationView(service, unitSystem),
+      servingUnit: unitLabel("pourVolume", unitSystem),
+      units: unitSystem,
+    },
+    tasting: tastingView(dependencies),
+    guestRetention: guestRetentionView(dependencies),
+    units: {
+      revision: display.revision,
+      unitSystem,
+      showServingTemperature: display.showServingTemperature,
+      timeZones: timeZoneGroups(display.timeZone),
+    },
+    sessions: {
+      revision: policy.revision,
+      inactivityMinutes: String(policy.inactivityMs / 60_000),
+      absoluteMinutes: String(policy.absoluteMs / 60_000),
+    },
+    browserAddress: clientAddress(request, dependencies.trustedProxies),
+  };
+}
+
+const SYSTEM = "/admin/system";
+
 export function registerSystemPages(dependencies: RegisterSystemPagesDependencies): void {
-  registerAdminGet(dependencies, "/admin/system", (request, response, context) => {
-    const service = requireSystemService(dependencies);
-    const diagnostics = service.getDiagnostics();
-    const ready = dependencies.isReady?.() ?? true;
-    const display = dependencies.displayService.getSettings();
-    const { timeZone } = display;
-    const unitSystem = unitSystemOf(display);
-    const calculation = service.getCalculationSettings();
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/system",
-      "System",
-      "/admin/system",
-      {
-        system: {
-          version: APPLICATION_VERSION,
-          ready,
-          badge: ready
-            ? { label: "Ready", tone: "healthy" }
-            : { label: "Unavailable", tone: "degraded" },
-          schemaVersion: CURRENT_SCHEMA_VERSION,
-          liveClients: dependencies.liveUpdates.stats(),
-          connectivity: connectionsBadge(
-            dependencies.dashboardService.getHeader().connectivity,
-            dependencies.connectionService.list(),
-          ).label,
-          diagnostics,
-          retention: {
-            outcome:
-              diagnostics.retention.lastOutcome === "completed"
-                ? "Finished"
-                : diagnostics.retention.lastOutcome === "failed"
-                  ? "Failed. Tapboard will try again."
-                  : "Not yet",
-            checked:
-              diagnostics.retention.lastRunAt === null
-                ? null
-                : {
-                    datetime: diagnostics.retention.lastRunAt,
-                    label: timestampLabel(diagnostics.retention.lastRunAt, timeZone),
-                  },
-          },
-          calculation: {
-            fallbackFg: calculation.fallbackFg,
-            servingSize: measurementInput("pourVolume", calculation.servingSizeMl, unitSystem),
-            servingUnit: unitLabel("pourVolume", unitSystem),
-            units: unitSystem,
-          },
-          tasting: dependencies.tastingService.guidanceDefaults(),
-          guestRetentionDays: dependencies.partyJudgingService.defaults(),
-          display,
-          timeZoneGroups: timeZoneGroups(timeZone),
-          sessionPolicy: dependencies.authService.getSessionPolicy(),
-          browserAddress: clientAddress(request, dependencies.trustedProxies),
-        },
-      },
-    );
+  registerAdminGet(dependencies, SYSTEM, (_request, response) => {
+    requireSystemService(dependencies);
+    sendAdminShell(dependencies, response);
   });
+  registerView(dependencies, "/api/admin/system/view", (_params, request) =>
+    systemView(dependencies, request),
+  );
 }
 
 export function registerSystemMutations(dependencies: RegisterSystemMutationsDependencies): void {
   const calculationFields = ["fallbackFg", "servingSizeMl", "units"] as const;
+  const calculation = (units: UnitSystem) =>
+    calculationView(requireSystemService(dependencies), units);
   const saveCalculation = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     systemFormFields(form, calculationFields);
     const service = requireSystemService(dependencies);
     const units = formUnitSystem(form);
     systemFormNumber(form, "servingSizeMl");
-    const saved = service.updateCalculationSettings(
+    service.updateCalculationSettings(
       {
         fallbackFg: systemFormNumber(form, "fallbackFg"),
         servingSizeMl: measurementFromForm(
@@ -143,27 +208,31 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       },
       { sessionId: context.session.id },
     );
+    const saved = calculation(units);
     return {
-      fallbackFg: saved.fallbackFg,
-      servingSizeMl: measurementInput("pourVolume", saved.servingSizeMl, units),
+      resource: { fallbackFg: Number(saved.fallbackFg), servingSizeMl: saved.servingSize },
+      revision: saved.revision,
     };
   };
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/system/calculation",
-    "/admin/system",
+    SYSTEM,
     (form, context) => {
       saveCalculation(form, context);
     },
-    "Default values saved.",
-    {},
     {
-      // These settings keep no revision, so the whole form saves as the form post does.
-      handle: (body, context) => ({
-        resource: saveCalculation(autosaveFieldStrings(body, calculationFields), context),
-      }),
-      current: () => ({ current: requireSystemService(dependencies).getCalculationSettings() }),
-      validationFields: validationFieldsFor(calculationFields),
+      notice: "Default values saved.",
+      validate: (form) => requireRevision(form, calculation("metric").revision),
+      autosave: {
+        handle: (body, context) =>
+          saveCalculation(autosaveFieldStrings(body, calculationFields), context),
+        current: () => ({
+          current: requireSystemService(dependencies).getCalculationSettings(),
+          revision: calculation("metric").revision,
+        }),
+        validationFields: validationFieldsFor(calculationFields),
+      },
     },
   );
   const tastingFields = ["recipe", "style"] as const;
@@ -173,55 +242,86 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       tastingFields.filter((field) => form[field] !== undefined),
     );
     for (const field of tastingFields) {
-      if (form[field] !== undefined && form[field] !== "1" && form[field] !== "false") {
+      if (form[field] !== undefined && form[field] !== "true" && form[field] !== "false") {
         invalidForm("Invalid default.", field);
       }
     }
-    const saved = {
-      showRecipe: form.recipe === "1",
-      showStyle: form.style === "1",
-    };
-    dependencies.tastingService.updateGuidanceDefaults(saved);
-    return { recipe: saved.showRecipe, style: saved.showStyle };
+    dependencies.tastingService.updateGuidanceDefaults({
+      showRecipe: form.recipe === "true",
+      showStyle: form.style === "true",
+    });
+    const { revision, ...resource } = tastingView(dependencies);
+    return { resource, revision };
   };
   const tastingSaved = "Tasting defaults saved.";
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/system/tasting",
-    "/admin/system",
+    SYSTEM,
     (form) => {
       saveTastingDefaults(form);
     },
-    tastingSaved,
-    {},
     {
-      // These settings keep no revision, so the whole form saves as the form post does.
-      handle: (body) => ({
-        resource: saveTastingDefaults(autosaveFieldStrings(body, tastingFields)),
-        message: tastingSaved,
-      }),
-      current: () => {
-        const current = dependencies.tastingService.guidanceDefaults();
-        return { current: { recipe: current.showRecipe, style: current.showStyle } };
+      notice: tastingSaved,
+      validate: (form) => requireRevision(form, tastingView(dependencies).revision),
+      autosave: {
+        handle: (body) => ({
+          ...saveTastingDefaults(autosaveFieldStrings(body, tastingFields)),
+          message: tastingSaved,
+        }),
+        current: () => {
+          const { revision, ...current } = tastingView(dependencies);
+          return { current, revision };
+        },
+        validationFields: validationFieldsFor(tastingFields),
       },
-      validationFields: validationFieldsFor(tastingFields),
     },
   );
-  registerAdminAction(
+  /** Empty keeps guest access until it is revoked. */
+  const saveGuestRetention = (days: string) => {
+    const value = days === "" ? null : wholePoint(days, 36500, "days");
+    if (value === 0) invalidForm("Enter a positive number of days or leave it empty.", "days");
+    dependencies.partyJudgingService.setDefaults(value);
+  };
+  const guestRetentionSaved = "Guest access default saved.";
+  registerFormAction(
     dependencies,
     "/admin/system/guest-retention",
-    "/admin/system",
+    SYSTEM,
     (form) => {
-      systemFormFields(form, ["days"]);
-      const days = form.days ? wholePoint(form.days, 36500, "days") : null;
-      if (days === 0) invalidForm("Enter a positive number of days or leave it empty.", "days");
-      dependencies.partyJudgingService.setDefaults(days);
+      saveGuestRetention(form.days ?? invalidForm("Complete all fields before saving.", "days"));
     },
-    "Guest access default saved.",
+    {
+      notice: guestRetentionSaved,
+      validate: (form) => requireRevision(form, guestRetentionView(dependencies).revision),
+      autosave: {
+        handle: (body) => {
+          const { days } = autosaveFieldStrings(body, ["days"]);
+          saveGuestRetention(days ?? invalidForm("Complete all fields before saving.", "days"));
+          const { revision, ...resource } = guestRetentionView(dependencies);
+          return { resource, revision, message: guestRetentionSaved };
+        },
+        current: () => {
+          const { revision, ...current } = guestRetentionView(dependencies);
+          return { current, revision };
+        },
+        validationFields: validationFieldsFor(["days"]),
+      },
+    },
   );
-  const sessionPolicyFields = ["inactivityMinutes", "absoluteMinutes", "expectedRevision"] as const;
-  const saveSessionPolicy = (form: Readonly<Record<string, string>>, context: AdminContext) => {
-    systemFormFields(form, sessionPolicyFields);
+  const sessionPolicyFields = [
+    "inactivityMinutes",
+    "absoluteMinutes",
+    "updatedAt",
+    "expectedRevision",
+  ] as const;
+  const saveSessionPolicy = (
+    { updatedAt, ...fields }: Readonly<Record<string, string>>,
+    context: AdminContext,
+  ) => {
+    // The page's own saves name the revision `updatedAt`, as every form of the console does.
+    const form = updatedAt === undefined ? fields : { ...fields, expectedRevision: updatedAt };
+    systemFormFields(form, ["inactivityMinutes", "absoluteMinutes", "expectedRevision"]);
     // The auth service checks these too, but reports one message for both fields; checking
     // here names the field that is wrong. The bounds match the inputs' min and max.
     const lifetime = (field: string) => {
@@ -259,44 +359,51 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
     revision: policy.revision,
   });
   const sessionPolicySaved = "Sign-in times saved. Shorter times apply right away.";
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/system/session-policy",
-    "/admin/system",
+    SYSTEM,
     (form, context) => {
       saveSessionPolicy(form, context);
     },
-    sessionPolicySaved,
-    {},
     {
-      // The service checks expectedRevision, so a stale one answers 409.
-      handle: (body, context) => ({
-        ...sessionPolicyView(
-          saveSessionPolicy(autosaveFieldStrings(body, sessionPolicyFields), context),
-        ),
-        message: sessionPolicySaved,
-      }),
-      current: () => {
-        const view = sessionPolicyView(dependencies.authService.getSessionPolicy());
-        return { current: view.resource, revision: view.revision };
+      notice: sessionPolicySaved,
+      autosave: {
+        // The service checks the revision, so a stale one answers 409.
+        handle: (body, context) => ({
+          ...sessionPolicyView(
+            saveSessionPolicy(autosaveFieldStrings(body, sessionPolicyFields), context),
+          ),
+          message: sessionPolicySaved,
+        }),
+        current: () => {
+          const view = sessionPolicyView(dependencies.authService.getSessionPolicy());
+          return { current: view.resource, revision: view.revision };
+        },
+        validationFields: validationFieldsFor(sessionPolicyFields),
       },
-      validationFields: validationFieldsFor(sessionPolicyFields),
     },
   );
-  registerAdminAction(dependencies, "/admin/system/pin", "/admin/system", async (form, context) => {
+  // Nothing about this request is stored for a retry: a hash of it would give the PIN away. A retry
+  // of a change that was made finds its session ended.
+  dependencies.router.post("/api/admin/system/actions/pin", async (request, response) => {
+    const context = await readAction(dependencies, request);
+    const form = actionForm(context.input);
     systemFormFields(form, ["currentPin", "newPin", "confirmPin"]);
-    if (form.newPin !== form.confirmPin) invalidForm("The new PINs must match.");
-    if (!/^\d{4}$/u.test(form.newPin ?? "")) invalidForm("Use exactly four digits, 0 to 9.");
+    if (!/^\d{4}$/u.test(form.newPin!)) invalidForm("Use exactly four digits, 0 to 9.", "newPin");
+    if (form.newPin !== form.confirmPin) invalidForm("The new PINs must match.", "confirmPin");
     const { browserCookie } = await dependencies.authService.changePin(
       form.currentPin,
       form.newPin,
       actor(context),
+      {
+        address: clientAddress(request, dependencies.trustedProxies),
+        browser: cookieValue(request, parseBrowserCookie),
+        session: context.sessionToken,
+      },
     );
-    return {
-      path: "/admin/login",
-      notice: "PIN changed. Sign in again.",
-      cookie: browserCookie,
-    };
+    response.setHeader("set-cookie", browserCookie);
+    sendJson(response, 200, { path: "/admin/login", notice: "PIN changed. Sign in again." });
   });
 }
 

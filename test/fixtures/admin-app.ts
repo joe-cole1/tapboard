@@ -146,6 +146,7 @@ export async function adminApp(
         {
           method,
           url: path,
+          socket: { remoteAddress: "127.0.0.1" },
           headers: {
             cookie: `tapboard_admin_session=${login.session!}; tapboard_admin_csrf=${login.csrfToken!}`,
             origin: ORIGIN,
@@ -189,7 +190,7 @@ export async function adminApp(
       assert.equal(response.status, 303, path);
       return response.headers.location ?? "";
     },
-    /** A live save, as admin-autosave.js sends it: JSON with the CSRF token in a header. */
+    /** A live save, as the enhanced form posts send it: JSON with the CSRF token in a header. */
     async autosave(
       path: string,
       values: Record<string, string>,

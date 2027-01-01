@@ -9,6 +9,7 @@ import { RatingsService } from "../src/features/ratings/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
 import { filledKeg } from "./fixtures/keg-room-views.ts";
 import { beverageTab } from "./fixtures/beverage-views.ts";
 
@@ -226,7 +227,10 @@ void test("the operator sees and clears the ratings of a keg", async (context) =
   await admin.post(clear, {});
   assert.equal(await shown(), null);
   assert.equal(ratings.forFill(mystery.id)[1]!.count, 1);
-  assert.match(await admin.get("/admin/logs"), /Pale Ale \(Keg 1\) guest ratings cleared/u);
+  assert.match(
+    await admin.get(adminViewPath("/admin/logs")!),
+    /Pale Ale \(Keg 1\) guest ratings cleared/u,
+  );
 });
 
 void test("deleting a Filled Keg names its ratings and deletes them", async (context) => {

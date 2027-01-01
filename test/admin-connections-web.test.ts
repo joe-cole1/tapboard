@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 
@@ -16,6 +17,13 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import {
+  act,
+  addConnection,
+  connectionList,
+  connectionPage,
+  connectionRevision,
+} from "./fixtures/connection-views.ts";
 
 const SECRET_KEY = Buffer.alloc(32, 9).toString("base64url");
 const ENDPOINT = "https://receiver.invalid/hooks/PRIVATE-PATH";
@@ -33,22 +41,23 @@ async function pages(context: TestContext) {
   return { database, admin };
 }
 
-const names = (html: string) =>
-  [...html.matchAll(/<th scope="row"><a href="[^"]+">([^<]+)<\/a>/gu)].map((match) => match[1]);
+const names = async (admin: Awaited<ReturnType<typeof adminApp>>, query = "") =>
+  (await connectionList(admin, query)).connections.map(({ name }) => name);
 
 void test("one list holds every kind of connection, sorted naturally, searched and filtered", async (context) => {
   const { database, admin } = await pages(context);
-  assert.match(await admin.get("/admin/connections"), /href="\/admin\/connections\/new"/u);
+  const empty = await connectionList(admin);
+  assert.deepEqual([empty.hasAny, empty.connections], [false, []]);
   for (const name of ["Scale 10", "Scale 2"]) addScale(database, name);
-  await admin.post("/admin/connections/brewfather/account", { userId: "brewer", apiKey: "k" });
-  await admin.post("/admin/connections/new/webhook", { label: "Phone", webhookUrl: ENDPOINT });
-  await admin.post("/admin/connections/new/discord", { label: "Chat", webhookUrl: ENDPOINT });
-  await admin.post("/admin/connections/new/home-assistant", {
+  await act(admin, "/admin/connections/brewfather/account", { userId: "brewer", apiKey: "k" });
+  await addConnection(admin, "webhook", { label: "Phone", webhookUrl: ENDPOINT });
+  await addConnection(admin, "discord", { label: "Chat", webhookUrl: ENDPOINT });
+  await addConnection(admin, "home-assistant", {
     label: "House",
     baseUrl: "http://house.invalid",
     token: "PRIVATE-TOKEN",
   });
-  assert.deepEqual(names(await admin.get("/admin/connections")), [
+  assert.deepEqual(await names(admin), [
     "Brewfather",
     "Chat",
     "House",
@@ -56,16 +65,14 @@ void test("one list holds every kind of connection, sorted naturally, searched a
     "Scale 2",
     "Scale 10",
   ]);
-  assert.deepEqual(names(await admin.get("/admin/connections?q=scale")), ["Scale 2", "Scale 10"]);
-  assert.deepEqual(names(await admin.get("/admin/connections?status=off")), [
-    "Chat",
-    "House",
-    "Phone",
-  ]);
+  assert.deepEqual(await names(admin, "?q=scale"), ["Scale 2", "Scale 10"]);
+  assert.deepEqual(await names(admin, "?status=off"), ["Chat", "House", "Phone"]);
   const spare = addScale(database, "Old scale");
-  await admin.post(`/admin/connections/${spare.id}/remove`, {});
-  assert.equal((await admin.get("/admin/connections")).includes("Old scale"), false);
-  assert.deepEqual(names(await admin.get("/admin/connections?status=removed")), ["Old scale"]);
+  const removed = await act(admin, `/admin/connections/${spare.id}/remove`);
+  assert.deepEqual([removed.status, removed.path], [200, "/admin/connections"]);
+  assert.equal((await names(admin)).includes("Old scale"), false);
+  assert.deepEqual(await names(admin, "?status=removed"), ["Old scale"]);
+  assert.equal((await connectionList(admin, "?q=nothing")).hasAny, true);
 });
 
 void test("every old Integrations address leads to the page that replaced it", async (context) => {
@@ -84,7 +91,7 @@ void test("every old Integrations address leads to the page that replaced it", a
     [`/outbound/${scale.id}`, `/admin/connections/${scale.id}`],
   ] as const)
     assert.equal(await admin.redirect(old + from), to, from);
-  await admin.post("/admin/connections/brewfather/account", { userId: "brewer" });
+  await act(admin, "/admin/connections/brewfather/account", { userId: "brewer" });
   assert.equal(await admin.redirect(`${old}/brewfather`), "/admin/connections/default");
   // An address carrying something else can't lead off the site.
   assert.match(
@@ -93,18 +100,9 @@ void test("every old Integrations address leads to the page that replaced it", a
   );
 });
 
-void test("headers start with no empty rows, and an added row saves without JavaScript", async (context) => {
-  const { database, admin } = await pages(context);
-  const form = await admin.get("/admin/connections/new/webhook");
-  // Every row on an empty form sits right behind the button that opens it.
-  const rows = form.match(/<div class="outbound-header-row">/gu)!.length;
-  const behindButton = form.match(/<\/summary>\s*<div class="outbound-header-row">/gu)!.length;
-  assert.equal(rows, behindButton);
-  assert.match(form, /<summary[^>]*>Add header<\/summary>[\s\S]*?name="static_header_0_name"/u);
-  assert.match(form, /<summary[^>]*>Add secret header<\/summary>[\s\S]*?secret_header_0_name/u);
-
-  // A browser sends the rows that were never opened as empty fields.
-  await admin.post("/admin/connections/new/webhook", {
+void test("header rows left empty are not saved, and a secret one never comes back", async (context) => {
+  const { admin } = await pages(context);
+  const path = await addConnection(admin, "webhook", {
     label: "Phone",
     webhookUrl: ENDPOINT,
     static_header_0_name: "X-Source",
@@ -116,35 +114,129 @@ void test("headers start with no empty rows, and an added row saves without Java
     secret_header_1_name: "",
     secret_header_1_value: "",
   });
-  const { id } = database
-    .prepare<[], { id: string }>("SELECT id FROM outbound_destinations")
-    .get()!;
-  const page = await admin.get(`/admin/connections/${id}`);
-  assert.match(page, /name="static_header_0_value"[^>]*value="tapboard"/u);
-  assert.match(page, /These values are shown here and sent with every request\./u);
-  assert.doesNotMatch(page, /PRIVATE/u);
-  assert.doesNotMatch(page, />Version<|Connectivity/u);
+  const page = await connectionPage(admin, path);
+  assert.deepEqual(page.destination!.staticHeaders, [{ name: "X-Source", value: "tapboard" }]);
+  assert.deepEqual(
+    page.destination!.secretHeaders.map(({ name, label }) => [name, label]),
+    [["X-Key", "Saved"]],
+  );
+  assert.doesNotMatch(JSON.stringify(page), /PRIVATE/u);
 });
 
-void test("the Test button works without JavaScript, and its result reads as a sentence with no secret", async (context) => {
+void test("a test's result reads as a sentence with no secret, and a retry doesn't test again", async (context) => {
   const { database, admin } = await pages(context);
-  await admin.post("/admin/connections/new/webhook", {
+  const path = await addConnection(admin, "webhook", {
     label: "Phone",
     webhookUrl: "http://127.0.0.1:9/PRIVATE-PATH",
     allowPrivateNetwork: "on",
   });
-  const { id } = database
-    .prepare<[], { id: string }>("SELECT id FROM outbound_destinations")
-    .get()!;
-  const path = `/admin/connections/${id}`;
-  assert.match(await admin.get(path), new RegExp(`method="post" action="${path}/test"`, "u"));
-  const failed = decodeURIComponent(await admin.post(`${path}/test`, {}));
+  assert.equal((await connectionPage(admin, path)).canTest, true);
+  const once = { "idempotency-key": randomUUID() };
+  const failed = await act(admin, `${path}/test`, {}, once);
   // The server's own address stays blocked, even when private addresses are allowed.
-  assert.match(failed, /error=.*private network or this server/u);
-  const page = await admin.get(path);
-  assert.match(page, /Test failed: That address is on a private network or this server/u);
-  assert.doesNotMatch(page, /webhook_dns_unsafe|PRIVATE/u);
-  assert.match(page, />Off<\/span>/u, "testing doesn't turn it on");
+  assert.match(failed.said, /private network or this server/u);
+  const tests = () => database.prepare("SELECT * FROM connection_log").all().length;
+  const before = tests();
+  assert.ok(before > 0);
+  assert.match((await act(admin, `${path}/test`, {}, once)).said, /private network|was started/u);
+  assert.equal(tests(), before);
+  const page = await connectionPage(admin, path);
+  assert.match(
+    page.history[0]!.sentence,
+    /^Test failed: That address is on a private network or this server/u,
+  );
+  assert.doesNotMatch(JSON.stringify(page), /webhook_dns_unsafe|PRIVATE/u);
+  assert.equal(page.badge.label, "Off", "testing doesn't turn it on");
+});
+
+void test("a key is only in the reply that made it, and a retry makes no second one", async (context) => {
+  const { database, admin } = await pages(context);
+  const tables = database
+    .prepare<[], { name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all();
+  const stored = () =>
+    JSON.stringify(tables.map(({ name }) => database.prepare(`SELECT * FROM "${name}"`).all()));
+  const hidden = (key: string) => {
+    assert.equal(stored().includes(key), false, "it is kept nowhere");
+    assert.equal(stored().includes(key.split(".").at(-1)!), false);
+  };
+  const lost = /was created but can't be shown again\. Replace it/u;
+  let count = 0;
+  for (const [kind, values] of [
+    ["scale", { name: "Scale" }],
+    ["json-webhook", { name: "Hook", keyPlace: "address" }],
+    ["read-key", { name: "Display", taps: "all" }],
+    ["maintenance-key", { name: "Button" }],
+  ] as const) {
+    const once = { "idempotency-key": randomUUID() };
+    const create = () => act(admin, `/admin/connections/new/${kind}`, values, once);
+    const made = await create();
+    const key = made.key!;
+    assert.match(key.key, /^tbk_/u, kind);
+    assert.equal(made.path, key.href);
+    assert.equal(made.path.includes(key.key), false);
+    hidden(key.key);
+    const again = await create();
+    assert.equal(again.status, 200);
+    assert.equal(again.key, undefined);
+    assert.equal(again.path, key.href);
+    assert.match(again.said, lost);
+    assert.equal(again.raw.includes("tbk_"), false);
+    count += 1;
+    assert.equal((await connectionList(admin)).connections.length, count, "one was made");
+    assert.equal(JSON.stringify(await connectionPage(admin, key.href)).includes(key.key), false);
+
+    const rotate = { "idempotency-key": randomUUID() };
+    const replace = () => act(admin, `${key.href}/rotate`, { keyPlace: "address" }, rotate);
+    const replaced = (await replace()).key!;
+    assert.notEqual(replaced.key, key.key);
+    hidden(replaced.key);
+    const { keyId } = (await connectionPage(admin, key.href)).access!;
+    const second = await replace();
+    assert.equal(second.key, undefined);
+    assert.match(second.said, lost);
+    assert.equal((await connectionPage(admin, key.href)).access!.keyId, keyId, "replaced once");
+  }
+});
+
+void test("a secret can't be guessed from what is kept for a retry", async (context) => {
+  const { database, admin } = await pages(context);
+  const values = { label: "House", baseUrl: "http://house.invalid", token: "PRIVATE-TOKEN" };
+  const once = { "idempotency-key": randomUUID() };
+  const created = await act(admin, "/admin/connections/new/home-assistant", values, once);
+  assert.equal(created.status, 200, created.said);
+  const kept = JSON.stringify(database.prepare("SELECT * FROM admin_idempotency").all());
+  assert.doesNotMatch(kept, /PRIVATE/u);
+  const { createHash } = await import("node:crypto");
+  assert.equal(
+    kept.includes(createHash("sha256").update(JSON.stringify(values)).digest("hex")),
+    false,
+  );
+  // The same request again is the same one, and another body with its key is refused.
+  assert.deepEqual(
+    await act(admin, "/admin/connections/new/home-assistant", values, once),
+    created,
+  );
+  assert.equal((await connectionList(admin)).connections.length, 1);
+  const other = { ...values, token: "OTHER" };
+  assert.equal(
+    (await act(admin, "/admin/connections/new/home-assistant", other, once)).status,
+    409,
+  );
+});
+
+void test("a delivery doesn't make an open page's save look outdated", async (context) => {
+  const { database, admin } = await pages(context);
+  const path = await addConnection(admin, "webhook", { label: "Phone", webhookUrl: ENDPOINT });
+  const updatedAt = await connectionRevision(admin, path, "settings");
+  database
+    .prepare("UPDATE outbound_destinations SET updated_at = '2030-01-01T00:00:00.000Z'")
+    .run();
+  const saved = await act(admin, `${path}/settings`, { updatedAt, label: "Phones" });
+  assert.equal(saved.status, 200, saved.said);
+  const stale = await act(admin, `${path}/settings`, { updatedAt, label: "Old page" });
+  assert.equal(stale.status, 409);
+  assert.equal((await connectionPage(admin, path)).name, "Phones");
 });
 
 /** Codes that reach a connection's history or status, as the source files write them. */

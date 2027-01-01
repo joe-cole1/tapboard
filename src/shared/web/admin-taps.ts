@@ -1,6 +1,7 @@
 import type { VesselGeometryDescriptor } from "../story/types.ts";
 import type {
   ActionLink,
+  ActivityItem,
   AdminBadge,
   Blocker,
   ListFilter,
@@ -129,17 +130,20 @@ interface ConfigGroup<Field extends ConfigField> {
   fields: readonly Field[];
 }
 
+/** One job of a Tap's devices, with its choices in order. */
+export interface SensorJob {
+  label: string;
+  note: { text: string };
+  options: readonly { id: string; name: string }[];
+  choices: readonly { name: string; label: string; value: string }[];
+}
+
 export interface TapSensorsTab {
   unitSystem: DisplayUnitSystem;
   telemetry: {
     authoritySummary: string;
     pressureLabel: string;
-    jobs: readonly {
-      label: string;
-      note: { text: string };
-      options: readonly { id: string; name: string }[];
-      choices: readonly { name: string; label: string; value: string }[];
-    }[];
+    jobs: readonly SensorJob[];
   };
   detector: {
     scale: { summary: string; warnings: readonly string[] } | null;
@@ -174,12 +178,7 @@ export interface TapHistoryTab {
       endLabel: string;
     })[];
     activity: {
-      items: readonly {
-        occurredAt: string;
-        occurredAtLabel: string;
-        sentence: string;
-        actorLabel: string;
-      }[];
+      items: readonly ActivityItem[];
       hasCursor: boolean;
       nextHref: string | null;
     } | null;

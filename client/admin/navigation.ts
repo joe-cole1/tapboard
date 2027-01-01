@@ -1,12 +1,16 @@
 /** The Admin pages this app shows. Every other address loads its own document. */
 const PAGES = [
   /^\/admin(?:\/overview)?$/u,
-  /^\/admin\/sections\/(?:events|insights|hardware|sandbox)$/u,
+  /^\/admin\/sections\/(?:events|insights|hardware)$/u,
   /^\/admin\/taps(?:\/[^/]+(?:\/(?:identity|sensors|maintenance|history|swap|scale))?)?$/u,
   /^\/admin\/beverages(?:\/[^/]+(?:\/(?:presentation|usage|recipe|flavor|delete|taste|tastings\/[^/]+))?)?$/u,
   /^\/admin\/keg-room(?:\/fills\/[^/]+|\/kegs(?:\/[^/]+(?:\/weigh)?)?)?$/u,
   /^\/admin\/(?:tap-wars|mystery-taps)$/u,
   /^\/admin\/display(?:\/(?:shared|this-display))?$/u,
+  /^\/admin\/connections(?:\/new(?:\/[^/]+)?|\/[^/]+(?:\/(?:mapping|filter|format|live-state))?)?$/u,
+  /^\/admin\/equipment(?:\/[^/]+)?$/u,
+  /^\/admin\/(?:system|simulator)$/u,
+  /^\/admin\/logs(?:\/(?:sessions|retention))?$/u,
   /^\/admin\/(?:tastings|judging)(?:\/(?:solo|history))?$/u,
   /^\/admin\/tastings\/solo\/[^/]+$/u,
   /^\/admin\/tasting-parties(?:\/[^/]+(?:\/presentation|\/judging(?:\/(?:exclude|restore|sheet)\/[^/]+)?)?)?$/u,

@@ -5,13 +5,13 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { closeCurrentWar } from "./helpers.ts";
-import { signInForEta, signIn as signInPage } from "./helpers.ts";
+import { signInByForm, signIn as signInPage } from "./helpers.ts";
 
 async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
   const context = await browser.newContext({ javaScriptEnabled });
   const page = await context.newPage();
   if (javaScriptEnabled) await signInPage(page);
-  else await signInForEta(page);
+  else await signInByForm(page);
   return page;
 }
 

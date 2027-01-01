@@ -2,6 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
+import type { EquipmentView } from "../../src/shared/web/admin-equipment.ts";
 import {
   waitForAdminView,
   addAddress,
@@ -138,6 +139,50 @@ for (const width of [768, 1024, 1280]) {
   });
 }
 
+test("Equipment's warnings keep their words whole beside the menu", async ({ page }) => {
+  await signIn(page);
+  const { path } = await addEquipment(page, `Warned keezer ${Date.now()}`);
+  const time = { datetime: "2026-12-28T22:45:00.000Z", label: "Dec 28, 2026, 10:45 PM" };
+  const warnings: EquipmentView["warnings"] = [
+    {
+      id: "1",
+      label: "Temperature too high",
+      value: "50.5 °F",
+      started: time,
+      ended: time,
+      isSeen: false,
+    },
+    {
+      id: "2",
+      label: "Temperature too low",
+      value: "28.1 °F",
+      started: time,
+      ended: null,
+      isSeen: true,
+    },
+    {
+      id: "3",
+      label: "Temperature readings stopped",
+      value: null,
+      started: time,
+      ended: null,
+      isSeen: false,
+    },
+  ];
+  await page.route(`**/api${path}/view`, async (route) => {
+    const response = await route.fetch();
+    const view = (await response.json()) as EquipmentView;
+    await route.fulfill({ response, json: { ...view, warnings } });
+  });
+  for (const width of [768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(path);
+    await expect(page.getByRole("table", { name: "Warnings, newest first" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mark as seen" })).toBeVisible();
+    expect.soft(await brokenCells(page), `at ${width}px`).toEqual([]);
+  }
+});
+
 test("every Admin section heading has the same size", async ({ page }) => {
   test.setTimeout(60_000);
   await signIn(page);
@@ -165,7 +210,7 @@ test("System's status badge sits beside its button", async ({ page }) => {
   for (const width of [1280, 1024, 768]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/admin/system");
-    const row = page.locator(".header-row").filter({ has: page.locator("#system-status-heading") });
+    const row = page.locator(".header-row").filter({ has: page.locator("#system-status") });
     const badge = (await row.locator(".badge").boundingBox())!;
     const button = (await row.locator(".button").boundingBox())!;
     const middle = (box: { y: number; height: number }): number => box.y + box.height / 2;
@@ -182,5 +227,19 @@ test("the sign-in card ends under its button", async ({ page }) => {
     const button = (await page.getByRole("button", { name: "Sign in" }).boundingBox())!;
     const below = card.y + card.height - (button.y + button.height);
     expect(below, `space under the button at ${height}px`).toBeLessThan(48);
+  }
+});
+
+test("the sign-in page's header runs across the top, with the card under it", async ({ page }) => {
+  for (const width of [375, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/admin/login");
+    const card = (await page.locator("main").boundingBox())!;
+    const header = (await page.getByRole("banner").boundingBox())!;
+    expect(header.width, `at ${width}px`).toBeGreaterThanOrEqual(width - 1);
+    expect(header.height, `at ${width}px`).toBeLessThan(160);
+    expect(card.y, `at ${width}px`).toBeGreaterThanOrEqual(header.y + header.height);
+    // The card sits in the middle.
+    expect(Math.abs(card.x + card.width / 2 - width / 2), `at ${width}px`).toBeLessThan(2);
   }
 });

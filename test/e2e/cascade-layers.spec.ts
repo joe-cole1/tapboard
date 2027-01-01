@@ -23,20 +23,6 @@ test("Danger buttons stay red on hover", async ({ page }) => {
   expect(hovered.background).not.toBe(hovered["--accent-hover"]);
 });
 
-test("the Admin menu button keeps its accent fill on hover", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page);
-  await page.goto("/admin/system");
-  const toggle = page.getByRole("button", { name: "Admin menu", exact: true });
-  await expect(toggle).toBeVisible();
-  const resting = await colours(toggle, ["--surface-raised"]);
-  expect(resting.background).toBe(resting["--surface-raised"]);
-  await toggle.hover();
-  const hovered = await colours(toggle, ["--accent-hover", "--on-accent-hover"]);
-  expect(hovered.background).toBe(hovered["--accent-hover"]);
-  expect(hovered.color).toBe(hovered["--on-accent-hover"]);
-});
-
 test("the sign-in keypad keys keep their accent fill on hover", async ({ page }) => {
   await page.goto("/admin/login");
   const key = page.locator("[data-pin-key='5']");

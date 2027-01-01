@@ -21,8 +21,8 @@ import {
 } from "../src/features/web/admin/activity-sentences.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { activityPage } from "./fixtures/hardware-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
-import { withoutTags } from "./fixtures/without-tags.ts";
 
 const NO_FACTS: SystemActivityFacts = {
   change: null,
@@ -449,7 +449,7 @@ void test("every allowed action without a record has a sentence", () => {
         assert.notEqual(sentence(action, null), UNKNOWN_ACTIVITY, action);
 });
 
-void test("Logs and Tap History name the records, and links only lead to records that exist", async (context) => {
+void test("the Activity log and Tap History name the records, and links only lead to records that exist", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const keg = createKegService(database).createKeg({
@@ -472,12 +472,8 @@ void test("Logs and Tap History name the records, and links only lead to records
   const tap = taps.createTap({ tapNumber: 2 });
   taps.assignFill(tap.id, { fillId: fill.id });
 
-  const rows = (html: string): string[] =>
-    [...html.matchAll(/<td[^>]* data-label="What happened">([\s\S]*?)<\/td>/gu)].map(
-      (match) => match[1]!,
-    );
-  const text = (row: string): string => withoutTags(row).trim();
-  const logs = rows(await admin.get("/admin/logs"));
+  const logs = (await activityPage(admin)).items;
+  const sentences = logs.map(({ sentence }) => sentence);
   for (const expected of [
     "Keg 6 label changed",
     "Keg 7 deleted",
@@ -486,15 +482,10 @@ void test("Logs and Tap History name the records, and links only lead to records
     "Tap 2 added",
     "Spare Porter (Keg 6) put on Tap 2",
   ])
-    assert.ok(logs.map(text).includes(expected), `${expected} in ${logs.map(text).join(" | ")}`);
-  assert.match(
-    logs.find((row) => row.includes("Keg 6 label"))!,
-    /href="\/admin\/kegs\//u,
-  );
-  assert.doesNotMatch(
-    logs.find((row) => row.includes("Keg 7 deleted"))!,
-    /href=/u,
-  );
+    assert.ok(sentences.includes(expected), `${expected} in ${sentences.join(" | ")}`);
+  const href = (sentence: string) => logs.find((item) => item.sentence === sentence)?.href;
+  assert.equal(href("Keg 6 label changed"), `/admin/kegs/${keg.id}`);
+  assert.equal(href("Keg 7 deleted"), null);
   const { activity } = (await tapTab(admin, tap.id, "history")).tap.history;
   const history = activity!.items.map(({ sentence }) => sentence);
   assert.deepEqual(history.sort(), ["Spare Porter (Keg 6) put on Tap 2", "Tap 2 added"]);

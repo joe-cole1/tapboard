@@ -2,8 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { addBroker, addReadKey, signIn } from "./helpers.ts";
-import { createTapFixture, retireTapFixture, signInForEta } from "./helpers.ts";
+import { addBroker, addReadKey, mapField, signIn } from "./helpers.ts";
 
 // A broker from adding it to a reading and live state, and a program that asks with a read key.
 
@@ -14,32 +13,25 @@ async function expectNoSidewaysScroll(page: Page) {
   expect(overflow, `${page.url()} scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
-for (const [width, tapNumber, javaScriptEnabled] of [
-  [768, 68, true],
-  [1024, 69, true],
-  [1024, 71, false],
+for (const [width, tapNumber] of [
+  [768, 68],
+  [1024, 69],
 ] as const)
-  test.describe(`${width}px with JavaScript ${javaScriptEnabled ? "on" : "off"}`, () => {
-    test.use({ javaScriptEnabled, viewport: { width, height: 900 } });
+  test.describe(`${width}px`, () => {
+    test.use({ viewport: { width, height: 900 } });
 
     test("topics are found and read, live state is sent, and a key reads it", async ({
       page,
     }, info) => {
       const shot = async (name: string) => {
-        if (javaScriptEnabled) await expectNoSidewaysScroll(page);
+        await expectNoSidewaysScroll(page);
         await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
       };
-      let fixture: string | undefined;
-      if (javaScriptEnabled) {
-        await signIn(page);
-        await page.goto("/admin/taps/new");
-        await page.getByLabel("Tap number").fill(String(tapNumber));
-        await page.getByRole("button", { name: "Add Tap" }).click();
-        await expect(page.getByText("Tap added.")).toBeVisible();
-      } else {
-        await signInForEta(page);
-        fixture = await createTapFixture(page, tapNumber);
-      }
+      await signIn(page);
+      await page.goto("/admin/taps/new");
+      await page.getByLabel("Tap number").fill(String(tapNumber));
+      await page.getByRole("button", { name: "Add Tap" }).click();
+      await expect(page.getByText("Tap added.")).toBeVisible();
 
       const path = await addBroker(page, `Broker ${tapNumber}`);
       await expect(page.getByText("Nothing to do yet.")).toBeVisible();
@@ -47,19 +39,20 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       await page.getByRole("link", { name: "Choose topics" }).click();
       await page.getByLabel("Topic to listen to").fill("cellar/#");
       await page.getByRole("button", { name: "Find topics" }).click();
-      await expect(page.getByRole("row", { name: /cellar\/keg-1\.kg 23\.5/u })).toBeVisible();
+      await expect(
+        page.getByRole("row", { name: /cellar\/keg-1\.kg Number 23\.5/u }),
+      ).toBeVisible();
       await expect(
         page.getByRole("row", {
-          name: /cellar\/keg-9\.kg 12\.5 Stored by the broker, not counted/u,
+          name: /cellar\/keg-9\.kg Number 12\.5 Stored by the broker, not counted/u,
         }),
       ).toBeVisible();
 
+      await mapField(page, "cellar/keg-1.kg");
       const first = page.getByRole("group", { name: "Topic 1", exact: true });
       await expect(first.getByLabel("Topic", { exact: true })).toHaveValue("cellar/keg-1.kg");
       await first.getByLabel("What it is").selectOption("total_weight:kg");
-      await first.locator("select[name$=_belongs]").selectOption(`tap:${tapNumber}`);
-      if (!javaScriptEnabled)
-        await page.getByRole("button", { name: "Preview", exact: true }).click();
+      await first.getByLabel("Belongs to").selectOption(`tap:${tapNumber}`);
       await expect(
         page.getByText(new RegExp(`23\\.5 → .* → Tap ${tapNumber} level`, "u")),
       ).toBeVisible();
@@ -106,15 +99,11 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       await page.getByRole("switch", { name: "Turned on" }).click();
       await expect(page.getByText("Turned off.").first()).toBeVisible();
       // Other specs count the Taps on its display.
-      if (fixture !== undefined) {
-        await retireTapFixture(page, fixture);
-      } else {
-        await page.goto("/admin/taps");
-        await page.getByRole("link", { name: `Open Tap ${tapNumber}`, exact: true }).click();
-        await page.getByRole("link", { name: "Identity", exact: true }).click();
-        await page.locator("summary", { hasText: "Retire Tap" }).click();
-        await page.getByRole("button", { name: "Retire Tap" }).click();
-        await expect(page.getByText(/retired tap/iu).first()).toBeVisible();
-      }
+      await page.goto("/admin/taps");
+      await page.getByRole("link", { name: `Open Tap ${tapNumber}`, exact: true }).click();
+      await page.getByRole("link", { name: "Identity", exact: true }).click();
+      await page.locator("summary", { hasText: "Retire Tap" }).click();
+      await page.getByRole("button", { name: "Retire Tap" }).click();
+      await expect(page.getByText(/retired tap/iu).first()).toBeVisible();
     });
   });

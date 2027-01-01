@@ -14,8 +14,9 @@ import {
   type FormBindings,
 } from "./forms.tsx";
 import { Choice } from "../shared/components/Choice.tsx";
-import { Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
+import { ActivityTable, Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
 import { TapSetupFields } from "./TapForms.tsx";
+import { TapSources } from "./TapSources.tsx";
 
 const TAPS = { label: "Taps", href: "/admin/taps" };
 
@@ -505,50 +506,12 @@ function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
             ))}
           </>
         )}
-        {tap.telemetry.jobs.length === 0 ? (
-          <p>Sensor choices are unavailable.</p>
-        ) : (
-          <ActionForm
-            {...bindings}
-            action={action + "/authority"}
-            fields={fields}
-            label="Save sources"
-            submitClass={secondary}
-            autosave
-          >
-            <p class="muted">
-              A device can do several jobs. A flow meter records pours while the scale shows how
-              much is left. After changing either device, the next steady reading sets the new
-              level.
-            </p>
-            <p class="muted">
-              A second choice takes over after three readings are missed and at least a minute has
-              passed. Home Assistant can keep showing an old value after a device goes quiet.
-            </p>
-            {tap.telemetry.jobs.map((job) => (
-              <fieldset class="fieldset sensor-choices" key={job.label}>
-                <legend>{job.label}</legend>
-                {job.choices.map((choice) => (
-                  <Field key={choice.name} label={choice.label}>
-                    <select name={choice.name}>
-                      <option value="">None</option>
-                      {job.options.map((source) => (
-                        <Choice
-                          key={source.id}
-                          value={source.id}
-                          selected={source.id === choice.value}
-                        >
-                          {source.name}
-                        </Choice>
-                      ))}
-                    </select>
-                  </Field>
-                ))}
-                {job.note.text && <p class="muted">{job.note.text}</p>}
-              </fieldset>
-            ))}
-          </ActionForm>
-        )}
+        <TapSources
+          {...bindings}
+          tapId={tap.identity.id}
+          updatedAt={tap.identity.updatedAt}
+          jobs={tap.telemetry.jobs}
+        />
       </section>
       <section aria-labelledby="advanced-heading">
         <details class="disclosure">
@@ -803,29 +766,7 @@ function History({ view, base }: DetailProps<"history">) {
         ) : activity.items.length === 0 ? (
           <p>No activity recorded for this Tap.</p>
         ) : (
-          <table class="table">
-            <caption class="sr-only">Activity for this Tap</caption>
-            <thead>
-              <tr>
-                <th scope="col">Time</th>
-                <th scope="col">What happened</th>
-                <th scope="col">By</th>
-              </tr>
-            </thead>
-            <tbody>
-              {activity.items.map((item, index) => (
-                <tr key={`${item.occurredAt}:${index}`}>
-                  <td>
-                    <time dateTime={item.occurredAt}>{item.occurredAtLabel}</time>
-                  </td>
-                  <td class="table__text" data-label="What happened">
-                    {item.sentence}
-                  </td>
-                  <td data-label="By">{item.actorLabel}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ActivityTable caption="Activity for this Tap" items={activity.items} />
         )}
         <div class="cluster">
           {activity?.nextHref && (

@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { refreshMeasuredTap, saveLive } from "./helpers.ts";
+import { adminMutationHeaders, refreshMeasuredTap, saveLive } from "./helpers.ts";
 import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
@@ -150,7 +150,7 @@ test("Brew Story follows shared and local display preferences", async ({ browser
 
   // Serving temperature is a System setting (stored with the display settings).
   await admin.goto("/admin/system");
-  const unitsForm = admin.locator('form[action="/admin/system/units"]');
+  const unitsForm = admin.locator('form[action$="/system/actions/units"]');
   const sharedTemperature = unitsForm.locator('input[name="showServingTemperature"]');
   await sharedTemperature.check();
   await saveLive(unitsForm, "Save units and time zone");
@@ -303,8 +303,7 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   const context = await browser.newContext();
   const admin = await context.newPage();
   await login(admin);
-  await admin.goto("/admin/connections");
-  const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
+  const headers = await adminMutationHeaders(admin);
   const sourcesResponse = await admin.request.get("/api/admin/telemetry/sources");
   expect(sourcesResponse.status()).toBe(200);
   const sourcesPayload = (await sourcesResponse.json()) as {
@@ -315,11 +314,7 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   const rotateResponse = await admin.request.post(
     `/api/admin/telemetry/sources/${source!.id}/rotate`,
     {
-      headers: {
-        origin: new URL(admin.url()).origin,
-        "x-csrf-token": csrfToken,
-        "x-tapboard-workspace": "live",
-      },
+      headers,
       // Rotation takes no fields; the key is labelled with the source name (#253).
       data: {},
     },

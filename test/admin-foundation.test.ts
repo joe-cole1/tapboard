@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AdminSession, ApiError } from "../src/shared/web/admin.ts";
 import test from "node:test";
 import { AdminIdempotency } from "../src/features/admin-api/idempotency.ts";
@@ -80,6 +80,44 @@ void test("idempotency isolates workspaces, rejects request changes and expires 
     assert.equal(live.run(request(key), { name: "new" }, work).body.write, 4);
     now = 661_000;
     assert.equal(simulation.run(request(key), { name: "sample" }, work).body.write, 5);
+  } finally {
+    database.close();
+  }
+});
+
+void test("a secret can't be guessed from the stored request, and its retry after a restart is refused", async () => {
+  const database = openDatabase(":memory:");
+  const key = request(randomUUID());
+  const guess = (body: unknown) =>
+    createHash("sha256")
+      .update(JSON.stringify([key.method, key.url, "", JSON.stringify(body)]))
+      .digest("hex");
+  const stored = () =>
+    database.prepare<[], Record<string, unknown>>("SELECT * FROM admin_idempotency").all();
+  try {
+    const idempotency = new AdminIdempotency(database, "live");
+    let writes = 0;
+    const work = () => ({ status: 200, body: { write: ++writes } });
+    const input = { token: "PRIVATE_TOKEN" };
+    const first = idempotency.run(key, input, work, true);
+    assert.deepEqual(idempotency.run(key, input, work, true), first);
+    const rows = JSON.stringify(stored());
+    assert.doesNotMatch(rows, /PRIVATE_TOKEN/u);
+    assert.ok(!rows.includes(guess(input)), "the hash alone would confirm a guess");
+    // A request without a secret is stored with the plain hash, so the check above can tell.
+    const plain = { ...key, headers: { "idempotency-key": randomUUID() } };
+    idempotency.run(plain, { name: "open" }, work);
+    assert.ok(JSON.stringify(stored()).includes(guess({ name: "open" })));
+
+    // Another copy of the module has another random value, as a new process does.
+    const restarted = (await import(
+      `../src/features/admin-api/idempotency.ts?restarted=${randomUUID()}`
+    )) as { AdminIdempotency: typeof AdminIdempotency };
+    assert.throws(
+      () => new restarted.AdminIdempotency(database, "live").run(key, input, work, true),
+      { code: "idempotency.request_conflict", clientMessage: /may have been saved already/u },
+    );
+    assert.equal(writes, 2);
   } finally {
     database.close();
   }

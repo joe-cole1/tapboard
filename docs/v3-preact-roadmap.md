@@ -33,7 +33,7 @@ If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
 | **PR 4.3** | Admin Sections: `Beverages`, `Keg Room` & Kegs | `refactor/preact-admin` | JSON views and actions under `/api/admin/beverages/*`, `/api/admin/keg-room/*`, `/api/admin/kegs/*` and `/api/admin/fills/*`, Brewfather linking and candidates, recipe file import, tastings, Weighing, the PR 4.2 follow-ups + E2E                                                                                                                                                                                                                                                                                                                                               | Implemented in PR 4.3        |
 | **PR 4.4** | Admin Section: `Events`                        | `refactor/preact-admin` | `Events` with Tastings, BJCP Judging, Tap Wars and Mystery Taps: JSON views and actions under `/api/admin/{tastings,judging,tap-wars,mystery-taps,tasting-parties}/*`, tasting parties apart from BJCP judging sessions, host controls and presentation + E2E                                                                                                                                                                                                                                                                                                                      | Implemented in PR 4.4        |
 | **PR 4.5** | Admin Section: `Display Studio`                | `refactor/preact-admin` | `/api/admin/display/*`, CSP-safe `/admin/display/preview` iframe (0 SSE; `postMessage` origin+source verified; `<link>` updates; phone, tablet and TV), a Tap order for the guest dashboard with Move Up/Down (schema 11) + E2E                                                                                                                                                                                                                                                                                                                                                    | Implemented in PR 4.5        |
-| **PR 4.6** | Admin Section: `Hardware & Settings`           | `refactor/preact-admin` | Unified single Connector UI (Transport → Mapping → Binding, Live Payload Inspector, Test button, HA custom headers + Taplist.io E2E tests), Equipment, System/Security/Activity Log, Simulation controls + E2E                                                                                                                                                                                                                                                                                                                                                                     | Not started                  |
+| **PR 4.6** | Admin Section: `Hardware & Settings`           | `refactor/preact-admin` | Connections, Equipment, System and Activity log under Hardware & Settings, and the simulator under Sandbox: JSON views and actions, one Transport → Mapping → Binding editor with the Live Payload Inspector and one Test button, one-time display of keys, ADR-0010 scenarios `a`–`h` + E2E                                                                                                                                                                                                                                                                                       | Implemented in PR 4.6        |
 | **PR 5**   | Deletion Only                                  | `refactor/preact-admin` | Remove `eta`, `views/` (113 files), legacy `src/features/web/admin/*` SSR handlers, and legacy `public/js/`. Deletion only—zero behavior changes                                                                                                                                                                                                                                                                                                                                                                                                                                   | Not started                  |
 | **Ship**   | RC Soak, Cutover & Release `v3.0.0`            | `main`                  | Execute Section 5 Cutover Plan (prod DB upgrade rehearsal, 48–72h real tablet+TV soak, off-server backup, Go/No-Go, merge `refactor/preact-admin` → `main`, tag `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                                                                          | Not started                  |
 
@@ -62,7 +62,7 @@ A QC review of `refactor/preact-admin` at `18af5dc` found defects in the shared 
 
 - The rail lists Home, Taps, **Beverages**, **Keg Room**, Events, Insights, Display Studio, Hardware & Settings and Sandbox. Beverages and Keg Room are separate again, so there is no `Beers & Pipeline` section.
 - Physical Kegs belong to Equipment, inside Hardware & Settings. Keg Room keeps its name and holds Filled Kegs and History. All addresses stay the same.
-- **Decide before PR 4.6:** how Connections, Equipment (with Kegs), System and the Activity log are grouped in Hardware & Settings.
+- The grouping of Hardware & Settings was left to PR 4.6, which decided it below.
 
 **Owner decisions made for PR 4.4:**
 
@@ -80,6 +80,15 @@ A QC review of `refactor/preact-admin` at `18af5dc` found defects in the shared 
 - The console uses Admin's own palette again. Since PR 3 it had followed the public theme.
 - **Display Studio** opens `/admin/display` from the menu. `/admin/sections/display` leads there.
 
+**Owner decisions made for PR 4.6:**
+
+- **Hardware & Settings** opens into Connections, Equipment, System and Activity log, as Events does. Equipment keeps its Kegs and Other equipment tabs. **Sandbox** opens the simulator directly. All addresses stay the same.
+- It is one PR. The proposed split was not made.
+- The **Live Payload Inspector** lists the last message's fields, maps one with a click and shows the outbound preview, and nothing more. Text values are never kept, so a text field shows only its type. [ADR-0010](adr/0010-open-connectors.md) records this.
+- A new key is shown once and never stored, also not for a retry. Secrets and PINs are never kept as drafts across a lock. [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md) records both.
+- Settings that stored no revision are checked for a newer change as well, without a migration.
+- The [parity matrix](v3-admin-parity-matrix.md) lists the approved drops.
+
 **Before the hardware soak:**
 
 - [ ] Guest pages request the Admin session on each load and log a `401` in the console. The soak requires zero console errors.
@@ -89,10 +98,10 @@ A QC review of `refactor/preact-admin` at `18af5dc` found defects in the shared 
 
 **Proposed plan changes (each needs an owner decision):**
 
-- [ ] **Add PR 4.7 before PR 5.** PR 5 cannot be deletion-only yet. Guest tasting still loads `judging-party.js`, `judging.js` and `tasting-party.js`. The new shell uses `preference-bootstrap.js` and `public-reload.js`. `/party/:code/print` renders with Eta and has no owning PR. `src/features/web/admin/` also holds the JSON handlers for the migrated pages. PR 4.7 would move these first.
+- [ ] **Add PR 4.7 before PR 5.** PR 5 cannot be deletion-only yet. Guest tasting still loads `judging-party.js`, `judging.js` and `tasting-party.js`. The shells use `preference-bootstrap.js` and `public-reload.js`, and the not-found page `workspace.js`. `/party/:code/print`, the host's print pages (with `judging-print.js`) and the plain not-found page render with Eta, and the first has no owning PR. `src/features/web/admin/` also holds the JSON handlers for the migrated pages, beside the plain form posts and the live-save requests of pages from before the update (`x-tapboard-enhancement: autosave`). PR 4.7 would move these first.
+- PR 4.6 removed `views/admin/`, `views/layouts/admin.eta`, `ADMIN_NAV`, `admin-autosave.js`, `admin-preview.js`, `admin-shell.js` and `simulator.js`. Left for PR 5: the unrendered templates in `views/public/` with their partials, and `dashboard.js`, `story.js`, `sse.js`, `vessel-*.js`, `display-preferences.js`, `dirty-targets.js` and `tap-wars-banner.js`, which only tests read.
 - [ ] **Hide Insights until `v3.4.0`.** The rail item only leads to Taps, and no `v3.0.0` PR owns the section. Hiding it changes the approved rail.
-- [ ] **Split PR 4.6.** It is the largest section and comes last. Connectors could ship apart from System, Logs and Equipment.
-- [ ] **Public bundle headroom:** the public client is 46,110 of 50,000 bytes. Moving the guest scripts into it uses some of the rest, so decide on code splitting in PR 4.7.
+- [ ] **Public bundle headroom:** the public client is 47,227 of 50,000 bytes. Moving the guest scripts into it uses some of the rest, so decide on code splitting in PR 4.7.
 
 ### Post-`v3.0.0` Minor Releases (`3.x` from `main`)
 

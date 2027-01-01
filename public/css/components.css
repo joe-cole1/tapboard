@@ -106,20 +106,6 @@
   [data-area="public"] .button.button--touch {
     min-block-size: 3rem;
   }
-  /* A square icon button: an inline SVG plus an accessible name on the button. */
-  .button--icon {
-    inline-size: 2.5rem;
-    block-size: 2.5rem;
-    padding: 0;
-  }
-  .button--icon svg {
-    inline-size: 1.25rem;
-    block-size: 1.25rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-  }
   summary.button::-webkit-details-marker {
     display: none;
   }
@@ -262,21 +248,6 @@
     font-weight: var(--weight-heavy);
     text-decoration: none;
     white-space: nowrap;
-  }
-  .admin-header nav {
-    display: flex;
-    gap: var(--space-1-5) var(--space-3);
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .admin-header nav a {
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .admin-header nav [aria-current="page"] {
-    color: var(--accent-readable);
-    text-decoration: underline;
-    text-underline-offset: 0.35rem;
   }
   .notice,
   .warning,
@@ -502,7 +473,7 @@
   }
   /*
    * The one on/off switch: a 2.75 × 1.5rem track whose thumb sits at the end when on.
-   * Two hosts share the look, and both work without JavaScript:
+   * Two hosts share the look:
    * - a checkbox for a setting saved with the rest of its form:
    *   <label class="switch"><input class="switch__control" type="checkbox" role="switch">Text</label>
    * - a submit button for a setting that saves on its own:
@@ -708,7 +679,7 @@
    * cell (the row header, when there is one), then one "label: value" line per cell with a
    * data-label, then the cells without one, such as actions. A `.table` stacks below 40rem.
    * A `.table--wide` stacks below 60rem, and also while its size container (Admin's <main>)
-   * is under 48rem, because beside the sidebar a wide screen leaves less room than a tablet.
+   * is under 48rem, because beside the menu a wide screen leaves less room than a tablet.
    * Stacked rows keep their table roles: the header row is only visually hidden (display:
    * none would drop the column headers from the accessibility tree), and the drawn label has
    * empty alternative text, so a screen reader hears each column header once.
@@ -916,9 +887,6 @@
     .admin-header {
       align-items: flex-start;
       flex-direction: column;
-    }
-    .admin-header nav {
-      justify-content: flex-start;
     }
   }
 }

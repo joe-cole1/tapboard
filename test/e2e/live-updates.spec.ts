@@ -5,7 +5,8 @@ import { expect, test, type Page } from "@playwright/test";
 import type { AdminTapView } from "../../src/features/taps/types.ts";
 import type { KegRoomView } from "../../src/shared/web/admin-keg-room.ts";
 import { closeCurrentWar, startWar } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import type { AdminSession } from "../../src/shared/web/admin.ts";
+import { signInByForm } from "./helpers.ts";
 
 /** Opens a page whose live connection waits until `release`, and counts what it fetches after. */
 async function openHeld(page: Page, path: string, eventsPath = "/api/public/events") {
@@ -39,8 +40,10 @@ async function openHeld(page: Page, path: string, eventsPath = "/api/public/even
 }
 
 async function admin(page: Page) {
-  await signInForEta(page);
-  const csrf = await page.locator('input[name="_csrf"]').first().inputValue();
+  await signInByForm(page);
+  const { csrfToken: csrf } = (await (
+    await page.request.get("/api/admin/session")
+  ).json()) as AdminSession;
   const { taps } = (await (await page.request.get("/api/admin/taps")).json()) as {
     readonly taps: readonly AdminTapView[];
   };

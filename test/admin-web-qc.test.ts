@@ -5,6 +5,11 @@ import type { NewTapView, TapDetailView, TapListView } from "../src/shared/web/a
 import type { FilledKegView, KegRoomView } from "../src/shared/web/admin-keg-room.ts";
 import type { KegListView, KegView } from "../src/shared/web/admin-kegs.ts";
 import assert from "node:assert/strict";
+import type {
+  ConnectionsView,
+  ConnectionView,
+  IssuedKey,
+} from "../src/shared/web/admin-connections.ts";
 import test from "node:test";
 
 import { DEFAULT_HEALTH_CONFIG } from "../src/features/health/config.ts";
@@ -828,106 +833,95 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     "Retired",
   );
 
-  const connectionsResponse = await fetch(`${base}/admin/connections`, { headers: getHeaders });
-  assert.equal(connectionsResponse.status, 200);
-  const connectionsHtml = await connectionsResponse.text();
-  assert.match(connectionsHtml, /href="\/admin\/connections\/default">Brewfather</);
-  assert.match(connectionsHtml, />QC telemetry source</);
-  assert.doesNotMatch(connectionsHtml, /Disabled QC source/);
-  assert.doesNotMatch(connectionsHtml, /Quick actions|Save Brewfather configuration/);
-  assert.doesNotMatch(connectionsHtml, /tbk_/);
+  const connectionJson = async (path: string) => {
+    const response = await fetch(`${base}/api/admin/connections/${path}`, { headers: getHeaders });
+    assert.equal(response.status, 200, path);
+    const text = await response.text();
+    assert.doesNotMatch(text, /tbk_/u, path);
+    return JSON.parse(text) as unknown;
+  };
+  const connectionsView = (await connectionJson("views/list")) as ConnectionsView;
+  assert.equal(
+    connectionsView.connections.find(({ name }) => name === "Brewfather")?.href,
+    "/admin/connections/default",
+  );
+  const connectionNames = connectionsView.connections.map(({ name }) => name);
+  assert.ok(connectionNames.includes("QC telemetry source"));
+  assert.equal(connectionNames.includes("Disabled QC source"), false);
 
   // Removed connections are kept apart, and searching keeps the chosen filter.
-  const removedResponse = await fetch(`${base}/admin/connections?q=QC&status=removed`, {
-    headers: getHeaders,
+  const removedList = (await connectionJson("views/list?q=QC&status=removed")) as ConnectionsView;
+  assert.deepEqual(
+    removedList.connections.map(({ name }) => name),
+    ["Disabled QC source"],
+  );
+  assert.ok(
+    removedList.filter.selects[0]!.options.some(
+      ({ value, selected }) => value === "removed" && selected,
+    ),
+  );
+
+  const { brewfather } = (await connectionJson("default/view")) as ConnectionView;
+  assert.deepEqual(brewfather!.lastDataUpdate, {
+    datetime: "2026-08-03T00:00:00.000Z",
+    label: "Aug 3, 2026, 12:00 AM UTC",
   });
-  const removedListHtml = await removedResponse.text();
-  assert.match(removedListHtml, />Disabled QC source</);
-  assert.doesNotMatch(removedListHtml, />QC telemetry source</);
-  assert.match(removedListHtml, /value="removed" selected/);
 
-  const brewfatherResponse = await fetch(`${base}/admin/connections/default`, {
-    headers: getHeaders,
-  });
-  assert.equal(brewfatherResponse.status, 200);
-  const brewfatherHtml = await brewfatherResponse.text();
-  assert.match(brewfatherHtml, /Last data update</);
-  assert.match(
-    brewfatherHtml,
-    /datetime="2026-08-03T00:00:00\.000Z">Aug 3, 2026, 12:00 AM UTC<\/time>/,
+  const sourceId = "7e1e0000-0000-4000-8000-00000000000a";
+  const sourceView = (await connectionJson(`${sourceId}/view`)) as ConnectionView;
+  assert.notEqual(sourceView.remove, null);
+  const { access } = sourceView;
+  assert.equal(access!.method, "POST");
+  assert.equal(access!.endpointUrl, "http://127.0.0.1:3000/api/v1/telemetry/taps/{tapNumber}");
+  assert.notEqual(access!.keyId, "");
+  assert.ok(
+    [access!.keyIssued, access!.added].some(
+      ({ datetime, label }) =>
+        datetime === "2026-08-01T00:00:00.000Z" && label === "Aug 1, 2026, 12:00 AM UTC",
+    ),
   );
 
-  const sourceResponse = await fetch(
-    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000a`,
-    { headers: getHeaders },
-  );
-  assert.equal(sourceResponse.status, 200);
-  const sourceHtml = await sourceResponse.text();
-  assert.match(sourceHtml, /<summary>Replace key<\/summary>/);
-  assert.match(sourceHtml, /Remove connection/);
-  assert.match(sourceHtml, />Key ID</);
-  assert.match(sourceHtml, /The key ID is not the key\./);
-  assert.match(
-    sourceHtml,
-    /POST http:\/\/127\.0\.0\.1:3000\/api\/v1\/telemetry\/taps\/\{tapNumber\}/,
-  );
-  assert.match(
-    sourceHtml,
-    /datetime="2026-08-01T00:00:00\.000Z">Aug 1, 2026, 12:00 AM UTC<\/time>/,
-  );
-  assert.doesNotMatch(sourceHtml, /tbk_/);
-
-  const tokenInAttribute = (html: string, token: string): boolean =>
-    new RegExp(`<[^>]*\\s[^=\\s>]+="[^"]*${token}`).test(html);
-  const createdKeyResponse = await fetch(`${base}/admin/connections/new/scale`, {
-    method: "POST",
-    redirect: "manual",
-    headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-    body: form({ name: "Created telemetry source", label: "Created key" }),
-  });
-  assert.equal(createdKeyResponse.status, 200);
-  assert.equal(createdKeyResponse.headers.get("location"), null);
-  const createdKeyHtml = await createdKeyResponse.text();
-  assert.match(createdKeyHtml, new RegExp(CREATED_TELEMETRY_TOKEN));
-  assert.match(createdKeyHtml, /http:\/\/127\.0\.0\.1:3000\/api\/v1\/telemetry\/taps\/1/);
-  assert.match(createdKeyHtml, /client_sample_id/);
-  // The sample must not put a made-up level on a Tap in use.
-  assert.match(createdKeyHtml, /temperature/);
-  assert.doesNotMatch(createdKeyHtml, /total_weight/);
-  assert.doesNotMatch(createdKeyHtml, new RegExp(`Location[^\n]*${CREATED_TELEMETRY_TOKEN}`));
-  assert.equal(tokenInAttribute(createdKeyHtml, CREATED_TELEMETRY_TOKEN), false);
-
-  const rotatedKeyResponse = await fetch(
-    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000a/rotate`,
-    {
+  // Only the answer to the request that makes a key has it, and never in an address.
+  const makeKey = async (path: string, values: Record<string, string>, key: string) => {
+    const response = await fetch(`${base}/api/admin/connections/${path}`, {
       method: "POST",
       redirect: "manual",
-      headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-      body: form({ label: "Rotated key" }),
-    },
+      headers: {
+        cookie,
+        origin: ORIGIN,
+        "content-type": "application/json",
+        "x-csrf-token": CSRF_TOKEN,
+        "x-tapboard-workspace": "live",
+      },
+      body: JSON.stringify(values),
+    });
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const reply = (await response.json()) as { path: string; key: IssuedKey };
+    assert.equal(reply.key.key, key);
+    assert.equal(reply.key.endpointUrl, "http://127.0.0.1:3000/api/v1/telemetry/taps/1");
+    assert.equal(JSON.stringify({ ...reply.key, key: "", path: reply.path }).includes(key), false);
+  };
+  await makeKey(
+    "new/actions/scale",
+    { name: "Created telemetry source", label: "Created key" },
+    CREATED_TELEMETRY_TOKEN,
   );
-  assert.equal(rotatedKeyResponse.status, 200);
-  assert.equal(rotatedKeyResponse.headers.get("location"), null);
-  const rotatedKeyHtml = await rotatedKeyResponse.text();
-  assert.match(rotatedKeyHtml, new RegExp(ROTATED_TELEMETRY_TOKEN));
-  assert.match(rotatedKeyHtml, /http:\/\/127\.0\.0\.1:3000\/api\/v1\/telemetry\/taps\/1/);
-  assert.doesNotMatch(rotatedKeyHtml, new RegExp(`Location[^\n]*${ROTATED_TELEMETRY_TOKEN}`));
-  assert.equal(tokenInAttribute(rotatedKeyHtml, ROTATED_TELEMETRY_TOKEN), false);
+  await makeKey(`${sourceId}/actions/rotate`, { label: "Rotated key" }, ROTATED_TELEMETRY_TOKEN);
   // A posted key label is ignored: keys are labelled with the source name.
   assert.deepEqual(telemetryKeyInputs, [
     { name: "Created telemetry source" },
-    { rotated: "7e1e0000-0000-4000-8000-00000000000a" },
+    { rotated: sourceId },
   ]);
 
-  const disabledResponse = await fetch(
-    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000d`,
-    { headers: getHeaders },
+  const disabledView = (await connectionJson(
+    "7e1e0000-0000-4000-8000-00000000000d/view",
+  )) as ConnectionView;
+  assert.deepEqual(
+    [disabledView.statusNote, disabledView.access, disabledView.remove],
+    ["Removed.", null, null],
   );
-  assert.equal(disabledResponse.status, 200);
-  const disabledHtml = await disabledResponse.text();
-  assert.match(disabledHtml, /Removed\./);
-  assert.doesNotMatch(disabledHtml, /Replace key/);
-  assert.doesNotMatch(disabledHtml, /Remove connection/);
 
   const disableResponse = await fetch(
     `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000a/remove`,

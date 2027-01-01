@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { addEquipment, addWebhook, belongsTo, signIn } from "./helpers.ts";
+import { mapField, addEquipment, addWebhook, belongsTo, signIn } from "./helpers.ts";
 
 // A sensor that belongs to no Tap, and a Tap's job with a second choice, as the operator sets
 // them up. Both tests take away what they added: other files share this taproom.
@@ -80,6 +80,7 @@ for (const [width, tapNumber] of [
       const scale = await addWebhook(page, name);
       await scale.send({ weight: 12.4 });
       await page.goto(`${scale.path}/mapping`);
+      await mapField(page, "weight");
       const row = page.getByRole("group", { name: "Field 1", exact: true });
       await row.getByLabel("What it is").selectOption({ label: "Weight with keg, kg" });
       await row.getByLabel("Belongs to").selectOption(`tap:${tapNumber}`);

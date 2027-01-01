@@ -48,7 +48,7 @@ const DETAILS: readonly [string, RegExp][] = [
   ["/admin/connections?q=Private+fixture+source", /^\/admin\/connections\/[0-9a-f-]{36}$/u],
   ["/admin/connections?q=Issue+79", /^\/admin\/connections\/[0-9a-f-]{36}$/u],
 ];
-// 375, 768 and 1280px, just below 40, 48 and 60rem, and 1024px, where the sidebar leaves a wide
+// 375, 768 and 1280px, just below 40, 48 and 60rem, and 1024px, where the menu leaves a wide
 // screen less room than a tablet.
 const WIDTHS = [1280, 1024, 959, 768, 767, 639, 375];
 
@@ -252,7 +252,7 @@ for (const colorScheme of ["dark", "light"] as const) {
   });
 }
 
-test("Taps, Kegs and Keg Room stack below 60rem, and also beside the sidebar on a narrow screen", async ({
+test("Taps, Kegs and Keg Room stack below 60rem, and also beside the menu on a narrow screen", async ({
   page,
 }) => {
   await signIn(page);
@@ -267,7 +267,7 @@ test("Taps, Kegs and Keg Room stack below 60rem, and also beside the sidebar on 
   for (const path of ["/admin/taps", "/admin/keg-room/kegs", "/admin/keg-room"]) {
     expect(await stacked(path, 1280), `${path} at 1280px`).not.toContain(true);
     expect(await stacked(path, 959), `${path} at 959px`).not.toContain(false);
-    expect(await stacked(path, 1024), `${path} at 1024px beside the sidebar`).not.toContain(false);
+    expect(await stacked(path, 1024), `${path} at 1024px beside the menu`).not.toContain(false);
   }
   // A narrower table stays a table on a tablet.
   expect(await stacked("/admin/logs", 767)).toEqual([false]);

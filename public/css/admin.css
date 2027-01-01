@@ -31,7 +31,7 @@
   .page-actions {
     margin-block: var(--space-4);
   }
-  /* Beats .admin-page and .admin-shell > main. */
+  /* Beats .admin-page. */
   .admin-shell .login {
     max-width: 28rem;
     align-self: start;
@@ -52,6 +52,7 @@
       Consolas,
       monospace;
     user-select: all;
+    margin-bottom: var(--space-3);
   }
   .fill-glass-picker {
     display: block;
@@ -139,44 +140,15 @@
  * Admin's light and dark palettes are generated in src/features/display/palette.ts and
  * arrive through /assets/css/display.css, independent of the public display theme.
  */
-  .admin-shell {
-    display: grid;
-    grid-template-rows: auto auto 1fr;
-    grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr);
-    min-height: 100vh;
-  }
   /* The rest of the palette is inherited, but the root's font is the public theme's own. */
   .admin-palette {
     font-family: var(--font-family);
-  }
-  .admin-shell > .admin-header {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-3) var(--space-4);
-    min-width: 0;
-    padding: var(--space-3) clamp(1rem, 3vw, 2.5rem);
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .admin-header__identity {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2-5);
-    min-width: 0;
   }
   .admin-header__context {
     color: var(--muted);
     font-size: var(--text-small);
     font-weight: var(--weight-semibold);
     white-space: nowrap;
-  }
-  a.admin-header__context {
-    display: inline-flex;
-    align-items: center;
-    min-block-size: 48px;
   }
   /* A long site name wraps instead of pushing the header actions off a phone screen. */
   .admin-brand {
@@ -189,78 +161,10 @@
     color: var(--text);
     font-size: var(--text-body);
   }
-  /* The menu button shows a hamburger, and ✕ while the narrow-screen drawer is open. */
-  .admin-menu-icon[data-menu-icon="close"],
-  .admin-shell[data-drawer-open="true"] .admin-menu-icon[data-menu-icon="open"] {
-    display: none;
-  }
-  .admin-shell[data-drawer-open="true"] .admin-menu-icon[data-menu-icon="close"] {
-    display: block;
-  }
   .admin-exit {
     white-space: nowrap;
   }
-  /* Exit Admin and Log out sit at the end of the menu, under the navigation. */
-  .admin-sidebar__account {
-    margin-top: var(--space-5);
-    padding: var(--space-4) var(--space-2-5) 0;
-    border-top: 1px solid var(--border);
-  }
-  .admin-sidebar {
-    grid-column: 1;
-    grid-row: 2 / 4;
-    min-width: 0;
-    padding: var(--space-4) var(--space-3);
-    background: var(--surface);
-    border-right: 1px solid var(--border);
-  }
-  .admin-sidebar nav {
-    display: grid;
-    gap: var(--space-4);
-  }
-  /* Group labels name their list but are not headings, so each page's <h1> comes first. */
-  .admin-nav-group__label {
-    margin: 0 0 var(--space-1-5);
-    padding-inline: var(--space-2-5);
-    color: var(--muted);
-    font-family: var(--font-heading);
-    font-size: var(--text-caption);
-    font-weight: 700;
-  }
-  .admin-nav-group ul {
-    display: grid;
-    gap: 0.15rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .admin-nav-group a {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: 2.5rem;
-    padding: var(--space-2) var(--space-2-5);
-    border-radius: var(--radius-sm);
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .admin-nav-group a:hover,
-  .admin-nav-group a[aria-current="page"] {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--text);
-  }
-  .admin-nav-group a[aria-current="page"] {
-    box-shadow: inset 3px 0 0 var(--accent);
-    font-weight: var(--weight-strong);
-  }
-  .admin-nav-label {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
   .admin-breadcrumbs {
-    grid-column: 2;
-    grid-row: 2;
-    align-self: start;
     display: flex;
     gap: var(--space-2);
     /* As wide as the page content, so the trail starts at the page's left edge. */
@@ -304,18 +208,6 @@
   }
   .admin-breadcrumbs__trail li + li::before {
     content: "/" / "";
-  }
-  .admin-shell > .admin-sidebar ~ main {
-    grid-column: 2;
-    grid-row: 3;
-    padding-top: var(--space-3);
-  }
-  .admin-shell > main {
-    grid-column: 1 / -1;
-    grid-row: 2 / 4;
-  }
-  .admin-shell > .admin-sidebar ~ .admin-breadcrumbs {
-    display: flex;
   }
   .page-header {
     display: grid;
@@ -366,10 +258,6 @@
   .confirm-prompt__value {
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     overflow-wrap: anywhere;
-  }
-  .confirm-prompt .button--icon {
-    inline-size: 2rem;
-    block-size: 2rem;
   }
   .empty-state {
     color: var(--muted);
@@ -512,73 +400,7 @@
   .pin-keypad + .button {
     margin-inline: auto;
   }
-  /* Later than .admin-shell > .admin-header, at the same specificity. */
-  .admin-shell > .admin-login-header {
-    grid-template-columns: auto 1fr auto;
-  }
-  .admin-drawer-backdrop {
-    display: none;
-  }
   @media (max-width: 60rem) {
-    .admin-shell {
-      display: block;
-    }
-    /* Without JavaScript there is no drawer, so the menu follows the page content. */
-    .admin-shell:not(.admin-shell--js) {
-      display: flex;
-      flex-direction: column;
-    }
-    .admin-shell:not(.admin-shell--js) > .admin-sidebar {
-      order: 1;
-    }
-    /* The drawer and its backdrop start below the header, which keeps the menu button on top. */
-    .admin-shell.admin-shell--js > .admin-header {
-      position: relative;
-      z-index: var(--z-drawer);
-    }
-    .admin-sidebar {
-      position: fixed;
-      inset: var(--admin-drawer-top, 0) auto 0 0;
-      z-index: var(--z-drawer);
-      width: min(19rem, 86vw);
-      overflow-y: auto;
-      transform: translateX(-105%);
-      transition: transform var(--duration-base) ease-out;
-    }
-    .admin-shell:not(.admin-shell--js) .admin-sidebar {
-      position: static;
-      width: auto;
-      transform: none;
-      grid-column: 1 / -1;
-      border-right: 0;
-      border-bottom: 1px solid var(--border);
-    }
-    .admin-shell.admin-shell--js .admin-sidebar {
-      grid-column: 1 / -1;
-    }
-    .admin-shell.admin-shell--js .admin-sidebar[aria-hidden="true"] {
-      visibility: hidden;
-    }
-    .admin-shell[data-drawer-open="true"] .admin-sidebar {
-      transform: translateX(0);
-      box-shadow: var(--shadow);
-    }
-    .admin-shell.admin-shell--js .admin-drawer-backdrop:not([hidden]) {
-      position: fixed;
-      inset: var(--admin-drawer-top, 0) 0 0;
-      z-index: var(--z-drawer-backdrop);
-      display: block;
-      width: 100%;
-      height: calc(100% - var(--admin-drawer-top, 0px));
-      padding: 0;
-      border: 0;
-      border-radius: 0;
-      background: var(--scrim);
-    }
-    .admin-shell > .admin-sidebar ~ main,
-    .admin-shell > .admin-sidebar ~ .admin-breadcrumbs {
-      grid-column: 1 / -1;
-    }
     .admin-breadcrumbs {
       padding-block: var(--space-3) var(--space-1-5);
     }
@@ -588,58 +410,6 @@
     .admin-breadcrumbs__back {
       display: inline-flex;
     }
-  }
-  @media (min-width: 60.0625rem) {
-    /* Collapsed hides the whole sidebar; the menu button brings it back. */
-    .admin-shell[data-sidebar-collapsed="true"] {
-      grid-template-columns: 0 minmax(0, 1fr);
-    }
-    .admin-shell[data-sidebar-collapsed="true"] .admin-sidebar {
-      display: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .admin-sidebar {
-      transition: none;
-    }
-  }
-
-  .admin-shell[data-workspace-enabled="true"] {
-    grid-template-rows: auto auto auto 1fr;
-  }
-  .admin-shell > .workspace-banner {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-header {
-    grid-row: 2;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-sidebar {
-    grid-row: 3 / 5;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-breadcrumbs {
-    grid-row: 3;
-  }
-  .admin-shell[data-workspace-enabled="true"] > main {
-    grid-row: 3 / 5;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-sidebar ~ main {
-    grid-row: 4;
-  }
-  .simulator-note {
-    margin-block-start: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-  }
-  .simulator-note p {
-    margin: 0;
-    font-size: var(--text-compact);
-  }
-  .simulator-note p + p {
-    margin-top: var(--space-1);
-    font-size: var(--text-small);
   }
   .simulator-grid {
     display: grid;
@@ -789,20 +559,12 @@
   .simulator-reset form {
     margin-top: 0;
   }
-  .simulator-page [hidden] {
-    display: none;
-  }
   @media (max-width: 76rem) {
     .simulator-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   @media (max-width: 48rem) {
-    .admin-header__identity {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.1rem;
-    }
     .simulator-reset {
       grid-template-columns: 1fr;
     }
@@ -885,20 +647,8 @@
     color: var(--success);
   }
 
-  .autosave-status[data-autosave-state="error"],
-  .autosave-status[data-autosave-state="conflict"] {
+  .autosave-status[data-autosave-state="error"] {
     color: var(--danger);
-  }
-
-  .autosave-undo {
-    margin-inline-start: var(--space-2);
-  }
-
-  .autosave-field-error {
-    display: block;
-    margin-top: var(--space-1);
-    color: var(--danger);
-    font-size: var(--text-small);
   }
 
   [aria-invalid="true"] {
@@ -1215,6 +965,7 @@
     margin-top: var(--space-4);
   }
   .display-screen {
+    max-width: 100%;
     margin-inline: auto;
     overflow: hidden;
     border-radius: var(--radius-sm);
@@ -1410,9 +1161,7 @@
     gap: var(--space-2) var(--space-3);
     align-items: end;
   }
-  .outbound-header-row + .outbound-header-row,
-  .outbound-header-add > .outbound-header-row,
-  .outbound-header-row + .outbound-header-add {
+  .outbound-header-row + .outbound-header-row {
     margin-top: var(--space-3);
   }
   .outbound-header-row input {
@@ -1490,14 +1239,6 @@
     border-radius: var(--radius-sm);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-  /* Once open, the next button takes over; hidden this way, the used one keeps keyboard focus. */
-  .outbound-header-add[open] > summary {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
   .outbound-secret-row {
     display: flex;

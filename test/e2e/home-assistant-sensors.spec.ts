@@ -4,7 +4,6 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { addHomeAssistant, signIn } from "./helpers.ts";
 import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
-import { createTapFixture, retireTapFixture, signInForEta } from "./helpers.ts";
 
 // A sensor that is already in Home Assistant, from picking it to a reading, as the operator does it.
 
@@ -15,29 +14,22 @@ async function expectNoSidewaysScroll(page: Page) {
   expect(overflow, `${page.url()} scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
-for (const [width, tapNumber, javaScriptEnabled] of [
-  [768, 73, true],
-  [1024, 74, true],
-  [1024, 75, false],
+for (const [width, tapNumber] of [
+  [768, 73],
+  [1024, 74],
 ] as const)
-  test.describe(`${width}px with JavaScript ${javaScriptEnabled ? "on" : "off"}`, () => {
-    test.use({ javaScriptEnabled, viewport: { width, height: 900 } });
+  test.describe(`${width}px`, () => {
+    test.use({ viewport: { width, height: 900 } });
 
     test("a sensor is picked, mapped and gives a reading", async ({ page }, info) => {
-      let fixture: string | undefined;
-      if (javaScriptEnabled) {
-        await signIn(page);
-        await page.goto("/admin/taps/new");
-        await page.getByLabel("Tap number").fill(String(tapNumber));
-        await page.getByRole("button", { name: "Add Tap" }).click();
-        await expect(page.getByText("Tap added.")).toBeVisible();
-      } else {
-        await signInForEta(page);
-        fixture = await createTapFixture(page, tapNumber);
-      }
+      await signIn(page);
+      await page.goto("/admin/taps/new");
+      await page.getByLabel("Tap number").fill(String(tapNumber));
+      await page.getByRole("button", { name: "Add Tap" }).click();
+      await expect(page.getByText("Tap added.")).toBeVisible();
 
       const path = await addHomeAssistant(page, `Home Assistant ${tapNumber}`);
-      if (javaScriptEnabled) await expectNoSidewaysScroll(page);
+      await expectNoSidewaysScroll(page);
       await page.screenshot({ path: info.outputPath("before.png"), fullPage: true });
       await page.getByRole("link", { name: "Choose sensors" }).click();
       await expect(page.getByRole("heading", { level: 1, name: "Choose sensors" })).toBeVisible();
@@ -50,16 +42,16 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       const weight = page.getByRole("group", { name: "Sensor 1", exact: true });
       await weight.getByLabel("Sensor", { exact: true }).fill("sensor.keg_1_weight");
       await weight.getByLabel("What it is").selectOption("total_weight:lb");
-      await weight.locator("select[name$=_belongs]").selectOption(`tap:${tapNumber}`);
+      await weight.getByLabel("Belongs to").selectOption(`tap:${tapNumber}`);
+      await page.getByRole("button", { name: "Add sensor" }).click();
       const temperature = page.getByRole("group", { name: "Sensor 2", exact: true });
+      await expect(temperature).toBeVisible();
       await temperature.getByLabel("Sensor", { exact: true }).fill("sensor.keg_1_temperature");
       await temperature.getByLabel("What it is").selectOption("temperature:f");
-      await temperature.locator("select[name$=_belongs]").selectOption(`tap:${tapNumber}`);
-      if (!javaScriptEnabled)
-        await page.getByRole("button", { name: "Preview", exact: true }).click();
+      await temperature.getByLabel("Belongs to").selectOption(`tap:${tapNumber}`);
       await expect(page.getByText("Home Assistant gives this in kg.")).toBeVisible();
       await page.screenshot({ path: info.outputPath("mapping.png"), fullPage: true });
-      if (javaScriptEnabled) await expectNoSidewaysScroll(page);
+      await expectNoSidewaysScroll(page);
 
       await weight.getByLabel("What it is").selectOption("total_weight:kg");
       await page.getByRole("button", { name: "Save mapping" }).click();
@@ -69,7 +61,7 @@ for (const [width, tapNumber, javaScriptEnabled] of [
         await expect(page.getByText(/^Last reading/u)).toBeVisible({ timeout: 200 });
       }).toPass();
       await expect(page.getByRole("row", { name: /sensor\.keg_1_weight 23\.5/u })).toBeVisible();
-      if (javaScriptEnabled) await expectNoSidewaysScroll(page);
+      await expectNoSidewaysScroll(page);
       await page.screenshot({ path: info.outputPath("connection.png"), fullPage: true });
 
       // Turned off, nothing is read and the list of sensors can't be fetched.
@@ -77,20 +69,16 @@ for (const [width, tapNumber, javaScriptEnabled] of [
       await expect(page.getByText("Turned off.").first()).toBeVisible();
 
       // Other specs share this taproom and count the Taps on its display.
-      if (fixture !== undefined) {
-        await retireTapFixture(page, fixture);
-      } else {
-        await page.goto("/admin/taps");
-        await page.getByRole("link", { name: `Open Tap ${tapNumber}`, exact: true }).click();
-        await page.getByRole("link", { name: "Identity", exact: true }).click();
-        await page.locator("summary", { hasText: "Retire Tap" }).click();
-        await page.getByRole("button", { name: "Retire Tap" }).click();
-        await expect(page.getByText(/retired tap/iu).first()).toBeVisible();
-      }
+      await page.goto("/admin/taps");
+      await page.getByRole("link", { name: `Open Tap ${tapNumber}`, exact: true }).click();
+      await page.getByRole("link", { name: "Identity", exact: true }).click();
+      await page.locator("summary", { hasText: "Retire Tap" }).click();
+      await page.getByRole("button", { name: "Retire Tap" }).click();
+      await expect(page.getByText(/retired tap/iu).first()).toBeVisible();
     });
   });
 
-test("ADR-0010 h: static and secret headers survive an Eta settings edit and reach Home Assistant", async ({
+test("ADR-0010 h: static and secret headers survive a settings edit and reach Home Assistant", async ({
   page,
 }) => {
   const fake = await startFakeHomeAssistant();

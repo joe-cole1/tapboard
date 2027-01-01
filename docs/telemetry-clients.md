@@ -28,9 +28,10 @@ code. There are five ways in:
    choose where the device puts its key. The next page shows the address and the key **once**, with a
    `curl` and an ESPHome example.
 2. Point the device at the address and let it send one message.
-3. On the connection's page choose **Edit mapping**. The number fields of the last message are listed;
-   choose what each one is, and the Tap or [Equipment](#equipment) it belongs to. The preview shows what
-   the last message becomes. Saving also makes this connection the Tap's sensor for those readings. When
+3. On the connection's page choose **Edit mapping**. **Last message** lists its fields with
+   their type, number and time. Choose **Map** beside one, then what it is, and the Tap or
+   [Equipment](#equipment) it belongs to. The preview follows what you choose and shows what the last
+   message becomes. Saving also makes this connection the Tap's sensor for those readings. When
    another connection has that job, you choose between adding this one as second choice and using it
    instead.
 
@@ -138,7 +139,7 @@ events to Home Assistant also reads from it.
 1. In Admin, open **Connections** and your Home Assistant connection, or add one with its address and a
    long-lived access token. A user who isn't an administrator is enough for reading; sending events needs
    an administrator's token. A connection can have every event switched off and only read.
-2. Under **Latest data**, choose **Choose sensors**. Type part of a sensor's name and pick it, choose what
+2. Under **What it gives**, choose **Choose sensors**. Type part of a sensor's name and pick it, choose what
    it is and its unit, and the Tap or Equipment. The preview shows its value now, and says so when Home Assistant's unit
    is another one.
 
@@ -162,7 +163,7 @@ signs in to one you already run, such as Mosquitto.
    (`mqtts://broker.lan:8883`, or `mqtt://broker.lan:1883` without encryption) and, if it needs them, a
    user name and password. Turn on **Allow private network address** for a broker on your home network
    or VPN.
-2. Under **Latest data**, choose **Choose topics**. Enter a topic under **Find topics**, such as `scale/#`,
+2. Under **What it gives**, choose **Choose topics**. Enter a topic under **Find topics**, such as `scale/#`,
    and Tapboard listens for 10 seconds and lists what arrived with its numbers. Choose what each one
    is, as for a [JSON webhook](#json-webhooks). You can also type a topic yourself: `scale/keg-1` when the
    device sends only a number, or `scale/keg-1.weight` for a field of its JSON.

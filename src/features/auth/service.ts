@@ -529,25 +529,44 @@ export class AuthService {
 
   /**
    * Signs out and forgets every browser, as someone who knew the old PIN may have used one. The
-   * browser that changed it stays recognized, so nobody's wrong PINs can keep it out.
+   * browser that changed it stays recognized, so nobody's wrong PINs can keep it out. A wrong
+   * current PIN counts as a failed sign-in, or a browser left signed in could try them all.
    */
   async changePin(
     currentPin: unknown,
     newPin: unknown,
     options: CredentialChangeOptions = {},
+    from: SignInOrigin = {},
   ): Promise<{ readonly browserCookie: string }> {
-    const current = readCredential(this.#database);
-    if (current === undefined || !(await verifyPin(currentPin, current))) {
-      throw new Error("Credential change was rejected");
-    }
     const verifier = await hashPin(
       newPin,
       options.randomBytes === undefined ? {} : { randomBytes: options.randomBytes },
     );
     const now = timestamp(options.now ?? this.#options.now);
+    const { credential: current, attempt } = this.#startAttempt(from, now);
+    if (attempt === undefined) {
+      throw new ApplicationError({
+        category: "rate_limited",
+        code: "auth.throttled",
+        clientMessage: "Too many wrong PINs. Try again later.",
+      });
+    }
+    if (current === undefined || !(await verifyPin(currentPin, current))) {
+      if (attempt.last) this.#recordLoginActivity("auth_throttled", now);
+      else if (attempt.first) this.#recordLoginActivity("auth_login_failed", now);
+      throw new ApplicationError({
+        category: "validation",
+        code: "auth.wrong_pin",
+        clientMessage: "The current PIN is wrong.",
+        details: { field: "currentPin" },
+      });
+    }
     const result = this.#database.withTransaction(() => {
       const latest = readCredential(this.#database);
-      if (latest === undefined || latest.revision !== current.revision) {
+      // The PIN took a moment to check. The session may have been ended in the meantime.
+      const isSignedOut =
+        from.session !== undefined && this.validateSession(from.session, options) === undefined;
+      if (latest === undefined || latest.revision !== current.revision || isSignedOut) {
         throw new Error("Credential change was rejected");
       }
       if (
@@ -562,6 +581,7 @@ export class AuthService {
       ) {
         throw new Error("Credential change was rejected");
       }
+      deleteSignInFailure(this.#database, attempt.id);
       revokeAllSessions(this.#database, now);
       this.#activity("credential_changed", options, now);
       forgetBrowsers(this.#database);
@@ -622,18 +642,7 @@ export class AuthService {
     options: AuthClockOptions = {},
   ): Promise<AuthenticationResult> {
     const now = timestamp(options.now ?? this.#options.now);
-    const browser = from.browser === undefined ? undefined : digest(from.browser);
-    // Counted as wrong until the PIN proves right, so guesses sent together can't pass the limit.
-    const { credential, known, attempt } = this.#database.withTransaction(() => {
-      pruneSignInFailures(this.#database, before(now, DAY_MS), now);
-      const known = browser !== undefined && isKnownBrowser(this.#database, browser);
-      const source = known ? { browser } : { address: countedAddress(from.address ?? "unknown") };
-      return {
-        credential: readCredential(this.#database),
-        known,
-        attempt: this.#reserveAttempt(source, now),
-      };
-    });
+    const { browser, credential, known, attempt } = this.#startAttempt(from, now);
     // Every answer takes one scrypt, also when the attempt is already refused.
     const validPin = await verifyPin(
       pin,
@@ -671,6 +680,22 @@ export class AuthService {
     }
     if (replacedSessionId !== undefined) this.#invalidateSessions(replacedSessionId);
     return { authenticated: true, throttled: false, ...signedIn };
+  }
+
+  /** Counted as wrong until the PIN proves right, so guesses sent together can't pass the limit. */
+  #startAttempt(from: SignInOrigin, now: string) {
+    const browser = from.browser === undefined ? undefined : digest(from.browser);
+    return this.#database.withTransaction(() => {
+      pruneSignInFailures(this.#database, before(now, DAY_MS), now);
+      const known = browser !== undefined && isKnownBrowser(this.#database, browser);
+      const source = known ? { browser } : { address: countedAddress(from.address ?? "unknown") };
+      return {
+        browser,
+        credential: readCredential(this.#database),
+        known,
+        attempt: this.#reserveAttempt(source, now),
+      };
+    });
   }
 
   /** Counts an attempt before its PIN is checked, or returns undefined when a limit is reached. */
@@ -830,7 +855,7 @@ export class AuthService {
 
   authorizeCookieMutation(
     input: CookieMutationInput,
-    options: AuthClockOptions = {},
+    { isActivity = true, ...options }: AuthClockOptions & { readonly isActivity?: boolean } = {},
   ): AuthenticatedSession | undefined {
     const { canonicalOrigin } = this.#options;
     return this.#database.withTransaction(() => {
@@ -839,7 +864,9 @@ export class AuthService {
         { ...input, canonicalOrigin },
         (candidate) => {
           token = candidate;
-          return this.authenticateSession(candidate, options);
+          return isActivity
+            ? this.authenticateSession(candidate, options)
+            : this.validateSession(candidate, options);
         },
         () => {
           if (token === undefined) return new Uint8Array(0);

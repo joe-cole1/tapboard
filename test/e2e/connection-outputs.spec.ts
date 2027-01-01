@@ -3,7 +3,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { addHomeAssistant, addReceiver, signIn } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
 
 // What a connection gets, in which format and when, as the operator sets it up.
 
@@ -14,25 +13,16 @@ async function expectNoSidewaysScroll(page: Page) {
   expect(overflow, `${page.url()} scrolls sideways`).toBeLessThanOrEqual(0);
 }
 
-for (const [width, javaScriptEnabled] of [
-  [768, true],
-  [1024, true],
-  [1024, false],
-] as const)
-  test.describe(`${width}px with JavaScript ${javaScriptEnabled ? "on" : "off"}`, () => {
-    test.use({ javaScriptEnabled, viewport: { width, height: 900 } });
-    const suffix = `${width}${javaScriptEnabled ? "" : " plain"}`;
-
-    test.beforeEach(async ({ page }) => {
-      if (javaScriptEnabled) return signIn(page);
-      await signInForEta(page);
-    });
+for (const width of [768, 1024])
+  test.describe(`${width}px`, () => {
+    test.use({ viewport: { width, height: 900 } });
+    test.beforeEach(({ page }) => signIn(page));
 
     test("a webhook gets a filter and its own JSON", async ({ page }, info) => {
-      await addReceiver(page, `Receiver ${suffix}`);
+      await addReceiver(page, `Receiver ${width}`);
       const row = (name: string) => page.getByRole("row", { name: new RegExp(`^${name}`, "u") });
       const shoot = async (name: string) => {
-        if (javaScriptEnabled) await expectNoSidewaysScroll(page);
+        await expectNoSidewaysScroll(page);
         await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: true });
       };
       await row("Filter").getByRole("link").click();
@@ -52,16 +42,20 @@ for (const [width, javaScriptEnabled] of [
       await page
         .getByLabel("Template for events")
         .fill('{"text":"{{event.summary}}, {{tap.nam}}"}');
-      const preview = page.getByRole("button", { name: "Preview", exact: true });
-      if (!javaScriptEnabled) await preview.click();
-      await expect(page.locator("#event-problem")).toContainText("{{tap.nam}}");
+      await expect(
+        page
+          .locator("form")
+          .getByText(/\{\{tap\.nam\}\}/u)
+          .last(),
+      ).toBeVisible();
       await page
         .getByLabel("Template for events")
         .fill('{"text":"{{event.summary}}, {{tap.name}}"}');
-      if (!javaScriptEnabled) await preview.click();
-      await expect(page.locator("#event-preview")).toContainText("Sample tap");
+      await expect(page.getByRole("region", { name: "Event preview" })).toContainText("Sample tap");
       await page.getByRole("button", { name: "Brewfather" }).click();
-      await expect(page.locator("#state-preview")).toContainText('"volume_unit": "L"');
+      await expect(page.getByRole("region", { name: "Live state preview" })).toContainText(
+        '"volume_unit": "L"',
+      );
       await shoot("format");
       await page.getByRole("button", { name: "Save format" }).click();
       await expect(page.getByText("Format saved.")).toBeVisible();
@@ -70,7 +64,7 @@ for (const [width, javaScriptEnabled] of [
     });
 
     test("Home Assistant gets live state and sensors to paste", async ({ page }, info) => {
-      const path = await addHomeAssistant(page, `Live ${suffix}`);
+      const path = await addHomeAssistant(page, `Live ${width}`);
       await page.goto(`${path}/live-state`);
       await page.getByText("Send live state").click();
       await page.getByRole("button", { name: "Save live state" }).click();
@@ -80,8 +74,10 @@ for (const [width, javaScriptEnabled] of [
         await expect(page.getByText(/^On, last sent/u)).toBeVisible({ timeout: 200 });
       }).toPass();
       await page.goto(`${path}/live-state`);
-      await expect(page.getByLabel("For configuration.yaml")).toHaveValue(/tapboard_state/u);
-      if (javaScriptEnabled) await expectNoSidewaysScroll(page);
+      await expect(page.getByRole("textbox", { name: "For configuration.yaml" })).toHaveValue(
+        /tapboard_state/u,
+      );
+      await expectNoSidewaysScroll(page);
       await page.screenshot({ path: info.outputPath("live-state.png"), fullPage: true });
       // Other specs share this taproom: nothing goes on being sent.
       await page.goto(path);

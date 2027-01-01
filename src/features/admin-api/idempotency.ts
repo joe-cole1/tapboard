@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
@@ -18,7 +18,14 @@ const MAX_ENTRIES = 512;
 const MAX_RESPONSE_BYTES = 262_144;
 const UUID = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/iu;
 
-function identity(request: MutationRequest, body: unknown) {
+/**
+ * Mixed into the hash of a request that carries a password or a key, and kept in memory only. The
+ * stored hash can then never be used to guess them. A retry after a restart is refused, so it
+ * can't act twice.
+ */
+const SECRET_HASH_KEY = randomBytes(32);
+
+function identity(request: MutationRequest, body: unknown, hasSecret: boolean) {
   const key = request.headers["idempotency-key"];
   if (typeof key !== "string" || !UUID.test(key)) {
     throw new ApplicationError({
@@ -28,7 +35,8 @@ function identity(request: MutationRequest, body: unknown) {
     });
   }
   const url = new URL(request.url ?? "/", "http://tapboard.local");
-  const requestHash = createHash("sha256")
+  const hash = hasSecret ? createHmac("sha256", SECRET_HASH_KEY) : createHash("sha256");
+  const requestHash = hash
     .update(
       JSON.stringify([
         request.method,
@@ -38,7 +46,7 @@ function identity(request: MutationRequest, body: unknown) {
       ]),
     )
     .digest("hex");
-  return { key: key.toLowerCase(), requestHash };
+  return { key: key.toLowerCase(), requestHash, hasSecret };
 }
 
 function entry(requestHash: string, result: Result) {
@@ -61,7 +69,10 @@ export class AdminIdempotency {
     this.#now = now;
   }
 
-  #lookup(key: string, requestHash: string, now: number): Result | undefined {
+  #lookup(
+    { key, requestHash, hasSecret }: ReturnType<typeof identity>,
+    now: number,
+  ): Result | undefined {
     pruneEntries(this.#database, now);
     const existing = findEntry(this.#database, this.#workspace, key);
     if (existing !== undefined) {
@@ -69,7 +80,9 @@ export class AdminIdempotency {
         throw new ApplicationError({
           category: "conflict",
           code: "idempotency.request_conflict",
-          clientMessage: "This action key was already used for a different request.",
+          clientMessage: hasSecret
+            ? "This may have been saved already. Reload the page and check before you try again."
+            : "This action key was already used for a different request.",
         });
       }
       if (this.#finishing.has(key)) {
@@ -93,11 +106,13 @@ export class AdminIdempotency {
     return undefined;
   }
 
-  run(request: MutationRequest, body: unknown, work: () => Result): Result {
-    const { key, requestHash } = identity(request, body);
+  /** `hasSecret`: the request carries a password or a key. */
+  run(request: MutationRequest, body: unknown, work: () => Result, hasSecret = false): Result {
+    const id = identity(request, body, hasSecret);
+    const { key, requestHash } = id;
     return this.#database.withTransaction(() => {
       const now = this.#now();
-      const replay = this.#lookup(key, requestHash, now);
+      const replay = this.#lookup(id, now);
       if (replay !== undefined) return replay;
       const result = work();
       insertEntry(this.#database, this.#workspace, key, now + TTL_MS, entry(requestHash, result));
@@ -110,11 +125,13 @@ export class AdminIdempotency {
     request: MutationRequest,
     body: unknown,
     work: (record: (result: Result) => void) => Promise<Result>,
+    hasSecret = false,
   ): Promise<Result> {
-    const { key, requestHash } = identity(request, body);
+    const id = identity(request, body, hasSecret);
+    const { key, requestHash } = id;
     const now = this.#now();
     const expiresAt = now + TTL_MS;
-    const replay = this.#database.withTransaction(() => this.#lookup(key, requestHash, now));
+    const replay = this.#database.withTransaction(() => this.#lookup(id, now));
     if (replay !== undefined) return replay;
     this.#finishing.add(key);
     try {
@@ -136,7 +153,9 @@ export function sendMutation(
   request: MutationRequest,
   input: unknown,
   work: () => Result,
+  hasSecret = false,
 ): void {
-  const result = idempotency === undefined ? work() : idempotency.run(request, input, work);
+  const result =
+    idempotency === undefined ? work() : idempotency.run(request, input, work, hasSecret);
   sendJson(response, result.status, result.body);
 }

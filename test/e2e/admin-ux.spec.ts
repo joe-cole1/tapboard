@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { waitForAdminView } from "./helpers.ts";
 
-// Admin UX pass (#192 PR): accent circles, theme cards, the hideable sidebar and the
+// Admin UX pass (#192 PR): accent circles, theme cards and the
 // label/value lists. Default theme choices save live, so the theme test puts them back.
 
 async function signIn(page: Page): Promise<void> {
@@ -57,25 +57,6 @@ test("accent circles keep their own colour on hover and theme cards drive the pr
     expect(await checked("theme")).toBe(original.theme);
     expect(await checked("accent")).toBe(original.accent);
   }
-});
-
-test("the menu button collapses the sidebar on desktop and brings it back", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await signIn(page);
-  await page.goto("/admin/system");
-  const sidebar = page.locator("[data-admin-sidebar]");
-  const menu = page.getByRole("button", { name: "Admin menu", exact: true });
-  await expect(menu).toHaveAttribute("aria-expanded", "true");
-  await menu.click();
-  await expect(sidebar).toBeHidden();
-  await expect(menu).toHaveAttribute("aria-expanded", "false");
-  await expect(menu).toBeFocused();
-  // The choice is remembered across pages.
-  await page.goto("/admin/system");
-  await expect(sidebar).toBeHidden();
-  await menu.click();
-  await expect(sidebar).toBeVisible();
-  await expect(menu).toHaveAttribute("aria-expanded", "true");
 });
 
 test("label/value lists put each value beside its label, and stack on phones", async ({ page }) => {

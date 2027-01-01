@@ -4,7 +4,7 @@ import { expect, test as base } from "@playwright/test";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
 import { colours } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { signInByForm } from "./helpers.ts";
 
 interface TapVisibility {
   readonly tapIds: readonly string[];
@@ -16,7 +16,7 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
     const context = await browser.newContext({ javaScriptEnabled: false });
     const admin = await context.newPage();
     try {
-      await signInForEta(admin);
+      await signInByForm(admin);
       const session = (await (
         await admin.request.get("/api/admin/session")
       ).json()) as AdminSession;
@@ -113,10 +113,10 @@ test("mobile Settings reaches PIN, System and simulation controls from an empty 
     await expect(page).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Fsystem$/u);
     await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
     await expect(page).toHaveURL(/\/admin\/system$/u);
-    await page.getByRole("button", { name: "Admin menu" }).click();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page
-      .getByRole("navigation", { name: "Admin", exact: true })
-      .getByRole("link", { name: "Simulation", exact: true })
+      .getByRole("navigation", { name: "Admin sections" })
+      .getByRole("link", { name: "Sandbox", exact: true })
       .click();
     await expect(page).toHaveURL(/\/admin\/simulator$/u);
     await expect(page.getByRole("switch", { name: "Enable simulation" })).toBeVisible();
