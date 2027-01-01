@@ -178,6 +178,9 @@ test("a party from before tasting links had participants takes its answer on the
   await page.getByRole("button", { name: "Submit answer" }).click();
   await expect(page.getByRole("alert")).toHaveText("Answer at least one question.");
   await bar(page, "Body").getByRole("radio").nth(1).check();
+  await page.context().setOffline(true);
+  await expect(page.getByText("Connection lost. Try again.")).toBeVisible();
+  await page.context().setOffline(false);
   await page.getByRole("button", { name: "Submit answer" }).click();
   await expect(page.getByText("Your answer is in.")).toBeVisible();
   await expect(page.getByText("You can edit your answer")).toBeVisible();

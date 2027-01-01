@@ -221,13 +221,26 @@ test("switching the participant leaves nothing of them on a shared phone, and th
     await page.getByLabel("Overall feedback").fill("Something Ada did not send");
     expect(await draftKeys(page)).toHaveLength(1);
 
-    // While the phone can't reach Tapboard, the participant stays the same one.
+    // A switch that fails leaves nothing on the phone either. The open sheet keeps its text.
     await page.route("**/switch", (route) => route.abort());
     await page.getByText("Switch participant", { exact: true }).click();
     await page.getByRole("button", { name: "Confirm participant switch" }).click();
     await expect(page.getByRole("alert")).toHaveText("Connection lost. Try again.");
-    expect(await draftKeys(page)).toHaveLength(1);
+    expect(await stored(page)).toEqual({});
+    await expect(page.getByLabel("Overall feedback")).toHaveValue("Something Ada did not send");
     await page.unroute("**/switch");
+    // The server switches, but its answer is lost.
+    await page.route("**/switch", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await page.getByRole("button", { name: "Confirm participant switch" }).click();
+    await expect(page.getByRole("button", { name: "Confirm participant switch" })).toBeEnabled();
+    await expect(page.getByRole("alert")).toHaveText("Connection lost. Try again.");
+    await page.unroute("**/switch");
+    await page.goto(link);
+    await expect(page.getByLabel("Display name")).toHaveValue("");
+    await page.getByText("Switch participant", { exact: true }).click();
     await page.getByRole("button", { name: "Confirm participant switch" }).click();
     await expect(page).toHaveURL(/\?switched=1$/u);
     await expect(page.getByLabel("Display name")).toHaveValue("");

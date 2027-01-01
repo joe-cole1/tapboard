@@ -96,6 +96,12 @@ function moveDraft(from: string, to: string): void {
   remove(from);
 }
 
+/** The next participant must not find anything of this one, even if the switch's answer is lost. */
+function forget(scope: string | undefined): void {
+  if (scope) for (const key of keys()) if (key.startsWith(scope)) remove(key);
+  writeProfile(null);
+}
+
 /** The private pages and the older tasting parties, with the forms on them. */
 export function Guest({
   initial,
@@ -118,7 +124,8 @@ export function Guest({
   const { page, failure } = view;
 
   useEffect(() => {
-    const offline = () => setConnection(lost(true).message);
+    // An older tasting party has no drafts.
+    const offline = () => setConnection(lost(page.page !== "party").message);
     const online = () => {
       setConnection("Connection restored. Submit again when ready.");
       setView((shown) => (shown.failure?.isLost ? { ...shown, failure: undefined } : shown));
@@ -187,11 +194,6 @@ export function Guest({
     try {
       const reply = await post(path, fields);
       if ("redirect" in reply) {
-        // The next participant must not find anything of this one.
-        if (page.page === "judging" && page.party.partyScope) {
-          for (const key of keys()) if (key.startsWith(page.party.partyScope)) remove(key);
-          writeProfile(null);
-        }
         main.current!.hidden = true;
         window.location.replace(reply.redirect);
         return false;
@@ -799,7 +801,10 @@ function Judging({ party, sender }: { readonly party: JudgingPage; readonly send
                 <button
                   type="button"
                   class="button button--secondary button--touch"
-                  onClick={() => void sender.send(path + "/switch", { confirm: "1" })}
+                  onClick={() => {
+                    forget(party.partyScope);
+                    void sender.send(path + "/switch", { confirm: "1" });
+                  }}
                 >
                   Confirm participant switch
                 </button>

@@ -98,3 +98,28 @@ void test("a guest prints only their own scoresheet, without the name of a hidde
     });
   }
 });
+
+void test("a failure on a guest's page is in the log, and the guest reads nothing of it", async (context) => {
+  const { admin, database, code, guest, send } = await session(context);
+  const cookie = await guest();
+  database.prepare("ALTER TABLE tasting_parties RENAME TO tasting_parties_gone").run();
+  const failures = [
+    await admin.request("GET", `/party/${code}/print`, { headers: { cookie } }),
+    await send(cookie, "casual", { id: randomUUID(), body: "2" }),
+    await admin.request("POST", `/party/${code}`, {
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
+      body: JSON.stringify({ id: randomUUID(), body: "2" }),
+    }),
+  ];
+  for (const { status, body } of failures) {
+    assert.equal(status, 500);
+    assert.doesNotMatch(body, /tasting_parties|SQLITE/u);
+  }
+  assert.deepEqual(
+    admin.logs
+      .map((line) => JSON.parse(line) as { context?: { operation?: string } })
+      .map(({ context }) => context?.operation)
+      .filter((operation) => operation?.startsWith("tasting_party.")),
+    ["tasting_party.print", "tasting_party.guest", "tasting_party.guest"],
+  );
+});

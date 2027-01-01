@@ -35,6 +35,7 @@ type Dependencies = Pick<
   | "liveUpdates"
   | "canonicalOrigin"
   | "trustedProxies"
+  | "logger"
   | "router"
   | "displayService"
   | "storyService"
@@ -123,6 +124,9 @@ export function registerUnifiedParties(d: Dependencies) {
       livePosition,
     });
   }
+
+  const report = (error: unknown, operation: string) =>
+    reportFailure(error, { operation, ...(d.logger ? { logger: d.logger } : {}) });
 
   function reply(response: ServerResponse, status: number, body: GuestReply | GuestRefusal) {
     response.setHeader("x-robots-tag", "noindex, nofollow");
@@ -498,7 +502,7 @@ export function registerUnifiedParties(d: Dependencies) {
         "The database is busy. Your local draft was kept. Go back and try again.",
       );
     }
-    const failure = reportFailure(error, { operation: "tasting_party.guest" });
+    const failure = report(error, "tasting_party.guest");
     let guest: Guest | undefined;
     try {
       guest = service.guest(code, cookieValues(request).credential);
@@ -610,7 +614,7 @@ export function registerUnifiedParties(d: Dependencies) {
     try {
       print = service.guestPrint(code!, cookieValues(request).credential);
     } catch (error) {
-      const { status, code } = reportFailure(error, { operation: "tasting_party.print" });
+      const { status, code } = report(error, "tasting_party.print");
       const message =
         error instanceof ApplicationError
           ? error.clientMessage

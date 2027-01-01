@@ -73,6 +73,7 @@ export async function adminApp(
   const login = options.existingLogin ?? (await auth.authenticate("1234"));
   assert.ok(login.session);
   assert.ok(login.csrfToken);
+  const logs: string[] = [];
   let router: Pick<Router, "handle"> | undefined;
   const application = createApplication({
     config: {
@@ -87,7 +88,7 @@ export async function adminApp(
     fetchJson:
       options.fetchJson ?? (() => Promise.resolve({ text: '{"liters":12.5,"door":"closed"}' })),
     ...(options.mqttListenMs === undefined ? {} : { mqttListenMs: options.mqttListenMs }),
-    logger: createLogger({ sink: () => undefined }),
+    logger: createLogger({ sink: (line) => logs.push(line) }),
     ...(options.createOutboundRuntime === undefined
       ? {}
       : { createOutboundRuntime: options.createOutboundRuntime }),
@@ -179,6 +180,8 @@ export async function adminApp(
     return { status: reply.status, body: JSON.parse(reply.body) as ActionReply };
   }
   return {
+    /** What the application logged, one JSON text for each entry. */
+    logs,
     async stopForRestart() {
       await application.stop();
       return { session: login.session!, csrfToken: login.csrfToken! };

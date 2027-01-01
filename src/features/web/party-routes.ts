@@ -31,6 +31,7 @@ type Dependencies = Pick<
   | "liveUpdates"
   | "publicShell"
   | "canonicalOrigin"
+  | "logger"
   | "displayService"
   | "storyService"
   | "tastingPartyService"
@@ -341,7 +342,10 @@ export function registerPartyRoutes(
         }
       }
       if (isJson) {
-        const { status } = reportFailure(error, { operation: "tasting_party.guest" });
+        const { status } = reportFailure(error, {
+          operation: "tasting_party.guest",
+          ...(d.logger ? { logger: d.logger } : {}),
+        });
         return refuse(status, message, feedback[message]);
       }
       redirect(response, path + "?feedback=" + message);
