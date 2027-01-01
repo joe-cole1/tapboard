@@ -1,9 +1,12 @@
 /// <reference lib="dom" />
 
 import { devices, expect, test, type Page } from "@playwright/test";
+import type { BeverageListView } from "../../src/shared/web/admin-beverages.ts";
 import {
   adminMutationHeaders,
+  createBeverageFixture,
   createTapFixture,
+  deleteBeverageFixture,
   logOut,
   retireTapFixture,
   signIn,
@@ -418,8 +421,31 @@ test("on a phone the menu opens from the header, and choosing a page closes it",
 test("everything to press on an Admin page is at least 48px high", async ({ page }) => {
   await signIn(page);
   const id = await createTapFixture(page, 9176);
+  const beverage = await createBeverageFixture(page, { name: "Large Buttons" });
+  // No Brewfather account answers here, so its batches are added to the page's own data.
+  await page.route("**/api/admin/beverages/views/list*", async (route) => {
+    const response = await route.fetch();
+    const view = (await response.json()) as BeverageListView;
+    const batch = { sourceBatchId: "b1", name: "Batch", number: "1", status: "Fermenting" };
+    const coming = {
+      brewing: [],
+      readyToKeg: [],
+      readyToKegMore: 0,
+      candidates: [{ ...batch, style: null }],
+      notOffered: [],
+    };
+    await route.fulfill({ response, json: { ...view, coming } });
+  });
   try {
-    for (const path of ["", "/taps", "/taps/new", `/taps/${id}/identity`, `/taps/${id}/sensors`]) {
+    for (const path of [
+      "",
+      "/taps",
+      "/taps/new",
+      `/taps/${id}/identity`,
+      `/taps/${id}/sensors`,
+      "/beverages",
+      `/beverages/${beverage}/presentation`,
+    ]) {
       await page.goto(`/admin${path}`);
       await expect(
         page.getByRole("status").filter({ hasText: /^(?:Loading|Checking)/u }),
@@ -436,8 +462,18 @@ test("everything to press on an Admin page is at least 48px high", async ({ page
           .filter(([, height]) => height < 47.5),
       );
       expect(small, path).toEqual([]);
+      if (path !== "/beverages") continue;
+      const mystery = page.getByRole("checkbox", { name: "Keep Batch a mystery" });
+      const box = await mystery.evaluate((tick: HTMLInputElement) => {
+        const { width, height } = tick.labels![0]!.getBoundingClientRect();
+        return { width, height };
+      });
+      expect(box.height).toBeGreaterThanOrEqual(48);
+      expect(box.width).toBeGreaterThanOrEqual(48);
     }
   } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await deleteBeverageFixture(page, beverage, "Large Buttons");
     await retireTapFixture(page, id);
   }
 });

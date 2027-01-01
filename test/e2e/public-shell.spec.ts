@@ -20,6 +20,10 @@ test("the wall display routes with the keyboard, focuses main, and honors reduce
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(path + "$", "u"));
   await expect(main).toBeFocused();
+  // A script moved the focus there, so the page has no ring around it. The controls keep theirs.
+  await expect(main).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Tab");
+  await expect(page.locator(":focus")).toHaveCSS("outline-style", "solid");
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toBeVisible();
   const story = (await (await page.request.get(`/api/public${path}`)).json()) as {
@@ -399,4 +403,60 @@ test("a page that met another build goes on when its own build is back", async (
   await expect(page.getByRole("heading", { name: "Loaded anew" })).toBeVisible();
   renamed = "Changed later";
   await expect(page.getByRole("heading", { name: "Changed later" })).toBeVisible();
+});
+
+test("the keyboard leaves the PIN's dots, and a click on them goes to the field", async ({
+  page,
+}) => {
+  await page.goto("/admin/login");
+  const pin = page.getByRole("textbox", { name: "Admin PIN" });
+  await expect(pin).toBeVisible();
+  await page.getByRole("button", { name: "1", exact: true }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(pin).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("link", { name: "Return to site" })).toBeFocused();
+  await page.getByRole("group", { name: "PIN digits" }).click();
+  await expect(pin).toBeFocused();
+});
+
+test("the not-found page has a Settings button as large as the other guest pages", async ({
+  page,
+}) => {
+  await page.goto("/nothing-here");
+  const settings = page.getByRole("link", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  expect((await settings.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+});
+
+test("the beers that come next pass by at 18 pixels a second", async ({ page, request }) => {
+  const response = await request.get("/");
+  const html = await response.text();
+  const initial = publicBootstrap(html);
+  const { data } = initial;
+  if (data.page !== "dashboard") throw new Error("Expected the dashboard shell.");
+  const items = Array.from({ length: 12 }, (_, index) => ({
+    ...data.dashboard.onDeck.items[0]!,
+    fillId: `fill-${index}`,
+    name: `A beer with quite a long name ${index}`,
+  }));
+  const dashboard = { ...data.dashboard, onDeck: { ...data.dashboard.onDeck, items } };
+  await page.route(response.url(), (route) =>
+    route.fulfill({
+      response,
+      body: html.replace(bootstrapJson(initial), () =>
+        bootstrapJson({ ...initial, data: { ...data, dashboard } }),
+      ),
+    }),
+  );
+  await page.route("**/api/public/events?*", (route) => route.abort());
+  await page.clock.install();
+  await page.goto("/");
+  const coming = page.getByRole("group", { name: "Coming up" });
+  await expect(page.getByRole("button", { name: "Pause scrolling" })).toBeVisible();
+  const before = await coming.evaluate((node) => node.scrollLeft);
+  await page.clock.runFor(2_000);
+  const moved = (await coming.evaluate((node) => node.scrollLeft)) - before;
+  expect(moved).toBeGreaterThan(30);
+  expect(moved).toBeLessThan(40);
 });

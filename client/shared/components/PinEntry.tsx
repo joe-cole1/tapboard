@@ -26,11 +26,9 @@ export function PinEntry() {
       <div
         class="pin-indicators"
         data-pin-indicators
-        tabIndex={0}
         role="group"
         aria-label="PIN digits"
         data-input-focused={focused}
-        onFocus={() => input.current?.focus()}
         onClick={() => input.current?.focus()}
       >
         {[0, 1, 2, 3].map((digit) => (

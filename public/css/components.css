@@ -1422,10 +1422,6 @@
     max-inline-size: 64rem;
   }
 
-  .party-presentation:focus {
-    outline: none;
-  }
-
   .party-presentation h1 {
     font-size: clamp(2rem, 6vw, 4rem);
   }
