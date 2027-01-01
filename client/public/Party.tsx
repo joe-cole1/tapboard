@@ -508,7 +508,7 @@ function Scoring({
   const sheet = useSheet(editor, kept, keep);
   const submit = async () => {
     const values = sheet.typed();
-    keep(values);
+    keep(sheet.keepable(values));
     const isOpen = await sender.send(
       path + "/scoring",
       {
@@ -522,7 +522,7 @@ function Scoring({
     // A first sheet keeps its ID, because only that one can recover a lost answer.
     if (isOpen && party.receipt) {
       submissionId.current = actionKey();
-      keep(values);
+      keep(sheet.keepable(values));
     }
   };
   return (

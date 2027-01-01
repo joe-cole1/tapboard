@@ -192,6 +192,12 @@ test("a cleared judge profile stays gone, and a refused field says what is wrong
     await expect(email).toHaveValue("judge@home.test");
     await aroma(page).fill("4");
     expect(JSON.stringify(await stored(page))).not.toMatch(PROFILE);
+    // Nor does a submission that the server refuses.
+    await judge.fill("   ");
+    await submitSheet(page);
+    await expect(judge).toHaveAccessibleDescription("Complete this field.");
+    expect(JSON.stringify(await stored(page))).not.toMatch(PROFILE);
+    await judge.fill("");
     await page.reload();
     await expect(aroma(page)).toHaveValue("4");
     await expect(page.getByLabel("Overall feedback")).toHaveValue("Scored 3 throughout");
