@@ -42,7 +42,7 @@ TAPBOARD_PUBLISH_ADDRESS=192.168.1.50
 TAPBOARD_EXTERNAL_ORIGIN=http://192.168.1.50:3005
 ```
 
-To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
+To try Tapboard without hardware, sign in, open **Admin → Sandbox**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
 [Operations](docs/operations.md#deploy-with-compose) shows how to update, back up, go back, and use HTTPS. To run Tapboard from its source code instead, see [Development](docs/development.md).
 
@@ -105,14 +105,14 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **Filters and message formats.** Each connection chooses which Taps, Equipment, events and warnings it gets. A webhook gets Tapboard's standard JSON, the same with names, a Discord message, or JSON you write yourself, with ready-made templates for ntfy, Gotify and Brewfather.
 - **Messages for your phone.** Each event is one plain sentence with an icon, such as "Tap 2 (Galaxy Pale) is low: 19% left.", and a keg is announced as low, almost empty or empty soon only once. Each connection can have quiet hours, in which only real problems arrive.
 - **Slow leaks.** A warning when a keg loses a small glass of beer two nights in a row and nobody poured.
-- **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
+- **System administration.** **System** has readiness, storage and delivery counts, default values, units, and sign-in; **Activity log** has what happened, Admin sessions, and retention. Both are under **Admin → Hardware & Settings**; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).
 
 Admin error messages carry a reference that matches one sanitized event in the server log; [operations](docs/operations.md#diagnose-failures) explains the connectivity indicator and diagnostics.
 
 ## Documentation
 
-- [Operations](docs/operations.md): production Compose, reverse proxy, PIN and key, backup and restore, Simulation, System and Logs, diagnostics.
+- [Operations](docs/operations.md): production Compose, reverse proxy, PIN and key, backup and restore, Simulation, System and the Activity log, diagnostics.
 - [Development](docs/development.md): running from source, tests, the development container, and pull requests.
 - [Architecture](docs/architecture.md): the current design.
 - [Telemetry clients](docs/telemetry-clients.md) and the contracts [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json) and [`openapi/json-webhook-v1.json`](openapi/json-webhook-v1.json): sending readings; and [`openapi/state-v1.json`](openapi/state-v1.json): reading the current state; and [`openapi/maintenance-v1.json`](openapi/maintenance-v1.json): logging a cleaning.

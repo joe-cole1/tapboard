@@ -120,7 +120,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - `apiClient` coalesces concurrent `401` responses into **one** inline PIN re-unlock modal. On `403` (`csrf.invalid`), it refreshes `GET /api/admin/session` once and retries cleanly.
   - **Session activity (PR 4.2 follow-up):** saves and opening another Admin page extend the inactivity deadline. The client reports navigation with `POST /api/admin/session`. GET views and live refreshes never extend it, so an unattended tablet still locks.
   - When locked, the PIN overlay renders as a **fully opaque curtain** covering/unmounting Admin data (`inert` background) so guests standing near the wall tablet cannot read Mystery tap names or Admin settings.
-  - **Drafts across a lock (PR 4.2 follow-up):** the lock removes the page, and typed values wait in that tab's memory only. After the PIN they return to the same form as unsaved edits. Opening another page, switching workspace or reloading discards them.
+  - **Drafts across a lock (PR 4.2 follow-up):** the lock removes the page, and typed values wait in that tab's memory only. After the PIN they return to the same form as unsaved edits. Opening another page, switching workspace or reloading discards them. Passwords, access tokens, secret header values, API keys and PINs are never kept this way: the lock drops them, and the page says so.
   - **BJCP scoresheets (PR 4.4 exception):** a sheet takes long to fill in, so an unfinished solo or host scoresheet and the remembered judge profile stay in the browser's `localStorage`. They survive a reload, a lock and a closed tab. A sheet is removed when it is saved or discarded, or 30 days after its last change. If two tabs left one each for the same scoresheet, the one typed over the newer revision opens, and saving or discarding it removes both. No other form stores what was typed.
   - **This display (PR 4.5 exception):** one browser's own theme, font, accent, units, serving temperature and layout stay in its `localStorage`, under one key for Live and one for Simulation. They belong to one screen by design, hold nothing private, and are applied before the first paint.
 - **Concurrent Edits (PR 4.2 follow-up):**
@@ -128,9 +128,13 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - A form merges each field three ways: what it last synced, what the server has now, and what the control holds. An untouched field follows the server. An edited field stays. When both changed the same field, the form pauses autosave, shows the other value and lets the operator save or keep the other change.
   - A refused autosave merges the newer view and retries once the fields no longer conflict. PRs 4.4–4.6 reuse `client/admin/form-fields.ts` and the shared form in `client/admin/forms.tsx`.
   - The stale-revision `409` carries `{ current, revision }` with only the fields the form already shows. Existing `/api/admin/*` routes still accept a request without a revision, so that their clients keep working. The form actions require one.
+  - **Settings without a stored revision (PR 4.6):** default values, tasting defaults, guest access, retention, a destination's settings and Brewfather's account use the values the form shows as their revision, so no table changes.
   - **Undo and leaving (PR 4.3):** a self-saving form offers Undo for eight seconds, as a normal save against the current revision. A page with an unsaved edit asks before it is left.
 - **Idempotency Keys on Non-Idempotent Mutations:**
   - Kick, Swap, Undo, Create Fill/Keg/Beverage/Tap, Manual Pour, Line/Keg Cleaned, and BJCP Publish require an `Idempotency-Key` header (client-generated UUID per user action). Server stores `(workspace, key, request_hash, status, response_json)` in a bounded SQLite table (short TTL, e.g., 10 min) so timed-out retries never double-kick or create duplicate fills.
+  - **Keys shown once (PR 4.6):** the table never holds a new key. The reply to the request that made it carries the key, with `cache-control: no-store`, and the stored reply says only that it exists. A retry after a lost reply makes no second key and says to replace the first. The page holds the key in memory, so a reload, a lock or leaving drops it. It is in no address, log or Activity entry.
+  - **Requests that carry a secret (PR 4.6):** `request_hash` is an HMAC whose random key lives only in the process, because a plain hash of a short secret can be reversed. After a restart such a retry is refused.
+  - **The Admin PIN (PR 4.6):** changing it has a route of its own, which stores neither its request nor its reply. Wrong current PINs count toward the sign-in limit.
 - **Live / Simulation Workspace Isolation:**
   - Switching workspace aborts all in-flight `AbortController` fetches, closes and reconnects SSE, and resets the `@preact/signals` store.
   - Every `/api/admin/*` mutation includes `X-Tapboard-Workspace: live | simulation`. Server rejects any mismatch with `409 Conflict` (`workspace.mismatch`).
@@ -171,7 +175,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - Full keyboard operability, Escape-to-close dialogs/overlays, `prefers-reduced-motion` compliance, and `≥ 48px` minimum touch targets on wall-tablet controls.
 - **CI-Enforced Total JS Bundle Budgets (`scripts/check-bundle-size.ts`):**
   - `client/public` initial load (gzipped total JS): **≤ 45 KB target / 50 KB hard cap**.
-  - `client/admin` core initial load (gzipped total JS, excluding lazy-loaded studios): **≤ 85 KB target / 100 KB hard cap**. Heavy 3.x studios (Pour-Replay Diagnostics, Display Studio, Insights) code-split via dynamic `import()`.
+  - `client/admin` core initial load (gzipped total JS, excluding lazy-loaded studios): **≤ 85 KB target / 100 KB hard cap**. Display Studio, Connections, Equipment, System, the Activity log and Simulation load by dynamic `import()` when they are opened, and so will the heavy 3.x studios (Pour-Replay Diagnostics, Insights).
 
 ## Consequences
 

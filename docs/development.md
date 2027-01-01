@@ -44,11 +44,11 @@ The server, shared and client configs use NodeNext, ES2024-only and Bundler with
 
 ## Admin console and JSON requests
 
-Open `/admin` after signing in. Home, Taps, Beverages, Keg Room and Kegs run in the console. The other sections link to their current Eta pages. Signed-in phone tags use the console directly. The Sandbox links to the current Simulator and can switch the active workspace.
+Open `/admin` after signing in. Every Admin page and the signed-in phone tags run in the console. **Sandbox** opens the simulator, which also switches the active workspace.
 
 Use `GET /api/admin/session` to obtain the current workspace and CSRF token. Admin JSON mutations send the session cookie, canonical Origin, `X-CSRF-Token`, and `X-Tapboard-Workspace`. The inline PIN unlock uses Origin and workspace validation with the same throttled authentication as the sign-in form. `POST /api/admin/session` counts as activity and extends the sign-in; the client sends it when the operator opens another page. GET requests never extend it. An expired session returns `401`, an invalid token returns `403 csrf.invalid`, and a stale workspace returns `409 workspace.mismatch`. JSON errors use `{ error: { code, message, ... } }`, with field errors, current state, a revision, or a retry delay where applicable.
 
-Use one UUID version 4 `Idempotency-Key` per create, kick, swap, cleaning, On Deck move or scale-check step. Keep the key and request body when retrying the action. The same request replays its stored response for ten minutes. A different request with the same key returns `409 idempotency.request_conflict`. The workspace database keeps up to 512 unexpired replies. After a kick commits, a retry can recover the committed local result even if Brewfather completion was interrupted.
+Use one UUID version 4 `Idempotency-Key` per create, remove, kick, swap, cleaning, On Deck move, scale-check step, connection Test, key replacement or delivery retry. Keep the key and request body when retrying the action. The same request replays its stored response for ten minutes. A different request with the same key returns `409 idempotency.request_conflict`. The workspace database keeps up to 512 unexpired replies. A new key is never one of them: a retry of an action that made one says that it exists, without it. After a kick commits, a retry can recover the committed local result even if Brewfather completion was interrupted.
 
 ## Checks and tests
 
@@ -95,7 +95,7 @@ Flavor tools: `node scripts/flavor-resolve.ts <fermentables|hops|yeasts|miscs> "
 
 ## Public frontend
 
-Run `npm run build:client` before starting Node from a checkout. The Tapboard, Brew Story, guest tasting and Admin PIN pages require JavaScript. The remaining Admin pages use Eta. For hot reload, run the Vite proxy as described in [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md#7-local-dev-proxy-distroless-docker-accessibility-testing-and-bundle-budgets).
+Run `npm run build:client` before starting Node from a checkout. Every page requires JavaScript, except the BJCP print sheet and the plain not-found page, which the server renders with Eta. For hot reload, run the Vite proxy as described in [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md#7-local-dev-proxy-distroless-docker-accessibility-testing-and-bundle-budgets).
 
 The public Story API returns `likes` as a count and retains the deprecated `sensory` compatibility field through `v3.0.0`. Use Admin Tap History or the Keg Room fill page to see pour history.
 

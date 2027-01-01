@@ -104,6 +104,84 @@ test("the server's answer stands beside its field, and Save shows only while a s
   }
 });
 
+/** Holds the first save until `release`, and lists the notes that each save sent. */
+async function holdFirstSave(page: Page, id: string) {
+  const held = Promise.withResolvers<void>();
+  const sent: string[] = [];
+  await page.route(`**/api/admin/taps/${id}/actions/*`, async (route) => {
+    sent.push((route.request().postDataJSON() as { notes: string }).notes);
+    if (sent.length === 1) await held.promise;
+    await route.continue();
+  });
+  return { sent, release: held.resolve };
+}
+
+test("an edit that returns to what is being saved sends nothing more", async ({ page }) => {
+  await signIn(page);
+  const id = await createTapFixture(page, 9197);
+  const { sent, release } = await holdFirstSave(page, id);
+  try {
+    await page.goto(`/admin/taps/${id}/identity`);
+    const notes = notesOf(page);
+    for (const text of ["On its way", "Something else", "On its way"]) {
+      await notes.fill(text);
+      await notes.blur();
+      await expect.poll(() => sent).toEqual(["On its way"]);
+    }
+    release();
+    await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+    expect(sent).toEqual(["On its way"]);
+    await expect(notes).toHaveValue("On its way");
+    expect(await savedNotes(page, id)).toBe("On its way");
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await retireTapFixture(page, id);
+  }
+});
+
+test("a correction typed behind a refused save is saved, and Undo skips what was refused", async ({
+  page,
+}) => {
+  await signIn(page);
+  const id = await createTapFixture(page, 9198);
+  const { sent, release } = await holdFirstSave(page, id);
+  const tooLong = "x".repeat(5_000);
+  try {
+    await page.goto(`/admin/taps/${id}/identity`);
+    const notes = notesOf(page);
+    const undo = page.getByRole("button", { name: "Undo" });
+    await expect(notes).toBeVisible();
+    await notes.evaluate((area: HTMLTextAreaElement) => area.removeAttribute("maxlength"));
+    await notes.fill(tooLong);
+    await notes.blur();
+    await expect.poll(() => sent.length).toBe(1);
+    await notes.fill("Corrected");
+    await notes.blur();
+    release();
+    await expect.poll(() => savedNotes(page, id)).toBe("Corrected");
+    expect(sent).toEqual([tooLong, "Corrected"]);
+    await expect(undo).toBeVisible();
+    await expect(notes).not.toHaveAttribute("aria-invalid");
+
+    // A save that is refused offers no Undo, and the next one goes back to what was saved.
+    await notes.fill(tooLong);
+    await notes.blur();
+    await expect(notes).toHaveAttribute("aria-invalid", "true");
+    await expect(undo).toHaveCount(0);
+    await notes.fill("Next");
+    await notes.blur();
+    await expect.poll(() => savedNotes(page, id)).toBe("Next");
+    await undo.click();
+    await expect(notes).toHaveValue("Corrected");
+    await expect.poll(() => savedNotes(page, id)).toBe("Corrected");
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await retireTapFixture(page, id);
+  }
+});
+
 test("a refused Add Tap keeps what was typed and moves to the field", async ({ page }) => {
   await signIn(page);
   await page.goto("/admin/taps/new");

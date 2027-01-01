@@ -712,7 +712,7 @@ function Latest({ latest, isRemoved }: { latest: LatestView; isRemoved: boolean 
           <p>
             {isMapped
               ? "The last message had none of the mapped fields. It had these:"
-              : "The last message had these fields. Edit the mapping to choose what they mean."}
+              : `The last message had these fields.${isRemoved ? "" : " Edit the mapping to choose what they mean."}`}
           </p>
           {shape.length === 0 ? (
             <p class="muted">None: it was empty.</p>

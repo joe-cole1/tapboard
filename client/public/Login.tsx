@@ -1,16 +1,12 @@
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { useRef } from "preact/hooks";
 import type { LoginPageData } from "../../src/shared/web/bootstrap.ts";
 import { PinEntry } from "../shared/components/PinEntry.tsx";
 
 export function Login({ siteName, next, error, notice }: LoginPageData) {
   const submitting = useRef(false);
-  useLayoutEffect(() => {
-    document.body.classList.add("admin-shell--js");
-    return () => document.body.classList.remove("admin-shell--js");
-  }, []);
   return (
     <>
-      <header class="admin-header admin-login-header">
+      <header class="admin-header">
         <a class="admin-brand" href="/">
           {siteName}
         </a>

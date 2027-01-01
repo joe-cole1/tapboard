@@ -309,7 +309,7 @@ export function EventFields({ events }: { events: readonly Tick[] }) {
       <legend>Events</legend>
       <div class="outbound-subscription-groups">
         {EVENT_GROUPS.map(([title, from, to]) => (
-          <section key={title} aria-label={title}>
+          <div key={title} role="group" aria-label={title}>
             <p class="outbound-subscription-group__title">{title}</p>
             <div class="auto-grid auto-grid--md">
               {events.slice(from, to).map(({ name, label, checked }) => (
@@ -318,7 +318,7 @@ export function EventFields({ events }: { events: readonly Tick[] }) {
                 </Toggle>
               ))}
             </div>
-          </section>
+          </div>
         ))}
       </div>
     </fieldset>

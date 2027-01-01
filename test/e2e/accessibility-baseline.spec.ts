@@ -139,7 +139,7 @@ function auditPage(focus: boolean): { problems: string[]; texts: number; rings: 
       .slice(0, 24);
     return `${element.tagName.toLowerCase()}${classes.join("")}${data.join("")}${text ? ` "${text}"` : ""}`;
   };
-  // Off-screen (a closed drawer) and visually hidden (1px) elements are not shown.
+  // Off-screen and visually hidden (1px) elements are not shown.
   const shown = (element: Element): boolean => {
     const rect = element.getBoundingClientRect();
     return (

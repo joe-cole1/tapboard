@@ -434,7 +434,6 @@ export type RenderTapDetailDependencies = Pick<
 export type RequireSystemServiceDependencies = Pick<WebRouteDependencies, "systemService">;
 export type BrewfatherPathDependencies = Pick<WebRouteDependencies, "beverageService">;
 export type RequireOutboundServiceDependencies = Pick<WebRouteDependencies, "outboundService">;
-export type RenderAdminDependencies = Pick<WebRouteDependencies, "displayService" | "renderer">;
 export type RegisterConnectionMappingDependencies = Pick<
   WebRouteDependencies,
   | "authService"

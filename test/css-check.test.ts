@@ -407,3 +407,33 @@ void test("checks TSX class use, CSSOM styles and bundled stylesheets", () => {
     ["inline-style", "inline-style", "colour-literal", "important"],
   );
 });
+
+void test("components use classes through a shared constant, a condition and a modifier from data", () => {
+  const css = (selector: string) => `${selector} { color: var(--text); }`;
+  const violations = checkCss({
+    stylesheets: [
+      {
+        path: "public/css/components.css",
+        text: `@layer components { ${[".button", ".button--danger", ".button--gone", ".badge", ".badge--muted"].map(css).join("\n")} }`,
+      },
+    ],
+    generatedStylesheets: [],
+    scripts: [],
+    views: [],
+    components: [
+      {
+        path: "client/example.tsx",
+        text: `export const danger = "button button--danger";
+          const bare = "button button--missing";
+          <span class={badge.tone ? \`badge badge--\${badge.tone}\` : "badge"} />`,
+      },
+    ],
+  });
+  assert.deepEqual(
+    violations.map(({ rule, path, line }) => ({ rule, path, line })),
+    [
+      { rule: "undefined-class", path: "client/example.tsx", line: 2 },
+      { rule: "unused-selector", path: "public/css/components.css", line: 3 },
+    ],
+  );
+});

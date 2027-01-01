@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { waitForAdminView } from "./helpers.ts";
 
-// Admin UX pass (#192 PR): accent circles, theme cards, the hideable sidebar and the
+// Admin UX pass (#192 PR): accent circles, theme cards and the
 // label/value lists. Default theme choices save live, so the theme test puts them back.
 
 async function signIn(page: Page): Promise<void> {

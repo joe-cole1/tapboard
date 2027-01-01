@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 
+import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import type { ConnectionsView } from "../../src/shared/web/admin-connections.ts";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
@@ -106,6 +107,45 @@ test("a new key shows once: not after a reload, a lock or a lost reply", async (
   expect(await page.content()).not.toContain(replaced);
 
   for (const { href } of await named(page, "Once by")) await removeConnection(page, href);
+});
+
+test("a new scale's sample command is accepted, and sends no keg level", async ({ page }) => {
+  await signIn(page);
+  const fixture = await createTapFixture(page, 9303);
+  try {
+    await page.goto("/admin/connections/new/scale");
+    await page.getByLabel("Name").fill("Sample command scale");
+    await page.getByRole("button", { name: "Add scale or sensor" }).click();
+    const command = (await page.getByRole("group", { name: "Example" }).innerText())
+      // As the page says for another Tap.
+      .replace("/taps/1", "/taps/9303");
+    await page.goto(`/admin/taps/${fixture}/sensors`);
+    await page
+      .getByRole("group", { name: /^Temperature and pressure/u })
+      .getByLabel("First choice")
+      .selectOption({ label: "Sample command scale" });
+    await expect(page.getByText("Sources saved.")).toBeVisible();
+
+    // The shell expands the command as it would for the operator; only curl is replaced.
+    const sent = execFileSync("sh", ["-c", `curl() { printf '%s\\n' "$@"; }\n${command}`])
+      .toString()
+      .trim()
+      .split("\n");
+    const after = (option: string) => sent[sent.indexOf(option) + 1]!;
+    const headers = sent.filter((_, index) => sent[index - 1] === "--header");
+    const response = await page.request.fetch(after("POST"), {
+      method: after("--request"),
+      headers: Object.fromEntries(
+        headers.map((header) => header.split(": ", 2) as [string, string]),
+      ),
+      data: after("--data"),
+    });
+    expect(await response.json()).toMatchObject({ outcome: "accepted" });
+    const body = JSON.parse(after("--data")) as { readings: { metric: string }[] };
+    expect(body.readings.map(({ metric }) => metric)).toEqual(["temperature"]);
+  } finally {
+    await retireTapFixture(page, fixture);
+  }
 });
 
 test("a new version of Tapboard never reloads the page while a key shows", async ({ page }) => {
@@ -410,7 +450,7 @@ test("the list says when it is empty or nothing matches, and each kind says what
     ["System", 1],
   ] as const)
     await expect(
-      page.getByRole("region", { name: group, exact: true }).getByRole("switch"),
+      page.getByRole("group", { name: group, exact: true }).getByRole("switch"),
     ).toHaveCount(count);
   await expect(page.getByRole("button", { name: "Add header" })).toHaveCount(0);
   await page.goto("/admin/connections/no-such-connection");

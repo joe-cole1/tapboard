@@ -4,7 +4,7 @@ import { expect, test as base } from "@playwright/test";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
 import { colours } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { signInByForm } from "./helpers.ts";
 
 interface TapVisibility {
   readonly tapIds: readonly string[];
@@ -16,7 +16,7 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
     const context = await browser.newContext({ javaScriptEnabled: false });
     const admin = await context.newPage();
     try {
-      await signInForEta(admin);
+      await signInByForm(admin);
       const session = (await (
         await admin.request.get("/api/admin/session")
       ).json()) as AdminSession;

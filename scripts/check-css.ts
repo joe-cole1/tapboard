@@ -605,26 +605,43 @@ function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
     if (literal !== undefined)
       report("colour-literal", start, `\`${literal}\` is a colour literal; use a CSS token`);
   };
+  const classExpression = (expression: ESTree.Expression, row: number): void => {
+    if (expression.type === "ConditionalExpression") {
+      classExpression(expression.consequent, row);
+      classExpression(expression.alternate, row);
+      return;
+    }
+    const text = file.text.slice(expression.start, expression.end);
+    classTokens(
+      expression.type === "TemplateLiteral"
+        ? readTemplate(text, 1, "`").template
+        : { text: EXPRESSION_MARK, expressions: [text] },
+      file.path,
+      row,
+      markup,
+    );
+  };
   const classAttribute = (attribute: ESTree.JSXAttribute): void => {
     const value = attribute.value;
-    if (!value) return;
     const row = line(attribute.start);
-    if (value.type === "Literal" && typeof value.value === "string")
+    if (value?.type === "Literal" && typeof value.value === "string")
       classTokens({ text: value.value, expressions: [] }, file.path, row, markup);
-    if (value.type !== "JSXExpressionContainer" || value.expression.type === "JSXEmptyExpression")
-      return;
-    const text = file.text.slice(value.expression.start, value.expression.end);
-    if (value.expression.type === "TemplateLiteral") {
-      const { template } = readTemplate(text, 1, "`");
-      classTokens(template, file.path, row, markup);
-    } else {
-      classTokens({ text: EXPRESSION_MARK, expressions: [text] }, file.path, row, markup);
-    }
+    if (value?.type === "JSXExpressionContainer" && value.expression.type !== "JSXEmptyExpression")
+      classExpression(value.expression, row);
   };
 
   const parsed = parseSync(file.path, file.text);
   for (const error of parsed.errors) report("invalid-tsx", 0, error.message);
   new Visitor({
+    // Button classes that components share, such as `export const danger = "button button--danger"`.
+    VariableDeclarator({ init }) {
+      if (
+        init?.type === "Literal" &&
+        typeof init.value === "string" &&
+        /^button\s/u.test(init.value)
+      )
+        classTokens({ text: init.value, expressions: [] }, file.path, line(init.start), markup);
+    },
     JSXOpeningElement(element) {
       const tag = element.name.type === "JSXIdentifier" ? element.name.name : undefined;
       if (tag === "style")

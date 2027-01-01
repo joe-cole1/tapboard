@@ -55,7 +55,7 @@ test("Kegs belong to Equipment, name themselves and have at most one main button
     await page.getByRole("main").getByRole("link", { name: "Equipment" }).click();
     await expect(page).toHaveURL(KEGS);
     const rail = page.getByRole("navigation", { name: "Admin sections" });
-    await expect(rail.locator('[aria-current="page"]')).toHaveText("Hardware & Settings");
+    await expect(rail.locator('[aria-current="page"]')).toHaveText("Equipment");
 
     const found: string[] = [];
     for (const [path, title, heading] of [
@@ -67,7 +67,7 @@ test("Kegs belong to Equipment, name themselves and have at most one main button
       await page.goto(path);
       await waitForAdminView(page);
       await expect(page.locator("main h1"), path).toHaveText(heading);
-      await expect(rail.locator('[aria-current="page"]')).toHaveText("Hardware & Settings");
+      await expect(rail.locator('[aria-current="page"]')).toHaveText("Equipment");
       if (!(await page.title()).startsWith(`${title} · `))
         found.push(`${path} is titled ${await page.title()}`);
       const levels = await page
@@ -85,7 +85,7 @@ test("Kegs belong to Equipment, name themselves and have at most one main button
     }
     expect(found).toEqual([]);
 
-    // The switch goes both ways, also from the page that is still rendered by the server.
+    // The switch goes both ways, from either page.
     await page.goto(KEGS);
     const tabs = page.getByRole("navigation", { name: "Equipment pages" });
     await tabs.getByRole("link", { name: "Other equipment" }).click();

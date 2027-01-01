@@ -3,10 +3,10 @@
 import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
 
 import { refreshMeasuredTap, saveLive } from "./helpers.ts";
-import { adminMutationHeaders, signInForEta, waitForAdminView } from "./helpers.ts";
+import { adminMutationHeaders, signInByForm, waitForAdminView } from "./helpers.ts";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
-  if (options.manualSubmit) return signInForEta(page);
+  if (options.manualSubmit) return signInByForm(page);
   await page.goto("/admin/login");
   await expect(page).toHaveURL(/\/admin\/login$/u);
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");

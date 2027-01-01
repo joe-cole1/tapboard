@@ -184,3 +184,17 @@ test("the sign-in card ends under its button", async ({ page }) => {
     expect(below, `space under the button at ${height}px`).toBeLessThan(48);
   }
 });
+
+test("the sign-in page's header runs across the top, with the card under it", async ({ page }) => {
+  for (const width of [375, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/admin/login");
+    const card = (await page.locator("main").boundingBox())!;
+    const header = (await page.getByRole("banner").boundingBox())!;
+    expect(header.width, `at ${width}px`).toBeGreaterThanOrEqual(width - 1);
+    expect(header.height, `at ${width}px`).toBeLessThan(160);
+    expect(card.y, `at ${width}px`).toBeGreaterThanOrEqual(header.y + header.height);
+    // The card sits in the middle.
+    expect(Math.abs(card.x + card.width / 2 - width / 2), `at ${width}px`).toBeLessThan(2);
+  }
+});

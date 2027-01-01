@@ -3,12 +3,12 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
 
-import { closeCurrentWar, saveLive, signInForEta, startWar } from "./helpers.ts";
+import { closeCurrentWar, saveLive, signInByForm, startWar } from "./helpers.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
-  if (options.manualSubmit) return signInForEta(page);
+  if (options.manualSubmit) return signInByForm(page);
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
   await expect(page).toHaveURL(/\/admin$/u);

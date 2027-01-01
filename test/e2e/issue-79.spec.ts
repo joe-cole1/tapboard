@@ -109,6 +109,8 @@ test("Issue 79 outbound settings and switches save live without leaving the page
   await expect(
     page.getByRole("heading", { level: 1, name: "Issue 79 live webhook" }),
   ).toBeVisible();
+  // The message that came with the address is taken out of it.
+  await expect(page).not.toHaveURL(/notice=/u);
   const detailUrl = page.url();
   await page.evaluate(() => {
     (window as unknown as { stayed: boolean }).stayed = true;

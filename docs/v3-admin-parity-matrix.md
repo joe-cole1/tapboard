@@ -1,6 +1,6 @@
 # Tapboard v3.0.0 Admin parity matrix
 
-Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There were no approved drops at this baseline. PRs 4.3 and 4.4 record theirs.
+Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There were no approved drops at this baseline. PRs 4.3 to 4.6 record theirs.
 
 Routes below use literal prefixes and colon-prefixed parameters. A list of suffixes in braces enumerates routes under the preceding prefix. Authentication, session recovery, workspace switching, redirects and common form errors also depend on PRs 2 and 3. Cover these in the owning section's E2E flow against both Live and Simulation when the operation is available in both.
 
@@ -41,7 +41,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 ### PR 4.3 · Beverages, Keg Room and Kegs
 
 - **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. The JSON views and actions sit beside the existing `/api/admin/*` routes, which stay compatible. The form posts of older pages still work. A refused one leads to the new page with the reason in its address.
-- Beverages and Keg Room are separate sections. Physical Kegs belong to Equipment, inside Hardware & Settings, and keep their `/admin/keg-room/kegs` addresses. Keg Room holds Filled Kegs and History. The Eta Equipment list shows the same Kegs / Other equipment switch until PR 4.6.
+- Beverages and Keg Room are separate sections. Physical Kegs belong to Equipment, inside Hardware & Settings, and keep their `/admin/keg-room/kegs` addresses. Keg Room holds Filled Kegs and History.
 - Every form checks the revision of the record it shows, and every save moves it. This is new for a Beverage's tasting style, recipe import, unlink and deletion, a Filled Keg's Featured and Mystery, and a Keg's number, size, status and empty weight. Create, kick, On Deck moves, stage changes, maintenance and Scale Check steps take an `Idempotency-Key`.
 - Weighing listens to `/api/admin/scales/events` only while a scale is being read. It says so when it loses the scale, opens the stream again, and offers no weight meanwhile.
 - Owner-approved drops:
@@ -94,23 +94,34 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
   - These pages without JavaScript, and the Save buttons that served them.
   - What was typed in a refused form post of an older page. The new forms keep it.
 - Corrected here: a browser that refuses storage said that a choice was "applied for this visit", but it changed only the Admin page. It now says that the display still uses the default theme.
-- `POST /admin/system/units` stays with System in PR 4.6. Its save is registered in `src/features/web/admin/display.ts`.
+- `POST /admin/system/units` stays with System (PR 4.6). Its save is registered in `src/features/web/admin/display.ts`.
 - Coverage lives in [Display Studio](../test/e2e/admin-display.spec.ts) and [live saves](../test/e2e/live-save-settings.spec.ts) browser tests, with [Tap order](../test/tap-display-order.test.ts), [live saves](../test/admin-live-save-settings-web.test.ts) and [System](../test/system-web.test.ts) server tests.
 
 ### PR 4.6 · Hardware & Settings and Sandbox
 
-PR 1 adds HTTP method selection and path-only webhook URL placeholders to the existing Eta
-connector flow, plus unbound and line mapping targets and per-packet pulse calibration. Carry
-those controls and the bounded discovery snapshots into the unified Connector UI.
+**Implemented.** Every page, address, query parameter, bookmark and `/admin/integrations` redirect in the lists below is served by the Preact console. It reads JSON views and saves through JSON actions beside them. The form posts of older pages still work. A refused one leads to the new page with the reason in its address.
+
+- Hardware & Settings opens into Connections, Equipment, System and Activity log. Sandbox opens the simulator. The pages are named **System**, **Activity log** and **Simulation**.
+- New in Connections: the **Live Payload Inspector** (the last message's fields with type, number and time, a click to map one, and the outbound preview), one **Test connection** button, and **Taps that use it**, where the device that decides the level, the temperature and the pours of each Tap is chosen with the Tap page's own save.
+- A new key is shown once and is in no stored reply, address, log or Activity entry. After a lost reply a retry makes no second key and says to replace the first. Create, rotate, remove, retry and Test act once after a timeout.
+- Secrets and PINs are never returned, and never kept as drafts across a lock. Another scheme, host or port discards the stored ones and asks again.
+- New: default values, tasting defaults, guest access, retention, a destination's settings and Brewfather's account answer `409` when they changed meanwhile. Wrong current PINs count toward the sign-in limit.
+- Owner-approved drops:
+  - These pages without JavaScript, and the Save buttons that served them.
+  - The **Preview** buttons of Mapping and Message format. The preview follows what is typed.
+  - The Sandbox page of links. It is the simulator now.
+  - What was typed in a refused form post of an older page. The new forms keep it, except secrets and PINs.
+- Corrected here: Equipment never had filters, and the Activity log never had a time range. It has a category filter and paging, which were moved. A last message was never shown raw: text values are not kept. The menu no longer collapses on a wide screen, which it did only on the Eta pages.
+- Coverage lives in [Connections](../test/e2e/admin-connections.spec.ts), [its pages](../test/e2e/connections.spec.ts), [outputs](../test/e2e/connection-outputs.spec.ts), [JSON webhooks](../test/e2e/json-webhook.spec.ts), [JSON addresses](../test/e2e/json-polling.spec.ts), [Home Assistant](../test/e2e/home-assistant-sensors.spec.ts), [MQTT](../test/e2e/mqtt.spec.ts), [Equipment](../test/e2e/equipment.spec.ts), [live saves](../test/e2e/live-save-settings.spec.ts), [Simulation](../test/e2e/simulation.spec.ts) and [Hardware & Settings](../test/e2e/admin-hardware.spec.ts) browser tests, with the server tests that read the JSON views.
 
 - `GET /admin/connections`, `/new`, `/new/:kind`, `/:id` under that prefix. `POST /admin/connections/new/{home-assistant,mqtt,webhook,discord,json-polling,scale,json-webhook,read-key,maintenance-key}`. Preserve saved connector filters and kind chooser, inbound/outbound direction and setup, disabled/required states, credential create handoff and unavailable connector kinds. Cover no connections/no filter matches, missing connector, duplicate/invalid configuration, and degraded security.
 - `POST /admin/connections/:id/{test,polling,scope,settings,endpoint,headers,enabled,required,token,token/remove,header-secret,header-secret/remove,remove,rotate}`, `POST /admin/connections/:id/deliveries/:deliveryId/{retry,dismiss}`. Preserve Test output, intervals, selected events/taps, endpoints and origin-scoped secrets, static and secret headers, rotation/revocation, retry/dismiss, status and history. Cover never tried, disabled, not connected, blocked/pending/failed/delivered, redaction, invalid header, no history, unavailable or changed endpoint and removal blockers.
-- `GET /admin/connections/:id/{mapping,mapping.json,filter,format,live-state}`. `POST /admin/connections/:id/{mapping,mapping/preview,mapping/find,mapping/load,filter,format,format/preview,live-state}`. Preserve raw payload preview, bounded discovery/listen, JSON/HA/MQTT channel bindings, per-field scale/offset/units, tap/equipment targets, portable mapping JSON, filters/templates, live-state cadence and target selection. Cover empty payload/mapping/preview, field not found, unsupported mapping, invalid filter/template, conflicts and SSRF/credential feedback.
+- `GET /admin/connections/:id/{mapping,mapping.json,filter,format,live-state}`. `POST /admin/connections/:id/{mapping,mapping/preview,mapping/find,mapping/load,filter,format,format/preview,live-state}`. Preserve the last message's fields, bounded discovery/listen, JSON/HA/MQTT channel bindings, per-field scale/offset/units, tap/equipment targets, portable mapping JSON, filters/templates, live-state cadence and target selection. Cover empty payload/mapping/preview, field not found, unsupported mapping, invalid filter/template, conflicts and SSRF/credential feedback.
 - `POST /admin/connections/brewfather/{account,discovery-statuses,sync,remove-key}`. Preserve key setup/removal, account and discovery defaults, candidate sync/health/empty/no key, failed sync and degraded credentials. Link to Beverages for import (PR 4.3).
 - Preserve redirects for `GET /admin/integrations`, its `telemetry`, `outbound`, `brewfather`, `telemetry/new`, `outbound/new`, `telemetry-sources/:id`, `outbound/:id` suffixes. Map legacy deep links to their unified connector or equivalent creation page.
-- `GET /admin/equipment`, `/admin/equipment/{new,:id}`, `POST /admin/equipment/{create,:id/update,:id/limits/:metric,:id/warnings/:incidentId/acknowledge,:id/remove}`. Preserve list filters, type/name and notes, readings and input mapping, thresholds and incident handoff, acknowledgements and removal. Cover no equipment/matches/readings, stale/missing targets, unavailable diagnostics and blocked removal.
+- `GET /admin/equipment`, `/admin/equipment/{new,:id}`, `POST /admin/equipment/{create,:id/update,:id/limits/:metric,:id/warnings/:incidentId/acknowledge,:id/remove}`. Preserve the list, type/name, readings and input mapping, thresholds and incident handoff, acknowledgements and removal. Cover no equipment/readings, stale/missing targets, unavailable diagnostics and blocked removal.
 - `GET /admin/system`, `POST /admin/system/{calculation,tasting,guest-retention,units,session-policy,pin}`. Preserve default final gravity/serving size, recipe/style guidance, guest retention, shared units/temperature/time zone, session TTL, PIN change/session invalidation and platform/degraded status. Cover invalid settings, a wrong current PIN, incompatible timeouts, changed records and unavailable storage/configuration.
-- `GET /admin/logs`, `/admin/logs/{sessions,retention}`, `POST /admin/logs/{sessions/:id/revoke,retention}`. Preserve audit filters and time range, pagination, redaction, active/current session markers and revoke, activity/raw/receipt/reconnect/hourly/daily/outbox retention. Cover no activity or matching results, no remote sessions, expired session, invalid or incompatible settings and storage unavailable.
+- `GET /admin/logs`, `/admin/logs/{sessions,retention}`, `POST /admin/logs/{sessions/:id/revoke,retention}`. Preserve the category filter, pagination, redaction, active/current session markers and revoke, activity/raw/receipt/reconnect/hourly/daily/outbox retention. Cover no activity or matching results, no remote sessions, expired session, invalid or incompatible settings and storage unavailable.
 - `GET /admin/simulator`, `GET /api/admin/simulation`, `POST /admin/simulation/{enable,disable,reset,pour,sensor,load,noise}`. Preserve entry/exit and workspace banner, reset confirmation, sample pours, sensor load/noise/status, live and named output previews, disabled Simulation and no live sample, reset error. A Sandbox action never affects Live data or sends real deliveries.
 - Existing Admin JSON for connection-capable telemetry sources, global telemetry settings/arbitration/retention, signal mappings, equipment-facing health and maintenance settings feeds these views and remains a migration dependency. PR 1 defines the additive integration changes.
 
@@ -168,7 +179,7 @@ All files below are, or were until their PR deleted them, under `views/admin/` w
 | 4.6       | `connection-filter`             | Event rules, matching values, templates and invalid fields                                         |
 | 4.6       | `connection-format`             | Custom JSON and starting templates, preview output and validation                                  |
 | 4.6       | `connection-history`            | Tests, sends, retries, dismissal, no history and status reasons                                    |
-| 4.6       | `connection-latest`             | Latest received payload/readings, no reading, error and discovery links                            |
+| 4.6       | `connection-latest`             | Latest received fields/readings, no reading, error and discovery links                             |
 | 4.6       | `connection-live-state`         | Enablement, scope, timing and redacted state, validation                                           |
 | 4.6       | `connection-maintenance-key`    | Scope, rotation, key state and account boundaries                                                  |
 | 4.6       | `connection-mapping`            | Preview/find/import, mapping rows, units, bindings, empty data and field errors                    |
@@ -177,7 +188,7 @@ All files below are, or were until their PR deleted them, under `views/admin/` w
 | 4.6       | `connection-scale`              | Scale/source settings, live status, key/usage and no input                                         |
 | 4.6       | `connection-webhook`            | Source address, key lifecycle, last input, mappings and absent input                               |
 | 4.6       | `machine-key`                   | Reveal-once create/rotate handoff and return                                                       |
-| 4.6       | `equipment`                     | Filters, status, current readings and empty inventory                                              |
+| 4.6       | `equipment`                     | Status, current readings and empty inventory                                                       |
 | 4.6       | `equipment-new`                 | Identity/type and validation                                                                       |
 | 4.6       | `equipment-detail`              | Input bindings, reading freshness, thresholds, incidents, ack and delete                           |
 | 4.6       | `system`                        | Operational status, measurement, tasting, security and session settings                            |
