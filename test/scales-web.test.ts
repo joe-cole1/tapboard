@@ -151,7 +151,20 @@ void test("a surprising weight needs a tick, an impossible one is refused, and a
   assert.match(await refusal({ weight: "18000", confirmed: "true" }), /too heavy/u);
   assert.match(await refusal({ weight: "12", confirmed: "true" }), /too light/u);
   assert.match(await refusal({ weight: "", confirmed: "true" }), /again/u);
-  assert.match(await refusal({ weight: "4400", saved: "4000" }), /changed/u);
+  const kegs = createKegService(f.database);
+  const opened = kegs.getKeg(f.empty.id).keg.updatedAt;
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  const { updatedAt } = kegs.updateKeg(f.empty.id, { currentTareG: 4_000 });
+  const stale = await f.admin.refused(weigh, {
+    tap,
+    saved: "4309",
+    weight: "4400",
+    updatedAt: opened,
+  });
+  assert.match(stale.message, /changed/u);
+  assert.deepEqual([stale.status, stale.revision], [409, updatedAt]);
+  assert.deepEqual(stale.current, { currentTareG: 4_000 });
+  kegs.updateKeg(f.empty.id, { currentTareG: 4_309 });
   assert.equal(createKegService(f.database).getKeg(f.empty.id).keg.currentTareG, 4_309);
   await f.admin.post(weigh, { tap, saved: "4309", weight: "6350", confirmed: "true" });
   assert.equal(createKegService(f.database).getKeg(f.empty.id).keg.currentTareG, 6_350);

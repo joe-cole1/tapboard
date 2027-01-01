@@ -222,7 +222,14 @@ void test("moving around Admin keeps the session, while views that refresh on th
       "UPDATE admin_sessions SET created_at = ?, last_used_at = ?, expires_at = ?",
     )
     .run(used, used, soon);
-  for (const path of ["/api/admin/session", "/api/admin/overview", "/api/admin/taps/views/list"])
+  for (const path of [
+    "/api/admin/session",
+    "/api/admin/overview",
+    "/api/admin/taps/views/list",
+    "/api/admin/tap-wars",
+    // Every guest page asks this when it loads.
+    "/api/admin/display/access",
+  ])
     assert.equal((await app.api("GET", path)).status, 200);
   // Display Studio's preview loads by itself, too.
   const preview = await app.api("GET", "/admin/display/preview");

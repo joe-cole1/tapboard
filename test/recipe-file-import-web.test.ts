@@ -115,11 +115,19 @@ async function login(f: Fixture): Promise<{ cookie: string; csrf: string }> {
   return { cookie: `${ADMIN_SESSION_COOKIE}=${token}; ${ADMIN_CSRF_COOKIE}=${csrf}`, csrf };
 }
 
+/** The revision of the beverage that a page opened now would send. */
+const revision = (f: Fixture) =>
+  createBeverageService(f.database).getBeverage(f.beverageId).beverage.updatedAt;
+
 function postImport(
   f: Fixture,
   browser: { cookie: string; csrf: string },
   recipeFile: string,
-  options: { readonly origin?: string; readonly csrf?: string | null } = {},
+  options: {
+    readonly origin?: string;
+    readonly csrf?: string | null;
+    readonly updatedAt?: string;
+  } = {},
 ): Promise<Response> {
   const csrf = options.csrf === undefined ? browser.csrf : options.csrf;
   return fetch(`${f.base}/api/admin/beverages/${f.beverageId}/actions/recipe-import`, {
@@ -134,7 +142,7 @@ function postImport(
       cookie: browser.cookie,
       origin: options.origin ?? ORIGIN,
     },
-    body: JSON.stringify({ recipeFile }),
+    body: JSON.stringify({ recipeFile, updatedAt: options.updatedAt ?? revision(f) }),
   });
 }
 
@@ -291,4 +299,22 @@ void test("Mystery hides an imported recipe, and a revealed recipe still hides u
   assert.equal(sheet.measurements.og, null);
   assert.ok(JSON.stringify(sheet).includes("Centennial"), "revealed ingredients stay visible");
   assert.ok(!JSON.stringify(json).includes("American Pale Ale"), "style stays hidden");
+});
+
+void test("a recipe file is refused when the beverage changed after the page was opened", async (context) => {
+  const f = await fixture(context);
+  const browser = await login(f);
+  const opened = revision(f);
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  const { beverage } = createBeverageService(f.database).updateCustomBeverage(
+    f.beverageId,
+    opened,
+    { name: "Something else" },
+  );
+  const response = await postImport(f, browser, BEERXML, { updatedAt: opened });
+  assert.equal(response.status, 409);
+  const { error } = (await response.json()) as { error: { revision: string } };
+  assert.equal(error.revision, beverage.updatedAt);
+  assert.equal(count(f, "beverage_source_recipe_snapshots"), 0);
+  assert.equal((await postImport(f, browser, BEERXML)).status, 200);
 });

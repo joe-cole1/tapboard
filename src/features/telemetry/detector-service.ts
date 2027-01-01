@@ -854,6 +854,7 @@ export class DetectorService
         throw this.#notFound("Tap does not have an active telemetry interpretation epoch.");
       this.#close(this.#database, tapId, "manual_rebaseline", at);
       const next = this.#open(this.#database, tapId, epoch.fillId, epoch.assignmentId, at);
+      touchTap(this.#database, tapId, iso(at));
       appendActivity(
         this.#database,
         {

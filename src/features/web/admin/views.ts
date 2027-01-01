@@ -67,7 +67,7 @@ export function requireRevision(form: Params, revision: string): void {
 
 /** The revision that a form was read at, under the name its own service gives it. */
 const basedOn = (form: Params): string | undefined =>
-  form.updatedAt ?? form.expectedRevision ?? form.expectedVersion;
+  form.updatedAt ?? form.revision ?? form.expectedRevision ?? form.expectedVersion;
 
 interface FormActionOptions {
   notice?: string;

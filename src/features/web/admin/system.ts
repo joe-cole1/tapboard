@@ -1,6 +1,9 @@
 import type { IncomingMessage } from "node:http";
 import { sendJson } from "../../../infrastructure/http/error-mapper.ts";
-import { parseBrowserCookie } from "../../../infrastructure/http/security/cookie.ts";
+import {
+  CLEAR_OLD_BROWSER_COOKIE,
+  parseBrowserCookie,
+} from "../../../infrastructure/http/security/cookie.ts";
 import type { SystemView } from "../../../shared/web/admin-system.ts";
 import { wholePoint } from "../../../shared/judging/scoring.ts";
 import { connectionsBadge } from "./connection-presentation.ts";
@@ -402,7 +405,7 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
         session: context.sessionToken,
       },
     );
-    response.setHeader("set-cookie", browserCookie);
+    response.setHeader("set-cookie", [browserCookie, CLEAR_OLD_BROWSER_COOKIE]);
     sendJson(response, 200, { path: "/admin/login", notice: "PIN changed. Sign in again." });
   });
 }

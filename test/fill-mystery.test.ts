@@ -203,7 +203,10 @@ async function runApplication(path: string) {
     headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ pin: "1234" }),
   });
-  const cookies = login.headers.getSetCookie().map((value) => value.split(";", 1)[0]!);
+  const cookies = login.headers
+    .getSetCookie()
+    .filter((value) => !value.includes("Max-Age=0"))
+    .map((value) => value.split(";", 1)[0]!);
   const cookie = cookies.join("; ");
   const csrf = cookies
     .find((pair) => pair.startsWith(`${ADMIN_CSRF_COOKIE}=`))!

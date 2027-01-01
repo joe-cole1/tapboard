@@ -289,3 +289,15 @@ void test("noon is noon in the household's zone, also when the clocks change", (
   assert.equal(noon("2026-06-01", "Asia/Kolkata"), "2026-06-01T06:30:00.000Z");
   assert.equal(noon("2026-02-29", "UTC"), undefined);
 });
+
+void test("a tag's page is refused when the other workspace is on, and so shows nothing of it", async (context) => {
+  const f = await taproom(context);
+  for (const path of ["/api/admin/tags/tap/1", "/api/admin/tags/keg/1"]) {
+    const read = (workspace: string) =>
+      f.admin.api("GET", path, undefined, { "x-tapboard-workspace": workspace });
+    assert.equal((await read("live")).status, 200, path);
+    const other = await read("simulation");
+    assert.equal(other.status, 409, path);
+    assert.doesNotMatch(other.body, /Porter/u);
+  }
+});

@@ -287,7 +287,19 @@ test("a tasting shows only the guidance that was asked for, and style guidance k
 
     await page.goto(`/admin/beverages/${id}/flavor`);
     await expect(page.getByRole("link", { name: "Taste it again" })).toBeVisible();
+    // A page that missed another device's change refuses, then reads the tasting again by itself.
+    await page.route("**/api/admin/events*", (route) => route.abort());
+    await page.goto(`/admin/beverages/${id}/flavor`);
     await page.getByText("Delete this tasting permanently").click();
+    const other = await page.context().newPage();
+    await other.goto(`/admin/beverages/${id}/flavor`);
+    await other.getByRole("link", { name: "Change this tasting" }).click();
+    await other.getByRole("textbox", { name: "Note" }).fill("Second thoughts");
+    await other.getByRole("button", { name: "Save tasting" }).click();
+    await expect(other.getByText("Tasting saved.")).toBeVisible();
+    await other.close();
+    await page.getByRole("button", { name: "Delete tasting" }).click();
+    await expect(page.getByText("This tasting has changed.")).toBeVisible();
     await page.getByRole("button", { name: "Delete tasting" }).click();
     await expect(page.getByText("Not tasted yet")).toBeVisible();
   } finally {

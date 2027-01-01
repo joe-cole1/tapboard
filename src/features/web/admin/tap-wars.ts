@@ -65,7 +65,7 @@ function tapWarsView(
 
 export function registerAdminTapWarsApi(dependencies: RegisterAdminTapWarsApiDependencies): void {
   dependencies.router.get("/api/admin/tap-wars", (request, response) => {
-    if (adminContext(request, dependencies.authService) === undefined) {
+    if (adminContext(request, dependencies.authService, false) === undefined) {
       sendJson(response, 401, {
         error: { code: "auth.unauthorized", message: "Authentication is required." },
       });

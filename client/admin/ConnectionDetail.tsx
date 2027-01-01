@@ -345,6 +345,7 @@ function Brewfather({
         <ActionForm
           {...bindings}
           action={`${actions}/account`}
+          fields={{ updatedAt: brewfather.revision }}
           label="Save account"
           submitClass={secondary}
         >
@@ -354,6 +355,7 @@ function Brewfather({
           <Permanent
             {...bindings}
             action={`${actions}/remove-key`}
+            fields={{ updatedAt: brewfather.revision }}
             label="Remove API key and stop updates"
             summary="Remove API key"
           />

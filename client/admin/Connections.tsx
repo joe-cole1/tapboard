@@ -227,6 +227,7 @@ function NewConnection({ view, ...bindings }: FormBindings & { view: NewConnecti
           {...bindings}
           saved={(reply) => (reply.key ? setIssued(reply.key) : bindings.saved(reply))}
           action={isBrewfather ? `${API}/brewfather/actions/account` : `${API}/new/actions/${kind}`}
+          fields={isBrewfather ? { updatedAt: "" } : {}}
           label={title}
           class={DEVICE_KINDS.includes(kind) || isBrewfather ? "form" : "form form--wide"}
           after={

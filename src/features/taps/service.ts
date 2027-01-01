@@ -732,6 +732,7 @@ export class TapService {
         this.#saveMystery(fill.id, { ...DEFAULT_MYSTERY_CONFIG, enabled: true }, nowIso);
       insertAssignmentLifecycle(this.#database, lifecycle);
       registerTapFirstUse(this.#database, validatedTapId, nowIso);
+      touchTap(this.#database, validatedTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentOpened(this.#database, {
@@ -798,6 +799,7 @@ export class TapService {
       }
 
       closeAssignmentLifecycle(this.#database, activeAssignment.id, nowIso, "unassigned");
+      touchTap(this.#database, validatedTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentClosed(this.#database, {
@@ -930,6 +932,7 @@ export class TapService {
       }
 
       closeAssignmentLifecycle(this.#database, sourceAssignment.id, nowIso, "moved");
+      touchTap(this.#database, sourceTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentClosed(this.#database, {
@@ -955,6 +958,7 @@ export class TapService {
 
       insertAssignmentLifecycle(this.#database, newLifecycle);
       registerTapFirstUse(this.#database, validated.targetTapId, nowIso);
+      touchTap(this.#database, validated.targetTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentOpened(this.#database, {
@@ -1232,6 +1236,7 @@ export class TapService {
         const assignment = findActiveAssignmentByFillId(database, fillId);
         if (assignment === undefined) return undefined;
         closeAssignmentLifecycle(database, assignment.id, endedAt, "fill_ended");
+        touchTap(database, assignment.tapId, endedAt);
         assertSynchronousCompletion(
           this.#extensionPort.onAssignmentClosed(database, {
             assignmentId: assignment.id,

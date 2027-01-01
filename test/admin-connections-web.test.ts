@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import test, { type TestContext } from "node:test";
 
+import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createHealthService } from "../src/features/health/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { MAPPED_METRICS } from "../src/features/signals/mapping.ts";
@@ -49,7 +50,11 @@ void test("one list holds every kind of connection, sorted naturally, searched a
   const empty = await connectionList(admin);
   assert.deepEqual([empty.hasAny, empty.connections], [false, []]);
   for (const name of ["Scale 10", "Scale 2"]) addScale(database, name);
-  await act(admin, "/admin/connections/brewfather/account", { userId: "brewer", apiKey: "k" });
+  await act(admin, "/admin/connections/brewfather/account", {
+    userId: "brewer",
+    apiKey: "k",
+    updatedAt: "",
+  });
   await addConnection(admin, "webhook", { label: "Phone", webhookUrl: ENDPOINT });
   await addConnection(admin, "discord", { label: "Chat", webhookUrl: ENDPOINT });
   await addConnection(admin, "home-assistant", {
@@ -91,7 +96,10 @@ void test("every old Integrations address leads to the page that replaced it", a
     [`/outbound/${scale.id}`, `/admin/connections/${scale.id}`],
   ] as const)
     assert.equal(await admin.redirect(old + from), to, from);
-  await act(admin, "/admin/connections/brewfather/account", { userId: "brewer" });
+  await act(admin, "/admin/connections/brewfather/account", {
+    userId: "brewer",
+    updatedAt: "",
+  });
   assert.equal(await admin.redirect(`${old}/brewfather`), "/admin/connections/default");
   // An address carrying something else can't lead off the site.
   assert.match(
@@ -237,6 +245,43 @@ void test("a delivery doesn't make an open page's save look outdated", async (co
   const stale = await act(admin, `${path}/settings`, { updatedAt, label: "Old page" });
   assert.equal(stale.status, 409);
   assert.equal((await connectionPage(admin, path)).name, "Phones");
+});
+
+void test("a second device can't replace or remove a Brewfather account it hasn't seen", async (context) => {
+  const { database, admin } = await pages(context);
+  const beverages = createBeverageService(database);
+  const send = (action: string, values: Record<string, string>) =>
+    act(admin, `/admin/connections/brewfather/${action}`, values);
+  const refused = async (action: string, values: Record<string, string>) => {
+    const { status, raw } = await send(action, values);
+    assert.equal(status, 409, `${action} ${raw}`);
+    // Neither the User ID nor the key is ever shown, so a refusal doesn't name them either.
+    assert.doesNotMatch(raw, /brewer|PRIVATE/u);
+    return (JSON.parse(raw) as { error: { revision: string; current: unknown } }).error;
+  };
+  // Both devices had the page for a first account open.
+  const first = { userId: "brewer-one", apiKey: "PRIVATE-1", updatedAt: "" };
+  assert.equal((await send("account", first)).status, 200);
+  await refused("account", { userId: "brewer-two", apiKey: "PRIVATE-2", updatedAt: "" });
+
+  const page = "/admin/connections/default";
+  const opened = await connectionRevision(admin, page, "account");
+  await new Promise((resolve) => setTimeout(resolve, 2));
+  const second = { userId: "brewer-three", apiKey: "PRIVATE-3", updatedAt: opened };
+  assert.equal((await send("account", second)).status, 200);
+  const now = await connectionRevision(admin, page, "account");
+  const stale = await refused("account", { userId: "brewer-four", updatedAt: opened });
+  assert.deepEqual([stale.revision, stale.current], [now, { isKeySaved: true }]);
+  await refused("remove-key", { updatedAt: opened });
+  const { account, apiKeyConfigured } = beverages.getBrewfatherStatus();
+  assert.equal(account?.userId, "brewer-three");
+  assert.equal(
+    (await connectionPage(admin, page)).brewfather!.isKeySaved,
+    true,
+    String(apiKeyConfigured),
+  );
+  assert.equal((await send("remove-key", { updatedAt: now })).status, 200);
+  assert.equal((await connectionPage(admin, page)).brewfather!.isKeySaved, false);
 });
 
 /** Codes that reach a connection's history or status, as the source files write them. */

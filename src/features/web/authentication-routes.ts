@@ -4,6 +4,7 @@ import { clientAddress } from "../../infrastructure/http/security/client-address
 import {
   clearCsrfCookie,
   clearSessionCookie,
+  CLEAR_OLD_BROWSER_COOKIE,
   parseBrowserCookie,
   parseSessionCookie,
   serializeCsrfCookie,
@@ -84,6 +85,7 @@ export function registerAuthenticationRoutes(
       response.setHeader("set-cookie", [
         result.cookie,
         result.browserCookie,
+        CLEAR_OLD_BROWSER_COOKIE,
         serializeCsrfCookie(result.csrfToken, result.absoluteExpiresAt, { secure }),
       ]);
       redirect(response, afterSignIn(next));

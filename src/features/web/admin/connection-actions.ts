@@ -78,6 +78,22 @@ export function registerConnectionMutations(
     const destination = destinationFor(params);
     return { current: settingsResource(destination), revision: destinationRevision(destination) };
   };
+  /** For the address and the headers, with what their forms show. Secrets are never in it. */
+  const addressRecord = (params: Form) => {
+    const destination = destinationFor(params);
+    const config = destination.currentVersion?.config;
+    return {
+      current: {
+        ...settingsResource(destination),
+        ...(config?.transport === "mqtt"
+          ? { url: config.brokerUrl, username: config.username ?? "" }
+          : {}),
+        staticHeaders: config?.staticHeaders ?? [],
+        secretHeaders: (config?.secretHeaders ?? []).map(({ name }) => name),
+      },
+      revision: destinationRevision(destination),
+    };
+  };
 
   registerFollowUpAction(
     dependencies,
@@ -233,7 +249,7 @@ export function registerConnectionMutations(
       notice: "Address saved.",
       secrets: isSecretField,
       validate: checkDestination,
-      record: destinationRecord,
+      record: addressRecord,
     },
   );
 
@@ -252,7 +268,7 @@ export function registerConnectionMutations(
       notice: "Headers saved.",
       secrets: isSecretField,
       validate: checkDestination,
-      record: destinationRecord,
+      record: addressRecord,
     },
   );
 
@@ -436,6 +452,13 @@ function registerBrewfatherActions(dependencies: RegisterConnectionMutationsDepe
   const BREWFATHER = `${CONNECTIONS_PATH}/brewfather`;
   const returnPath = () => brewfatherPath(dependencies);
 
+  // The page never shows the User ID, so a refusal doesn't name it either.
+  const accountRecord = () => {
+    const { account, apiKeyConfigured } = beverageService.getBrewfatherStatus();
+    return { current: { isKeySaved: apiKeyConfigured }, revision: account?.updatedAt ?? "" };
+  };
+  const checkAccount = (form: Form): void => requireRevision(form, accountRecord().revision);
+
   // The User ID and API key identify one account, so they change together; the account keeps
   // its Enabled setting and discovery statuses.
   registerFormAction(
@@ -450,7 +473,12 @@ function registerBrewfatherActions(dependencies: RegisterConnectionMutationsDepe
       });
       beverageService.setBrewfatherAccount(input, actor(context));
     },
-    { notice: "Brewfather account saved.", secrets: isSecretField },
+    {
+      notice: "Brewfather account saved.",
+      secrets: isSecretField,
+      validate: checkAccount,
+      record: accountRecord,
+    },
   );
   const statusesRecord = () => {
     const { account } = beverageService.getBrewfatherStatus();
@@ -533,7 +561,7 @@ function registerBrewfatherActions(dependencies: RegisterConnectionMutationsDepe
     (_form, context) => {
       beverageService.removeBrewfatherApiKey(actor(context));
     },
-    { notice: "Brewfather API key removed." },
+    { notice: "Brewfather API key removed.", validate: checkAccount, record: accountRecord },
   );
 }
 

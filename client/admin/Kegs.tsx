@@ -658,6 +658,7 @@ function WeighKeg({ view, ...bindings }: FormBindings & { view: KegWeighView }) 
                 tap: scale.tapId,
                 weight: String(found.grams),
                 saved: String(saved.grams),
+                updatedAt: keg.updatedAt,
               }}
               label={`Save ${found.label}`}
               after={
