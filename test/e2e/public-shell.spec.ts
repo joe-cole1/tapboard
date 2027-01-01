@@ -97,6 +97,56 @@ test("stale-build and module-load signals share a single reload guard", async ({
   expect(documents).toBe(2);
 });
 
+test("a second build soon after the first one says Offline until the page may reload", async ({
+  page,
+  request,
+}) => {
+  const { workspace } = publicBootstrap(await (await request.get("/")).text());
+  let documents = 0;
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && new URL(request.url()).pathname === "/") documents++;
+  });
+  await page.route("**/api/public/events?*", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      // Every document meets a build that is newer than its own, until the last one.
+      body:
+        documents < 3
+          ? `event: hello\ndata: ${JSON.stringify({ buildId: "build-" + documents, workspace })}\n\n`
+          : ": connected\n\n",
+    }),
+  );
+  await page.goto("/", { waitUntil: "commit" });
+  await expect.poll(() => documents).toBe(2);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  expect(documents).toBe(2);
+  // The same as half a minute going by.
+  await page.evaluate(() =>
+    sessionStorage.setItem("tapboard:public-reload", String(Date.now() - 31_000)),
+  );
+  await expect.poll(() => documents).toBe(3);
+});
+
+test("guest pages load without an error in the console", async ({ page, request }) => {
+  const { data } = publicBootstrap(await (await request.get("/")).text());
+  if (data.page !== "dashboard") throw new Error("Expected the dashboard.");
+  const storyPath = data.dashboard.taps.find((tap) => tap.storyPath)!.storyPath!;
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`${page.url()} ${message.text()}`);
+  });
+  page.on("pageerror", (error) => errors.push(String(error)));
+  for (const path of ["/", storyPath, "/admin/login", "/party/recover"]) {
+    const access = ["/", storyPath].includes(path)
+      ? page.waitForResponse("**/api/admin/display/access")
+      : undefined;
+    await page.goto(path);
+    await expect(page.locator("main")).toBeVisible();
+    await access;
+  }
+  expect(errors).toEqual([]);
+});
+
 test("a failed resync snapshot retries without another stream invalidation", async ({
   page,
   request,
@@ -203,7 +253,9 @@ test("operator Story ages its current fill without a live event", async ({ page,
       ),
     }),
   );
-  await page.route("**/api/admin/display/access", (route) => route.fulfill({ status: 204 }));
+  await page.route("**/api/admin/display/access", (route) =>
+    route.fulfill({ json: { signedIn: true } }),
+  );
   await page.route("**/api/public/events?*", (route) => route.abort());
   await page.route(`**/api/public${storyPath}`, (route) => route.fulfill({ json: aged }));
 

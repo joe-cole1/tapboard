@@ -48,8 +48,8 @@ export function connectPublic(
       heard(event);
       const hello = JSON.parse(event.data) as Pick<Bootstrap<PublicPage>, "buildId" | "workspace">;
       if (hello.workspace !== bootstrap.workspace || hello.buildId !== bootstrap.buildId) {
-        stream.close();
-        window.clearTimeout(silence);
+        // A reload soon after the last one is refused, so this asks again when it reconnects.
+        lost();
         stale(hello.workspace !== bootstrap.workspace);
         return;
       }

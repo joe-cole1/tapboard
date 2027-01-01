@@ -21,7 +21,7 @@ async function judge(browser: Browser, link: string, name: string, flavor = "16"
     expect((await guest.request.get(link)).ok()).toBe(true);
     const sent = await guest.request.post(`${link}/scoring`, {
       headers: { origin: new URL(link).origin },
-      form: {
+      data: {
         submissionId: randomUUID(),
         expectedRevision: "0",
         displayName: name,

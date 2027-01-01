@@ -22,8 +22,8 @@ test("Admin rail uses browser history, focuses main and hands off to the public 
     "script-src 'self'; style-src 'self'",
   );
   const rail = page.getByRole("navigation", { name: "Admin sections" });
-  // Nine sections, and the pages of Events and Hardware & Settings listed under them.
-  await expect(rail.locator(":scope > ul > li > a")).toHaveCount(9);
+  // Eight sections, and the pages of Events and Hardware & Settings listed under them.
+  await expect(rail.locator(":scope > ul > li > a")).toHaveCount(8);
   await expect(rail.locator("ul ul a")).toHaveText([
     "Tastings",
     "BJCP Judging",

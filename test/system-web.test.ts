@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import type { DefaultThemeView, DisplaySummaryView } from "../src/shared/web/admin-display.ts";
 import type { ActivityView, RetentionView, SystemView } from "../src/shared/web/admin-system.ts";
+import type { ApiError } from "../src/shared/web/admin.ts";
 import { adminViewPath } from "./fixtures/admin-views.ts";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -119,7 +121,8 @@ function get(f: Fixture, path: string, browser?: AdminBrowser): Promise<Response
   });
 }
 
-function post(
+/** A form of a page from before the update. PR 5 removes these. */
+function postForm(
   f: Fixture,
   path: string,
   fields: Readonly<Record<string, string>>,
@@ -160,6 +163,7 @@ function act(
       origin: ORIGIN,
       "x-csrf-token": browser.csrf,
       "x-tapboard-workspace": workspace,
+      "idempotency-key": randomUUID(),
       ...headers,
     },
     body: JSON.stringify(fields),
@@ -174,6 +178,8 @@ async function view<View>(f: Fixture, path: string, browser: AdminBrowser): Prom
   return (await response.json()) as View;
 }
 const system = (f: Fixture, browser: AdminBrowser) => view<SystemView>(f, "/admin/system", browser);
+const retentionView = (f: Fixture, browser: AdminBrowser) =>
+  view<RetentionView>(f, "/admin/logs/retention", browser);
 
 function location(response: Response): URL {
   assert.equal(response.status, 303);
@@ -182,12 +188,31 @@ function location(response: Response): URL {
   return new URL(value, ORIGIN);
 }
 
-function assertRejected(response: Response, message?: RegExp, page = "/admin/system"): void {
+function assertFormRejected(response: Response, message: RegExp, page = "/admin/system"): void {
   const redirect = location(response);
   assert.equal(redirect.pathname, page);
   assert.ok(redirect.searchParams.has("error"));
   assert.equal(redirect.searchParams.has("notice"), false);
-  if (message !== undefined) assert.match(redirect.searchParams.get("error") ?? "", message);
+  assert.match(redirect.searchParams.get("error") ?? "", message);
+}
+
+/** Where a saved form leads, which also has something to say. */
+async function saved(response: Promise<Response>): Promise<string> {
+  const { status, text } = await response.then(async (reply) => ({
+    status: reply.status,
+    text: await reply.text(),
+  }));
+  assert.equal(status, 200, text);
+  const { path, notice } = JSON.parse(text) as { path: string; notice?: string };
+  assert.ok(notice);
+  return path;
+}
+
+async function refused(response: Promise<Response>, status: number, message = /./u): Promise<void> {
+  const reply = await response;
+  assert.equal(reply.status, status);
+  const { error } = (await reply.json()) as { error: ApiError };
+  assert.match(error.message, message);
 }
 
 function settings(f: Fixture): unknown[] {
@@ -313,12 +338,23 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     { csrf: "invalid" },
     { cookie: null },
   ]) {
-    assertRejected(
-      await post(f, "/admin/system/calculation", calculation, browser, options),
+    assertFormRejected(
+      await postForm(f, "/admin/system/calculation", calculation, browser, options),
       /authorized/u,
       // Nobody is signed in: the sign-in page says why, and leads back.
       options.cookie === null ? "/admin/login" : "/admin/system",
     );
+    assert.deepEqual(settings(f), baseline);
+    assert.equal(activityCount(f), auditCount);
+  }
+  for (const [headers, status] of [
+    [{ origin: "http://other.invalid" }, 403],
+    [{ origin: "null" }, 403],
+    [{ "x-csrf-token": "" }, 403],
+    [{ "x-csrf-token": "invalid" }, 403],
+    [{ cookie: "" }, 401],
+  ] as const) {
+    await refused(act(f, "system/actions/calculation", calculation, browser, headers), status);
     assert.deepEqual(settings(f), baseline);
     assert.equal(activityCount(f), auditCount);
   }
@@ -342,8 +378,8 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     [`/admin/logs/sessions/${other.id}/revoke`, { confirm: "revoke" }, "/admin/logs/sessions"],
   ];
   for (const [path, fields, page] of attempts) {
-    assertRejected(
-      await post(f, path, { ...fields, unsupported: "must-not-be-used" }, browser),
+    assertFormRejected(
+      await postForm(f, path, { ...fields, unsupported: "must-not-be-used" }, browser),
       /unsupported field/u,
       page,
     );
@@ -353,6 +389,17 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     assert.ok(f.auth.validateSession(browser.token));
     assert.ok(f.auth.validateSession(other.token));
   }
+  await refused(
+    act(
+      f,
+      `logs/sessions/${other.id}/actions/revoke`,
+      { confirm: "revoke", unsupported: "must-not-be-used" },
+      browser,
+    ),
+    400,
+    /unsupported field/u,
+  );
+  assert.ok(f.auth.validateSession(other.token));
   const pin = { currentPin: "1234", newPin: "2345", confirmPin: "2345" };
   for (const [fields, headers, status] of [
     [{ ...pin, unsupported: "must-not-be-used" }, {}, 400],
@@ -366,7 +413,7 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     assert.deepEqual(f.auth.getCredentialStatus(), credential);
   }
   // A PIN is never taken as a plain form, which could end up in an address or a log.
-  assert.equal((await post(f, "/admin/system/pin", pin, browser)).status, 404);
+  assert.equal((await postForm(f, "/admin/system/pin", pin, browser)).status, 404);
 });
 
 void test("invalid retention horizons reject every setting atomically while valid saves persist", async (context) => {
@@ -374,6 +421,7 @@ void test("invalid retention horizons reject every setting atomically while vali
   const browser = await login(f);
   const baseline = settings(f);
   const count = activityCount(f);
+  const { revision: updatedAt } = await retentionView(f, browser);
   const valid = {
     activityDays: "14",
     rawSeconds: "0.25",
@@ -387,85 +435,84 @@ void test("invalid retention horizons reject every setting atomically while vali
     { ...valid, rawSeconds: "2" },
     { ...valid, reconnectSeconds: "2" },
   ]) {
-    assertRejected(
-      await post(f, "/admin/logs/retention", invalid, browser),
-      undefined,
-      "/admin/logs/retention",
-    );
+    await refused(act(f, "logs/actions/retention", { ...invalid, updatedAt }, browser), 400);
     assert.deepEqual(settings(f), baseline);
     assert.equal(activityCount(f), count);
   }
-  const saved = await post(f, "/admin/logs/retention", valid, browser);
-  assert.equal(location(saved).pathname, "/admin/logs/retention");
-  assert.ok(location(saved).searchParams.has("notice"));
-  const { values } = await view<RetentionView>(f, "/admin/logs/retention", browser);
+  assert.equal(
+    await saved(act(f, "logs/actions/retention", { ...valid, updatedAt }, browser)),
+    "/admin/logs/retention",
+  );
+  const { values } = await retentionView(f, browser);
   for (const [name, value] of Object.entries(valid)) assert.equal(String(values[name]), value);
   assert.ok(activityCount(f) > count);
 });
 
-void test("valid calculation defaults save through the real System form and survive a fresh read", async (context) => {
+void test("valid calculation defaults save from the System page and survive a fresh read", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
   const count = activityCount(f);
-  const response = await post(
+  const { revision } = (await system(f, browser)).calculation;
+  const response = act(
     f,
-    "/admin/system/calculation",
-    { units: "us", fallbackFg: "1.012", servingSizeMl: "12.5" },
+    "system/actions/calculation",
+    { updatedAt: revision, units: "us", fallbackFg: "1.012", servingSizeMl: "12.5" },
     browser,
   );
-  assert.ok(location(response).searchParams.has("notice"));
+  await saved(response);
   const { calculation } = await system(f, browser);
   assert.deepEqual([calculation.fallbackFg, calculation.servingSize], ["1.012", "12.5"]);
   assert.ok(activityCount(f) > count);
-  const repeated = await post(
+  const repeated = act(
     f,
-    "/admin/system/calculation",
+    "system/actions/calculation",
     {
+      updatedAt: calculation.revision,
       units: "us",
       fallbackFg: calculation.fallbackFg,
       servingSizeMl: calculation.servingSize,
     },
     browser,
   );
-  assert.ok(location(repeated).searchParams.has("notice"));
+  await saved(repeated);
   assert.deepEqual((await system(f, browser)).calculation, calculation);
 });
 
 void test("System session-policy forms enforce expected revision and keep the saved policy on conflict", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const expectedRevision = String((await system(f, browser)).sessions.revision);
-  const first = await post(
+  const updatedAt = String((await system(f, browser)).sessions.revision);
+  const first = act(
     f,
-    "/admin/system/session-policy",
+    "system/actions/session-policy",
     {
       inactivityMinutes: "120",
       absoluteMinutes: "240",
-      expectedRevision,
+      updatedAt,
     },
     browser,
   );
-  assert.ok(location(first).searchParams.has("notice"));
-  const saved = f.auth.getSessionPolicy();
-  assert.equal(saved.revision, Number(expectedRevision) + 1);
-  assert.equal(saved.inactivityMs, 120 * 60_000);
-  assert.equal(saved.absoluteMs, 240 * 60_000);
+  await saved(first);
+  const policy = f.auth.getSessionPolicy();
+  assert.equal(policy.revision, Number(updatedAt) + 1);
+  assert.equal(policy.inactivityMs, 120 * 60_000);
+  assert.equal(policy.absoluteMs, 240 * 60_000);
   const count = activityCount(f);
-  const stale = await post(
+  const stale = act(
     f,
-    "/admin/system/session-policy",
+    "system/actions/session-policy",
     {
       inactivityMinutes: "180",
       absoluteMinutes: "360",
-      expectedRevision,
+      updatedAt,
     },
     browser,
   );
-  assertRejected(stale, /concurrently/u);
-  assert.deepEqual(f.auth.getSessionPolicy(), saved);
+  await refused(stale, 409, /concurrently/u);
+  assert.deepEqual(f.auth.getSessionPolicy(), policy);
   assert.equal(activityCount(f), count);
   assert.deepEqual((await system(f, browser)).sessions, {
-    revision: saved.revision,
+    revision: policy.revision,
     inactivityMinutes: "120",
     absoluteMinutes: "240",
   });
@@ -475,35 +522,35 @@ void test("System session-policy minute forms round-trip whole milliseconds and 
   const f = await fixture(context);
   const browser = await login(f);
   const initial = (await system(f, browser)).sessions;
-  const saved = await post(
+  const first = act(
     f,
-    "/admin/system/session-policy",
+    "system/actions/session-policy",
     {
       inactivityMinutes: String(61_337 / 60_000),
       absoluteMinutes: String(123_457 / 60_000),
-      expectedRevision: String(initial.revision),
+      updatedAt: String(initial.revision),
     },
     browser,
   );
-  assert.ok(location(saved).searchParams.has("notice"));
+  await saved(first);
   assert.equal(f.auth.getSessionPolicy().inactivityMs, 61_337);
   assert.equal(f.auth.getSessionPolicy().absoluteMs, 123_457);
   const { revision, ...minutes } = (await system(f, browser)).sessions;
-  const rendered = { ...minutes, expectedRevision: String(revision) };
+  const rendered = { ...minutes, updatedAt: String(revision) };
   const policy = f.auth.getSessionPolicy();
   const count = activityCount(f);
-  const roundTrip = await post(f, "/admin/system/session-policy", rendered, browser);
-  assert.ok(location(roundTrip).searchParams.has("notice"));
+  const roundTrip = act(f, "system/actions/session-policy", rendered, browser);
+  await saved(roundTrip);
   assert.deepEqual(f.auth.getSessionPolicy(), policy);
   assert.equal(activityCount(f), count);
 
-  const decimal = await post(
+  const decimal = act(
     f,
-    "/admin/system/session-policy",
+    "system/actions/session-policy",
     { ...rendered, inactivityMinutes: "1.001" },
     browser,
   );
-  assert.ok(location(decimal).searchParams.has("notice"));
+  await saved(decimal);
   const exact = f.auth.getSessionPolicy();
   assert.equal(exact.inactivityMs, 60_060);
   assert.equal(exact.absoluteMs, 123_457);
@@ -513,13 +560,14 @@ void test("System session-policy minute forms round-trip whole milliseconds and 
     { inactivityMinutes: "1.000001", absoluteMinutes: rendered.absoluteMinutes },
     { inactivityMinutes: "1.001", absoluteMinutes: "2.000001" },
   ]) {
-    assertRejected(
-      await post(
+    await refused(
+      act(
         f,
-        "/admin/system/session-policy",
-        { ...invalid, expectedRevision: String(exact.revision) },
+        "system/actions/session-policy",
+        { ...invalid, updatedAt: String(exact.revision) },
         browser,
       ),
+      400,
     );
     assert.deepEqual(f.auth.getSessionPolicy(), exact);
     assert.equal(activityCount(f), exactCount);
@@ -531,19 +579,15 @@ void test("System revokes selected and current sessions without revoking other b
   const current = await login(f);
   const selected = await login(f);
   const other = await login(f);
-  assertRejected(
-    await post(f, `/admin/logs/sessions/${selected.id}/revoke`, {}, current),
-    undefined,
-    "/admin/logs/sessions",
-  );
+  await refused(act(f, `logs/sessions/${selected.id}/actions/revoke`, {}, current), 400);
   assert.ok(f.auth.validateSession(selected.token));
-  const selectedResult = await post(
+  const selectedResult = act(
     f,
-    `/admin/logs/sessions/${selected.id}/revoke`,
+    `logs/sessions/${selected.id}/actions/revoke`,
     { confirm: "revoke" },
     current,
   );
-  assert.equal(location(selectedResult).pathname, "/admin/logs/sessions");
+  assert.equal(await saved(selectedResult), "/admin/logs/sessions");
   await assertSignedOut(f, selected);
   assert.equal((await get(f, "/admin/system", current)).status, 200);
   assert.equal((await get(f, "/admin/system", other)).status, 200);
@@ -552,13 +596,13 @@ void test("System revokes selected and current sessions without revoking other b
   );
   assert.equal(audit?.sessionId, current.id);
   assert.equal(audit?.entityType, "admin_session");
-  const selfResult = await post(
+  const selfResult = act(
     f,
-    `/admin/logs/sessions/${current.id}/revoke`,
+    `logs/sessions/${current.id}/actions/revoke`,
     { confirm: "revoke" },
     current,
   );
-  assert.equal(location(selfResult).pathname, "/admin/login");
+  assert.equal(await saved(selfResult), "/admin/login");
   await assertSignedOut(f, current);
   assert.equal((await get(f, "/admin/system", other)).status, 200);
 });
@@ -607,17 +651,18 @@ void test("System in Simulation uses normal authentication policy and revokes no
   current = browserFromResponse(f, enabled);
   await assertSignedOut(f, prior);
   const simulationPage = await system(f, current);
-  const saved = await post(
+  const first = act(
     f,
-    "/admin/system/session-policy",
+    "system/actions/session-policy",
     {
       inactivityMinutes: "120",
       absoluteMinutes: "180",
-      expectedRevision: String(simulationPage.sessions.revision),
+      updatedAt: String(simulationPage.sessions.revision),
     },
     current,
+    { workspace: "simulation" },
   );
-  assert.ok(location(saved).searchParams.has("notice"));
+  await saved(first);
   assert.equal(f.auth.getSessionPolicy().inactivityMs, 120 * 60_000);
   assert.equal(f.auth.getSessionPolicy().absoluteMs, 180 * 60_000);
   const simulationDatabase = openDatabase(`${f.databasePath}.simulation.sqlite3`);
@@ -646,9 +691,11 @@ void test("System in Simulation uses normal authentication policy and revokes no
   const selected = await login(f);
   assert.ok(f.auth.validateSession(selected.token));
   assert.equal(
-    location(
-      await post(f, `/admin/logs/sessions/${selected.id}/revoke`, { confirm: "revoke" }, current),
-    ).pathname,
+    await saved(
+      act(f, `logs/sessions/${selected.id}/actions/revoke`, { confirm: "revoke" }, current, {
+        workspace: "simulation",
+      }),
+    ),
     "/admin/logs/sessions",
   );
   await assertSignedOut(f, selected);
@@ -672,66 +719,63 @@ const defaultTheme = (f: Fixture, browser: AdminBrowser) =>
 void test("System saves units and serving temperature without touching the default theme", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
-  const expectedDisplayRevision = String((await system(f, browser)).units.revision);
-  const saved = await post(
+  const updatedAt = String((await system(f, browser)).units.revision);
+  const first = act(
     f,
-    "/admin/system/units",
-    { expectedDisplayRevision, unitSystem: "metric", showServingTemperature: "true" },
+    "system/actions/units",
+    { updatedAt, unitSystem: "metric", showServingTemperature: "true" },
     browser,
   );
-  assert.ok(location(saved).searchParams.has("notice"));
+  await saved(first);
   const { units } = await system(f, browser);
   assert.deepEqual([units.unitSystem, units.showServingTemperature], ["metric", true]);
   assert.equal((await displaySummary(f, browser)).theme, "Modern Dark");
 
   // A stale revision is refused and keeps the saved values.
-  assertRejected(
-    await post(
+  await refused(
+    act(
       f,
-      "/admin/system/units",
-      { expectedDisplayRevision, unitSystem: "us", showServingTemperature: "true" },
+      "system/actions/units",
+      { updatedAt, unitSystem: "us", showServingTemperature: "true" },
       browser,
     ),
+    409,
   );
   assert.equal((await system(f, browser)).units.unitSystem, "metric");
 });
 
-void test("Default theme autosave leaves units and serving temperature to System (#226)", async (context) => {
+void test("Default theme save leaves units and serving temperature to System (#226)", async (context) => {
   const f = await fixture(context);
   const browser = await login(f);
   const { revision } = (await system(f, browser)).units;
-  await post(
-    f,
-    "/admin/system/units",
-    {
-      expectedDisplayRevision: String(revision),
-      unitSystem: "metric",
-      showServingTemperature: "true",
-    },
-    browser,
+  await saved(
+    act(
+      f,
+      "system/actions/units",
+      {
+        updatedAt: String(revision),
+        unitSystem: "metric",
+        showServingTemperature: "true",
+      },
+      browser,
+    ),
   );
   const { look } = await defaultTheme(f, browser);
-  const autosaved = await fetch(`${f.base}/admin/display/shared`, {
-    method: "POST",
-    redirect: "manual",
-    headers: {
-      accept: "application/json",
-      "content-type": "application/json",
-      "x-tapboard-enhancement": "autosave",
-      "x-csrf-token": browser.csrf,
-      cookie: browser.cookie,
-      origin: ORIGIN,
-    },
-    body: JSON.stringify({
-      expectedRevision: String(look.revision),
-      tapboardName: "Autosaved Tapboard",
-      theme: "warm_pub",
-      font: "rye",
-      accent: "amber",
-      layoutMode: "scroll",
-    }),
-  });
-  assert.equal(autosaved.status, 200);
+  await saved(
+    act(
+      f,
+      "display/actions/shared",
+      {
+        updatedAt: String(look.revision),
+        tapboardName: "Saved Tapboard",
+        theme: "warm_pub",
+        font: "rye",
+        accent: "amber",
+        layoutMode: "scroll",
+      },
+      browser,
+    ),
+  );
   const { units } = await system(f, browser);
   assert.deepEqual([units.unitSystem, units.showServingTemperature], ["metric", true]);
   assert.equal((await displaySummary(f, browser)).theme, "Warm Pub");
@@ -741,14 +785,16 @@ void test("Default theme saves a custom accent and leaves units to System", asyn
   const f = await fixture(context);
   const browser = await login(f);
   const { revision } = (await system(f, browser)).units;
-  await post(
-    f,
-    "/admin/system/units",
-    {
-      expectedDisplayRevision: String(revision),
-      unitSystem: "metric",
-    },
-    browser,
+  await saved(
+    act(
+      f,
+      "system/actions/units",
+      {
+        updatedAt: String(revision),
+        unitSystem: "metric",
+      },
+      browser,
+    ),
   );
 
   // Every choice is on the page (admin-display.spec.ts), and Units stay on System.
@@ -758,11 +804,11 @@ void test("Default theme saves a custom accent and leaves units to System", asyn
   assert.ok(view.accents.every(({ value }) => value !== "custom"));
   assert.equal("unitSystem" in view.look, false);
 
-  const saved = await post(
+  const custom = act(
     f,
-    "/admin/display/shared",
+    "display/actions/shared",
     {
-      expectedRevision: String(view.look.revision),
+      updatedAt: String(view.look.revision),
       tapboardName: "Tapboard",
       theme: "warm_pub",
       font: "rye",
@@ -772,9 +818,7 @@ void test("Default theme saves a custom accent and leaves units to System", asyn
     },
     browser,
   );
-  const redirect = location(saved);
-  assert.equal(redirect.pathname, "/admin/display/shared");
-  assert.ok(redirect.searchParams.has("notice"));
+  assert.equal(await saved(custom), "/admin/display/shared");
   assert.deepEqual(await displaySummary(f, browser), {
     tapboardName: "Tapboard",
     theme: "Warm Pub",

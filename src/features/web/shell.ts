@@ -4,6 +4,7 @@ import { sendHtml } from "../../infrastructure/http/html.ts";
 import { CLIENT_ENTRIES, type ClientBuild } from "../../infrastructure/http/vite-manifest.ts";
 import type { AdminPage } from "../../shared/web/admin.ts";
 import type { Bootstrap, PublicPage } from "../../shared/web/bootstrap.ts";
+import type { PublicDisplayDefaultsView } from "../../shared/web/dashboard.ts";
 
 /** The preview frame of Display Studio. It draws what the page around it sends. */
 type ShellPage = PublicPage | AdminPage | { readonly page: "preview" };
@@ -59,6 +60,91 @@ function html(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
+/** The shared display choices, where the stylesheets and `preference-bootstrap.js` read them. */
+function displayAttributes(defaults: PublicDisplayDefaultsView): string {
+  return (
+    [
+      ["theme", defaults.theme],
+      ["font", defaults.font],
+      ["accent", defaults.accent],
+      ["unit-system", defaults.unitSystem],
+      ["show-serving-temperature", defaults.showServingTemperature],
+      ["layout-mode", defaults.layoutMode],
+      ["remaining-mode", defaults.remainingMode],
+    ]
+      .map(
+        ([key, value]) =>
+          ` data-${key}="${html(String(value))}" data-shared-${key}="${html(String(value))}"`,
+      )
+      .join("") + ` data-display-revision="${defaults.revision}"`
+  );
+}
+
+function head(
+  title: string,
+  styles: readonly string[],
+  stylesheet: string,
+  themeColors: readonly ThemeColor[] = [],
+): string {
+  return `<meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${html(title)}</title>
+  <link rel="icon" href="/assets/svg/favicon.svg" type="image/svg+xml" />
+  ${themeColors.map(({ color, media }) => `<meta name="theme-color" content="${html(color)}"${media ? ` media="${html(media)}"` : ""}>`).join("\n  ")}
+  ${styles.map((href) => `<link rel="stylesheet" href="${html(href)}">`).join("\n  ")}
+  <link rel="stylesheet" data-display-stylesheet id="display-stylesheet" href="${html(stylesheet)}">`;
+}
+
+/** The page for an address that leads nowhere. It is complete as it is, without a script. */
+export function renderNotFound({
+  siteName,
+  display,
+  stylesheet,
+  themeColors,
+  simulation,
+}: {
+  readonly siteName: string;
+  readonly display: PublicDisplayDefaultsView;
+  readonly stylesheet: string;
+  readonly themeColors: readonly ThemeColor[];
+  readonly simulation: boolean;
+}): string {
+  const styles = [
+    "/assets/css/tokens.css",
+    "/assets/css/components.css",
+    "/assets/css/dashboard.css",
+  ];
+  return `<!doctype html>
+<html lang="en" data-workspace-enabled="${simulation}"${displayAttributes(display)}>
+<head>
+  ${head("Page not found · " + siteName, styles, stylesheet, themeColors)}
+</head>
+<body data-workspace-enabled="${simulation}">
+  <a class="skip-link" href="#main-content">Skip to content</a>
+  ${
+    simulation
+      ? '<div class="workspace-banner" role="note" aria-label="Simulation mode"><strong>Simulation</strong><span>Sample workspace · saved separately</span><a href="/admin/simulator">Simulation controls</a></div>'
+      : ""
+  }
+  <header class="public-header">
+    <p class="public-header__brand"><a class="public-brand" href="/">${html(siteName)}</a></p>
+    <div class="public-header-actions"><a class="button button--secondary button--touch" href="/admin/system">Settings</a></div>
+  </header>
+  <main id="main-content" class="story-page" tabindex="-1">
+    <p><a class="story-back" href="/">← See what's on tap</a></p>
+    <h1>Page not found</h1>
+    <p>There is nothing at this address.</p>
+  </main>
+</body>
+</html>`;
+}
+
+const BODY_ATTRIBUTES: { readonly [page in ShellPage["page"]]?: string } = {
+  login: ' class="admin-shell admin-palette"',
+  admin: ' class="admin-palette"',
+  print: ' class="judging-print"',
+};
+
 interface PageOptions {
   readonly title: string;
   readonly stylesheet: string;
@@ -73,7 +159,7 @@ export function renderShell(
   const { page } = bootstrap.data;
   const admin = page === "admin";
   const area = admin ? "admin" : "public";
-  const party = page === "party" || page === "judging" || page === "recovery";
+  const party = page === "party" || page === "judging" || page === "recovery" || page === "print";
   const prefs = page === "dashboard" || page === "story";
   const guest = prefs || page === "preview";
   const styles = [
@@ -82,7 +168,7 @@ export function renderShell(
     ...(guest || admin ? ["/assets/css/dashboard.css"] : []),
     ...(admin || page === "login" ? ["/assets/css/admin.css"] : []),
     ...(admin ? ["/assets/css/admin-console.css"] : []),
-    ...(page === "judging" || admin ? ["/assets/css/judging.css"] : []),
+    ...(page === "judging" || page === "print" || admin ? ["/assets/css/judging.css"] : []),
     ...assets.styles,
   ];
   const simulation = bootstrap.workspace === "simulation";
@@ -92,39 +178,16 @@ export function renderShell(
       : bootstrap.data.page === "story"
         ? bootstrap.data.sharedDisplay
         : undefined;
-  const displayAttributes =
-    defaults === undefined
-      ? ""
-      : [
-          ["theme", defaults.theme],
-          ["font", defaults.font],
-          ["accent", defaults.accent],
-          ["unit-system", defaults.unitSystem],
-          ["show-serving-temperature", defaults.showServingTemperature],
-          ["layout-mode", defaults.layoutMode],
-          ["remaining-mode", defaults.remainingMode],
-        ]
-          .map(
-            ([key, value]) =>
-              ` data-${key}="${html(String(value))}" data-shared-${key}="${html(String(value))}"`,
-          )
-          .join("") + ` data-display-revision="${defaults.revision}"`;
   return `<!doctype html>
-<html lang="en" data-workspace-enabled="${simulation}"${displayAttributes}>
+<html lang="en" data-workspace-enabled="${simulation}"${defaults ? displayAttributes(defaults) : ""}>
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  ${head(title, styles, stylesheet, themeColors)}
   ${party ? '<meta name="robots" content="noindex, nofollow">' : ""}
-  <title>${html(title)}</title>
-  <link rel="icon" href="/assets/svg/favicon.svg" type="image/svg+xml" />
-  ${themeColors?.map(({ color, media }) => `<meta name="theme-color" content="${html(color)}"${media ? ` media="${html(media)}"` : ""}>`).join("\n  ") ?? ""}
-  ${styles.map((href) => `<link rel="stylesheet" href="${html(href)}">`).join("\n  ")}
-  <link rel="stylesheet" data-display-stylesheet id="display-stylesheet" href="${html(stylesheet)}">
   ${prefs ? '<script src="/assets/js/preference-bootstrap.js"></script>' : ""}
   <script src="/assets/js/public-reload.js"></script>
   ${assets.scripts.map((src) => `<script type="module" data-${area}-entry src="${html(src)}"></script>`).join("\n  ")}
 </head>
-<body${page === "login" ? ' class="admin-shell admin-palette"' : admin ? ' class="admin-palette"' : ""} data-workspace-enabled="${simulation}">
+<body${BODY_ATTRIBUTES[page] ?? ""} data-workspace-enabled="${simulation}">
   <a class="skip-link" href="#main-content">Skip to content</a>
   <div id="tapboard-root" data-area="${area}"><main id="main-content" tabindex="-1"><p>Enable JavaScript to use Tapboard.</p></main></div>
   <script type="application/json" id="tapboard-bootstrap">${bootstrapJson(bootstrap)}</script>

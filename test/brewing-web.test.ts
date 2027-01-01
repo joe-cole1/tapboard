@@ -53,13 +53,13 @@ async function taproom(context: TestContext) {
     show: async (...groups: string[]) => {
       const { bottomLine } = await defaultTheme(admin);
       return admin.post("/admin/display/bottom-line", {
-        expectedRevision: String(bottomLine.revision),
+        updatedAt: String(bottomLine.revision),
         ...Object.fromEntries(groups.map((group) => [group, "true"])),
       });
     },
     brewing: async (id: string, values: Record<string, string>) => {
       const { revision } = (await beverageTab(admin, id, "info")).brewing;
-      return admin.post(`/admin/beverages/${id}/brewing`, { brewingRevision: revision, ...values });
+      return admin.post(`/admin/beverages/${id}/brewing`, { updatedAt: revision, ...values });
     },
   };
 }
@@ -72,7 +72,8 @@ void test("batches are chosen by name, several at once, with a mystery among the
     (await beverageList(admin)).coming!.candidates.map(({ name }) => name).sort();
   assert.deepEqual(await offered(), ["Lager Royale", "Old Ale", "Velvet Stout"]);
 
-  assert.match(await admin.post("/admin/beverages/brewfather/link", {}), /error=/u);
+  const none = await admin.refused("/admin/beverages/brewfather/link", {});
+  assert.match(none.message, /at least one/u);
   assert.match(
     await admin.post("/admin/beverages/brewfather/link", {
       batch0: "fake-lager",
@@ -193,8 +194,8 @@ void test("initial dashboard projection leaves the bottom line empty until a sta
 void test("an outdated switch or brewing form is refused", async (context) => {
   const { admin, show } = await taproom(context);
   await show(...ALL);
-  const refused = await admin.autosave("/admin/display/bottom-line", {
-    expectedRevision: "1",
+  const refused = await admin.refused("/admin/display/bottom-line", {
+    updatedAt: "1",
     showOnDeck: "false",
   });
   assert.equal(refused.status, 409);

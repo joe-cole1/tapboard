@@ -27,13 +27,7 @@ for (const area of ["public", "admin"] as const) {
   }
 
   if (area === "public") {
-    for (const name of [
-      "public-reload",
-      "preference-bootstrap",
-      "judging-party",
-      "judging",
-      "tasting-party",
-    ])
+    for (const name of ["public-reload", "preference-bootstrap"])
       scripts.add(fileURLToPath(new URL(`../public/js/${name}.js`, import.meta.url)));
   }
 

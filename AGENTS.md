@@ -1,7 +1,7 @@
 # Tapboard repository instructions
 
 Tapboard is a self-hosted taproom display for one homebrewing household. It uses Node 24, SQLite,
-and a Vite-built Preact frontend. Only the BJCP print sheet and the plain not-found page still use Eta. It shows what is on tap, detects pours from keg-scale telemetry, syncs
+and a Vite-built Preact frontend. No page uses Eta any more; PR 5 removes it. It shows what is on tap, detects pours from keg-scale telemetry, syncs
 recipes from Brewfather, computes deterministic flavor guidance, and raises health incidents that
 can be delivered to any configured destination.
 
@@ -60,8 +60,8 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
   Follow `.claude/skills/flavor-catalog/SKILL.md` to add or update a catalog ingredient from a
   name and data sheet.
 - Build new frontends in `client/public/` and `client/admin/` using Preact and JSON APIs.
-  JavaScript is required for every page except the BJCP print sheet and the plain not-found page,
-  which stay in `views/` until their scheduled replacement.
+  JavaScript is required for every page except the plain not-found page. No page uses `views/` or
+  the other scripts in `public/js/` besides `preference-bootstrap.js` and `public-reload.js`.
 - `src/infrastructure/database/` houses the SQLite connection and append-only migrations.
 - `src/features/simulation/` houses the built-in sample workspace on a second database. Keep it
   working as the main development tool while hardware is unavailable.

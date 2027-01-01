@@ -682,11 +682,10 @@ void test("Keg deletion is blocked while holding an un-ended Filled Keg and casc
     },
   ]);
 
-  const blockedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
+  const blocked = await admin.refused(`/admin/kegs/${kegActive.id}/delete`, {
     confirmation: "Keg 10 — Serving Keg",
   });
-  assert.match(blockedPost, /\?error=/);
-  assert.match(blockedPost, /Kick(%20|\+)the(%20|\+)Filled(%20|\+)Keg/);
+  assert.match(blocked.message, /Kick the Filled Keg/);
   assert.equal(kegService.getKeg(kegActive.id).keg.id, kegActive.id);
 
   // Also verify JSON Admin DELETE /api/admin/kegs/:id rejects active fill
@@ -721,10 +720,10 @@ void test("Keg deletion is blocked while holding an un-ended Filled Keg and casc
   assert.match(deletion.impact, /This also deletes .*1 Filled Keg with its pours and ratings\./);
   assert.deepEqual(deletion.blockers, []);
 
-  const deletedPost = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
+  const deleted = await admin.post(`/admin/kegs/${kegActive.id}/delete`, {
     confirmation: "Keg 10 — Serving Keg",
   });
-  assert.match(deletedPost, /^\/admin\/keg-room\/kegs\?notice=/);
+  assert.match(deleted, /^\/admin\/keg-room\/kegs\?notice=/);
   assert.throws(
     () => kegService.getKeg(kegActive.id),
     (err: ApplicationError) => err.code === "keg.not_found",

@@ -3,12 +3,8 @@ import type {
   RetentionView,
   SessionsView,
 } from "../../../shared/web/admin-system.ts";
-import {
-  registerAdminGet,
-  autosaveFieldStrings,
-  validationFieldsFor,
-  type AutosaveValidationFields,
-} from "./http.ts";
+import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
+import { registerAdminGet, autosaveFieldStrings, validationFieldsFor } from "./http.ts";
 import { requestUrl, actor, type AdminContext } from "./context.ts";
 import { adminTabs } from "./layout.ts";
 import { sendAdminShell } from "./shell.ts";
@@ -56,13 +52,15 @@ const RETENTION_SERVICE_FIELDS: Readonly<Record<string, string>> = {
   "outbox.retentionDays": "outboxDays",
 };
 
-const retentionValidationFields: AutosaveValidationFields = (error) => {
+/** The same error, about the field as the form names it. */
+function namedAsInForm(error: unknown): unknown {
+  if (!isApplicationError(error)) return error;
   const serviceField = String(error.details?.field ?? "").replace(/^telemetry\.(?=.)/u, "");
   const field = RETENTION_SERVICE_FIELDS[serviceField];
-  return field === undefined
-    ? validationFieldsFor(RETENTION_FIELDS)(error)
-    : { [field]: error.clientMessage };
-};
+  if (field === undefined) return error;
+  const { category, code, clientMessage, details } = error;
+  return new ApplicationError({ category, code, clientMessage, details: { ...details, field } });
+}
 
 /** Retention settings by the form's field names, as the form shows them. */
 function retentionFormValues(settings: SystemRetentionSettings): Record<string, number | string> {
@@ -202,20 +200,24 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
         "receiptSeconds",
       );
     }
-    return requireSystemService(dependencies).updateRetentionSettings(
-      {
-        activity: { retentionDays: systemFormNumber(form, "activityDays") },
-        telemetry: {
-          rawRetentionSeconds: rawSeconds,
-          receiptRetentionSeconds: receiptSeconds,
-          reconnectHorizonSeconds: reconnectSeconds,
-          hourlyRollupRetentionDays: systemFormNumber(form, "hourlyRollupDays"),
-          dailyRollupRetentionDays: systemFormNumber(form, "dailyRollupDays"),
+    try {
+      return requireSystemService(dependencies).updateRetentionSettings(
+        {
+          activity: { retentionDays: systemFormNumber(form, "activityDays") },
+          telemetry: {
+            rawRetentionSeconds: rawSeconds,
+            receiptRetentionSeconds: receiptSeconds,
+            reconnectHorizonSeconds: reconnectSeconds,
+            hourlyRollupRetentionDays: systemFormNumber(form, "hourlyRollupDays"),
+            dailyRollupRetentionDays: systemFormNumber(form, "dailyRollupDays"),
+          },
+          outbox: { retentionDays: systemFormNumber(form, "outboxDays") },
         },
-        outbox: { retentionDays: systemFormNumber(form, "outboxDays") },
-      },
-      { sessionId: context.session.id },
-    );
+        { sessionId: context.session.id },
+      );
+    } catch (error) {
+      throw namedAsInForm(error);
+    }
   };
   registerFormAction(
     dependencies,
@@ -237,7 +239,7 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
           const { values: current, revision } = retentionView(dependencies);
           return { current, revision };
         },
-        validationFields: retentionValidationFields,
+        validationFields: validationFieldsFor(RETENTION_FIELDS),
       },
     },
   );

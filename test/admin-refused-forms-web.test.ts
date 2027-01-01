@@ -20,7 +20,7 @@ void test("a refused Add form leads back to its page with the reason, and names 
     units: "us",
   };
   assert.equal(
-    decodeURIComponent(await admin.post("/admin/kegs/create", typedKeg)),
+    decodeURIComponent(await admin.postForm("/admin/kegs/create", typedKeg)),
     "/admin/keg-room/kegs/new?error=There is already a Keg with this number.",
   );
   const keg = await admin.api("POST", "/api/admin/kegs/actions/create", typedKeg);
@@ -40,7 +40,7 @@ void test("a refused Add form leads back to its page with the reason, and names 
     recipeJson: '{"notes":"kept"}',
   };
   assert.equal(
-    decodeURIComponent(await admin.post("/admin/beverages/create", typedBeverage)),
+    decodeURIComponent(await admin.postForm("/admin/beverages/create", typedBeverage)),
     "/admin/beverages/new?error=Original gravity must be between 0.5 and 2.",
   );
   const beverage = await admin.api("POST", "/api/admin/beverages/actions/create", typedBeverage);
@@ -73,6 +73,7 @@ void test("an unknown address is a page for people and stays JSON for devices", 
   assert.equal(page.status, 404);
   assert.match(page.body, /<h1>Page not found<\/h1>/u);
   assert.match(page.body, /href="\/"/u);
+  assert.doesNotMatch(page.body, /<script/u);
   for (const [path, headers] of [
     ["/nope", {}],
     ["/api/public/nope", { accept }],

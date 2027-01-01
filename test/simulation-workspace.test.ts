@@ -477,6 +477,14 @@ void test("simulation actions reject absent credentials, hostile origins, malfor
   );
 });
 
+void test("the not-found page belongs to the workspace that is on", async (context) => {
+  const h = await setup(context);
+  const page = async () => (await h.request("/nope", { headers: { Accept: "text/html" } })).text();
+  assert.doesNotMatch(await page(), /Simulation/u);
+  await h.enable();
+  assert.match(await page(), /aria-label="Simulation mode"/u);
+});
+
 void test("reset failure after replacing data returns to normal and invalidates old workspace pages", async (context) => {
   const hooks: { onOpenSimulation?: () => void } = {};
   const h = await setup(context, hooks);

@@ -459,3 +459,40 @@ export async function resetSimulation(page: Page): Promise<void> {
   await power.click();
   await expect(power).toHaveAttribute("aria-checked", "false");
 }
+
+/** Starts a tasting party, or a judging session with `structured`, and decides on it as its host. */
+export async function startGuestParty(
+  page: Page,
+  beverage: string,
+  fields: Readonly<Record<string, string>> = {},
+) {
+  const post = async (path: string, data: Readonly<Record<string, string>>) => {
+    const response = await page.request.post(`/api/admin/tasting-parties${path}`, {
+      headers: { ...(await adminMutationHeaders(page)), "idempotency-key": crypto.randomUUID() },
+      data,
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()) as { path: string };
+  };
+  const started = await post("/actions/start", {
+    id: crypto.randomUUID(),
+    beverage,
+    fill: "",
+    ...fields,
+  });
+  await page.goto(started.path);
+  const link = await page.getByLabel("Guest link", { exact: true }).inputValue();
+  const party = started.path.replace("/admin/tasting-parties", "").replace(/\/judging$/u, "");
+  return {
+    link,
+    end: () => post(`${party}/actions/end`, {}),
+    closeScoring: async () => {
+      const response = await page.request.get(`/api${started.path}/view`);
+      const view = (await response.json()) as { status: { version: number } };
+      await post(`${party}/judging/actions/control`, {
+        act: "close",
+        expectedVersion: String(view.status.version),
+      });
+    },
+  };
+}

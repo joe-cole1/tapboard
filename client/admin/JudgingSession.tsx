@@ -7,7 +7,7 @@ import type {
   JudgingSessionView,
 } from "../../src/shared/web/admin-judging.ts";
 import { Entry, JudgingReadout } from "../shared/JudgingForm.tsx";
-import { JudgingResult } from "../shared/PartyResult.tsx";
+import { JudgingResult, Spread } from "../shared/PartyResult.tsx";
 import {
   ActionForm,
   AdminLink,
@@ -330,16 +330,7 @@ function Review({
       >
         {result ? (
           <JudgingResult result={result} categories={judging.categories}>
-            <div>
-              <dt>Median</dt>
-              <dd>{result.median}</dd>
-            </div>
-            <div>
-              <dt>Range</dt>
-              <dd>
-                {result.minimum}–{result.maximum}
-              </dd>
-            </div>
+            <Spread result={result} />
           </JudgingResult>
         ) : (
           <p class="muted">

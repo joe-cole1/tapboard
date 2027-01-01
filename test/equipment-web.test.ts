@@ -58,6 +58,14 @@ async function cellar(context: TestContext) {
     row_0_belongs: `equipment:${NAME}`,
   });
   const revision = async () => (await equipmentPage(admin, tank)).updatedAt;
+  const limitsForm = async (values: Record<string, string>) => ({
+    updatedAt: await revision(),
+    units: "us",
+    low: "",
+    high: "",
+    wait: "0",
+    ...values,
+  });
   return {
     database,
     admin,
@@ -66,14 +74,8 @@ async function cellar(context: TestContext) {
     map,
     revision,
     limits: async (values: Record<string, string>) =>
-      admin.post(`${tank}/limits/total_weight`, {
-        updatedAt: await revision(),
-        units: "us",
-        low: "",
-        high: "",
-        wait: "0",
-        ...values,
-      }),
+      admin.post(`${tank}/limits/total_weight`, await limitsForm(values)),
+    limitsForm,
     send: (weight: number) => admin.request("POST", address, { body: JSON.stringify({ weight }) }),
     events: () =>
       database
@@ -229,7 +231,7 @@ void test("removing Equipment waits for its mapping, and a removed one is gone",
   const [blocker] = (await equipmentPage(admin, tank)).removeBlockers;
   assert.match(blocker!.text, /Tank scale gives SECRET_CELLAR_TANK readings/u);
   assert.equal(blocker!.href, room.mapping);
-  assert.match(await admin.post(`${tank}/remove`, {}), /\?error=/u);
+  assert.equal((await admin.refused(`${tank}/remove`, {})).status, 409);
 
   await room.map({});
   assert.match(await admin.post(`${tank}/remove`, {}), /^\/admin\/equipment\?notice=/u);
@@ -260,7 +262,11 @@ void test("limits follow the Units setting, and a mistake is said in words", asy
     [{ low: "-1" }, /never accepts/u],
     [{ low: "1", units: "stone" }, /Reload the page/u],
   ] as const)
-    assert.match(decodeURIComponent((await room.limits(values)).replaceAll("+", " ")), message);
+    assert.match(
+      (await room.admin.refused(`${room.tank}/limits/total_weight`, await room.limitsForm(values)))
+        .message,
+      message,
+    );
   assert.deepEqual(stored(), saved);
   await room.limits({});
   assert.deepEqual(stored(), []);

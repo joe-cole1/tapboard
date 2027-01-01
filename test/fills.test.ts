@@ -1327,14 +1327,13 @@ void test("FillService.deleteFill and POST /admin/fills/:id/delete reject un-end
     [fillDeck, "Active Pils — Keg 2"],
     [fillOnTap, "Active Pils — Keg 3"],
   ] as const) {
-    const location = await admin.post(`/admin/fills/${fill.id}/delete`, { confirmation });
-    assert.match(location, /\?error=/);
-    assert.match(location, /Kick(%20|\+)this(%20|\+)Filled(%20|\+)Keg/);
+    const refused = await admin.refused(`/admin/fills/${fill.id}/delete`, { confirmation });
+    assert.match(refused.message, /Kick this Filled Keg/);
     assert.equal(fillService.getFill(fill.id).id, fill.id);
   }
   assert.equal(tapService.getTap(tap.id).activeAssignment?.fillId, fillOnTap.id);
 
-  // Once kicked, the Admin form post deletes it cleanly.
+  // Once kicked, the Admin page deletes it cleanly.
   await fillService.kickFill(fillOnTap.id, { reason: "Kicked" });
   const deletedLocation = await admin.post(`/admin/fills/${fillOnTap.id}/delete`, {
     confirmation: "Active Pils — Keg 3",

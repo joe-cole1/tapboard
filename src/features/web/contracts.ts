@@ -489,13 +489,7 @@ export type RegisterAdminActionDependencies = Pick<
 >;
 export type RegisterAdminNotFoundDependencies = Pick<
   WebRouteDependencies,
-  | "authService"
-  | "dashboardService"
-  | "displayService"
-  | "renderer"
-  | "router"
-  | "publicShell"
-  | "liveUpdates"
+  "authService" | "dashboardService" | "displayService" | "router" | "publicShell" | "liveUpdates"
 >;
 export type SendTapWarsVoteErrorDependencies = Pick<WebRouteDependencies, "publicTapWarsService">;
 export type AdminTapWarsPageDataDependencies = Pick<

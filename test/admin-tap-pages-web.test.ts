@@ -148,26 +148,30 @@ void test("every Tap setting saves live as JSON, keeping the Tap's revision curr
   const revision = () => taps.getTap(tap.id).updatedAt;
   const path = (action: string) => `/admin/taps/${tap.id}/${action}`;
 
-  // A metric switch posts one field; the answer has every metric's choice and the new revision.
-  const metric = await admin.autosave(path("display"), { updatedAt: revision(), showAbv: "hide" });
+  // A metric switch sends one field and leaves the others; the answer has the new revision.
+  const metric = await admin.act(path("display"), { updatedAt: revision(), showAbv: "hide" });
   assert.equal(metric.status, 200);
-  assert.deepEqual(metric.body.resource, {
-    showAbv: "hide",
-    showIbu: "inherit",
-    showOg: "inherit",
-    showFg: "inherit",
-    showSrm: "inherit",
-  });
+  const { cardMetrics } = (await tapTab(admin, tap.id, "card")).tap;
+  assert.deepEqual(
+    cardMetrics.map(({ field, shown, overridden }) => [field, overridden ? shown : "inherit"]),
+    [
+      ["showAbv", false],
+      ["showIbu", "inherit"],
+      ["showOg", "inherit"],
+      ["showFg", "inherit"],
+      ["showSrm", "inherit"],
+    ],
+  );
   assert.equal(metric.body.revision, revision());
   // A stale revision is a conflict, never a silent overwrite.
-  const stale = await admin.autosave(path("display"), {
+  const stale = await admin.refused(path("display"), {
     updatedAt: "2000-01-01T00:00:00.000Z",
     showAbv: "show",
   });
   assert.equal(stale.status, 409);
 
   // Mystery Tap saves its whole form.
-  const mystery = await admin.autosave(path("mystery"), {
+  const mystery = await admin.act(path("mystery"), {
     updatedAt: revision(),
     enabled: "true",
     revealStyle: "true",
@@ -180,7 +184,7 @@ void test("every Tap setting saves live as JSON, keeping the Tap's revision curr
   assert.equal(saved.revealStyle, true);
   assert.equal(saved.revealAbv, false);
 
-  // Tap details: a new number still needs the acknowledgement, which the answer then clears.
+  // Tap details: a new number needs the acknowledgement.
   const details = {
     units: "metric",
     tapNumber: "8",
@@ -191,58 +195,57 @@ void test("every Tap setting saves live as JSON, keeping the Tap's revision curr
     lineDiameterMm: "",
     notes: "",
   };
-  const blocked = await admin.autosave(path("update"), {
+  const blocked = await admin.refused(path("update"), {
     updatedAt: revision(),
     ...details,
     acknowledgeTelemetryEndpointImpact: "false",
   });
-  assert.equal(blocked.status, 422);
-  assert.ok(Object.hasOwn(blocked.body.fields as object, "acknowledgeTelemetryEndpointImpact"));
+  assert.equal(blocked.status, 400);
+  assert.ok(Object.hasOwn(blocked.fields ?? {}, "acknowledgeTelemetryEndpointImpact"));
   assert.equal(taps.getTap(tap.id).tapNumber, 7);
-  const renumbered = await admin.autosave(path("update"), {
+  const renumbered = await admin.act(path("update"), {
     updatedAt: revision(),
     ...details,
     acknowledgeTelemetryEndpointImpact: "true",
   });
   assert.equal(renumbered.status, 200);
-  assert.deepEqual(renumbered.body.resource, { acknowledgeTelemetryEndpointImpact: false });
   assert.equal(taps.getTap(tap.id).tapNumber, 8);
   assert.equal(taps.getTap(tap.id).gasType, "CO2");
   // The name still saves on its own, with its revision check.
-  const named = await admin.autosave(path("update"), { updatedAt: revision(), name: "Live Tap" });
+  const named = await admin.act(path("update"), { updatedAt: revision(), name: "Live Tap" });
   assert.equal(named.status, 200);
   assert.equal(taps.getTap(tap.id).name, "Live Tap");
 
   // Sensors and the overrides answer with their own message or "Saved."
-  const sources = await admin.autosave(path("authority"), {
+  const sources = await admin.act(path("authority"), {
     updatedAt: revision(),
     levelSourceId: "",
     conditionSourceId: "",
     flowSourceId: "",
   });
   assert.equal(sources.status, 200);
-  assert.equal(sources.body.message, "Sources saved.");
+  assert.equal(sources.body.notice, "Sources saved.");
   const sensor = new TelemetryService({
     database,
     machineKeyService: createMachineKeyService(database),
   }).createSource({ name: "Scale" }).source.id;
-  const twice = await admin.autosave(path("authority"), {
+  const twice = await admin.refused(path("authority"), {
     updatedAt: revision(),
     levelSourceId: sensor,
     levelSourceId2: sensor,
     conditionSourceId: "",
     flowSourceId: "",
   });
-  assert.equal(twice.status, 422);
-  assert.deepEqual(twice.body.fields, {
+  assert.equal(twice.status, 400);
+  assert.deepEqual(twice.fields, {
     levelSourceId2: "Choose a sensor only once for each job.",
   });
   for (const action of ["detector-config", "health-config"]) {
-    const cleared = await admin.autosave(path(action), {
+    const cleared = await admin.act(path(action), {
       units: "metric",
       updatedAt: revision(),
     });
     assert.equal(cleared.status, 200, action);
-    assert.equal(cleared.body.message, "Saved.", action);
+    assert.equal(cleared.body.notice, "Saved", action);
   }
 });

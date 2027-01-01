@@ -1,12 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AdminTag, TagAction } from "../../src/shared/web/admin.ts";
-import {
-  actionKey,
-  AdminRequestError,
-  interrupted,
-  requestMessage,
-  type AdminClient,
-} from "./session.ts";
+import { actionKey } from "../shared/action-key.ts";
+import { AdminRequestError, interrupted, requestMessage, type AdminClient } from "./session.ts";
 import { AdminLink, primary, secondary } from "./forms.tsx";
 import { Messages } from "./view.tsx";
 

@@ -180,14 +180,10 @@ function BoardApp({
     };
 
     const capability = new AbortController();
-    void fetch("/api/admin/display/access", {
-      cache: "no-store",
-      signal: capability.signal,
-    })
-      .then((response) => {
-        if (capability.signal.aborted) return;
-        operator = response.status === 204;
-        setPreviewEnabled(operator);
+    void requestJson<{ signedIn: boolean }>("/api/admin/display/access", capability.signal)
+      .then(({ signedIn }) => {
+        operator = signedIn;
+        setPreviewEnabled(signedIn);
       })
       .catch(() => undefined);
     const disconnect = connectPublic(bootstrap, receive, setOffline, (workspaceChanged) => {
@@ -357,33 +353,28 @@ if (root && element?.textContent) {
       );
       document.getElementById("main-content")?.focus();
     } else {
-      void import("./Party.tsx")
-        .then(({ Party, Judging, Recovery }) => {
+      let recovery = "";
+      if (data.page === "recovery" && data.party.landing) {
+        // The private token leaves the address before anything else loads.
+        recovery = location.hash.slice(1);
+        history.replaceState(null, "", location.pathname);
+        // Another link opened on this page changes only the part after the #.
+        window.addEventListener("hashchange", () => location.reload());
+      }
+      const page =
+        data.page === "print"
+          ? import("./Print.tsx").then(({ Print }) => <Print page={data.print} />)
+          : import("./Party.tsx").then(({ Guest }) => <Guest initial={data} recovery={recovery} />);
+      void page
+        .then((content) => {
           render(
             <>
               {banner}
-              {data.page === "party" ? (
-                <Party initial={data.party} />
-              ) : data.page === "judging" ? (
-                <Judging party={data.party} />
-              ) : (
-                <Recovery party={data.party} />
-              )}
+              {content}
             </>,
             root,
           );
           document.getElementById("main-content")?.focus();
-          // These same-origin form enhancements also serve the legacy Admin judging and print pages.
-          for (const file of data.page === "recovery"
-            ? ["judging-party"]
-            : data.page === "judging"
-              ? ["judging-party", "judging", "tasting-party"]
-              : ["tasting-party"]) {
-            const script = document.createElement("script");
-            script.type = "module";
-            script.src = "/assets/js/" + file + ".js";
-            document.body.append(script);
-          }
         })
         .catch(reload);
     }

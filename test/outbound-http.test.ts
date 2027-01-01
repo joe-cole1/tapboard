@@ -310,13 +310,19 @@ async function request(
   path: string,
   options: {
     readonly method?: string;
-    readonly body?: URLSearchParams;
+    readonly body?: Readonly<Record<string, string>>;
     readonly auth?: boolean;
     readonly origin?: string;
   } = {},
 ): Promise<Response> {
   const headers = {
-    ...(options.body === undefined ? {} : { "content-type": "application/x-www-form-urlencoded" }),
+    ...(options.body === undefined
+      ? {}
+      : {
+          "content-type": "application/json",
+          "x-csrf-token": CSRF_TOKEN,
+          "x-tapboard-workspace": "live",
+        }),
     ...(options.auth === false
       ? {}
       : { cookie: `tapboard_admin_session=${SESSION_TOKEN}; tapboard_admin_csrf=${CSRF_TOKEN}` }),
@@ -326,13 +332,8 @@ async function request(
     method: options.method ?? "GET",
     redirect: "manual",
     headers,
-    ...(options.body === undefined ? {} : { body: options.body }),
+    ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
   });
-}
-
-function form(values: Record<string, string> = {}): URLSearchParams {
-  const result = new URLSearchParams({ _csrf: CSRF_TOKEN, ...values });
-  return result;
 }
 
 void test("outbound Admin HTTP surface protects mutations and redacts endpoints/secrets", async (context) => {
@@ -358,7 +359,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.doesNotMatch(listHtml, new RegExp(TOKEN_SENTINEL, "u"));
   assert.doesNotMatch(listHtml, new RegExp(HEADER_SENTINEL, "u"));
 
-  const createBody = form({
+  const createBody: Record<string, string> = {
     label: "Created destination",
     baseUrl: ENDPOINT_SENTINEL,
     token: TOKEN_SENTINEL,
@@ -367,7 +368,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
     secret_header_0_name: "X-Secret",
     secret_header_0_slot: "x-secret",
     secret_header_0_value: HEADER_SENTINEL,
-  });
+  };
   for (const field of [
     "subscription_fill_assigned",
     "subscription_fill_ended",
@@ -377,14 +378,14 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
     "subscription_health_transitioned",
     "subscription_integration_status_changed",
   ])
-    createBody.set(field, "on");
-  const create = await request(base, "/admin/connections/new/home-assistant", {
+    createBody[field] = "on";
+  const create = await request(base, "/api/admin/connections/new/actions/home-assistant", {
     method: "POST",
     body: createBody,
     origin: ORIGIN,
   });
-  assert.equal(create.status, 303);
-  assert.doesNotMatch(create.headers.get("location") ?? "", /sentinel/u);
+  assert.equal(create.status, 200);
+  assert.doesNotMatch(await create.text(), /sentinel/iu);
   assert.equal(calls.creates.length, 1);
   assert.equal(calls.creates[0]?.["required"], false);
   assert.equal(calls.creates[0]?.["enabled"], false);
@@ -397,6 +398,8 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.equal(detail.status, 200);
   const detailHtml = await detail.text();
   const { destination, power } = JSON.parse(detailHtml) as ConnectionView;
+  const revisionNow = async () =>
+    ((await (await request(base, view)).json()) as ConnectionView).destination!.revision;
   const { revision } = destination!;
   assert.equal(power?.revision, revision);
   assert.deepEqual(
@@ -408,39 +411,47 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.doesNotMatch(detailHtml, new RegExp(TOKEN_SENTINEL, "u"));
   assert.doesNotMatch(detailHtml, new RegExp(HEADER_SENTINEL, "u"));
 
-  const settings = await request(base, `/admin/connections/${DESTINATION_ID}/settings`, {
-    method: "POST",
-    body: form({
-      updatedAt: revision,
-      label: "Edited destination",
-      subscription_fill_assigned: "on",
-      subscription_pour_completed: "on",
-      // Fields of the other forms are ignored here.
-      token: TOKEN_SENTINEL,
-      baseUrl: "http://elsewhere.test",
-    }),
-    origin: ORIGIN,
-  });
-  assert.equal(settings.status, 303);
+  const settings = await request(
+    base,
+    `/api/admin/connections/${DESTINATION_ID}/actions/settings`,
+    {
+      method: "POST",
+      body: {
+        updatedAt: await revisionNow(),
+        label: "Edited destination",
+        subscription_fill_assigned: "on",
+        subscription_pour_completed: "on",
+        // Fields of the other forms are ignored here.
+        token: TOKEN_SENTINEL,
+        baseUrl: "http://elsewhere.test",
+      },
+      origin: ORIGIN,
+    },
+  );
+  assert.equal(settings.status, 200);
   assert.deepEqual(calls.settings.at(-1), {
     label: "Edited destination",
     subscriptions: ["fill.assigned", "pour.completed"],
   });
   assert.equal(calls.endpoints.length, 0);
 
-  const endpoint = await request(base, `/admin/connections/${DESTINATION_ID}/endpoint`, {
-    method: "POST",
-    body: form({ updatedAt: revision, url: ENDPOINT_SENTINEL, token: TOKEN_SENTINEL }),
-    origin: ORIGIN,
-  });
-  assert.equal(endpoint.status, 303);
-  assert.doesNotMatch(endpoint.headers.get("location") ?? "", /sentinel/iu);
+  const endpoint = await request(
+    base,
+    `/api/admin/connections/${DESTINATION_ID}/actions/endpoint`,
+    {
+      method: "POST",
+      body: { updatedAt: await revisionNow(), url: ENDPOINT_SENTINEL, token: TOKEN_SENTINEL },
+      origin: ORIGIN,
+    },
+  );
+  assert.equal(endpoint.status, 200);
+  assert.doesNotMatch(await endpoint.text(), /sentinel/iu);
   assert.deepEqual(calls.endpoints.at(-1), { url: ENDPOINT_SENTINEL, token: TOKEN_SENTINEL });
 
-  const headers = await request(base, `/admin/connections/${DESTINATION_ID}/headers`, {
+  const headers = await request(base, `/api/admin/connections/${DESTINATION_ID}/actions/headers`, {
     method: "POST",
-    body: form({
-      updatedAt: revision,
+    body: {
+      updatedAt: await revisionNow(),
       static_header_0_name: "X-Source",
       static_header_0_value: "",
       secret_header_0_name: "X-Secret",
@@ -448,59 +459,66 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
       secret_header_0_value: HEADER_SENTINEL,
       secret_header_1_name: "X-Kept",
       secret_header_1_slot: "x-kept",
-    }),
+    },
     origin: ORIGIN,
   });
-  assert.equal(headers.status, 303);
+  assert.equal(headers.status, 200);
   assert.deepEqual(calls.headers.at(-1)?.["secretHeaders"], [
     { name: "X-Secret", slot: "x-secret", value: HEADER_SENTINEL },
     { name: "X-Kept", slot: "x-kept" },
   ]);
   assert.equal(calls.headerSecrets.at(-1), HEADER_SENTINEL);
 
-  const forbidden = await request(base, `/admin/connections/${DESTINATION_ID}/enabled`, {
-    method: "POST",
-    body: form({ updatedAt: revision, enabled: "false" }),
-  });
-  assert.equal(forbidden.status, 303);
-  assert.match(forbidden.headers.get("location") ?? "", /error=/u);
+  const forbidden = await request(
+    base,
+    `/api/admin/connections/${DESTINATION_ID}/actions/enabled`,
+    {
+      method: "POST",
+      body: { updatedAt: await revisionNow(), enabled: "false" },
+    },
+  );
+  assert.equal(forbidden.status, 403);
   assert.equal(calls.enabled.length, 0);
 
   for (const expected of [false, true]) {
-    const response = await request(base, `/admin/connections/${DESTINATION_ID}/enabled`, {
-      method: "POST",
-      body: form({ updatedAt: revision, enabled: String(expected) }),
-      origin: ORIGIN,
-    });
-    assert.equal(response.status, 303);
+    const response = await request(
+      base,
+      `/api/admin/connections/${DESTINATION_ID}/actions/enabled`,
+      {
+        method: "POST",
+        body: { updatedAt: await revisionNow(), enabled: String(expected) },
+        origin: ORIGIN,
+      },
+    );
+    assert.equal(response.status, 200);
     assert.equal(calls.enabled.at(-1), expected);
   }
   for (const [path, body] of [
     [
-      `/admin/connections/${DESTINATION_ID}/required`,
-      form({ updatedAt: revision, required: "false" }),
+      `/api/admin/connections/${DESTINATION_ID}/actions/required`,
+      { updatedAt: await revisionNow(), required: "false" },
     ],
-    [`/admin/connections/${DESTINATION_ID}/token`, form({ token: TOKEN_SENTINEL })],
+    [`/api/admin/connections/${DESTINATION_ID}/actions/token`, { token: TOKEN_SENTINEL }],
     [
-      `/admin/connections/${DESTINATION_ID}/header-secret`,
-      form({ slot: "x-secret", secret: HEADER_SENTINEL }),
+      `/api/admin/connections/${DESTINATION_ID}/actions/header-secret`,
+      { slot: "x-secret", secret: HEADER_SENTINEL },
     ],
   ] as const) {
     const response = await request(base, path, { method: "POST", body, origin: ORIGIN });
-    assert.equal(response.status, 303);
+    assert.equal(response.status, 200);
   }
   assert.deepEqual(calls.required.at(-1), false);
 
   for (const path of [
-    `/admin/connections/${DESTINATION_ID}/token/remove`,
-    `/admin/connections/${DESTINATION_ID}/header-secret/remove`,
-    `/admin/connections/${DESTINATION_ID}/remove`,
-    `/admin/connections/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/retry`,
-    `/admin/connections/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/dismiss`,
+    `/api/admin/connections/${DESTINATION_ID}/token/actions/remove`,
+    `/api/admin/connections/${DESTINATION_ID}/header-secret/actions/remove`,
+    `/api/admin/connections/${DESTINATION_ID}/actions/remove`,
+    `/api/admin/connections/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/actions/retry`,
+    `/api/admin/connections/${DESTINATION_ID}/deliveries/${DELIVERY_ID}/actions/dismiss`,
   ]) {
-    const body = path.endsWith("header-secret/remove") ? form({ slot: "x-secret" }) : form();
+    const body = path.includes("/header-secret/") ? { slot: "x-secret" } : {};
     const response = await request(base, path, { method: "POST", body, origin: ORIGIN });
-    assert.equal(response.status, 303, path);
+    assert.equal(response.status, 200, path);
   }
   assert.equal(calls.removedTokens, 1);
   assert.deepEqual(calls.removedHeaders, ["x-secret"]);
@@ -515,49 +533,47 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
     [true, "Removed.", false, null, null],
   );
 
-  const webhookCreate = await request(base, "/admin/connections/new/discord", {
+  const webhookCreate = await request(base, "/api/admin/connections/new/actions/discord", {
     method: "POST",
-    body: form({
+    body: {
       label: "Disabled Discord webhook",
       webhookUrl: ENDPOINT_SENTINEL,
-    }),
+    },
     origin: ORIGIN,
   });
-  assert.equal(webhookCreate.status, 303);
+  assert.equal(webhookCreate.status, 200);
   const webhookInput = calls.creates.at(-1);
   assert.equal(webhookInput?.["transport"], "webhook");
   assert.equal(webhookInput?.["payloadFormat"], "discord");
   assert.equal(webhookInput?.["enabled"], false);
   assert.equal(webhookInput?.["allowPrivateNetwork"], false);
 
-  const privateCreate = await request(base, "/admin/connections/new/webhook", {
+  const privateCreate = await request(base, "/api/admin/connections/new/actions/webhook", {
     method: "POST",
-    body: form({
+    body: {
       label: "Tailscale n8n",
       webhookUrl: "http://n8n.tailnet.example/webhook/tapboard",
       allowPrivateNetwork: "on",
-    }),
+    },
     origin: ORIGIN,
   });
-  assert.equal(privateCreate.status, 303);
+  assert.equal(privateCreate.status, 200);
   assert.equal(calls.creates.at(-1)?.["allowPrivateNetwork"], true);
 
-  const malformed = await request(base, "/admin/connections/new/home-assistant", {
+  const malformed = await request(base, "/api/admin/connections/new/actions/home-assistant", {
     method: "POST",
-    body: form({
+    body: {
       label: "Malformed secret form",
       baseUrl: "",
       token: TOKEN_SENTINEL,
       secret_header_0_name: "X-Secret",
       secret_header_0_value: HEADER_SENTINEL,
-    }),
+    },
     origin: ORIGIN,
   });
-  assert.equal(malformed.status, 303);
-  const malformedLocation = malformed.headers.get("location") ?? "";
-  assert.doesNotMatch(malformedLocation, /sentinel|private-hook/iu);
-  const malformedPage = await request(base, malformedLocation);
-  const malformedHtml = await malformedPage.text();
+  assert.equal(malformed.status, 400);
+  const malformedHtml = await malformed.text();
+  assert.doesNotMatch(malformedHtml, /private-hook/iu);
   for (const sentinel of [ENDPOINT_SENTINEL, TOKEN_SENTINEL, HEADER_SENTINEL]) {
     assert.equal(malformedHtml.includes(sentinel), false);
     assert.equal(JSON.stringify(logs).includes(sentinel), false);
@@ -567,32 +583,29 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   for (const [kind, malformedSecretBody] of [
     [
       "home-assistant",
-      form({
+      {
         label: "Malformed HA secret",
         baseUrl: "http://home-assistant.test",
         token: `${TOKEN_SENTINEL}\n`,
-      }),
+      },
     ],
     [
       "webhook",
-      form({
+      {
         label: "Malformed header secret",
         webhookUrl: "https://example.test/hook",
         secret_header_0_name: "Authorization",
         secret_header_0_value: `${HEADER_SENTINEL}\n`,
-      }),
+      },
     ],
   ] as const) {
-    const response = await request(base, `/admin/connections/new/${kind}`, {
+    const response = await request(base, `/api/admin/connections/new/actions/${kind}`, {
       method: "POST",
       body: malformedSecretBody,
       origin: ORIGIN,
     });
-    assert.equal(response.status, 303);
-    const location = response.headers.get("location") ?? "";
-    assert.doesNotMatch(location, /sentinel/iu);
-    const page = await request(base, location);
-    const html = await page.text();
+    assert.equal(response.status, 400);
+    const html = await response.text();
     assert.equal(html.includes(TOKEN_SENTINEL), false);
     assert.equal(html.includes(HEADER_SENTINEL), false);
     assert.equal(JSON.stringify(logs).includes(TOKEN_SENTINEL), false);

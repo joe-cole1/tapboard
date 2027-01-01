@@ -67,6 +67,7 @@ export function TapCard({
   }, [tap.description]);
   const { preview, handlers } = usePourPreview(previewEnabled === true);
   const [feedback, setFeedback] = useState("");
+  const [fading, setFading] = useState(false);
   const feedbackTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(feedbackTimer.current), []);
   const [pending, setPending] = useState(false);
@@ -160,8 +161,12 @@ export function TapCard({
                     window.clearTimeout(feedbackTimer.current);
                     void onVote(war, side.side)
                       .then((message) => {
+                        setFading(false);
                         setFeedback(message);
-                        feedbackTimer.current = window.setTimeout(() => setFeedback(""), 1650);
+                        feedbackTimer.current = window.setTimeout(() => {
+                          setFading(true);
+                          feedbackTimer.current = window.setTimeout(() => setFeedback(""), 650);
+                        }, 1000);
                       })
                       .finally(() => setPending(false));
                   })
@@ -176,7 +181,7 @@ export function TapCard({
                   Vote for this tap
                 </button>
                 <span
-                  class="tap-wars-vote-feedback"
+                  class={fading ? "tap-wars-vote-feedback is-fading" : "tap-wars-vote-feedback"}
                   aria-live="polite"
                   aria-atomic="true"
                   data-tap-wars-vote-status

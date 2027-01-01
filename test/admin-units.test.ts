@@ -115,7 +115,7 @@ void test("Keg forms ask in the chosen units and never shift a value they did no
       units,
     });
     assert.equal(kegs.getKeg(other.id).keg.capacityMl, 19_000);
-    const saved = await admin.autosave(`/admin/kegs/${other.id}/update`, {
+    const saved = await admin.act(`/admin/kegs/${other.id}/update`, {
       currentTareG: emptyWeight,
       reason: "",
       units,
@@ -132,8 +132,8 @@ void test("Keg forms ask in the chosen units and never shift a value they did no
   });
   assert.equal(kegs.getKeg(other.id).keg.capacityMl, 18_927);
   // A form that does not say what its numbers mean saves nothing.
-  const unnamed = await admin.post(`/admin/kegs/${other.id}/update`, { capacityMl: "19" });
-  assert.match(unnamed, /error=/u);
+  const unnamed = await admin.refused(`/admin/kegs/${other.id}/update`, { capacityMl: "19" });
+  assert.ok(unnamed.fields?.units);
   assert.equal(kegs.getKeg(other.id).keg.capacityMl, 18_927);
   useUnits(database, "us");
   assert.doesNotMatch(JSON.stringify(await kegPage(admin, other.id)), /\d g\b/u);
@@ -162,7 +162,7 @@ void test("Tap forms ask for psi, feet and inches, and store kPa and mm", async 
     [configuration.servingPressure, configuration.lineLength, configuration.lineDiameter],
     ["12", "10", "0.1875"],
   );
-  const saved = await admin.autosave(`/admin/taps/${tap.id}/update`, {
+  const saved = await admin.act(`/admin/taps/${tap.id}/update`, {
     tapNumber: "1",
     enabled: "true",
     gasType: "CO2",
@@ -237,13 +237,15 @@ void test("System asks for the serving size in fl oz, and Retention for hours", 
   const admin = await adminApp(context, database);
   const { calculation } = await systemPage(admin);
   assert.deepEqual([calculation.servingUnit, calculation.servingSize], ["fl oz", "12"]);
-  const kept = await admin.autosave("/admin/system/calculation", {
+  const kept = await admin.act("/admin/system/calculation", {
+    updatedAt: calculation.revision,
     fallbackFg: "1.012",
     servingSizeMl: "12",
     units: "us",
   });
   assert.equal(kept.status, 200);
-  assert.deepEqual(kept.body.resource, { fallbackFg: 1.012, servingSizeMl: "12" });
+  const after = (await systemPage(admin)).calculation;
+  assert.deepEqual([after.fallbackFg, after.servingSize], ["1.012", "12"]);
   const stored = database
     .prepare<[], { serving_size_ml: number }>("SELECT serving_size_ml FROM forecast_settings")
     .get();
@@ -265,9 +267,13 @@ void test("System asks for the serving size in fl oz, and Retention for hours", 
     [values.rawSeconds, values.receiptSeconds, values.reconnectSeconds],
     ["6", "6", "6"],
   );
-  const saved = await admin.autosave("/admin/logs/retention", { ...values, rawSeconds: "1.5" });
+  const saved = await admin.act("/admin/logs/retention", {
+    ...values,
+    updatedAt: retention.revision,
+    rawSeconds: "1.5",
+  });
   assert.equal(saved.status, 200);
-  assert.equal((saved.body.resource as Record<string, unknown>).rawSeconds, "1.5");
+  assert.equal((await retentionPage(admin)).values.rawSeconds, "1.5");
   const settings = database
     .prepare<[], { raw_retention_seconds: number }>(
       "SELECT raw_retention_seconds FROM telemetry_settings",

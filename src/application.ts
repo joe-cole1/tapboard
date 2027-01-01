@@ -1458,7 +1458,6 @@ class FoundationApplication implements Application {
           { kind: "js", file: "tasting-party.js", path: "js/tasting-party.js" },
           { kind: "js", file: "judging.js", path: "js/judging.js" },
           { kind: "js", file: "judging-party.js", path: "js/judging-party.js" },
-          { kind: "js", file: "judging-print.js", path: "js/judging-print.js" },
           { kind: "js", file: "workspace.js", path: "js/workspace.js" },
           { kind: "js", file: "public-reload.js", path: "js/public-reload.js" },
           { kind: "font", file: "outfit-6c18d579.woff2", path: "fonts/outfit-6c18d579.woff2" },

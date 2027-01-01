@@ -344,12 +344,6 @@ const keg = {
   updatedAt: "2026-08-01T00:00:00.000Z",
 };
 
-function form(values: Readonly<Record<string, string>>, csrf = CSRF_TOKEN): URLSearchParams {
-  const result = new URLSearchParams(values);
-  if (csrf.length > 0) result.set("_csrf", csrf);
-  return result;
-}
-
 void test("admin web pages and mutations keep projections safe and PRG-protected", async (context) => {
   const presentationCalls: Array<{ input: unknown; actor: unknown }> = [];
   const recipeCalls: Array<{ id: unknown; input: unknown; actor: unknown }> = [];
@@ -923,17 +917,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     ["Removed.", null, null],
   );
 
-  const disableResponse = await fetch(
-    `${base}/admin/connections/7e1e0000-0000-4000-8000-00000000000a/remove`,
-    {
-      method: "POST",
-      redirect: "manual",
-      headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-      body: form({}),
-    },
+  const disableResponse = await post(
+    "/admin/connections/7e1e0000-0000-4000-8000-00000000000a/remove",
+    {},
   );
-  assert.equal(disableResponse.status, 303);
-  assert.match(disableResponse.headers.get("location") ?? "", /^\/admin\/connections\?notice=/);
+  assert.equal(disableResponse.status, 200);
+  assert.equal(disableResponse.path, "/admin/connections");
+  assert.ok(disableResponse.notice);
   assert.deepEqual(telemetryDisableCalls, [
     {
       id: "7e1e0000-0000-4000-8000-00000000000a",
@@ -1214,16 +1204,24 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   assert.equal(identityTap.configuration.units.pressure, "kPa");
   assert.equal(identityTap.identity.confirmationLabel, "Tap 3 — QC Tap");
 
+  /** A page's form, sent as its page sends it. */
   async function post(path: string, values: Readonly<Record<string, string>>, csrf = CSRF_TOKEN) {
-    return fetch(`${base}${path}`, {
+    const response = await fetch(`${base}/api${path.replace(/\/([^/]+)$/u, "/actions/$1")}`, {
       method: "POST",
-      redirect: "manual",
-      headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-      body: form(values, csrf),
+      headers: {
+        cookie,
+        origin: ORIGIN,
+        "content-type": "application/json",
+        "x-tapboard-workspace": "live",
+        ...(csrf === "" ? {} : { "x-csrf-token": csrf }),
+      },
+      body: JSON.stringify(values),
     });
+    const { path: next, notice } = (await response.json()) as { path?: string; notice?: string };
+    return { status: response.status, path: next, notice };
   }
 
-  // The no-JS form sets every role source; only a level or flow change asks for a fresh
+  // The form sets every role source; only a level or flow change asks for a fresh
   // starting level.
   const splitResponse = await post(`/admin/taps/${TAP_ID}/authority`, {
     updatedAt: tap.updatedAt,
@@ -1231,11 +1229,8 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     conditionSourceId: "7e1e0000-0000-4000-8000-00000000000c",
     flowSourceId: "",
   });
-  assert.equal(splitResponse.status, 303);
-  assert.equal(
-    new URL(splitResponse.headers.get("location") ?? "", base).searchParams.get("notice"),
-    "Sources saved.",
-  );
+  assert.equal(splitResponse.status, 200);
+  assert.equal(splitResponse.notice, "Sources saved.");
   assert.deepEqual(telemetryAuthorityCalls.at(-1), {
     id: TAP_ID,
     input: {
@@ -1252,18 +1247,17 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     flowSourceId: "",
   });
   assert.equal(
-    new URL(clearedResponse.headers.get("location") ?? "", base).searchParams.get("notice"),
+    clearedResponse.notice,
     "Sources saved. The next steady reading sets the new level.",
   );
 
   const featuredResponse = await post(`/admin/fills/${onTapFill.id}/featured`, {
+    updatedAt: onTapFill.updatedAt,
     featured: "false",
   });
-  assert.equal(featuredResponse.status, 303);
-  assert.match(
-    featuredResponse.headers.get("location") ?? "",
-    new RegExp(`^/admin/keg-room/fills/${onTapFill.id}\\?notice=`),
-  );
+  assert.equal(featuredResponse.status, 200);
+  assert.equal(featuredResponse.path, `/admin/keg-room/fills/${onTapFill.id}`);
+  assert.ok(featuredResponse.notice);
   assert.deepEqual(fillFeaturedCalls.at(-1), {
     id: onTapFill.id,
     input: { featured: false },
@@ -1272,17 +1266,15 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
 
   const tapNameResponse = await post(`/admin/taps/${TAP_ID}/update`, {
     updatedAt: tap.updatedAt,
-    name: "No-JS Tap Name",
+    name: "New Tap Name",
   });
-  assert.equal(tapNameResponse.status, 303);
-  assert.match(
-    tapNameResponse.headers.get("location") ?? "",
-    new RegExp(`^/admin/taps/${TAP_ID}/identity\\?notice=`),
-  );
+  assert.equal(tapNameResponse.status, 200);
+  assert.equal(tapNameResponse.path, `/admin/taps/${TAP_ID}/identity`);
+  assert.ok(tapNameResponse.notice);
   assert.deepEqual(tapAutosaveCalls.at(-1), {
     id: TAP_ID,
     updatedAt: tap.updatedAt,
-    input: { name: "No-JS Tap Name" },
+    input: { name: "New Tap Name" },
     actor: { actorType: "admin", sessionId: SESSION_ID },
   });
   assert.equal(tapUpdateCalls.length, 0);
@@ -1290,46 +1282,42 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   const missingFillConfirmation = await post(`/admin/fills/${FILL_ID}/delete`, {
     reason: "QC delete",
   });
-  assert.equal(missingFillConfirmation.status, 303);
-  assert.match(missingFillConfirmation.headers.get("location") ?? "", /error=/);
+  assert.ok(missingFillConfirmation.status >= 400);
   assert.equal(fillDeleteCalls.length, 0);
 
   const mismatchedFillConfirmation = await post(`/admin/fills/${FILL_ID}/delete`, {
     confirmation: "Wrong visible label",
     reason: "QC delete",
   });
-  assert.equal(mismatchedFillConfirmation.status, 303);
-  assert.match(mismatchedFillConfirmation.headers.get("location") ?? "", /error=/);
+  assert.ok(mismatchedFillConfirmation.status >= 400);
   assert.equal(fillDeleteCalls.length, 1);
 
   const acceptedFillConfirmation = await post(`/admin/fills/${FILL_ID}/delete`, {
     confirmation: "Historical Lager — Keg 7 — QC Keg",
     reason: "QC delete",
   });
-  assert.equal(acceptedFillConfirmation.status, 303);
-  assert.match(acceptedFillConfirmation.headers.get("location") ?? "", /notice=/);
+  assert.equal(acceptedFillConfirmation.status, 200);
+  assert.ok(acceptedFillConfirmation.notice);
 
   const missingKegConfirmation = await post(`/admin/kegs/${KEG_ID}/delete`, {
     reason: "QC delete",
   });
-  assert.equal(missingKegConfirmation.status, 303);
-  assert.match(missingKegConfirmation.headers.get("location") ?? "", /error=/);
+  assert.ok(missingKegConfirmation.status >= 400);
   assert.equal(kegDeleteCalls.length, 0);
 
   const mismatchedKegConfirmation = await post(`/admin/kegs/${KEG_ID}/delete`, {
     confirmation: "Wrong visible label",
     reason: "QC delete",
   });
-  assert.equal(mismatchedKegConfirmation.status, 303);
-  assert.match(mismatchedKegConfirmation.headers.get("location") ?? "", /error=/);
+  assert.ok(mismatchedKegConfirmation.status >= 400);
   assert.equal(kegDeleteCalls.length, 1);
 
   const acceptedKegConfirmation = await post(`/admin/kegs/${KEG_ID}/delete`, {
     confirmation: "Keg 7 — QC Keg",
     reason: "QC delete",
   });
-  assert.equal(acceptedKegConfirmation.status, 303);
-  assert.match(acceptedKegConfirmation.headers.get("location") ?? "", /notice=/);
+  assert.equal(acceptedKegConfirmation.status, 200);
+  assert.ok(acceptedKegConfirmation.notice);
 
   const presentationResponse = await post(`/admin/beverages/${LINKED_BEVERAGE_ID}/presentation`, {
     updatedAt: "2026-08-03T00:00:00.000Z",
@@ -1346,11 +1334,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     descriptionMode: "value",
     description: "Local description",
   });
-  assert.equal(presentationResponse.status, 303);
-  assert.match(
-    presentationResponse.headers.get("location") ?? "",
-    new RegExp(`^/admin/beverages/${LINKED_BEVERAGE_ID}/presentation\\?notice=`),
-  );
+  assert.equal(presentationResponse.status, 200);
+  assert.equal(presentationResponse.path, `/admin/beverages/${LINKED_BEVERAGE_ID}/presentation`);
+  assert.ok(presentationResponse.notice);
   // A form without the Fill Glass leaves its override alone.
   assert.deepEqual(presentationCalls.at(-1), {
     input: {
@@ -1368,11 +1354,9 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     updatedAt: "2026-08-03T00:00:00.000Z",
     recipeJson: JSON.stringify(customRecipeForQc),
   });
-  assert.equal(recipeResponse.status, 303);
-  assert.match(
-    recipeResponse.headers.get("location") ?? "",
-    new RegExp(`^/admin/beverages/${CUSTOM_BEVERAGE_ID}/recipe\\?notice=`),
-  );
+  assert.equal(recipeResponse.status, 200);
+  assert.equal(recipeResponse.path, `/admin/beverages/${CUSTOM_BEVERAGE_ID}/recipe`);
+  assert.ok(recipeResponse.notice);
   assert.deepEqual(recipeCalls.at(-1), {
     id: CUSTOM_BEVERAGE_ID,
     input: { recipe: customRecipeForQc },
@@ -1383,23 +1367,23 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     updatedAt: "2026-08-03T00:00:00.000Z",
     recipeJson: "null",
   });
-  assert.equal(deleteRecipeResponse.status, 303);
+  assert.equal(deleteRecipeResponse.status, 200);
   assert.deepEqual(recipeCalls.at(-1)?.input, { recipe: null });
 
   const fillResponse = await post(`/admin/beverages/${LINKED_BEVERAGE_ID}/create-fill`, {
     kegId: KEG_ID,
     fillDate: "2026-08-10",
   });
-  assert.equal(fillResponse.status, 303);
+  assert.equal(fillResponse.status, 200);
   assert.deepEqual(fillCalls.at(-1), {
     input: { beverageId: LINKED_BEVERAGE_ID, kegId: KEG_ID, fillDate: "2026-08-10" },
     actor: { actorType: "admin", sessionId: SESSION_ID },
   });
 
   const tapUpdateResponse = await post(`/admin/taps/${TAP_ID}/update`, {
+    updatedAt: tap.updatedAt,
     units: "metric",
     tapNumber: "3",
-    name: "QC Tap Updated",
     enabled: "true",
     gasType: "Nitrogen",
     servingPressureKpa: "83.5",
@@ -1407,16 +1391,15 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     lineDiameterMm: "5",
     notes: "Updated notes",
   });
-  assert.equal(tapUpdateResponse.status, 303);
-  assert.match(
-    tapUpdateResponse.headers.get("location") ?? "",
-    new RegExp(`^/admin/taps/${TAP_ID}/identity\\?notice=`),
-  );
+  assert.equal(tapUpdateResponse.status, 200);
+  assert.equal(tapUpdateResponse.path, `/admin/taps/${TAP_ID}/identity`);
+  assert.ok(tapUpdateResponse.notice);
   assert.deepEqual(tapUpdateCalls.at(-1), {
     id: TAP_ID,
     input: {
       tapNumber: 3,
-      name: "QC Tap Updated",
+      // The name has a form of its own.
+      name: undefined,
       enabled: true,
       gasType: "Nitrogen",
       servingPressureKpa: 83.5,
@@ -1428,12 +1411,13 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     actor: { actorType: "admin", sessionId: SESSION_ID },
   });
 
-  const tapAssignResponse = await post(`/admin/taps/${TAP_ID}/assign`, { fillId: FILL_ID });
-  assert.equal(tapAssignResponse.status, 303);
-  assert.match(
-    tapAssignResponse.headers.get("location") ?? "",
-    new RegExp(`^/admin/taps/${TAP_ID}/identity\\?notice=`),
-  );
+  const tapAssignResponse = await post(`/admin/taps/${TAP_ID}/assign`, {
+    updatedAt: tap.updatedAt,
+    fillId: FILL_ID,
+  });
+  assert.equal(tapAssignResponse.status, 200);
+  assert.equal(tapAssignResponse.path, `/admin/taps/${TAP_ID}/identity`);
+  assert.ok(tapAssignResponse.notice);
   assert.deepEqual(tapAssignCalls.at(-1), {
     id: TAP_ID,
     input: { fillId: FILL_ID, mystery: false },
@@ -1451,7 +1435,7 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     lineDiameterMm: "4",
     notes: "Created notes",
   });
-  assert.equal(tapCreateResponse.status, 303);
+  assert.equal(tapCreateResponse.status, 200);
   assert.deepEqual(tapCreateCalls.at(-1), {
     input: {
       tapNumber: 4,
@@ -1467,26 +1451,27 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
   });
 
   const missingTapConfirmation = await post(`/admin/taps/${TAP_ID}/delete`, {
+    updatedAt: tap.updatedAt,
     reason: "QC delete",
   });
-  assert.equal(missingTapConfirmation.status, 303);
-  assert.match(missingTapConfirmation.headers.get("location") ?? "", /error=/);
+  assert.ok(missingTapConfirmation.status >= 400);
   assert.equal(tapDeleteCalls.length, 0);
 
   const mismatchedTapConfirmation = await post(`/admin/taps/${TAP_ID}/delete`, {
+    updatedAt: tap.updatedAt,
     confirmation: "Wrong visible label",
     reason: "QC delete",
   });
-  assert.equal(mismatchedTapConfirmation.status, 303);
-  assert.match(mismatchedTapConfirmation.headers.get("location") ?? "", /error=/);
+  assert.ok(mismatchedTapConfirmation.status >= 400);
   assert.equal(tapDeleteCalls.length, 1);
 
   const acceptedTapConfirmation = await post(`/admin/taps/${TAP_ID}/delete`, {
+    updatedAt: tap.updatedAt,
     confirmation: "Tap 3 — QC Tap",
     reason: "QC delete",
   });
-  assert.equal(acceptedTapConfirmation.status, 303);
-  assert.match(acceptedTapConfirmation.headers.get("location") ?? "", /notice=/);
+  assert.equal(acceptedTapConfirmation.status, 200);
+  assert.ok(acceptedTapConfirmation.notice);
   assert.deepEqual(tapDeleteCalls.at(-1), {
     id: TAP_ID,
     confirmation: "Tap 3 — QC Tap",
@@ -1505,10 +1490,10 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
     for (const [path, values] of [
       [`/admin/beverages/${LINKED_BEVERAGE_ID}/presentation`, { nameMode: "inherit" }],
       [`/admin/beverages/${LINKED_BEVERAGE_ID}/create-fill`, { kegId: KEG_ID }],
-      [`/admin/taps/${TAP_ID}/update`, { tapNumber: "3" }],
+      [`/admin/taps/${TAP_ID}/update`, { updatedAt: tap.updatedAt, tapNumber: "3" }],
     ] as const) {
       const response = await post(path, values, csrf);
-      assert.equal(response.status, 303, `${path} (${csrf === "" ? "missing" : "invalid"} CSRF)`);
+      assert.equal(response.status, 403, `${path} (${csrf === "" ? "missing" : "invalid"} CSRF)`);
     }
   }
   assert.deepEqual(

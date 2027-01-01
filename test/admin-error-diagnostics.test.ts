@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { ApiError } from "../src/shared/web/admin.ts";
 import type { ConnectionView } from "../src/shared/web/admin-connections.ts";
 import type { ConnectorDependencies } from "../src/features/connectors/registry.ts";
 import { ConnectionService } from "../src/features/connectors/service.ts";
@@ -128,6 +129,20 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
       },
       body,
     });
+  /** An action as its page sends it. */
+  const act = (path: string, values: Record<string, string>, extra: Record<string, string> = {}) =>
+    fetch(`${base}/api/admin/${path}`, {
+      method: "POST",
+      headers: {
+        cookie,
+        origin,
+        "x-csrf-token": csrf,
+        "x-tapboard-workspace": "live",
+        "content-type": "application/json",
+        ...extra,
+      },
+      body: JSON.stringify(values),
+    });
   const location = (response: Response) =>
     decodeURIComponent(response.headers.get("location") ?? "");
 
@@ -188,6 +203,16 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
         current: { tapboardName: "Tapboard", theme: "dark", font: "system", accent: "amber" },
         revision: 1,
       });
+    response = await act("display/actions/shared", { updatedAt: "0", tapboardName: "Tapboard" });
+    assert.equal(response.status, category === "validation" ? 400 : status, category);
+    const { error: refusal } = (await response.json()) as { error: ApiError };
+    assert.match(refusal.message, /Safe fixture failure/);
+    assert.equal(refusal.code, `fixture.${category}`);
+    if (category === "conflict")
+      assert.deepEqual(
+        [refusal.current, refusal.revision],
+        [{ tapboardName: "Tapboard", theme: "dark", font: "system", accent: "amber" }, 1],
+      );
   }
 
   error = new Error(sentinel);
@@ -241,6 +266,30 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     assert.equal(JSON.stringify(unexpected).includes(marker), false, marker);
     assert.equal(logs[autosaveLogsBefore]!.includes(marker), false, marker);
   }
+  const beforeAction = logs.length;
+  response = await act(
+    "display/actions/shared",
+    { updatedAt: "1", tapboardName: "PRIVATE_BODY_MARKER" },
+    {
+      authorization: "Bearer PRIVATE_AUTHORIZATION_MARKER",
+      "x-private-cookie": "PRIVATE_COOKIE_MARKER",
+      "x-private-csrf": "PRIVATE_CSRF_MARKER",
+    },
+  );
+  assert.equal(response.status, 500);
+  const answer = await response.text();
+  assert.equal(logs.length, beforeAction + 1);
+  const { reference } = (JSON.parse(logs.at(-1)!) as { context: { reference: string } }).context;
+  assert.deepEqual(JSON.parse(answer), {
+    error: {
+      code: "internal.unexpected",
+      message: `An unexpected error occurred. Reference: ${reference}.`,
+    },
+  });
+  for (const marker of [...markers, cookie, csrf]) {
+    assert.equal(answer.includes(marker), false, marker);
+    assert.equal(logs.at(-1)!.includes(marker), false, marker);
+  }
   const prior = logs.length;
   response = await post("/admin/connections/brewfather/account", `_csrf=${csrf}&userId=brewer`);
   assert.match(location(response), /The change could not be completed.*Reference:/);
@@ -270,9 +319,10 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   );
   pageFails = false;
 
-  response = await post("/admin/connections/brewfather/sync");
-  assert.match(location(response), /was not verified/);
-  assert.doesNotMatch(location(response), /refresh completed/);
+  const sync = async () => (await act("connections/brewfather/actions/sync", {})).text();
+  let synced = await sync();
+  assert.match(synced, /was not verified/);
+  assert.doesNotMatch(synced, /refresh completed/);
   results = [
     {
       error: sentinel,
@@ -288,12 +338,11 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
       ],
     },
   ];
-  response = await post("/admin/connections/brewfather/sync");
-  assert.match(location(response), /refresh incomplete/);
-  assert.doesNotMatch(location(response), new RegExp(sentinel));
+  synced = await sync();
+  assert.match(synced, /refresh incomplete/);
+  assert.doesNotMatch(synced, new RegExp(sentinel));
   results = [{ connectionVerified: true, linkedErrors: 0 }];
-  response = await post("/admin/connections/brewfather/sync");
-  assert.match(location(response), /refresh completed/);
+  assert.match(await sync(), /refresh completed/);
 
   // Without its secret key Tapboard can't sign in, whatever the last refresh said.
   const shown = async () => {

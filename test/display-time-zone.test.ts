@@ -151,32 +151,29 @@ void test("System › Units and time zone saves the time zone live", async (cont
     { value: NEW_YORK, label: "New York", selected: false },
   );
 
-  const saved = await admin.autosave("/admin/system/units", {
-    expectedDisplayRevision: String(units.revision),
+  const saved = await admin.act("/admin/system/units", {
+    updatedAt: String(units.revision),
     unitSystem: "us",
     showServingTemperature: "false",
     timeZone: NEW_YORK,
   });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.body.resource, {
-    unitSystem: "us",
-    showServingTemperature: false,
-    timeZone: NEW_YORK,
-  });
+  const stored = readDisplaySettings(database);
+  assert.deepEqual([stored.unitSystem, stored.showServingTemperature], ["us", false]);
   assert.equal(readDisplaySettings(database).timeZone, NEW_YORK);
 
-  const rejected = await admin.autosave("/admin/system/units", {
-    expectedDisplayRevision: String(saved.body.revision),
+  const rejected = await admin.refused("/admin/system/units", {
+    updatedAt: String(saved.body.revision),
     unitSystem: "us",
     showServingTemperature: "false",
     timeZone: "Mars/Base",
   });
-  assert.equal(rejected.status, 422);
+  assert.equal(rejected.status, 400);
   assert.equal(readDisplaySettings(database).timeZone, NEW_YORK);
 
   // A page from before the field existed posts no zone and keeps the saved one.
-  const older = await admin.autosave("/admin/system/units", {
-    expectedDisplayRevision: String(saved.body.revision),
+  const older = await admin.act("/admin/system/units", {
+    updatedAt: String(saved.body.revision),
     unitSystem: "metric",
     showServingTemperature: "false",
   });
@@ -189,7 +186,7 @@ void test("System › Units and time zone saves the time zone live", async (cont
     [{ value: NEW_YORK, label: "New York", selected: true }],
   );
   await admin.post("/admin/system/units", {
-    expectedDisplayRevision: String(page.revision),
+    updatedAt: String(page.revision),
     unitSystem: "metric",
     timeZone: "Europe/Berlin",
   });
@@ -199,7 +196,7 @@ void test("System › Units and time zone saves the time zone live", async (cont
   // A Default theme save, which posts no zone, keeps it.
   const { look } = await defaultTheme(admin);
   await admin.post("/admin/display/shared", {
-    expectedRevision: String(look.revision),
+    updatedAt: String(look.revision),
     tapboardName: "Zone Board",
     theme: "warm_pub",
     font: "system",

@@ -9,6 +9,7 @@ import type {
   PartyStatus,
   PartyView,
 } from "../../src/shared/web/admin-parties.ts";
+import { actionKey } from "../shared/action-key.ts";
 import { Choice } from "../shared/components/Choice.tsx";
 import { capitalize, Comparison, Credit, JudgingResult } from "../shared/PartyResult.tsx";
 import {
@@ -25,7 +26,7 @@ import {
 import { isJudgingAddress } from "./navigation.ts";
 import { Copy, Section } from "./parts.tsx";
 import { PartyTable } from "./PartyTable.tsx";
-import { actionKey, AdminRequestError } from "./session.ts";
+import { AdminRequestError } from "./session.ts";
 import { EntryFields, StyleChoice } from "./SoloJudging.tsx";
 import { AdminView, EVENTS, useWhileShown, type PageProps } from "./view.tsx";
 

@@ -65,7 +65,6 @@ const EXPECTED_REGISTRATIONS: readonly RegistrationEvent[] = [
   ["GET", "/admin/sections/display"],
   ["GET", "/admin/sections/sandbox"],
   ["GET", "/admin/sections/events"],
-  ["GET", "/admin/sections/insights"],
   ["GET", "/admin/sections/hardware"],
   ["GET", "/admin/simulator"],
   ["GET", "/api/admin/overview"],

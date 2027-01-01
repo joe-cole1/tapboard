@@ -95,7 +95,7 @@ Flavor tools: `node scripts/flavor-resolve.ts <fermentables|hops|yeasts|miscs> "
 
 ## Public frontend
 
-Run `npm run build:client` before starting Node from a checkout. Every page requires JavaScript, except the BJCP print sheet and the plain not-found page, which the server renders with Eta. For hot reload, run the Vite proxy as described in [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md#7-local-dev-proxy-distroless-docker-accessibility-testing-and-bundle-budgets).
+Run `npm run build:client` before starting Node from a checkout. Every page requires JavaScript, except the plain not-found page. For hot reload, run the Vite proxy as described in [ADR-0009](adr/0009-vite-preact-frontend-and-json-api.md#7-local-dev-proxy-distroless-docker-accessibility-testing-and-bundle-budgets).
 
 The public Story API returns `likes` as a count and retains the deprecated `sensory` compatibility field through `v3.0.0`. Use Admin Tap History or the Keg Room fill page to see pour history.
 
@@ -218,9 +218,9 @@ Live discussion is deferred to the post-Preact `v3.1.0` release. The domain impl
 normalized discussion tables and draft workflow tests remain available. Before enabling
 the release gate in `src/features/judging/lifecycle.ts`, complete these items.
 
-- [ ] Reconnect guest discussion controls, and build Admin's in the Preact session page. Its
-      discussion controls and routes were removed with the Eta page. Use protected routes and
-      visibility-aware polling. Keep the static warning usable on its own.
+- [ ] Build the guest's and Admin's discussion controls in Preact. The old ones were removed with
+      the Eta pages. Commit `6e9ea9b` still has the guest's, in `public/js/judging-party.js` and
+      `views/partials/judging-discussion.eta`. Use protected routes and visibility-aware polling. Keep the static warning usable on its own.
 - [ ] Scope two-judge consent to a single beverage and active round. Remove carry-over.
       Lock the initial score while consent is active and allow pre-peer withdrawal to reset
       consent. Preserve original individual scores during reconciliation and alongside consensus.
