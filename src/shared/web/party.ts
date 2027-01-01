@@ -117,6 +117,24 @@ export interface JudgingPage {
   readonly publicationVersion?: number | null;
 }
 
+/** The reply to a guest's form: the page to go on with, or the address of another one. */
+export type GuestReply = GuestPage | { readonly redirect: string };
+
+export type GuestPage =
+  | { readonly page: "party"; readonly party: CasualPage }
+  | { readonly page: "judging"; readonly party: JudgingPage }
+  | { readonly page: "recovery"; readonly party: RecoveryPage };
+
+/** A refused form. `current` is what the guest's page would show now. */
+export interface GuestRefusal {
+  readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly current?: GuestPage;
+    readonly retryAfterSeconds?: number;
+  };
+}
+
 export interface RecoveryPage {
   readonly landing?: boolean;
   readonly receipt?: string;

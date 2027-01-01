@@ -1,4 +1,4 @@
-import type { CasualPage, JudgingPage, RecoveryPage } from "./party.ts";
+import type { GuestPage } from "./party.ts";
 import type { PublicStoryView } from "../story/types.ts";
 import type {
   PublicDashboardView,
@@ -33,6 +33,4 @@ export type PublicPage =
   | { readonly page: "dashboard"; readonly dashboard: PublicDashboardView }
   | ({ readonly page: "story" } & StoryPageData)
   | ({ readonly page: "login" } & LoginPageData)
-  | { readonly page: "party"; readonly party: CasualPage }
-  | { readonly page: "judging"; readonly party: JudgingPage }
-  | { readonly page: "recovery"; readonly party: RecoveryPage };
+  | GuestPage;

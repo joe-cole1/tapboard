@@ -1,8 +1,8 @@
 import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
-import { readFormBody } from "../../infrastructure/http/form.ts";
 import { redirect } from "../../infrastructure/http/html.ts";
 import { parseCookieHeader } from "../../infrastructure/http/security/cookie.ts";
 import { validateMutationOrigin } from "../../infrastructure/http/security/origin.ts";
@@ -18,7 +18,8 @@ import {
   type TastingPartyService,
 } from "../tasting-parties/service.ts";
 import { common } from "../../shared/tasting/answers.ts";
-import type { CasualPage } from "../../shared/web/party.ts";
+import type { CasualPage, GuestRefusal, GuestReply } from "../../shared/web/party.ts";
+import { readGuestForm, sendsJson } from "./guest-forms.ts";
 import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
 import { requestUrl } from "./admin/context.ts";
@@ -163,6 +164,39 @@ export function registerPartyRoutes(
     );
   }
 
+  /** What a guest sees who isn't filling in the form. */
+  function results(
+    response: ServerResponse,
+    code: string,
+    token: string | undefined,
+    receipt: string | undefined,
+  ): CasualPage {
+    const path = "/party/" + code;
+    const result = d.tastingPartyService.comparison(code, token, receipt);
+    if (!result) return { title: "This tasting party has ended" };
+    if (result.receipt !== receipt)
+      setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
+    const style = partyStyle(d.storyService, result.identity, result.styleCode);
+    return {
+      title: "Answer saved",
+      editHref: result.phase === "voting" ? path + "?edit=1" : null,
+      refreshHref: path,
+      phase: result.phase,
+      immediate: result.immediate,
+      style: style && { name: style.name, source: style.source },
+      comparison: {
+        bars: comparisonBars(result.axes, result.answer, result.group, style),
+        words: result.answer.words,
+        group: result.group,
+        approved: result.phase === "approved",
+      },
+    };
+  }
+
+  function reply(response: ServerResponse, status: number, body: GuestReply | GuestRefusal) {
+    sendJson(response, status, { ...body });
+  }
+
   d.router.get("/party", (_request, response) =>
     showPartyPage(d, response, 404, "Party link not found"),
   );
@@ -193,26 +227,8 @@ export function registerPartyRoutes(
         : null;
       const editing = query.get("edit") === "1" || error !== null;
       if (view.state !== "open" || (view.answer && !editing)) {
-        const result = d.tastingPartyService.comparison(code!, token, receipt);
-        if (!result) {
-          return present(200, "This tasting party has ended");
-        }
-        if (result.receipt !== receipt)
-          setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
-        const style = partyStyle(d.storyService, result.identity, result.styleCode);
-        return present(200, "Answer saved", {
-          editHref: result.phase === "voting" ? path + "?edit=1" : null,
-          refreshHref: path,
-          phase: result.phase,
-          immediate: result.immediate,
-          style: style && { name: style.name, source: style.source },
-          comparison: {
-            bars: comparisonBars(result.axes, result.answer, result.group, style),
-            words: result.answer.words,
-            group: result.group,
-            approved: result.phase === "approved",
-          },
-        });
+        const { title, ...page } = results(response, code!, token, receipt);
+        return present(200, title, page);
       }
       if (wantsJson) return present(200, "Tasting party");
       if (!token) offerCookie(response, path);
@@ -224,15 +240,36 @@ export function registerPartyRoutes(
   });
   d.router.post("/party/:code", async (request, response, { code }) => {
     setPartyHeaders(response);
-    if (!validPartyToken(code)) return redirect(response, "/party");
+    const isJson = sendsJson(request);
+    const refuse = (status: number, reason: string, message: string, party?: CasualPage) =>
+      reply(response, status, {
+        error: {
+          code: "party." + reason,
+          message,
+          ...(party ? { current: { page: "party", party } } : {}),
+        },
+      });
+    if (!validPartyToken(code)) {
+      if (isJson) return refuse(404, "not_found", "Party link not found");
+      return redirect(response, "/party");
+    }
     const path = "/party/" + code;
-    if (!validateMutationOrigin(request.headers.origin, d.canonicalOrigin))
+    if (!validateMutationOrigin(request.headers.origin, d.canonicalOrigin)) {
+      if (isJson) return refuse(403, "origin", feedback.origin);
       return redirect(response, path + "?feedback=origin");
+    }
     try {
-      const form = await readFormBody(request, { maxBytes: 2048, maxFields: 20 });
-      const { token } = partyCookies(request);
+      const form = await readGuestForm(request, { maxBytes: 2048, maxFields: 20 });
+      const { token, receipt } = partyCookies(request);
       const view = d.tastingPartyService.guest(code, token);
-      if (view.state !== "open") return redirect(response, path);
+      const ended = () =>
+        refuse(
+          409,
+          "ended",
+          "The host has closed voting. Your answer was not saved.",
+          results(response, code, token, receipt),
+        );
+      if (view.state !== "open") return isJson ? ended() : redirect(response, path);
       const { id: postedId, ...choices } = form;
       const id = requireUuid(postedId, "answer");
       const draft = {
@@ -242,13 +279,10 @@ export function registerPartyRoutes(
       };
       if (!token) {
         offerCookie(response, path);
-        return showForm(
-          response,
-          path,
-          view,
-          "Cookies are blocked. Allow them for this site, then submit again. Your choices are still here.",
-          draft,
-        );
+        const message =
+          "Cookies are blocked. Allow them for this site, then submit again. Your choices are still here.";
+        if (isJson) return refuse(409, "cookies", message);
+        return showForm(response, path, view, message, draft);
       }
       let answer: PartyAnswer;
       try {
@@ -259,24 +293,29 @@ export function registerPartyRoutes(
           (validationError.details?.field === "words" ||
             validationError.details?.field === "answers")
         ) {
-          return showForm(
-            response,
-            path,
-            view,
-            validationError.details.field === "words"
+          const { field } = validationError.details;
+          const message =
+            field === "words"
               ? draft.none && draft.choices.words?.length
                 ? "Choose flavor words or None of these, not both."
                 : feedback.words
-              : feedback.empty,
-            draft,
-            400,
-          );
+              : feedback.empty;
+          if (isJson) return refuse(400, field, message);
+          return showForm(response, path, view, message, draft, 400);
         }
         throw validationError;
       }
       const result = d.tastingPartyService.submit(code, token, id, answer);
       if (result.state === "saved")
         setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
+      if (isJson) {
+        if (result.state === "unavailable") return ended();
+        if (result.state !== "saved") return refuse(409, result.state, feedback[result.state]);
+        return reply(response, 200, {
+          page: "party",
+          party: results(response, code, token, result.receipt),
+        });
+      }
       redirect(
         response,
         result.state === "saved" || result.state === "unavailable"
@@ -288,7 +327,7 @@ export function registerPartyRoutes(
         response.destroy();
         return;
       }
-      let message = "unavailable";
+      let message: keyof typeof feedback = "unavailable";
       if (isApplicationError(error)) {
         switch (error.details?.field) {
           case "words":
@@ -300,6 +339,10 @@ export function registerPartyRoutes(
           default:
             message = "invalid";
         }
+      }
+      if (isJson) {
+        const { status } = reportFailure(error, { operation: "tasting_party.guest" });
+        return refuse(status, message, feedback[message]);
       }
       redirect(response, path + "?feedback=" + message);
     }

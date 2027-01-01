@@ -24,6 +24,7 @@ import { TastingRepository } from "../src/features/tasting/repository.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { PartyPresentationView } from "../src/shared/web/admin-parties.ts";
+import type { GuestRefusal, GuestReply } from "../src/shared/web/party.ts";
 import type { PublicStoryView } from "../src/shared/story/types.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import { filledKeg } from "./fixtures/keg-room-views.ts";
@@ -484,6 +485,46 @@ void test("a blocked cookie returns the typed choices and the original answer ID
   assert.equal(draft?.bars.find(({ key }) => key === "body")?.selected, 2);
   assert.deepEqual(draft?.picks, ["bready"]);
   assert.equal(repository.count(party.id), 0);
+});
+
+void test("a party from before schema 7 takes its answers as JSON", async (context) => {
+  const { admin, start, repository } = await fixture(context);
+  const party = start();
+  const send = async (fields: Record<string, string>, cookie?: string, from = origin) => {
+    const sent = await admin.request("POST", party.guest, {
+      headers: { "content-type": "application/json", origin: from, ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(fields),
+    });
+    return { ...sent, json: JSON.parse(sent.body) as GuestReply & Partial<GuestRefusal> };
+  };
+  const answer = { id: randomUUID(), body: "3", word_bready: "1" };
+  assert.equal((await send(answer, undefined, "https://other.invalid")).status, 403);
+  const blocked = await send(answer);
+  assert.equal(blocked.status, 409);
+  assert.match(blocked.json.error!.message, /Cookies are blocked/u);
+  assert.match(blocked.headers["set-cookie"] ?? "", /^tapboard_party=/u);
+
+  const token = randomPartyToken();
+  const cookie = "tapboard_party=" + token;
+  const empty = await send({ id: answer.id }, cookie);
+  assert.equal(empty.status, 400);
+  assert.match(empty.json.error!.message, /Answer at least one bar/u);
+  assert.equal(repository.count(party.id), 0);
+
+  for (const saved of [await send(answer, cookie), await send(answer, cookie)]) {
+    assert.equal(saved.status, 200, saved.body);
+    assert.match(saved.headers["set-cookie"] ?? "", /^tapboard_party_receipt=/u);
+    assert.ok("page" in saved.json && saved.json.page === "party");
+    assert.equal(saved.json.party.title, "Answer saved");
+    assert.deepEqual(saved.json.party.comparison?.words, ["bready"]);
+  }
+  assert.equal(repository.count(party.id), 1, "the same answer twice is one answer");
+
+  await admin.post(party.path + "/end", {});
+  const late = await send({ ...answer, body: "0" }, cookie);
+  assert.equal(late.status, 409);
+  assert.match(late.json.error!.message, /closed voting/u);
+  assert.equal(late.json.error!.current?.page, "party");
 });
 
 void test("a non-beer party has three bars, no prediction setting, and rejects other axes", async (context) => {
