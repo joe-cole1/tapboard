@@ -191,7 +191,14 @@ test("Tap Wars votes live-update stable cards, pause safely, and publish a froze
     firstVote.status(),
     `Vote endpoint returned ${firstVote.status()}: ${await firstVote.text()}`,
   ).toBe(200);
-  await expect(participant.locator("[data-tap-wars-vote-status]")).toHaveText("Vote counted!");
+  const voteStatus = participant.locator("[data-tap-wars-vote-status]");
+  await expect(voteStatus).toHaveText("Vote counted!");
+  // The message fades away before it goes.
+  await expect
+    .poll(() => voteStatus.evaluate((node) => Number(getComputedStyle(node).opacity)), {
+      intervals: [50],
+    })
+    .toBeLessThan(1);
   await button.click();
   const votePath = `/api/public/tap-wars/${war.id}/votes`;
   const burst = await Promise.all(
