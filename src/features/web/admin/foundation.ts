@@ -23,7 +23,7 @@ import { cookieValue } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
 import { sendAdminShell } from "./shell.ts";
 
-export const ADMIN_SECTIONS = ["events", "insights", "hardware"] as const;
+export const ADMIN_SECTIONS = ["events", "hardware"] as const;
 
 export function registerAdminFoundation(dependencies: WebRouteDependencies): void {
   const { router, authService, canonicalOrigin } = dependencies;

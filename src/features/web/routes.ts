@@ -44,15 +44,9 @@ export function registerWebRoutes(dependencies: WebRouteDependencies): void {
   registerPublicRoutes(dependencies);
   // Preview eligibility is queried separately from the shared public projection.
   dependencies.router.get("/api/admin/display/access", (request, response) => {
-    const authorized = adminContext(request, dependencies.authService) !== undefined;
-    if (!authorized) {
-      sendJson(response, 401, {
-        error: { code: "auth.unauthorized", message: "Sign in to continue." },
-      });
-      return;
-    }
-    response.writeHead(204, { "cache-control": "no-store" });
-    response.end();
+    // Guests ask as well, so "no" is an answer and not an error in their browser's console.
+    const signedIn = adminContext(request, dependencies.authService) !== undefined;
+    sendJson(response, 200, { signedIn });
   });
   registerPartyRoutes(dependencies, registerUnifiedParties(dependencies));
   registerAuthenticationRoutes(dependencies);

@@ -73,6 +73,7 @@ void test("an unknown address is a page for people and stays JSON for devices", 
   assert.equal(page.status, 404);
   assert.match(page.body, /<h1>Page not found<\/h1>/u);
   assert.match(page.body, /href="\/"/u);
+  assert.doesNotMatch(page.body, /<script/u);
   for (const [path, headers] of [
     ["/nope", {}],
     ["/api/public/nope", { accept }],

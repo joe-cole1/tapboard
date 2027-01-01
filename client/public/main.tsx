@@ -180,14 +180,10 @@ function BoardApp({
     };
 
     const capability = new AbortController();
-    void fetch("/api/admin/display/access", {
-      cache: "no-store",
-      signal: capability.signal,
-    })
-      .then((response) => {
-        if (capability.signal.aborted) return;
-        operator = response.status === 204;
-        setPreviewEnabled(operator);
+    void requestJson<{ signedIn: boolean }>("/api/admin/display/access", capability.signal)
+      .then(({ signedIn }) => {
+        operator = signedIn;
+        setPreviewEnabled(signedIn);
       })
       .catch(() => undefined);
     const disconnect = connectPublic(bootstrap, receive, setOffline, (workspaceChanged) => {

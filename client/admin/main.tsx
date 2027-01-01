@@ -30,8 +30,8 @@ import type { PageProps } from "./view.tsx";
 interface Section {
   path: string;
   label: string;
-  /** The pages of a section that only leads to others. */
-  links?: readonly (readonly [string, string])[];
+  /** Whether the section only leads to other pages. */
+  isMenu?: true;
   /** Pages of this section, with everything below them. */
   Page?: (props: PageProps) => VNode;
   /** Where those pages are, when that is not below the section itself. */
@@ -82,7 +82,7 @@ const sections: readonly Section[] = [
   { path: "/admin/taps", label: "Taps", Page: Taps },
   { path: "/admin/beverages", label: "Beverages", Page: Beverages },
   { path: "/admin/keg-room", label: "Keg Room", Page: KegRoom },
-  { path: EVENTS_PATH, label: "Events", links: [] },
+  { path: EVENTS_PATH, label: "Events", isMenu: true },
   { path: "/admin/tastings", label: "Tastings", parent: EVENTS_PATH, Page: Tastings },
   {
     path: "/admin/judging",
@@ -95,11 +95,6 @@ const sections: readonly Section[] = [
   { path: "/admin/tap-wars", label: "Tap Wars", parent: EVENTS_PATH, Page: TapWars },
   { path: "/admin/mystery-taps", label: "Mystery Taps", parent: EVENTS_PATH, Page: MysteryTaps },
   {
-    path: "/admin/sections/insights",
-    label: "Insights",
-    links: [["Tap history and health", "/admin/taps"]],
-  },
-  {
     path: "/admin/display",
     label: "Display Studio",
     // The server allows the preview's frame only in a document that was loaded at Display Studio.
@@ -109,7 +104,7 @@ const sections: readonly Section[] = [
       canFrame,
     ),
   },
-  { path: HARDWARE_PATH, label: "Hardware & Settings", links: [] },
+  { path: HARDWARE_PATH, label: "Hardware & Settings", isMenu: true },
   {
     path: "/admin/connections",
     label: "Connections",
@@ -158,11 +153,6 @@ function sectionOf(path: string, url: string): Section | undefined {
 
 const childrenOf = (path: string): readonly Section[] =>
   sections.filter(({ parent }) => parent === path);
-
-const linksOf = ({ path, links }: Section): readonly (readonly [string, string])[] => [
-  ...childrenOf(path).map((child) => [child.label, child.path] as const),
-  ...(links ?? []),
-];
 
 /** Asks before a link, Back or closing the page drops something typed and not saved. */
 function useLeavePrompt(api: AdminClient, url: string) {
@@ -314,7 +304,7 @@ function AdminShell({
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const section = sectionOf(path, url);
   const home = section?.path === "/admin";
-  const Page = section?.path === path && section.links ? undefined : section?.Page;
+  const Page = section?.path === path && section.isMenu ? undefined : section?.Page;
   const isBare = Page !== undefined && isPresentation(path);
   const tag = /^\/(t|k)\/([^/]+)$/u.exec(path);
   const issue = path === initialPath ? page.issue : undefined;
@@ -477,9 +467,9 @@ function AdminShell({
                 <>
                   <h1>{title}</h1>
                   <ul class="admin-console-links">
-                    {(section ? linksOf(section) : []).map(([label, href]) => (
-                      <li key={href}>
-                        <AdminLink class={secondary} href={href}>
+                    {(section ? childrenOf(section.path) : []).map(({ label, path }) => (
+                      <li key={path}>
+                        <AdminLink class={secondary} href={path}>
                           {label}
                         </AdminLink>
                       </li>

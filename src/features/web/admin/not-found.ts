@@ -5,6 +5,7 @@ import { displayStylesheetHref, displayThemeColors } from "../../display/palette
 import { adminContext, signInLocation } from "./context.ts";
 import { sendAdminShell, type AdminShellDependencies } from "./shell.ts";
 import { showPartyPage } from "../party-routes.ts";
+import { renderNotFound } from "../shell.ts";
 import type { RegisterAdminNotFoundDependencies } from "../contracts.ts";
 
 export function renderAdminNotFound(
@@ -22,16 +23,17 @@ export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDepende
     }
     if (!pathname.startsWith("/admin/")) {
       if (wantsPage(request, pathname)) {
-        const sharedDisplay = dependencies.dashboardService.getDisplayDefaults();
-        const { theme, accent, font } = sharedDisplay;
+        const display = dependencies.dashboardService.getDisplayDefaults();
+        const { theme, accent, font } = display;
         sendHtml(
           response,
           404,
-          dependencies.renderer.render("/public/not-found", {
-            sharedDisplay,
-            header: dependencies.dashboardService.getHeader(),
+          renderNotFound({
+            siteName: dependencies.dashboardService.getHeader().tapboardName,
+            display,
             themeColors: displayThemeColors(theme),
-            displayStylesheetHref: displayStylesheetHref(theme, accent, font),
+            stylesheet: displayStylesheetHref(theme, accent, font),
+            simulation: dependencies.publicShell?.workspace === "simulation",
           }),
         );
         return;
