@@ -965,6 +965,7 @@
     margin-top: var(--space-4);
   }
   .display-screen {
+    max-width: 100%;
     margin-inline: auto;
     overflow: hidden;
     border-radius: var(--radius-sm);
