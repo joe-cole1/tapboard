@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { createBeverageService } from "../src/features/beverages/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { ApiError } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
@@ -46,7 +47,8 @@ void test("a save based on an older revision gets the record it lost to, and ano
 });
 
 void test("a refused value names its field and its rule", async (t) => {
-  const admin = await adminApp(t, openDatabase(":memory:"));
+  const database = openDatabase(":memory:");
+  const admin = await adminApp(t, database);
   const refused = await admin.api("POST", "/api/admin/taps/actions/create", {
     tapNumber: "1",
     lineLengthMm: "-1",
@@ -54,15 +56,30 @@ void test("a refused value names its field and its rule", async (t) => {
   });
   assert.equal(refused.status, 400);
   assert.match(failure(refused.body).fields!.lineLengthMm!, /^This must be /u);
+  // A rule that is a sentence of its own stays as it is.
+  const { beverage } = createBeverageService(database).createCustomBeverage({
+    name: "Porter",
+    beverageType: "beer",
+  });
+  const judging = await admin.refused("/api/admin/tasting-parties/actions/start", {
+    id: randomUUID(),
+    beverage: beverage.id,
+    fill: "",
+    structured: "1",
+    format: "beer",
+    styleId: "20A",
+    serving: "",
+  });
+  assert.equal(judging.fields?.serving, "Choose a serving format.");
 });
 
 void test("a refused Add Tap from an older page leads to the new page with the reason", async (t) => {
   const admin = await adminApp(t, openDatabase(":memory:"));
   assert.match(
-    await admin.post("/admin/taps/create", { tapNumber: "1", units: "us" }),
+    await admin.postForm("/admin/taps/create", { tapNumber: "1", units: "us" }),
     /^\/admin\/taps\?notice=/u,
   );
-  const location = await admin.post("/admin/taps/create", { tapNumber: "1", units: "us" });
+  const location = await admin.postForm("/admin/taps/create", { tapNumber: "1", units: "us" });
   assert.match(location, /^\/admin\/taps\/new\?error=Tap%201%20already%20exists/u);
 });
 

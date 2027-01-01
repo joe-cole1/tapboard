@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 
 import { isApplicationError, redactSafeErrorDetails } from "../../shared/errors.ts";
-import { reportFailure } from "../diagnostics.ts";
+import { adminFailureMessage, reportFailure } from "../diagnostics.ts";
 import type { ApiError } from "../../shared/web/admin.ts";
 import type { Logger } from "../logging.ts";
 
@@ -31,21 +31,26 @@ export function sendHttpError(
   response: ServerResponse,
   logger: Logger,
   canonical = false,
+  /** Admin answers name the log entry of an operational failure. */
+  isAdmin = false,
 ): void {
   const report = reportFailure(error, { operation: "http.request", logger });
   if (canonical || !isApplicationError(error)) {
     const details = isApplicationError(error) ? error.details : undefined;
     const field = details?.field;
-    // The shared validators give one message for every field and keep the rule in the reason.
+    // The shared validators give one message for every field and keep the rule in the reason:
+    // "must be a string", or a sentence of its own.
     const fieldMessage =
       report.code === "validation.invalid_value" && typeof details?.reason === "string"
-        ? `This ${details.reason}.`
+        ? /^[A-Z]/u.test(details.reason)
+          ? details.reason
+          : `This ${details.reason}.`
         : report.message;
     const retryAfterSeconds = details?.retryAfterSeconds;
     const revision = details?.revision;
     const payload: ApiError = {
       code: report.code,
-      message: report.message,
+      message: isAdmin ? adminFailureMessage(report, report.message) : report.message,
       ...(typeof field === "string" ? { fields: { [field]: fieldMessage } } : {}),
       ...(typeof retryAfterSeconds === "number" ? { retryAfterSeconds } : {}),
       ...(typeof revision === "number" ? { revision } : {}),

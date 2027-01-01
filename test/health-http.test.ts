@@ -363,10 +363,15 @@ void test("health evidence contract reaches Admin DTOs and corrupted storage sta
     const corrupted = await fetch(url, { headers });
     assert.equal(corrupted.status, 500);
     const text = await corrupted.text();
+    const logged = captured.find((line) =>
+      line.includes('"code":"health.invalid_stored_evidence"'),
+    );
+    const { reference } = (JSON.parse(logged!) as { context: { reference?: string } }).context;
+    assert.ok(reference);
     assert.deepEqual(JSON.parse(text), {
       error: {
         code: "health.invalid_stored_evidence",
-        message: "Stored health evidence is invalid.",
+        message: `Stored health evidence is invalid. Reference: ${reference}.`,
       },
     });
     assert.ok(

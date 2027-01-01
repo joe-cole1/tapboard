@@ -270,6 +270,7 @@ export class WorkspaceApplication implements Application, SimulationController {
           response,
           this.#logger,
           /\/api\/(?:public|admin)(?:[/?]|$)/u.test(request.url ?? ""),
+          /\/api\/admin(?:[/?]|$)/u.test(request.url ?? ""),
         );
       }
     });
