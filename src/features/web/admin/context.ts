@@ -25,10 +25,14 @@ export function cookieValue(
 export function adminContext(
   request: IncomingMessage,
   authService: AuthService,
+  /** Whether the request extends the session. */
+  isActivity = true,
 ): AdminContext | undefined {
   const sessionToken = cookieValue(request, parseSessionCookie);
   if (sessionToken === undefined) return undefined;
-  const session = authService.authenticateSession(sessionToken);
+  const session = isActivity
+    ? authService.authenticateSession(sessionToken)
+    : authService.validateSession(sessionToken);
   if (session === undefined) return undefined;
   return {
     session,

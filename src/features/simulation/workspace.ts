@@ -214,6 +214,8 @@ export class WorkspaceApplication implements Application, SimulationController {
             this.#requireLive().authService,
             this.#config.canonicalExternalOrigin,
             this.#enabled ? "simulation" : "live",
+            // The route decides that, because a page also asks some questions by itself.
+            false,
           );
         }
         if (

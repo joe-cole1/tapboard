@@ -330,6 +330,40 @@ test("Display Tap-card metrics save live and the preview follows", async ({ brow
   }
 });
 
+test("a serving size typed in ounces is never saved as milliliters", async ({ browser }) => {
+  const { context, page } = await adminPage(browser);
+  const other = await context.newPage();
+  await page.goto("/admin/system");
+  const size = page.locator('input[name="servingSizeMl"]');
+  const inOunces = await size.inputValue();
+  await other.goto("/admin/system");
+  const units = other.locator('form[action$="/system/actions/units"]');
+  const choose = async (system: string) => {
+    await units.getByLabel("Units").selectOption(system);
+    await saveLive(units, "Save units and time zone");
+  };
+  await expect(units.getByLabel("Units")).toHaveValue("us");
+  const saves: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/actions/calculation")) saves.push(request.postData() ?? "");
+  });
+  try {
+    // A number saves once the operator leaves its field, so this one still waits.
+    await size.fill("13");
+    await choose("metric");
+    const notice = page.getByText("The units changed on another device");
+    await expect(notice).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByLabel(/^Default serving size \(ml\)$/iu)).not.toHaveValue("13");
+    await page.getByRole("heading", { level: 1 }).click();
+    await choose("us");
+    await expect(size).toHaveValue(inOunces, { timeout: 25_000 });
+    expect(saves).toEqual([]);
+  } finally {
+    await choose("us");
+    await context.close();
+  }
+});
+
 test("a Units save on System and a Default theme save each make the other form stale", async ({
   browser,
 }) => {

@@ -855,7 +855,7 @@ export class AuthService {
 
   authorizeCookieMutation(
     input: CookieMutationInput,
-    options: AuthClockOptions = {},
+    { isActivity = true, ...options }: AuthClockOptions & { readonly isActivity?: boolean } = {},
   ): AuthenticatedSession | undefined {
     const { canonicalOrigin } = this.#options;
     return this.#database.withTransaction(() => {
@@ -864,7 +864,9 @@ export class AuthService {
         { ...input, canonicalOrigin },
         (candidate) => {
           token = candidate;
-          return this.authenticateSession(candidate, options);
+          return isActivity
+            ? this.authenticateSession(candidate, options)
+            : this.validateSession(candidate, options);
         },
         () => {
           if (token === undefined) return new Uint8Array(0);

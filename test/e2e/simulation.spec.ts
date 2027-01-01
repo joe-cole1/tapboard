@@ -181,6 +181,8 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   expect(reset.sensors[0]!.tapId).not.toBe(first.tapId);
   expect(reset.sensors[0]!.online).toBe(true);
   await page.getByRole("switch", { name: "Enable simulation" }).click();
+  // The sensors go as soon as the change starts, and the next test needs it to be over.
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
   await display.close();
 });
@@ -308,8 +310,9 @@ for (const javaScriptEnabled of [true, false]) {
     } finally {
       await displayContext.close();
       await page.goto("/admin/simulator");
-      await page.getByRole("switch", { name: "Enable simulation" }).click();
-      await expect(page).toHaveURL(/\/admin\/simulator/u);
+      const toggle = page.getByRole("switch", { name: "Enable simulation" });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
     }
   });
 }

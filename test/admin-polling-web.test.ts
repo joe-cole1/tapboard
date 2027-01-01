@@ -173,6 +173,12 @@ void test("an older page can't overwrite newer settings", async (context) => {
   const refused = await act(admin, `${page}/polling`, form({ updatedAt: old, interval: "5" }));
   assert.equal(refused.status, 409);
   assert.match(refused.said, /These settings changed/u);
+  // The page reads the newer settings only when the refusal says which ones they are.
+  const { error } = JSON.parse(refused.raw) as {
+    error: { revision: string; current: { intervalSeconds: number } };
+  };
+  assert.equal(error.revision, (await connectionPage(admin, page)).polling!.revision);
+  assert.equal(error.current.intervalSeconds, 60);
   assert.equal((await connectionPage(admin, page)).polling!.intervalSeconds, 60);
 });
 

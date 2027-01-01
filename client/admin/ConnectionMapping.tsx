@@ -54,7 +54,19 @@ export function ConnectionMapping({ view, ...bindings }: FormBindings & { view: 
     belongs: view.firstTarget,
   };
   const area = useRef<HTMLDivElement>(null);
-  const [rows, setRows] = useRows(api, "mapping", Math.min(view.rows.length + 1, maxRows), maxRows);
+  const [places, setRows] = useRows(api, "mapping", view.rows, {
+    max: maxRows,
+    spare: 1,
+    area,
+    control: (place) => `row_${place}_field`,
+    same: [
+      (row, before) =>
+        row.field === before.field && row.is === before.is && row.belongs === before.belongs,
+      (row, before) => row.field === before.field,
+    ],
+    nameOf: ({ field }) => field,
+  });
+  const rows = places.length;
   /** What to write once there are rows for it, and the field to go to then. */
   const next = useRef<{ values: Record<string, string>; focus: string } | undefined>(undefined);
   const [writes, setWrites] = useState(0);
@@ -87,20 +99,22 @@ export function ConnectionMapping({ view, ...bindings }: FormBindings & { view: 
     controls.get(pending.focus)?.focus();
   }, [writes]);
 
-  function noteEdit() {
+  const usedNow = () => {
     const fields = formFields(form());
-    setUsed(Array.from({ length: rows }, (_, index) => fields[`row_${index}_field`] ?? ""));
-    ask(fields);
+    return Array.from({ length: rows }, (_, index) => fields[`row_${index}_field`] ?? "");
+  };
+  function noteEdit() {
+    setUsed(usedNow());
+    ask(formFields(form()));
   }
-  // Someone else saved another mapping, so an answer about the old one says too little.
+  // The form already holds what another device saved.
+  useLayoutEffect(() => setUsed(usedNow()), [view.revision, rows]);
+  // Another mapping was saved or another message came, so the last answer is about an old one.
   useEffect(() => {
     if (answer) ask(formFields(form()));
-  }, [view.revision]);
+  }, [view.revision, JSON.stringify(received)]);
 
-  /** Rows that were never edited aren't in `used`. */
-  const freeRow = Array.from({ length: rows }, (_, index) => used[index] ?? "").findIndex(
-    (name) => name.trim() === "",
-  );
+  const freeRow = used.findIndex((name) => name.trim() === "");
   function map({ field, use }: ReceivedField) {
     if (use === "time") {
       write({ timeField: field }, "timeField");
@@ -183,8 +197,8 @@ export function ConnectionMapping({ view, ...bindings }: FormBindings & { view: 
                 </option>
               ))}
             </datalist>
-            {Array.from({ length: rows }, (_, index) => {
-              const row = view.rows[index] ?? empty;
+            {places.map((saved, index) => {
+              const row = saved ?? empty;
               const said = check.rows[index];
               return (
                 <div

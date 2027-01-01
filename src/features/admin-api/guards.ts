@@ -38,6 +38,8 @@ export function requireAdminMutation(
   authService: AuthService,
   canonicalOrigin: string | undefined,
   workspace: Workspace,
+  /** Whether the request extends the session, as an operator's own save does. */
+  isActivity = true,
 ): void {
   const supplied = request.headers["x-tapboard-workspace"];
   if ((supplied === "live" || supplied === "simulation") && supplied !== workspace) {
@@ -47,12 +49,15 @@ export function requireAdminMutation(
   requireSession(request, authService, false);
   requireAdminOrigin(request, canonicalOrigin);
   requireWorkspace(request, workspace);
-  const session = authService.authorizeCookieMutation({
-    cookieHeader: request.headers.cookie,
-    originHeader: request.headers.origin,
-    csrfHeader: request.headers["x-csrf-token"],
-    canonicalOrigin,
-  });
+  const session = authService.authorizeCookieMutation(
+    {
+      cookieHeader: request.headers.cookie,
+      originHeader: request.headers.origin,
+      csrfHeader: request.headers["x-csrf-token"],
+      canonicalOrigin,
+    },
+    { isActivity },
+  );
   if (session === undefined) {
     throw new ApplicationError({
       category: "forbidden",

@@ -420,3 +420,18 @@ void test("a field can belong to Equipment, in the form and in a file from befor
   const { rows } = await room.preview(await room.form([{ ...loaded.rows[0]! }]));
   assert.match(rows[0]!.problems.join(" "), /There is no Equipment called Argon\./u);
 });
+
+void test("a preview that a page asks for by itself never extends the session", async (context) => {
+  const room = await taproom(context);
+  await room.send({ weight: 12.4 });
+  const form = await room.form([WEIGHT]);
+  const sessions = () => room.database.prepare("SELECT * FROM admin_sessions").all();
+  const before = sessions();
+  assert.equal(before.length, 1);
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * 60_000 });
+  assert.equal((await room.preview(form)).rows[0]!.preview, "12.4 → 27.34 lb → Tap 1 level");
+  assert.deepEqual(sessions(), before);
+  // A save does, so the check above can tell.
+  assert.equal((await room.save(form)).status, 200);
+  assert.notDeepEqual(sessions(), before);
+});

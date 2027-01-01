@@ -45,7 +45,7 @@ test("two hosts run one tasting party, and a decision made elsewhere never chang
       await route.abort();
     });
     const days = main.getByLabel("Days after voting closes");
-    await expect(days).toHaveCount(0);
+    await expect(days).toBeHidden();
     await main.getByLabel("Guest result access").selectOption("timed");
     await days.fill("7");
     await main.getByRole("switch", { name: "Show group results immediately" }).check();
@@ -212,6 +212,11 @@ test("a judging session is set up by its style, and keeps what is typed about th
     await main.getByLabel("Judging style").selectOption("26C");
     await expect(page).toHaveURL(/styleId=26C/u);
     await expect(main.getByLabel("Entry number")).toHaveValue("7");
+    // The style that was chosen last also comes back after a lock.
+    await logOut(page);
+    await unlock(page);
+    await expect(main.getByLabel("Judging style")).toHaveValue("26C");
+    await expect(main.getByLabel("Entry number")).toHaveValue("7");
     await main.getByRole("button", { name: "Start judging session" }).click();
     await expect(page.getByText("Judging session started.")).toBeVisible();
     await page.goto(`/admin/tasting-parties?beverage=${id}&structured=1`);
@@ -221,6 +226,36 @@ test("a judging session is set up by its style, and keeps what is typed about th
     await expect(main.getByRole("button", { name: "Start party" })).toBeVisible();
     await expect(menu.locator('[aria-current="page"]')).toHaveText("Tastings");
   } finally {
+    await deleteBeverageFixture(page, id, name);
+  }
+});
+
+test("a lock keeps the choices of a party that hasn't started, and what depends on them", async ({
+  page,
+}) => {
+  await signIn(page);
+  const name = "Unfinished Party Pilsner";
+  const id = await createBeverageFixture(page, { name, style: "American Pale Ale" });
+  try {
+    await page.goto(`/admin/tasting-parties?beverage=${id}`);
+    const main = page.getByRole("main");
+    const bands = main.getByRole("switch", { name: "Show BJCP style bands" });
+    await expect(bands).toBeDisabled();
+    await main.getByRole("switch", { name: "Show engine predictions" }).check();
+    await bands.check();
+    await main.getByLabel("Guest result access").selectOption("timed");
+    const days = main.getByLabel("Days after voting closes");
+    await days.fill("7");
+    await logOut(page);
+    await unlock(page);
+    await expect(main.getByText("What you typed before the lock is back")).toBeVisible();
+    await expect(bands).toBeEnabled();
+    await expect(bands).toBeChecked();
+    await expect(days).toBeVisible();
+    await expect(days).toHaveValue("7");
+  } finally {
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.goto("/admin/overview");
     await deleteBeverageFixture(page, id, name);
   }
 });

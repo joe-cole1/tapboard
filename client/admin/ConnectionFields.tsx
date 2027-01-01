@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   DestinationView,
   PollIntervalOption,
@@ -9,6 +9,7 @@ import type {
   Tick,
 } from "../../src/shared/web/admin-connections.ts";
 import { Choice } from "../shared/components/Choice.tsx";
+import { arrangeRows } from "./form-fields.ts";
 import { Field, secondary, Toggle } from "./forms.tsx";
 import type { AdminClient } from "./session.ts";
 import { HARDWARE } from "./view.tsx";
@@ -16,25 +17,67 @@ import { HARDWARE } from "./view.tsx";
 export const CONNECTIONS = { label: "Connections", href: "/admin/connections" };
 export const PARENTS = [HARDWARE, CONNECTIONS];
 
-/** How many rows a form had when the page locked, so what was typed in an added one comes back. */
-const openRows = new Map<string, number>();
+/** The rows a form had when the page locked, so what was typed in them comes back to its place. */
+const openRows = new Map<
+  string,
+  { count: number; places: readonly unknown[]; names: readonly string[] }
+>();
 
-/** The rows a form shows: the saved ones, and those the operator adds. */
-export function useRows(
+/**
+ * The rows a form shows: the saved ones, each where it was first shown, and those the operator
+ * adds. Returns the saved row of each place, which an added one doesn't have, and what sets the
+ * number of places.
+ */
+export function useRows<Row>(
   api: AdminClient,
   name: string,
-  saved: number,
-  max: number,
-): [number, (rows: number) => void] {
+  saved: readonly Row[],
+  {
+    max,
+    spare = 0,
+    area,
+    control,
+    ...match
+  }: {
+    max: number;
+    /** Empty places to show after the saved rows. */
+    spare?: number;
+    area: { readonly current: HTMLElement | null };
+    /** The name of the control that names a place's row. */
+    control: (place: number) => string;
+    same: readonly ((row: Row, before: Row) => boolean)[];
+    nameOf: (row: Row) => string;
+  },
+): [readonly (Row | undefined)[], (count: number) => void] {
   const key = `${location.pathname}|${name}`;
-  const [rows, setRows] = useState(openRows.get(key) ?? 0);
-  useEffect(() => {
-    openRows.set(key, rows);
+  const [kept] = useState(() => openRows.get(key));
+  const [count, setCount] = useState(kept?.count ?? 0);
+  const places = useRef((kept?.places ?? []) as readonly (Row | undefined)[]);
+  const typedIn = (element: HTMLElement | null, place: number) =>
+    element?.querySelector<HTMLInputElement>(`[name="${control(place)}"]`)?.value ?? "";
+  places.current = arrangeRows(places.current, saved, {
+    ...match,
+    max,
+    typed: (place) => (area.current ? typedIn(area.current, place) : (kept?.names[place] ?? "")),
+  });
+  const shown = Math.min(max, Math.max(count, places.current.length + spare));
+  const latest = useRef({ count, shown });
+  latest.current = { count, shown };
+  useLayoutEffect(() => {
+    const element = area.current;
+    openRows.delete(key);
     return () => {
-      if (api.state.peek() !== "locked") openRows.delete(key);
+      if (api.state.peek() === "locked")
+        openRows.set(key, {
+          count: latest.current.count,
+          places: places.current,
+          names: Array.from({ length: latest.current.shown }, (_, place) =>
+            typedIn(element, place),
+          ),
+        });
     };
-  }, [key, rows]);
-  return [Math.min(max, Math.max(rows, saved)), setRows];
+  }, [key]);
+  return [Array.from({ length: shown }, (_, place) => places.current[place]), setCount];
 }
 
 export function NameField({ name = "name", value }: { name?: string; value?: string }) {
@@ -348,23 +391,33 @@ export function HeaderFields({
   secretHeaders,
   max,
 }: Pick<DestinationView, "staticHeaders" | "secretHeaders"> & { api: AdminClient; max: number }) {
-  const [statics, setStatics] = useRows(api, "static", staticHeaders.length, max);
-  const [secrets, setSecrets] = useRows(api, "secret", secretHeaders.length, max);
+  const area = useRef<HTMLDivElement>(null);
+  const rows = { max, area, nameOf: ({ name }: { name: string }) => name };
+  const [statics, setStatics] = useRows(api, "static", staticHeaders, {
+    ...rows,
+    control: (place) => `static_header_${place}_name`,
+    same: [(row, before) => row.name === before.name],
+  });
+  const [secrets, setSecrets] = useRows(api, "secret", secretHeaders, {
+    ...rows,
+    control: (place) => `secret_header_${place}_name`,
+    same: [(row, before) => row.slot === before.slot],
+  });
   return (
-    <>
+    <div ref={area} class="stack">
       <fieldset class="fieldset">
         <legend>Headers</legend>
         <p class="muted">
           These values are shown here and sent with every request. Put passwords and keys under
           Secret headers. To remove a header, clear its name and value.
         </p>
-        {Array.from({ length: statics }, (_, index) => (
+        {statics.map((header, index) => (
           <div class="outbound-header-row" key={index}>
             <Field label="Header name">
               <input
                 name={`static_header_${index}_name`}
                 maxLength={64}
-                defaultValue={staticHeaders[index]?.name}
+                defaultValue={header?.name}
                 autoComplete="off"
               />
             </Field>
@@ -372,14 +425,14 @@ export function HeaderFields({
               <input
                 name={`static_header_${index}_value`}
                 maxLength={1024}
-                defaultValue={staticHeaders[index]?.value}
+                defaultValue={header?.value}
                 autoComplete="off"
               />
             </Field>
           </div>
         ))}
-        {statics < max && (
-          <button class={secondary} type="button" onClick={() => setStatics(statics + 1)}>
+        {statics.length < max && (
+          <button class={secondary} type="button" onClick={() => setStatics(statics.length + 1)}>
             Add header
           </button>
         )}
@@ -390,8 +443,7 @@ export function HeaderFields({
           These values are never shown again. Leave a value blank to keep the saved one. To remove a
           header, clear its name.
         </p>
-        {Array.from({ length: secrets }, (_, index) => {
-          const header = secretHeaders[index];
+        {secrets.map((header, index) => {
           return (
             <div class="outbound-header-row" key={index}>
               <Field label="Header name">
@@ -416,13 +468,13 @@ export function HeaderFields({
             </div>
           );
         })}
-        {secrets < max && (
-          <button class={secondary} type="button" onClick={() => setSecrets(secrets + 1)}>
+        {secrets.length < max && (
+          <button class={secondary} type="button" onClick={() => setSecrets(secrets.length + 1)}>
             Add secret header
           </button>
         )}
       </fieldset>
-    </>
+    </div>
   );
 }
 

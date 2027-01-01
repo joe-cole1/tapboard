@@ -259,6 +259,99 @@ test("two devices share a connection's settings, Undo takes a save back, and a s
   }
 });
 
+test("an unfinished edit stays with its row when another device removes the row above it", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  leaveFreely(page);
+  const fixture = await createTapFixture(page, 9211);
+  const { path, send } = await addWebhook(page, "Moving rows");
+  const receiver = await addReceiver(page, "Moving headers");
+  const other = await secondDevice(browser);
+  try {
+    await send({ temp: 4.1, weight: 12 });
+    await page.goto(`${path}/mapping`);
+    const row = (host: Page, number: number) =>
+      host.getByRole("group", { name: `Field ${number}`, exact: true });
+    for (const [index, [field, use]] of [
+      ["temp", "temperature:c"],
+      ["weight", "total_weight:kg"],
+    ].entries()) {
+      await mapField(page, field!);
+      await row(page, index + 1)
+        .getByLabel("What it is")
+        .selectOption(use!);
+      await row(page, index + 1)
+        .getByLabel("Belongs to")
+        .selectOption("tap:9211");
+    }
+    await page.getByRole("button", { name: "Save mapping" }).click();
+    await expect(page.getByText("Mapping saved.")).toBeVisible();
+    await page.goto(`${path}/mapping`);
+    const weight = row(page, 2);
+    await weight.getByRole("textbox", { name: "Offset" }).fill("2");
+    await expect(weight.getByText("12 → ")).toBeVisible();
+
+    await other.goto(`${path}/mapping`);
+    await row(other, 1).getByLabel("What it is").selectOption("");
+    await row(other, 1).getByLabel("Field", { exact: true }).fill("");
+    await other.getByRole("button", { name: "Save mapping" }).click();
+    await expect(other.getByText("Mapping saved.")).toBeVisible();
+    await expect(row(page, 1).getByLabel("Field", { exact: true })).toHaveValue("", {
+      timeout: 25_000,
+    });
+    await expect(weight.getByLabel("Field", { exact: true })).toHaveValue("weight");
+    await expect(weight.getByRole("textbox", { name: "Offset" })).toHaveValue("2");
+    // A message that arrives is previewed with what the form holds now.
+    await send({ temp: 4.1, weight: 13 });
+    await expect(weight.getByText("13 → ")).toBeVisible({ timeout: 25_000 });
+    await page.getByRole("button", { name: "Save mapping" }).click();
+    await expect(page.getByText("Mapping saved.")).toBeVisible();
+    await page.goto(`${path}/mapping`);
+    await expect(row(page, 1).getByLabel("Field", { exact: true })).toHaveValue("weight");
+    await expect(row(page, 1).getByRole("textbox", { name: "Offset" })).toHaveValue("2");
+
+    // A secret typed for one header never goes to another.
+    const openHeaders = async (host: Page) => {
+      await host.goto(receiver);
+      await host.locator("summary", { hasText: "Extra headers" }).click();
+      return host.locator('form[action$="/headers"]');
+    };
+    const mine = await openHeaders(page);
+    for (const [index, name] of ["X-First", "X-Second"].entries()) {
+      await mine.getByRole("button", { name: "Add secret header" }).click();
+      await mine.locator(`[name="secret_header_${index}_name"]`).fill(name);
+      await mine.locator(`[name="secret_header_${index}_value"]`).fill(`fake-${name}`);
+    }
+    await mine.getByRole("button", { name: "Save headers" }).click();
+    await expect(page.getByText("Headers saved.")).toBeVisible();
+    await openHeaders(page);
+    const slot = await mine.locator('[name="secret_header_1_slot"]').inputValue();
+    await mine.locator('[name="secret_header_1_value"]').fill("fake-new-value");
+    const theirs = await openHeaders(other);
+    await theirs.locator('[name="secret_header_0_name"]').fill("");
+    await theirs.getByRole("button", { name: "Save headers" }).click();
+    await expect(other.getByText("Headers saved.")).toBeVisible();
+    await expect(mine.locator('[name="secret_header_0_name"]')).toHaveValue("", {
+      timeout: 25_000,
+    });
+    const sent = page.waitForRequest("**/actions/headers");
+    await mine.getByRole("button", { name: "Save headers" }).click();
+    expect((await sent).postDataJSON()).toMatchObject({
+      secret_header_1_name: "X-Second",
+      secret_header_1_slot: slot,
+      secret_header_1_value: "fake-new-value",
+    });
+    await expect(page.getByText("Headers saved.")).toBeVisible();
+  } finally {
+    await removeConnection(page, receiver);
+    await retireTapFixture(page, fixture);
+    await other.context().close();
+  }
+});
+
 test("a lock keeps an unfinished mapping, but never a token or a secret address", async ({
   page,
 }) => {
@@ -268,7 +361,7 @@ test("a lock keeps an unfinished mapping, but never a token or a secret address"
   const fixture = await createTapFixture(page, 9194);
   const { path, send } = await addWebhook(page, "Locked mapping");
   try {
-    await send({ temp: 4.1, weight: 12 });
+    await send({ temp: 4.1, weight: 12, flow: 3 });
     await page.goto(`${path}/mapping`);
     for (const field of ["temp", "weight"]) await mapField(page, field);
     const second = page.getByRole("group", { name: "Field 2", exact: true });
@@ -279,6 +372,18 @@ test("a lock keeps an unfinished mapping, but never a token or a secret address"
     await expect(second.getByLabel("Field", { exact: true })).toHaveValue("weight");
     await expect(second.getByLabel("What it is")).toHaveValue("total_weight:kg");
     await expect(second.getByLabel("Belongs to")).toHaveValue("tap:9194");
+    // The next field gets a row of its own, and the rows that came back stay as they are.
+    await mapField(page, "flow");
+    await expect(
+      page
+        .getByRole("group", { name: "Field 3", exact: true })
+        .getByLabel("Field", { exact: true }),
+    ).toHaveValue("flow");
+    await expect(
+      page
+        .getByRole("group", { name: "Field 1", exact: true })
+        .getByLabel("Field", { exact: true }),
+    ).toHaveValue("temp");
     // Loading the page again starts from what is saved.
     await page.reload();
     await expect(page.getByRole("button", { name: "Map temp" })).toBeVisible();

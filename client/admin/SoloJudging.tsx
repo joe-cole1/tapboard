@@ -22,7 +22,8 @@ const PARENTS = [
 
 /** `/admin/tastings/solo/start` and `/admin/tastings/solo/:id`. */
 export function SoloJudging(opened: PageProps) {
-  const [url, setUrl] = useState(opened.url);
+  // A choice made here is only in the address, also when the page opens again after a lock.
+  const [url, setUrl] = useState(location.pathname + location.search);
   const page = { ...opened, url };
   const resource = `${page.path.replace("/admin", "/api/admin")}/view`;
   // An open sheet never follows changes made elsewhere.

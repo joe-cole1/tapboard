@@ -97,8 +97,9 @@ async function readActionForm(
   dependencies: ViewDependencies,
   request: IncomingMessage,
   { form: limits, maxBytes }: Pick<FormActionOptions, "form" | "maxBytes">,
+  isActivity = true,
 ): Promise<{ readonly form: Params; readonly context: AdminContext }> {
-  const context = await readAction(dependencies, request, maxBytes);
+  const context = await readAction(dependencies, request, maxBytes, isActivity);
   const form = actionForm(context.input);
   if (Object.keys(form).length > (limits?.maxFields ?? Infinity))
     throw validationError("_form", "The form has too many fields.");
@@ -215,7 +216,7 @@ export function registerFollowUpAction(
     params: Params,
     record: (reply: AdminActionResult) => void,
   ) => Promise<AdminActionResult>,
-  options: Pick<FormActionOptions, "apiPath" | "form" | "maxBytes" | "secrets"> = {},
+  options: Pick<FormActionOptions, "apiPath" | "form" | "maxBytes" | "secrets" | "record"> = {},
 ): void {
   registerAdminAction(
     dependencies,
@@ -237,17 +238,21 @@ export function registerFollowUpAction(
         },
       });
       const { idempotency } = dependencies;
-      const result =
-        idempotency === undefined
-          ? reply(await handler(form, context, params, () => undefined))
-          : await idempotency.runWithFollowUp(
-              request,
-              form,
-              async (record) =>
-                reply(await handler(form, context, params, (body) => record(reply(body)))),
-              carriesSecret(form, options.secrets),
-            );
-      sendJson(response, result.status, result.body);
+      try {
+        const result =
+          idempotency === undefined
+            ? reply(await handler(form, context, params, () => undefined))
+            : await idempotency.runWithFollowUp(
+                request,
+                form,
+                async (record) =>
+                  reply(await handler(form, context, params, (body) => record(reply(body)))),
+                carriesSecret(form, options.secrets),
+              );
+        sendJson(response, result.status, result.body);
+      } catch (error) {
+        throw explainRefusal(error, form, params, options);
+      }
     },
   );
 }
@@ -280,7 +285,10 @@ export function registerKeyAction(
   });
 }
 
-/** A question a page asks with its form, such as a preview. It changes nothing, so a retry asks again. */
+/**
+ * A question a page asks with its form, such as a preview. It changes nothing, so a retry asks
+ * again. A page also asks by itself when a message arrives, so it never extends the session.
+ */
 export function registerQuestion(
   dependencies: ViewDependencies,
   path: string,
@@ -288,7 +296,7 @@ export function registerQuestion(
   options: Pick<FormActionOptions, "form" | "maxBytes"> = {},
 ): void {
   dependencies.router.post(path, async (request, response, params) => {
-    const { form } = await readActionForm(dependencies, request, options);
+    const { form } = await readActionForm(dependencies, request, options, false);
     const result = await answer(form, params);
     requireViewSession(dependencies, request);
     sendJson(response, 200, { ...result });
@@ -299,6 +307,7 @@ export async function readAction(
   dependencies: ViewDependencies,
   request: IncomingMessage,
   maxBytes?: number,
+  isActivity = true,
 ): Promise<AdminContext & { input: unknown }> {
   const authorize = () =>
     requireAdminMutation(
@@ -306,6 +315,7 @@ export async function readAction(
       dependencies.authService,
       dependencies.canonicalOrigin,
       dependencies.publicShell?.workspace ?? "live",
+      isActivity,
     );
   authorize();
   const input = await readJsonBody(
@@ -313,5 +323,5 @@ export async function readAction(
     maxBytes === undefined ? {} : { maxBytes, maxBytesCeiling: maxBytes },
   );
   authorize();
-  return { input, ...adminContext(request, dependencies.authService)! };
+  return { input, ...adminContext(request, dependencies.authService, isActivity)! };
 }

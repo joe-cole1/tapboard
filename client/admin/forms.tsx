@@ -312,6 +312,9 @@ export function ActionForm({
   const release = useRef<(() => void) | undefined>(undefined);
   const [conflicts, setConflicts] = useState<readonly string[]>([]);
   const [restored, setRestored] = useState(false);
+  /** The units of the amounts in the form. */
+  const units = useRef(fields?.units);
+  const [isConverted, setIsConverted] = useState(false);
   const output = useRef<HTMLOutputElement>(null);
   const sending = useRef<Record<string, string> | undefined>(undefined);
   /** What the last save changed, with the values from before it. */
@@ -415,6 +418,7 @@ export function ActionForm({
   }
   function noteInput(form: HTMLFormElement) {
     dropUndo();
+    setIsConverted(false);
     for (const [name, control] of fieldControls(form)) chosen.current.set(name, readField(control));
     if (isEdited(form)) release.current ??= api.holdReload();
     else letGo();
@@ -423,7 +427,8 @@ export function ActionForm({
   useLayoutEffect(() => {
     const form = element.current!;
     // A message leaves the address once it is read, so the address is only known when it's needed.
-    const key = () => [withoutMessage(location.href), action, label, fields?.current].join("|");
+    const key = () =>
+      [withoutMessage(location.href), action, label, fields?.current, fields?.units].join("|");
     const controls = fieldControls(form);
     for (const [name, control] of controls) {
       rendered.current.set(name, serverField(control));
@@ -438,8 +443,11 @@ export function ActionForm({
         if (mergeField(before, serverField(control), value).conflict) changed.push(name);
         write(name, control, value);
       }
+      // What the page shows beside the form can depend on it. One event for all of it, because a
+      // field's own event can change the field next to it.
+      form.dispatchEvent(new Event("input", { bubbles: true }));
       if (isEdited(form)) {
-        release.current = api.holdReload();
+        release.current ??= api.holdReload();
         if (autosave) setConflicts(changed);
         setRestored(true);
         form.closest("details")?.setAttribute("open", "");
@@ -475,6 +483,24 @@ export function ActionForm({
       fields?.updatedAt !== undefined && fields.updatedAt === revision.current?.acknowledged;
     if (undo && fields?.updatedAt !== undefined && !own) dropUndo();
     const changed: string[] = [];
+    // An amount typed in the old units would be saved as one in the new.
+    const converts = units.current !== fields?.units;
+    units.current = fields?.units;
+    if (converts) {
+      dropUndo();
+      const amounts = edited(form).filter(([, control]) => isNumber(control));
+      for (const [name, control] of amounts) {
+        write(name, control, serverField(control));
+        synced.current.set(name, serverField(control));
+        rendered.current.set(name, serverField(control));
+      }
+      if (amounts.length > 0) {
+        setIsConverted(true);
+        setConflicts((known) =>
+          known.filter((name) => !amounts.some(([amount]) => amount === name)),
+        );
+      }
+    }
     for (const [name, control] of fieldControls(form)) {
       const server = serverField(control);
       if (server === rendered.current.get(name)) continue;
@@ -557,7 +583,12 @@ export function ActionForm({
         autosave
           ? (event) => {
               // Each arrow key or spinner step is a change, so a number saves when it loses focus.
-              if (isNumber(event.target) && event.target === document.activeElement) return;
+              // Leaving a number that new units replaced counts as one too, though nobody typed it.
+              if (
+                isNumber(event.target) &&
+                (isConverted || event.target === document.activeElement)
+              )
+                return;
               if (conflicts.length === 0) save(event.currentTarget);
             }
           : undefined
@@ -598,6 +629,11 @@ export function ActionForm({
             Keep the other change
           </button>
         </div>
+      )}
+      {isConverted && (
+        <p class="notice" role="status">
+          The units changed on another device, so the amounts show what is saved. Type yours again.
+        </p>
       )}
       {restored && (
         <p class="notice" role="status">

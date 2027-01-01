@@ -63,7 +63,8 @@ test("Undo also takes back a Tap number, and is offered for eight seconds", asyn
     const undo = page.getByRole("button", { name: "Undo" });
     await expect(number).toHaveValue("9172");
     await number.fill("9173");
-    await page.getByRole("switch", { name: /update my devices/u }).check();
+    // Leaving the number saves it, which turns this off again, maybe before check() could look.
+    await page.getByRole("switch", { name: /update my devices/u }).click();
     await number.blur();
     await expect(page.getByRole("heading", { level: 1 })).toContainText("9173");
     await undo.click();

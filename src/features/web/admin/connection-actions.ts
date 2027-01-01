@@ -155,7 +155,15 @@ export function registerConnectionMutations(
       });
       return readAfterSaving(id, saved, connectionPath(id));
     },
-    { ...FORM, secrets: isSecretField },
+    {
+      ...FORM,
+      secrets: isSecretField,
+      record: ({ id = "" }) => {
+        const { revision, url, intervalSeconds, allowPrivateNetwork, headerName } =
+          dependencies.pollingService.getSettings(id);
+        return { current: { url, intervalSeconds, allowPrivateNetwork, headerName }, revision };
+      },
+    },
   );
 
   registerFormAction(

@@ -109,3 +109,45 @@ export function serverFieldText(control: FieldControl): string {
   if (!(control instanceof HTMLSelectElement)) return value;
   return Array.from(control.options).find((option) => option.value === value)?.text ?? value;
 }
+
+/**
+ * Keeps each row of a form in its place when another device changes the list, so an edit stays
+ * beside what it was made for. `same` says which saved row is which, the surest way first. A row
+ * that is new here goes where its name was typed, or else to the first place that holds nothing.
+ */
+export function arrangeRows<Row>(
+  before: readonly (Row | undefined)[],
+  rows: readonly Row[],
+  {
+    max,
+    same,
+    nameOf,
+    typed,
+  }: {
+    max: number;
+    same: readonly ((row: Row, before: Row) => boolean)[];
+    nameOf: (row: Row) => string;
+    /** The name that a place's control holds now. */
+    typed: (place: number) => string;
+  },
+): (Row | undefined)[] {
+  const places = Array.from({ length: max }, (): Row | undefined => undefined);
+  const left = new Set(rows);
+  const place = (fits: (row: Row, index: number) => boolean) => {
+    for (const row of left) {
+      const index = places.findIndex((taken, at) => taken === undefined && fits(row, at));
+      if (index < 0) continue;
+      places[index] = row;
+      left.delete(row);
+    }
+  };
+  for (const isSame of same)
+    place((row, index) => {
+      const known = before[index];
+      return known !== undefined && isSame(row, known);
+    });
+  place((row, index) => typed(index).trim() === nameOf(row));
+  place((_, index) => typed(index).trim() === "");
+  place(() => true);
+  return places.slice(0, places.findLastIndex((row) => row !== undefined) + 1);
+}
