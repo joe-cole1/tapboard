@@ -1,5 +1,5 @@
-import type { ComponentChildren, RefObject } from "preact";
-import { useLayoutEffect, useRef } from "preact/hooks";
+import { createContext, type ComponentChildren, type RefObject } from "preact";
+import { useContext, useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
 import { Choice } from "./components/Choice.tsx";
 import type { EntryView, JudgeEditor } from "../../src/shared/web/party.ts";
 
@@ -12,6 +12,8 @@ export interface SheetControl {
   readonly edited: () => void;
   readonly submit: () => void;
   readonly pending: boolean;
+  /** What the server refused, by field name. */
+  readonly errors?: Readonly<Record<string, string>> | undefined;
   readonly profile: { readonly isSaved: boolean; readonly clear: () => void };
   /** What the last save said, above its button. */
   readonly status: ComponentChildren;
@@ -64,6 +66,22 @@ export function Entry({
   );
 }
 
+const Errors = createContext<Readonly<Record<string, string>>>({});
+
+/** What to add to a refused field, and what to show under it. */
+function useRefusal(name: string) {
+  const id = useId();
+  const message = useContext(Errors)[name];
+  return {
+    attributes: message ? { "aria-invalid": true, "aria-describedby": id } : {},
+    refusal: message && (
+      <small class="field__error" id={id}>
+        {message}
+      </small>
+    ),
+  };
+}
+
 function Text({
   label,
   name,
@@ -81,19 +99,24 @@ function Text({
   readonly autocomplete?: string;
   readonly required?: boolean;
 }) {
+  const { attributes, refusal } = useRefusal(name);
   return (
-    <label class="field">
-      {label}
-      <input
-        name={name}
-        type={type}
-        list={undefined}
-        defaultValue={value ?? ""}
-        maxLength={max}
-        required={required ?? false}
-        autoComplete={autocomplete ?? "off"}
-      />
-    </label>
+    <div>
+      <label class="field">
+        {label}
+        <input
+          name={name}
+          type={type}
+          list={undefined}
+          defaultValue={value ?? ""}
+          maxLength={max}
+          required={required ?? false}
+          autoComplete={autocomplete ?? "off"}
+          {...attributes}
+        />
+      </label>
+      {refusal}
+    </div>
   );
 }
 
@@ -110,18 +133,22 @@ function Select({
   readonly options: readonly string[];
   readonly placeholder?: string;
 }) {
+  const { attributes, refusal } = useRefusal(name);
   return (
-    <label class="field">
-      {label}
-      <select name={name}>
-        <option value="">{placeholder}</option>
-        {options.map((option) => (
-          <Choice value={option} selected={option === value} key={option}>
-            {option}
-          </Choice>
-        ))}
-      </select>
-    </label>
+    <div>
+      <label class="field">
+        {label}
+        <select name={name} {...attributes}>
+          <option value="">{placeholder}</option>
+          {options.map((option) => (
+            <Choice value={option} selected={option === value} key={option}>
+              {option}
+            </Choice>
+          ))}
+        </select>
+      </label>
+      {refusal}
+    </div>
   );
 }
 
@@ -140,17 +167,22 @@ function Notes({
   readonly value: string;
   readonly required?: boolean;
 }) {
+  const { attributes, refusal } = useRefusal(name);
   return (
-    <label class="field">
-      {children}
-      <textarea
-        name={name}
-        rows={rows}
-        maxLength={max}
-        defaultValue={value}
-        required={required ?? false}
-      />
-    </label>
+    <div>
+      <label class="field">
+        {children}
+        <textarea
+          name={name}
+          rows={rows}
+          maxLength={max}
+          defaultValue={value}
+          required={required ?? false}
+          {...attributes}
+        />
+      </label>
+      {refusal}
+    </div>
   );
 }
 
@@ -256,239 +288,246 @@ export function JudgingForm({
   });
   const total = scored.reduce((sum, { score }) => sum + Number(score), 0);
   const band = editor.bands.find(({ minimum }) => total >= minimum)?.label;
+  useEffect(() => {
+    const field = control.form.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    field?.closest("details")?.setAttribute("open", "");
+    field?.focus();
+  }, [control.errors]);
   return (
-    <form
-      ref={control.form}
-      onInput={control.edited}
-      onSubmit={(event) => {
-        event.preventDefault();
-        review.current?.close();
-        control.submit();
-      }}
-      class="form judging-form"
-    >
-      {judge ? (
-        <p>
-          Judge · {judge.displayName}
-          {judge.status && " · " + judge.status}
-        </p>
-      ) : (
-        <>
-          <Text
-            label="Display name"
-            name="displayName"
-            max={80}
-            value={fields.displayName}
-            required
-          />
-          <details class="card">
-            <summary>Judge details (optional)</summary>
-            <p class="muted">Credentials are self-reported. Email and BJCP ID are private.</p>
+    <Errors.Provider value={control.errors ?? {}}>
+      <form
+        ref={control.form}
+        onInput={control.edited}
+        onSubmit={(event) => {
+          event.preventDefault();
+          review.current?.close();
+          control.submit();
+        }}
+        class="form judging-form"
+      >
+        {judge ? (
+          <p>
+            Judge · {judge.displayName}
+            {judge.status && " · " + judge.status}
+          </p>
+        ) : (
+          <>
             <Text
-              label="Real name (optional)"
-              name="realName"
-              max={100}
-              value={fields.realName}
-              autocomplete="name"
+              label="Display name"
+              name="displayName"
+              max={80}
+              value={fields.displayName}
+              required
             />
-            <Text
-              label="Email (optional)"
-              name="email"
-              max={254}
-              value={fields.email}
-              type="email"
-              autocomplete="email"
-            />
-            <Text label="BJCP ID (optional)" name="bjcpId" max={30} value={fields.bjcpId} />
-            <Select
-              label="Rank or status (optional)"
-              name="judgeStatus"
-              options={editor.judgeStatuses}
-              value={fields.judgeStatus}
-              placeholder="Choose rank or status"
-            />
-            <fieldset class="fieldset">
-              <legend>Additional qualifications</legend>
-              {editor.qualifications.map((q) => (
-                <label class="choice" key={q}>
-                  <input
-                    type="checkbox"
-                    name={"qualification." + q}
-                    value="1"
-                    defaultChecked={fields["qualification." + q] === "1"}
-                  />
-                  {q}
-                </label>
-              ))}
+            <details class="card">
+              <summary>Judge details (optional)</summary>
+              <p class="muted">Credentials are self-reported. Email and BJCP ID are private.</p>
+              <Text
+                label="Real name (optional)"
+                name="realName"
+                max={100}
+                value={fields.realName}
+                autocomplete="name"
+              />
+              <Text
+                label="Email (optional)"
+                name="email"
+                max={254}
+                value={fields.email}
+                type="email"
+                autocomplete="email"
+              />
+              <Text label="BJCP ID (optional)" name="bjcpId" max={30} value={fields.bjcpId} />
+              <Select
+                label="Rank or status (optional)"
+                name="judgeStatus"
+                options={editor.judgeStatuses}
+                value={fields.judgeStatus}
+                placeholder="Choose rank or status"
+              />
+              <fieldset class="fieldset">
+                <legend>Additional qualifications</legend>
+                {editor.qualifications.map((q) => (
+                  <label class="choice" key={q}>
+                    <input
+                      type="checkbox"
+                      name={"qualification." + q}
+                      value="1"
+                      defaultChecked={fields["qualification." + q] === "1"}
+                    />
+                    {q}
+                  </label>
+                ))}
+              </fieldset>
+              <Text
+                label="Other credentials"
+                name="otherCredentials"
+                max={200}
+                value={fields.otherCredentials}
+              />
+              <label class="choice">
+                <input
+                  type="checkbox"
+                  name="remember"
+                  value="1"
+                  defaultChecked={fields.remember === "1"}
+                />{" "}
+                Remember my judge profile on this device
+              </label>
+              <button
+                type="button"
+                class="button button--secondary button--touch"
+                hidden={!control.profile.isSaved}
+                onClick={control.profile.clear}
+              >
+                Clear saved judge profile
+              </button>
+            </details>
+          </>
+        )}
+        {scoring.categories.map(({ key, label, max, guidance }) => {
+          const name = "observation." + key;
+          const observation = fields[name] ?? sheet?.observations[key] ?? "";
+          return (
+            <fieldset
+              class="card fieldset judging-category"
+              data-unanswered={control.scores[key] ? undefined : ""}
+              key={key}
+            >
+              <legend>{label}</legend>
+              <CategoryScale
+                label={label}
+                max={max}
+                value={control.scores[key] ?? ""}
+                change={(value) => control.score(key, value)}
+              />
+              <details>
+                <summary>Judging guidance</summary>
+                <p>{guidance}</p>
+              </details>
+              {key === "overall" ? (
+                <Notes name={name} value={observation} required>
+                  Overall feedback
+                </Notes>
+              ) : (
+                <details open={!!observation}>
+                  <summary>Add {label.toLowerCase()} observations</summary>
+                  <Notes name={name} value={observation}>
+                    <span class="sr-only">{label} observations (optional)</span>
+                  </Notes>
+                </details>
+              )}
             </fieldset>
-            <Text
-              label="Other credentials"
-              name="otherCredentials"
-              max={200}
-              value={fields.otherCredentials}
-            />
-            <label class="choice">
-              <input
-                type="checkbox"
-                name="remember"
-                value="1"
-                defaultChecked={fields.remember === "1"}
-              />{" "}
-              Remember my judge profile on this device
-            </label>
+          );
+        })}
+        {(
+          [
+            [
+              "descriptor",
+              "Descriptors",
+              scoring.descriptors,
+              editor.intensities,
+              sheet?.descriptors,
+            ],
+            ["fault", "Faults", scoring.faults, editor.intensities, sheet?.faults],
+            [
+              "scale",
+              "Supplementary scales",
+              scoring.scales,
+              editor.scaleLevels,
+              sheet?.supplementary,
+            ],
+          ] as const
+        ).map(([prefix, label, values, levels, saved]) => (
+          <details class="card" key={prefix}>
+            <summary>{label} (optional)</summary>
+            <div class="judging-choices">
+              {values.map((value) => (
+                <Select
+                  key={value}
+                  label={value}
+                  name={prefix + "." + value}
+                  value={fields[prefix + "." + value] ?? saved?.[value]}
+                  options={levels}
+                />
+              ))}
+            </div>
+          </details>
+        ))}
+        {["Bottle", "Can"].includes(editor.entry.serving) && (
+          <Notes
+            name="inspection"
+            rows={2}
+            max={1000}
+            value={fields.inspection ?? sheet?.inspection ?? ""}
+          >
+            {editor.entry.serving} inspection (optional)
+          </Notes>
+        )}
+        {allowGuess && (
+          <Text
+            label="Style guess (optional)"
+            name="styleGuess"
+            value={fields.styleGuess ?? sheet?.styleGuess}
+            max={100}
+          />
+        )}
+        {control.status}
+        <div class="judging-progress">
+          <output data-progress aria-live="polite">
+            {`${total} / 50 · ${scored.length} of ${scoring.categories.length} scored` +
+              (scored.length === scoring.categories.length ? ` · ${band}` : "")}
+          </output>
+          <div class="cluster">
+            <button
+              class="button button--secondary button--touch"
+              type="button"
+              onClick={(event) => {
+                if (event.currentTarget.form!.reportValidity()) review.current!.showModal();
+              }}
+            >
+              Review
+            </button>
+            <button
+              class="button button--primary button--touch"
+              type="submit"
+              disabled={control.pending}
+            >
+              Submit evaluation
+            </button>
+          </div>
+        </div>
+        <dialog ref={review} aria-labelledby="judge-review-title">
+          <h2 id="judge-review-title">Review evaluation</h2>
+          <dl>
+            {scored.map(({ label, max, score }) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>
+                  {score} / {max}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p>
+            {`Total ${total} / 50 · ${band}.` +
+              (total < editor.courtesy ? ` The BJCP courtesy minimum is ${editor.courtesy}.` : "")}
+          </p>
+          <div class="cluster">
             <button
               type="button"
               class="button button--secondary button--touch"
-              hidden={!control.profile.isSaved}
-              onClick={control.profile.clear}
+              onClick={() => review.current!.close()}
             >
-              Clear saved judge profile
+              Continue editing
             </button>
-          </details>
-        </>
-      )}
-      {scoring.categories.map(({ key, label, max, guidance }) => {
-        const name = "observation." + key;
-        const observation = fields[name] ?? sheet?.observations[key] ?? "";
-        return (
-          <fieldset
-            class="card fieldset judging-category"
-            data-unanswered={control.scores[key] ? undefined : ""}
-            key={key}
-          >
-            <legend>{label}</legend>
-            <CategoryScale
-              label={label}
-              max={max}
-              value={control.scores[key] ?? ""}
-              change={(value) => control.score(key, value)}
-            />
-            <details>
-              <summary>Judging guidance</summary>
-              <p>{guidance}</p>
-            </details>
-            {key === "overall" ? (
-              <Notes name={name} value={observation} required>
-                Overall feedback
-              </Notes>
-            ) : (
-              <details open={!!observation}>
-                <summary>Add {label.toLowerCase()} observations</summary>
-                <Notes name={name} value={observation}>
-                  <span class="sr-only">{label} observations (optional)</span>
-                </Notes>
-              </details>
-            )}
-          </fieldset>
-        );
-      })}
-      {(
-        [
-          [
-            "descriptor",
-            "Descriptors",
-            scoring.descriptors,
-            editor.intensities,
-            sheet?.descriptors,
-          ],
-          ["fault", "Faults", scoring.faults, editor.intensities, sheet?.faults],
-          [
-            "scale",
-            "Supplementary scales",
-            scoring.scales,
-            editor.scaleLevels,
-            sheet?.supplementary,
-          ],
-        ] as const
-      ).map(([prefix, label, values, levels, saved]) => (
-        <details class="card" key={prefix}>
-          <summary>{label} (optional)</summary>
-          <div class="judging-choices">
-            {values.map((value) => (
-              <Select
-                key={value}
-                label={value}
-                name={prefix + "." + value}
-                value={fields[prefix + "." + value] ?? saved?.[value]}
-                options={levels}
-              />
-            ))}
+            <button type="submit" class="button button--primary button--touch">
+              Submit evaluation
+            </button>
           </div>
-        </details>
-      ))}
-      {["Bottle", "Can"].includes(editor.entry.serving) && (
-        <Notes
-          name="inspection"
-          rows={2}
-          max={1000}
-          value={fields.inspection ?? sheet?.inspection ?? ""}
-        >
-          {editor.entry.serving} inspection (optional)
-        </Notes>
-      )}
-      {allowGuess && (
-        <Text
-          label="Style guess (optional)"
-          name="styleGuess"
-          value={fields.styleGuess ?? sheet?.styleGuess}
-          max={100}
-        />
-      )}
-      {control.status}
-      <div class="judging-progress">
-        <output data-progress aria-live="polite">
-          {`${total} / 50 · ${scored.length} of ${scoring.categories.length} scored` +
-            (scored.length === scoring.categories.length ? ` · ${band}` : "")}
-        </output>
-        <div class="cluster">
-          <button
-            class="button button--secondary button--touch"
-            type="button"
-            onClick={(event) => {
-              if (event.currentTarget.form!.reportValidity()) review.current!.showModal();
-            }}
-          >
-            Review
-          </button>
-          <button
-            class="button button--primary button--touch"
-            type="submit"
-            disabled={control.pending}
-          >
-            Submit evaluation
-          </button>
-        </div>
-      </div>
-      <dialog ref={review} aria-labelledby="judge-review-title">
-        <h2 id="judge-review-title">Review evaluation</h2>
-        <dl>
-          {scored.map(({ label, max, score }) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>
-                {score} / {max}
-              </dd>
-            </div>
-          ))}
-        </dl>
-        <p>
-          {`Total ${total} / 50 · ${band}.` +
-            (total < editor.courtesy ? ` The BJCP courtesy minimum is ${editor.courtesy}.` : "")}
-        </p>
-        <div class="cluster">
-          <button
-            type="button"
-            class="button button--secondary button--touch"
-            onClick={() => review.current!.close()}
-          >
-            Continue editing
-          </button>
-          <button type="submit" class="button button--primary button--touch">
-            Submit evaluation
-          </button>
-        </div>
-      </dialog>
-    </form>
+        </dialog>
+      </form>
+    </Errors.Provider>
   );
 }
 

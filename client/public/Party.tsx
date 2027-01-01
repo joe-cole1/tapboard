@@ -35,6 +35,7 @@ type Section = "casual" | "scoring";
 
 interface Failure {
   readonly message: string;
+  readonly fields?: Readonly<Record<string, string>> | undefined;
   readonly isLost?: boolean;
 }
 
@@ -48,11 +49,11 @@ interface Sender {
   readonly send: (path: string, fields: Fields, section?: Section) => Promise<boolean>;
 }
 
-const lost = (hasDraft: boolean): Failure => ({
+const lost = (isKept: boolean): Failure => ({
   isLost: true,
   message:
     "Connection lost. " +
-    (!hasDraft
+    (!isKept
       ? "Try again."
       : isStored()
         ? "Your draft is saved on this device."
@@ -68,6 +69,14 @@ async function post(path: string, fields: Fields): Promise<GuestReply | GuestRef
   });
   return (await response.json()) as GuestReply | GuestRefusal;
 }
+
+/** Whether an open form keeps what is typed in it as a draft. */
+const hasDraft = (page: GuestPage): boolean => page.page === "judging" && isFormOpen(page.party);
+
+const isFormOpen = (party: JudgingPage): boolean =>
+  party.section === "casual"
+    ? !!(party.editingCasual && party.casual)
+    : !!(party.showScoreForm && party.editor);
 
 const draftKey = (party: JudgingPage, section: Section): string | undefined =>
   section === "casual" ? party.casual?.draftKey : party.scoreDraftKey;
@@ -124,8 +133,7 @@ export function Guest({
   const { page, failure } = view;
 
   useEffect(() => {
-    // An older tasting party has no drafts.
-    const offline = () => setConnection(lost(page.page !== "party").message);
+    const offline = () => setConnection(lost(hasDraft(page)).message);
     const online = () => {
       setConnection("Connection restored. Submit again when ready.");
       setView((shown) => (shown.failure?.isLost ? { ...shown, failure: undefined } : shown));
@@ -136,7 +144,7 @@ export function Guest({
       window.removeEventListener("offline", offline);
       window.removeEventListener("online", online);
     };
-  }, []);
+  }, [page]);
 
   usePrivatePage(main, page.page !== "party");
 
@@ -163,8 +171,11 @@ export function Guest({
   };
 
   /** Whether the same form stays open. */
-  function refused({ code, message, current }: GuestRefusal["error"], section?: Section): boolean {
-    const why = { message };
+  function refused(
+    { code, message, fields, current }: GuestRefusal["error"],
+    section?: Section,
+  ): boolean {
+    const why = { message, fields };
     if (code === "party.recovery_unavailable")
       show({ page: "recovery", party: { error: message } });
     else if (current?.page === "party" && !current.party.form) show(current, why);
@@ -371,9 +382,8 @@ function Casual({
               <div class="taste-line">
                 <strong aria-hidden="true">{bar.label}</strong>
                 <span class="taste-default muted">
-                  {bar.selected == null || bar.shown == null ? "Not answered" : ""}
-                  {bar.shown != null &&
-                    (bar.selected == null ? " · " : "") + bar.stops[bar.shown] + " (recipe)"}
+                  Not answered
+                  {bar.shown != null && ` · ${bar.stops[bar.shown]} (recipe)`}
                 </span>
                 {bar.stops.map((label) => (
                   <b class="taste-value" key={label}>
@@ -523,6 +533,7 @@ function Scoring({
         ...sheet.control,
         submit: () => void submit(),
         pending: sender.pending,
+        errors: sender.failure?.fields,
         status: <FormStatus sender={sender} />,
       }}
     />
@@ -646,14 +657,10 @@ function Party({ initial, sender }: { readonly initial: CasualPage; readonly sen
 function Judging({ party, sender }: { readonly party: JudgingPage; readonly sender: Sender }) {
   const { path, editor, result } = party;
   const [isForgotten, setIsForgotten] = useState(false);
-  const isFormOpen =
-    party.section === "casual"
-      ? party.editingCasual && party.casual
-      : party.showScoreForm && editor;
   return (
     <>
       <h1>{party.title ?? "Tasting party"}</h1>
-      {!isFormOpen && <Alert failure={sender.failure} />}
+      {!isFormOpen(party) && <Alert failure={sender.failure} />}
       {party.blocked ? (
         <p>
           This participant session has ended. Return with your recovery link if you still have

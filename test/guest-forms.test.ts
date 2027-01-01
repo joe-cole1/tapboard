@@ -80,6 +80,18 @@ void test("a refused scoresheet says why and what the page shows now", async (co
   // What was typed is not sent back: the page still has it.
   assert.doesNotMatch(wrong.body, /Judge 1|Balanced finish|@example/u);
 
+  // The field that was refused is named, with what is wrong with it.
+  const refusal = async (changed: Record<string, string>) =>
+    (await send(cookie, "scoring", { ...fields, ...changed })).json.error?.fields;
+  assert.deepEqual(wrong.json.error.fields, {
+    "score.aroma": "Choose a whole number from 0 to 12.",
+  });
+  assert.deepEqual(await refusal({ email: "judge@home" }), { email: "Enter an email address." });
+  assert.deepEqual(await refusal({ displayName: "   " }), { displayName: "Complete this field." });
+  assert.deepEqual(await refusal({ "observation.overall": " " }), {
+    "observation.overall": "Complete this field.",
+  });
+
   const foreign = await send(cookie, "scoring", { ...fields, extra: 4 as unknown as string });
   assert.equal(foreign.status, 400);
 
@@ -87,6 +99,7 @@ void test("a refused scoresheet says why and what the page shows now", async (co
   const late = await send(cookie, "scoring", fields);
   assert.equal(late.status, 409);
   assert.match(late.json.error!.message, /Scoring has closed\. Your draft was kept\./u);
+  assert.equal(late.json.error!.fields, undefined);
   const closed = late.json.error!.current;
   assert.ok(closed?.page === "judging");
   assert.deepEqual([closed.party.showScoreForm, closed.party.scoring], [false, "closed"]);

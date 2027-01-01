@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { StoryPageData, StoryResponse } from "../../src/shared/web/bootstrap.ts";
 import { VesselSvg } from "../shared/components/VesselSvg.tsx";
 import { temperature, volume } from "../shared/components/TapCard.tsx";
@@ -8,15 +8,18 @@ import { Facts, Recipe } from "./Recipe.tsx";
 
 function Rating({
   tapId,
-  likes,
+  story,
   query,
 }: {
   readonly tapId: string;
-  readonly likes: number;
+  readonly story: StoryResponse;
   readonly query: URLSearchParams;
 }) {
   const [pending, setPending] = useState(false);
+  const { likes } = story;
   const [newLikes, setNewLikes] = useState("");
+  // A newer Story has a newer count, or another keg's.
+  useLayoutEffect(() => setNewLikes(""), [story]);
   const reset = useRef(0);
   useEffect(() => () => window.clearTimeout(reset.current), []);
   const [notice, setNotice] = useState(
@@ -89,6 +92,17 @@ function Rating({
   );
 }
 
+/** In the device's own time zone, because the public data doesn't carry the household's. */
+const time = (at: string) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
+    new Date(at),
+  );
+/** A day without a time is the same day everywhere. */
+const day = (date: string) =>
+  new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" }).format(
+    new Date(date),
+  );
+
 function CurrentFill({ story }: { readonly story: StoryResponse }) {
   const fill = story.currentFill;
   const {
@@ -108,7 +122,15 @@ function CurrentFill({ story }: { readonly story: StoryResponse }) {
             <>
               <dt>Filled</dt>
               <dd>
-                <time dateTime={fill.fillDate}>{fill.fillDate}</time>
+                <time dateTime={fill.fillDate}>{day(fill.fillDate)}</time>
+              </dd>
+            </>
+          )}
+          {fill.assignedAt && (
+            <>
+              <dt>Assigned</dt>
+              <dd>
+                <time dateTime={fill.assignedAt}>{time(fill.assignedAt)}</time>
               </dd>
             </>
           )}
@@ -186,7 +208,15 @@ export function Story({
     const touch = () => {
       touched = Date.now();
     };
-    const activity = ["pointerdown", "keydown", "scroll", "focusin", "visibilitychange"];
+    const activity = [
+      "pointerdown",
+      "keydown",
+      "scroll",
+      "wheel",
+      "touchmove",
+      "focusin",
+      "visibilitychange",
+    ];
     for (const name of activity)
       document.addEventListener(name, touch, { passive: true, capture: true });
     const timer = window.setInterval(async () => {
@@ -247,7 +277,7 @@ export function Story({
           </a>
         )}
       </nav>
-      <Rating tapId={tapId} likes={story.likes} query={query} />
+      <Rating tapId={tapId} story={story} query={query} />
       <header class="story-header">
         <h1>
           Tap {story.tapNumber} · {story.title}

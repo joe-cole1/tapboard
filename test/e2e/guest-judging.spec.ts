@@ -149,6 +149,63 @@ test("a sheet from before the update opens, survives a reload and Back, and is s
   }
 });
 
+test("a cleared judge profile stays gone, and a refused field says what is wrong with it", async ({
+  page,
+  browser,
+}) => {
+  const host = await secondDevice(browser);
+  const name = "Shared Phone Stout";
+  const id = await createBeverageFixture(host, { name });
+  const PROFILE = /judge@home|TEST42|Ada/u;
+  try {
+    const { link } = await startGuestParty(host, id, JUDGED);
+    await page.goto(link);
+    const judge = page.getByLabel("Display name");
+    const email = page.getByLabel("Email (optional)");
+    const details = page.getByText("Judge details (optional)", { exact: true });
+    await judge.fill("Ada");
+    await details.click();
+    await email.fill("judge@home");
+    await page.getByLabel("BJCP ID (optional)").fill("TEST42");
+    await page.getByLabel("Remember my judge profile on this device").check();
+    await fillSheet(page, "3");
+
+    // The browser accepts this address and the server doesn't. The folded section opens for it.
+    await details.click();
+    await expect(email).toBeHidden();
+    await submitSheet(page);
+    await expect(email).toBeFocused();
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(email).toHaveAccessibleDescription("Enter an email address.");
+    await email.fill("judge@home.test");
+    await judge.fill("   ");
+    await submitSheet(page);
+    await expect(judge).toBeFocused();
+    await expect(judge).toHaveAccessibleDescription("Complete this field.");
+    await expect(email).not.toHaveAttribute("aria-invalid");
+    await judge.fill("Ada");
+
+    expect(JSON.stringify(await stored(page))).toMatch(PROFILE);
+    await page.getByRole("button", { name: "Clear saved judge profile" }).click();
+    expect(JSON.stringify(await stored(page))).not.toMatch(PROFILE);
+    // What is on screen can still be submitted, and another edit doesn't store it again.
+    await expect(email).toHaveValue("judge@home.test");
+    await aroma(page).fill("4");
+    expect(JSON.stringify(await stored(page))).not.toMatch(PROFILE);
+    await page.reload();
+    await expect(aroma(page)).toHaveValue("4");
+    await expect(page.getByLabel("Overall feedback")).toHaveValue("Scored 3 throughout");
+    await expect(judge).toHaveValue("");
+    await expect(email).toHaveValue("");
+    await aroma(page).fill("5");
+    expect(JSON.stringify(await stored(page))).not.toMatch(PROFILE);
+    await expect(page.getByLabel("Remember my judge profile on this device")).not.toBeChecked();
+  } finally {
+    await deleteBeverageFixture(host, id, name);
+    await host.context().close();
+  }
+});
+
 test("a sheet stays open while the connection is gone, also where nothing can be stored", async ({
   browser,
 }) => {
@@ -348,16 +405,18 @@ test("a batch prints each scoresheet on its own page, and no print opens without
   browser,
 }) => {
   const host = await secondDevice(browser);
-  const name = "Paper Porter";
+  const name = "Paper Mead";
   const id = await createBeverageFixture(host, { name });
   try {
-    const party = await startGuestParty(host, id, JUDGED);
+    const party = await startGuestParty(host, id, { ...JUDGED, format: "mead", styleId: "M4D" });
     for (const judge of ["Ada", "Ben", "Cleo"]) {
       const phone = await browser.newContext();
       const guest = await phone.newPage();
       await guest.goto(party.link);
       await guest.getByLabel("Display name").fill(judge);
-      await fillSheet(guest, "3");
+      await expect(guest.getByRole("slider")).toHaveCount(4);
+      for (const slider of await guest.getByRole("slider").all()) await slider.fill("3");
+      await guest.getByLabel("Overall feedback").fill("Honey");
       await submitSheet(guest);
       await expect(saved(guest)).toBeVisible();
       await phone.close();
@@ -370,6 +429,14 @@ test("a batch prints each scoresheet on its own page, and no print opens without
     );
     await expect(host.getByRole("heading", { name: "BJCP Scoresheet" })).toHaveCount(3);
     await expect(host.getByText("Range")).toBeVisible();
+    // The summary names each part as a mead's scoresheet does, with its points.
+    const result = host.getByRole("region", { name: "Judging result" });
+    await expect(result.locator("dl > div", { hasText: "Aroma / Bouquet" })).toContainText(
+      /3\.00 \/ \d+$/u,
+    );
+    await host.emulateMedia({ media: "print" });
+    await expect(result).toHaveCSS("border-top-color", "rgb(128, 128, 128)");
+    await host.emulateMedia({ media: null });
     for (const format of ["Letter", "A4"]) {
       const pdf = (await host.pdf({ format })).toString("latin1");
       expect(pdf.match(/\/Type\s*\/Page\b/gu)).toHaveLength(4);

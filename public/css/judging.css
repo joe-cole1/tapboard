@@ -180,6 +180,7 @@
     .judging-print * {
       color: black;
       background: white;
+      border-color: gray;
     }
 
     .judging-print .taste-sheet {

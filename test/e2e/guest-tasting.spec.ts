@@ -1,5 +1,7 @@
 /// <reference lib="dom" />
 import { expect, test, type Page } from "@playwright/test";
+import { bootstrapJson } from "../../src/features/web/shell.ts";
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 import {
   createBeverageFixture,
   deleteBeverageFixture,
@@ -191,6 +193,48 @@ test("a party from before tasting links had participants takes its answer on the
   ]);
   // These pages never kept a draft.
   expect(await draft(page)).toEqual([]);
+});
+
+test("a bar that is cleared says it has no answer, beside the recipe's guess", async ({
+  page,
+  browser,
+}) => {
+  const host = await secondDevice(browser);
+  const name = "Cleared Bar Bitter";
+  const id = await createBeverageFixture(host, { name });
+  try {
+    const { link } = await startGuestParty(host, id);
+    const response = await page.request.get(link);
+    const html = await response.text();
+    const initial = publicBootstrap(html);
+    const { data } = initial;
+    if (data.page !== "judging" || !data.party.casual) throw new Error("Expected a tasting.");
+    // As it opens to change a saved answer, with the recipe's estimates on.
+    const casual = {
+      ...data.party.casual,
+      bars: data.party.casual.bars.map((one) => ({
+        ...one,
+        selected: 3 as const,
+        shown: 1 as const,
+      })),
+    };
+    const changed = { ...initial, data: { ...data, party: { ...data.party, casual } } };
+    await page.route(link, (route) =>
+      route.fulfill({
+        response,
+        body: html.replace(bootstrapJson(initial), () => bootstrapJson(changed)),
+      }),
+    );
+    await page.goto(link);
+    const body = bar(page, "Body");
+    await expect(body.getByRole("radio").nth(3)).toBeChecked();
+    await expect(body.getByText("Not answered")).toBeHidden();
+    await body.getByRole("button", { name: "Clear Body" }).click();
+    await expect(body.getByText(/^Not answered · .+ \(recipe\)$/u)).toBeVisible();
+  } finally {
+    await deleteBeverageFixture(host, id, name);
+    await host.context().close();
+  }
 });
 
 test("a guest votes in Simulation too", async ({ page, browser }) => {

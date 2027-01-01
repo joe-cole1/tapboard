@@ -1,6 +1,10 @@
 import type { ComponentChildren } from "preact";
 import type { Statistics } from "../../src/shared/judging/types.ts";
-import type { GuestJudgingResult, PartyComparison } from "../../src/shared/web/party.ts";
+import type {
+  GuestJudgingResult,
+  PartyComparison,
+  ScoreCategory,
+} from "../../src/shared/web/party.ts";
 
 export function capitalize(word: string) {
   return (word[0]?.toUpperCase() ?? "") + word.slice(1);
@@ -175,7 +179,7 @@ export function JudgingResult({
   children,
 }: {
   readonly result: GuestJudgingResult;
-  readonly categories?: readonly { readonly key: string; readonly label: string }[] | undefined;
+  readonly categories?: readonly ScoreCategory[] | null | undefined;
   /** What only a host sees, as more rows after the average. */
   readonly children?: ComponentChildren;
 }) {
@@ -209,7 +213,10 @@ export function JudgingResult({
               <dt>
                 {category?.label ?? (key === "overall" ? "Overall Impression" : capitalize(key))}
               </dt>
-              <dd>{value.toFixed(2)}</dd>
+              <dd>
+                {value.toFixed(2)}
+                {category && ` / ${category.max}`}
+              </dd>
             </div>
           );
         })}

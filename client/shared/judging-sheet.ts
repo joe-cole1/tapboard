@@ -36,6 +36,8 @@ export function useSheet(
   /** The scores as of now. The form shows them only after its next render. */
   const scored = useRef(scores);
   const [hasProfile, setHasProfile] = useState(start.hasProfile);
+  /** The profile on screen when it was cleared. It stays out of the draft until it is changed. */
+  const cleared = useRef<Fields>({});
   const form = useRef<HTMLFormElement>(null);
 
   function typed(): Fields {
@@ -50,9 +52,16 @@ export function useSheet(
     return values;
   }
 
+  /** What a draft may hold of the sheet. */
+  function keepable(values: Fields): Fields {
+    return Object.fromEntries(
+      Object.entries(values).filter(([name, value]) => cleared.current[name] !== value),
+    );
+  }
+
   function edited() {
     const values = typed();
-    keep(values);
+    keep(keepable(values));
     if (!("remember" in values)) return;
     const isRemembered = values.remember === "1";
     writeProfile(
@@ -79,8 +88,13 @@ export function useSheet(
         setHasProfile(false);
         const remember = form.current?.querySelector<HTMLInputElement>('[name="remember"]');
         if (remember) remember.checked = false;
+        const values = typed();
+        cleared.current = Object.fromEntries(
+          Object.entries(values).filter(([name]) => isProfile(name)),
+        );
+        keep(keepable(values));
       },
     },
   };
-  return { editor: start.editor, form, typed, control };
+  return { editor: start.editor, form, typed, keepable, control };
 }

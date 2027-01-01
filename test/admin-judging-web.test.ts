@@ -80,6 +80,12 @@ void test("a host reviews no, one, two and three approved scoresheets, and a ret
   assert.match(third.story.offer ?? "", /^BJCP Scoring · 40 \/ 50 · Excellent · 3 judges$/u);
   const shown = await partyPresentation(admin, party);
   assert.deepEqual([shown.title, shown.result?.headline], ["Secret Stout", 40]);
+  // Mead and cider have other names and points than beer, so the scoresheet names its own.
+  assert.deepEqual(shown.categories?.[0], { key: "aroma", label: "Aroma", max: 12 });
+  assert.deepEqual(
+    shown.categories?.map(({ key }) => key),
+    Object.keys(shown.result!.categories),
+  );
   await done({ act: "publish", confirm: "true" });
   assert.equal((await view()).judging?.review?.story.state, "published");
 });

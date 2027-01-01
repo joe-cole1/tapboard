@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 import { bootstrapJson } from "../../src/features/web/shell.ts";
 import type { PublicDashboardView } from "../../src/shared/web/dashboard.ts";
@@ -266,4 +266,137 @@ test("operator Story ages its current fill without a live event", async ({ page,
   await page.clock.fastForward(60_000);
   await expect(fill.getByText("Last reading 5 hours ago")).toBeVisible();
   await expect(fill.getByText("About 10 days")).toHaveCount(0);
+});
+
+/** The Story of a Tap that has one, as its page starts. */
+async function openStory(request: APIRequestContext) {
+  const dashboard = (await (
+    await request.get("/api/public/dashboard")
+  ).json()) as PublicDashboardView;
+  const path = dashboard.taps.find((tap) => tap.storyPath)!.storyPath!;
+  const response = await request.get(path);
+  const html = await response.text();
+  const initial = publicBootstrap(html);
+  const { data } = initial;
+  if (data.page !== "story" || !data.story) throw new Error("Expected a Brew Story.");
+  return { path, response, html, initial, data, story: data.story };
+}
+
+test("a guest's own like gives way to a newer count", async ({ page, request }) => {
+  const { path, initial, data, story } = await openStory(request);
+  let likes = 0;
+  await page.route("**/api/public/taps/*/ratings", (route) =>
+    route.fulfill({ json: { likes: "5 likes" } }),
+  );
+  await page.route(`**/api/public${path}`, (route) => route.fulfill({ json: { ...story, likes } }));
+  await page.route("**/api/public/events?*", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body:
+        `event: hello\ndata: ${JSON.stringify({ buildId: initial.buildId, workspace: initial.workspace })}\n\n` +
+        (likes ? `event: tap.updated\ndata: ${JSON.stringify({ tapId: data.tapId })}\n\n` : ""),
+    }),
+  );
+  await page.goto(path);
+  const count = page.locator("[data-rating-likes]");
+  await page.getByRole("button", { name: "Good" }).click();
+  await expect(count).toContainText("5 likes");
+  likes = 7;
+  await expect(count).toContainText("7 likes");
+});
+
+test("the current fill says when it was filled and put on, in the device's time", async ({
+  browser,
+  baseURL,
+  request,
+}) => {
+  const { path, response, html, initial, data, story } = await openStory(request);
+  const dated = {
+    ...story,
+    currentFill: {
+      ...story.currentFill,
+      fillDate: "2026-12-24",
+      assignedAt: "2026-12-25T02:30:00.000Z",
+    },
+  };
+  const context = await browser.newContext({
+    baseURL: baseURL!,
+    locale: "en-US",
+    timezoneId: "America/New_York",
+  });
+  try {
+    const page = await context.newPage();
+    await page.route(response.url(), (route) =>
+      route.fulfill({
+        response,
+        body: html.replace(bootstrapJson(initial), () =>
+          bootstrapJson({ ...initial, data: { ...data, story: dated } }),
+        ),
+      }),
+    );
+    const fill = page.getByRole("region", { name: "Current fill" });
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(fill).toHaveCount(0);
+    await page.route("**/api/admin/display/access", (route) =>
+      route.fulfill({ json: { signedIn: true } }),
+    );
+    await page.reload();
+    await expect(fill).toContainText(/Filled\s*Dec 24, 2026/u);
+    await expect(fill).toContainText(/Assigned\s*Dec 24, 2026, 9:30\sPM/u);
+  } finally {
+    await context.close();
+  }
+});
+
+test("turning a wheel or moving a finger keeps a Story on screen", async ({ page, request }) => {
+  const { path } = await openStory(request);
+  for (const activity of ["wheel", "touchmove"]) {
+    await page.clock.install();
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.clock.runFor(110_000);
+    await page.evaluate((name) => document.body.dispatchEvent(new Event(name)), activity);
+    await page.clock.runFor(60_000);
+    await page.waitForTimeout(300);
+    await expect(page).toHaveURL(new RegExp(`${path}$`, "u"));
+  }
+  await page.clock.runFor(70_000);
+  await expect(page).toHaveURL(/\/$/u);
+});
+
+test("a page that met another build goes on when its own build is back", async ({
+  page,
+  request,
+}) => {
+  const initial = publicBootstrap(await (await request.get("/")).text());
+  if (initial.data.page !== "dashboard") throw new Error("Expected the dashboard shell.");
+  const { dashboard } = initial.data;
+  const named = (tapboardName: string) => ({ ...dashboard.header, tapboardName });
+  let build = "another-build";
+  let renamed = "";
+  await page.route("**/api/public/dashboard", (route) =>
+    route.fulfill({ json: { ...dashboard, header: named("Loaded anew") } }),
+  );
+  await page.route("**/api/public/dashboard/header", (route) =>
+    route.fulfill({ json: named(renamed) }),
+  );
+  await page.route("**/api/public/events?*", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body:
+        `event: hello\ndata: ${JSON.stringify({ buildId: build, workspace: initial.workspace })}\n\n` +
+        (renamed ? 'event: display.updated\ndata: {"target":"display"}\n\n' : ""),
+    }),
+  );
+  // It reloaded a moment ago, so it may not reload for this build yet.
+  await page.addInitScript(() =>
+    sessionStorage.setItem("tapboard:public-reload", String(Date.now())),
+  );
+  await page.goto("/");
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  build = initial.buildId;
+  await expect(page.getByRole("heading", { name: "Loaded anew" })).toBeVisible();
+  renamed = "Changed later";
+  await expect(page.getByRole("heading", { name: "Changed later" })).toBeVisible();
 });
