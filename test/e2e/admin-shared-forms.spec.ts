@@ -254,6 +254,104 @@ test("leaving asks about an unsaved edit, and never about a saved one", async ({
   }
 });
 
+test("a click while a save is on its way waits until the server has stored it", async ({
+  page,
+}) => {
+  await signIn(page);
+  const taken = await createTapFixture(page, 9181);
+  const id = await createTapFixture(page, 9182);
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.type() === "beforeunload" ? "beforeunload" : dialog.message());
+    void (answer ? dialog.accept() : dialog.dismiss());
+  });
+  const identity = new RegExp(`/admin/taps/${id}/identity$`, "u");
+  const tab = (name: string) => page.getByRole("link", { name, exact: true });
+  let release = () => {};
+  /** Keeps every save from the server until `release`. */
+  const hold = async () => {
+    release();
+    await page.unrouteAll({ behavior: "wait" });
+    const held = Promise.withResolvers<void>();
+    release = held.resolve;
+    await page.route(`**/api/admin/taps/${id}/actions/*`, async (route) => {
+      await held.promise;
+      await route.continue();
+    });
+  };
+  try {
+    await page.goto("/admin/taps");
+    await page.locator(`a[href^="/admin/taps/${id}"]`).first().click();
+    await tab("Identity").click();
+    const notes = notesOf(page);
+    const number = page.getByLabel("Tap number");
+    const saving = page.locator("[data-autosave-state=saving]");
+
+    // Refused: the page stays, with what was typed and the reason.
+    await hold();
+    await number.fill("9181");
+    await page.getByRole("switch", { name: /update my devices/u }).click();
+    await expect(saving).toHaveCount(1);
+    await tab("Maintenance").click();
+    await expect(page).toHaveURL(identity);
+    release();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page).toHaveURL(identity);
+    await expect(number).toHaveValue("9181");
+    await number.fill("9182");
+    await number.blur();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    // Stored: the page opens that was chosen last.
+    await hold();
+    await notes.fill("Two clicks");
+    await tab("Maintenance").click();
+    await tab("History").click();
+    await expect(page).toHaveURL(identity);
+    release();
+    await expect(page).toHaveURL(/\/history$/u);
+    expect(await savedNotes(page, id)).toBe("Two clicks");
+
+    // Back waits too.
+    await tab("Identity").click();
+    await hold();
+    await notes.fill("Going back");
+    await notes.blur();
+    await expect(saving).toHaveCount(1);
+    await page.goBack();
+    await expect(notes).toHaveValue("Going back");
+    release();
+    await expect(page).toHaveURL(/\/history$/u);
+    expect(await savedNotes(page, id)).toBe("Going back");
+
+    // No answer: it asks. A link that loads another document can't wait, so the browser asks.
+    await tab("Identity").click();
+    await hold();
+    await notes.fill("No answer");
+    await notes.blur();
+    await expect(saving).toHaveCount(1);
+    expect(asked).toEqual([]);
+    await page.locator(".admin-brand").click();
+    await expect.poll(() => asked).toEqual(["beforeunload"]);
+    await tab("Maintenance").click();
+    await expect.poll(() => asked.length).toBe(2);
+    expect(asked[1]).toBe("Leave without saving?");
+    await expect(page).toHaveURL(identity);
+    answer = true;
+    await tab("Maintenance").click();
+    await expect(page).toHaveURL(/\/maintenance$/u);
+    release();
+    await expect.poll(() => savedNotes(page, id)).toBe("No answer");
+  } finally {
+    answer = true;
+    release();
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await retireTapFixture(page, id);
+    await retireTapFixture(page, taken);
+  }
+});
+
 test("a message leaves the address, so loading the page again does not repeat it", async ({
   page,
 }) => {

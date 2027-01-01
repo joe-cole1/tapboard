@@ -414,7 +414,14 @@ function Inspector({
 }
 
 function FindTopics({ action, api, revision, refresh }: FormBindings & { action: string }) {
-  const { pending, notice, error, submit } = useAction({ api, revision, refresh, saved: refresh });
+  const { pending, notice, error, submit } = useAction({
+    api,
+    revision,
+    refresh,
+    saved: refresh,
+    // It only listens, so leaving the page drops nothing.
+    isSave: () => false,
+  });
   return (
     <Section
       id="find-topics-heading"
@@ -490,7 +497,7 @@ function MappingFile({
   // It isn't saved by itself, so `ActionForm` can't keep it.
   useLayoutEffect(() => {
     const key = `${withoutMessage(location.href)}|mapping as JSON`;
-    const draft = api.takeDraft(key)?.get("mapping");
+    const draft = api.takeDraft(key)?.fields.get("mapping");
     if (draft) {
       setText(draft.value);
       setStatus("What you typed before the lock is back.");

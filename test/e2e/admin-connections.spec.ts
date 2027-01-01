@@ -5,6 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { ConnectionsView } from "../../src/shared/web/admin-connections.ts";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
 import {
+  addAddress,
   addReceiver,
   addWebhook,
   adminMutationHeaders,
@@ -37,6 +38,17 @@ const named = async (page: Page, name: string) => {
   const list = await page.request.get("/api/admin/connections/views/list?q=" + name);
   return ((await list.json()) as ConnectionsView).connections;
 };
+
+/** Keeps the page's own reads waiting, and counts them. */
+async function holdViews(page: Page, held: Promise<void>) {
+  let reads = 0;
+  await page.route("**/view", async (route) => {
+    reads += 1;
+    await held;
+    await route.continue();
+  });
+  return () => reads;
+}
 
 /** Lets the next save reach the server, and loses its reply. */
 async function loseReply(page: Page, path: string): Promise<void> {
@@ -549,6 +561,43 @@ test("no answer ever holds a saved secret, and another address asks for it again
   await Promise.all(reads);
   expect(reads.length).toBeGreaterThan(10);
   expect(leaks).toEqual([]);
+});
+
+test("a saved form keeps the new values until the page shows them", async ({ page }) => {
+  await signIn(page);
+  leaveFreely(page);
+  await addAddress(page, "Moved scale", "http://device.example/old");
+  const [added] = await named(page, "Moved scale");
+  const path = added!.href;
+  try {
+    await page.goto(path);
+    const address = page.getByRole("textbox", { name: "Address", exact: true });
+    await expect(address).toHaveValue("http://device.example/old");
+    const held = Promise.withResolvers<void>();
+    const reads = await holdViews(page, held.promise);
+    await address.fill("http://device.example/new");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect.poll(reads).toBeGreaterThan(0);
+    // The reply is here and the page's data is not.
+    await page.waitForTimeout(300);
+    await expect(address).toHaveValue("http://device.example/new");
+    held.resolve();
+    await expect(page.getByText("Settings saved.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled();
+    await expect(address).toHaveValue("http://device.example/new");
+
+    // The data can't be read: the old address must not come back either.
+    await page.unrouteAll({ behavior: "wait" });
+    await page.route("**/view", (route) => route.abort());
+    await address.fill("http://device.example/newest");
+    await page.getByRole("button", { name: "Save settings" }).click();
+    await expect(page.getByText("Tapboard could not be reached. Try again.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save settings" })).toBeEnabled();
+    await expect(address).toHaveValue("http://device.example/newest");
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await removeConnection(page, path);
+  }
 });
 
 test("a change whose answer was lost happens once", async ({ page }) => {

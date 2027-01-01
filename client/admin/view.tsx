@@ -107,6 +107,10 @@ export function AdminView<View extends object>({
   const [view, setView] = useState<View>();
   const [failure, setFailure] = useState<unknown>();
   const [reads, setReads] = useState(0);
+  const [answered, setAnswered] = useState({ read: 0, isShown: true });
+  const asked = useRef(0);
+  const shown = useRef(0);
+  const waiting = useRef<{ read: number; resolve: (isShown: boolean) => void }[]>([]);
   const [reply, setReply] = useState<ActionReply>();
   const change = isLive ? api.overviewChanges.value + api.changes.value + (follows?.value ?? 0) : 0;
   const query = withoutMessage(url).split("?")[1];
@@ -126,13 +130,19 @@ export function AdminView<View extends object>({
           .then((result) => {
             if ("moved" in result) {
               open(result.moved, true);
-              return;
+              return false;
             }
             setView(result);
             setFailure(undefined);
+            return true;
           })
           .catch((error: unknown) => {
             if (!interrupted(error)) setFailure(error);
+            return false;
+          })
+          .then((isShown) => {
+            // A newer read answers for the one that it replaced.
+            if (!controller.signal.aborted) setAnswered({ read: reads, isShown });
           });
       },
       view === undefined || reads > 0 ? 0 : 250,
@@ -149,7 +159,21 @@ export function AdminView<View extends object>({
     if (isShown && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }, [isShown]);
 
-  const refresh = () => setReads((count) => count + 1);
+  const refresh = () => setReads((asked.current += 1));
+  const drawn = () =>
+    new Promise<boolean>((resolve) => {
+      if (asked.current <= shown.current) resolve(true);
+      else waiting.current.push({ read: asked.current, resolve });
+    });
+  function answer(read: number, isShown: boolean) {
+    shown.current = read;
+    const due = waiting.current.filter((wait) => wait.read <= read);
+    waiting.current = waiting.current.filter((wait) => wait.read > read);
+    for (const { resolve } of due) resolve(isShown);
+  }
+  // By now the forms on the page have the new data too.
+  useLayoutEffect(() => answer(answered.read, answered.isShown), [answered]);
+  useLayoutEffect(() => () => answer(Infinity, false), []);
   const isHere = ({ path: next }: ActionReply) => next === path || next === withoutMessage(url);
   function done(result: ActionReply) {
     if (isHere(result)) setReply(result);
@@ -198,7 +222,7 @@ export function AdminView<View extends object>({
           {requestMessage(failure)}
         </p>
       )}
-      {children(view, { api, saved, done, revision, refresh })}
+      {children(view, { api, saved, done, revision, refresh, drawn })}
     </>
   );
 }

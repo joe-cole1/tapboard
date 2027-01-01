@@ -25,7 +25,7 @@ import { dropOldSheets } from "./sheet-drafts.ts";
 import { AdminProblem } from "./AdminProblem.tsx";
 import { AdminLink, primary, secondary } from "./forms.tsx";
 import { PinEntry } from "../shared/components/PinEntry.tsx";
-import type { PageProps } from "./view.tsx";
+import { useOpen, type PageProps } from "./view.tsx";
 
 interface Section {
   path: string;
@@ -154,14 +154,46 @@ function sectionOf(path: string, url: string): Section | undefined {
 const childrenOf = (path: string): readonly Section[] =>
   sections.filter(({ parent }) => parent === path);
 
-/** Asks before a link, Back or closing the page drops something typed and not saved. */
+/** How long a click waits for a save that is on its way. */
+const SAVE_WAIT_MS = 3_000;
+
+/**
+ * Asks before a link, Back or closing the page drops something typed and not saved. A save on its
+ * way can still be refused, so the page is only left once the server has stored it.
+ */
 function useLeavePrompt(api: AdminClient, url: string) {
   const opened = useRef(url);
   opened.current = url;
+  const open = useOpen();
   useLayoutEffect(() => {
-    const isAgreed = () => !api.hasUnsaved() || window.confirm("Leave without saving?");
-    const mayLeave = (href: string) =>
-      withoutMessage(href) === withoutMessage(opened.current) || isAgreed();
+    const isAgreed = () => window.confirm("Leave without saving?");
+    /** What the last click asked for, while a save is on its way. */
+    let next: (() => void) | undefined;
+    let isResumed = false;
+    const waitForSaves = async () => {
+      const isStored = await api.settleSaves(SAVE_WAIT_MS);
+      const leave = next;
+      next = undefined;
+      if (!leave || !(isStored === undefined ? isAgreed() : isStored && !api.hasUnsaved())) return;
+      isResumed = true;
+      leave();
+      isResumed = false;
+    };
+    const mayLeave = (leave: () => void): boolean => {
+      if (isResumed) return true;
+      const isWaiting = next !== undefined;
+      next = undefined;
+      if (api.hasUnsaved()) return isAgreed();
+      if (!api.isSaving()) return true;
+      next = leave;
+      if (!isWaiting) void waitForSaves();
+      return false;
+    };
+    const mayOpen = (href: string): boolean => {
+      if (withoutMessage(href) === withoutMessage(opened.current)) return true;
+      const { pathname, search, hash } = new URL(href);
+      return mayLeave(() => open(pathname + search + hash));
+    };
     const click = (event: MouseEvent) => {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
         return;
@@ -170,24 +202,25 @@ function useLeavePrompt(api: AdminClient, url: string) {
         .find((node): node is HTMLAnchorElement => node instanceof HTMLAnchorElement);
       // Links that load another document ask through `beforeunload`.
       if (!link?.href || link.target || !opensHere(link.pathname)) return;
-      if (link.getAttribute("href")!.startsWith("#") || mayLeave(link.href)) return;
+      if (link.getAttribute("href")!.startsWith("#") || mayOpen(link.href)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     // A search or a filter opens another page too.
     const submit = (event: SubmitEvent) => {
       const form = event.target as HTMLFormElement;
-      if (form.method !== "get" || !form.hasAttribute("action") || isAgreed()) return;
+      if (form.method !== "get" || !form.hasAttribute("action")) return;
+      if (mayLeave(() => form.requestSubmit(event.submitter))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     };
     const back = (event: PopStateEvent) => {
-      if (mayLeave(location.href)) return;
+      if (mayOpen(location.href)) return;
       event.stopImmediatePropagation();
       history.pushState(null, "", withoutMessage(opened.current));
     };
     const unload = (event: BeforeUnloadEvent) => {
-      if (api.hasUnsaved()) event.preventDefault();
+      if (api.hasUnsaved() || api.isSaving()) event.preventDefault();
     };
     // These run before the router's own listeners. A click is captured on its way down, but
     // `popstate` runs in the order of registration, so this effect must run only once.
@@ -196,6 +229,7 @@ function useLeavePrompt(api: AdminClient, url: string) {
     window.addEventListener("popstate", back);
     window.addEventListener("beforeunload", unload);
     return () => {
+      next = undefined;
       window.removeEventListener("click", click, true);
       window.removeEventListener("submit", submit, true);
       window.removeEventListener("popstate", back);
