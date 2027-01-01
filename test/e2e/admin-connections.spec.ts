@@ -352,6 +352,68 @@ test("an unfinished edit stays with its row when another device removes the row 
   }
 });
 
+test("a mapping edited as JSON outlasts a lock and a new build, and asks before it is left", async ({
+  page,
+}) => {
+  await signIn(page);
+  const { path, send } = await addWebhook(page, "Edited as JSON");
+  await send({ temp: 4.1 });
+  await page.goto(`${path}/mapping`);
+  await page.getByText("Advanced: mapping as JSON").click();
+  const json = page.getByLabel("Mapping", { exact: true });
+  const edited = JSON.stringify({
+    tapboard_mapping: 1,
+    rows: [{ field: "temp", metric: "temperature", unit: "c", tap: 1 }],
+  });
+  await json.fill(edited);
+
+  const asked: string[] = [];
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await page.getByRole("link", { name: "Edited as JSON", exact: true }).click();
+  await expect.poll(() => asked).toEqual(["Leave without saving?"]);
+  await expect(json).toHaveValue(edited);
+
+  await logOut(page);
+  await unlock(page);
+  await expect(json).toBeVisible();
+  await expect(json).toHaveValue(edited);
+  await expect(page.getByText("What you typed before the lock is back.")).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as unknown as { sameDocument: boolean }).sameDocument = true;
+  });
+  await page.route("**/api/admin/session", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    const session = (await response.json()) as AdminSession;
+    await route.fulfill({ response, json: { ...session, buildId: "newer" } });
+  });
+  // A stale CSRF token makes the client read its session again, and then it knows.
+  await page.route("**/mapping/actions/load", (route) =>
+    route.fulfill({
+      status: 403,
+      json: { error: { code: "csrf.invalid", message: "Refresh and try again." } },
+    }),
+  );
+  const load = page.getByRole("button", { name: "Load into the form" });
+  await load.click();
+  await expect(page.getByText(/Tapboard was updated/u)).toBeVisible();
+  // The client asks for the reload every five seconds.
+  await page.waitForTimeout(6_000);
+  expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
+  expect(asked).toHaveLength(1);
+  await expect(json).toHaveValue(edited);
+
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await load.click();
+  await expect(
+    page.getByRole("group", { name: "Field 1", exact: true }).getByLabel("Field", { exact: true }),
+  ).toHaveValue("temp");
+});
+
 test("a lock keeps an unfinished mapping, but never a token or a secret address", async ({
   page,
 }) => {

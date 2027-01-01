@@ -20,6 +20,7 @@ import {
   useAction,
   type FormBindings,
 } from "./forms.tsx";
+import { withoutMessage } from "./navigation.ts";
 import { Section, Time } from "./parts.tsx";
 import { requestMessage } from "./session.ts";
 import { useWhileShown } from "./view.tsx";
@@ -311,6 +312,7 @@ export function ConnectionMapping({ view, ...bindings }: FormBindings & { view: 
         </div>
       </Section>
       <MappingFile
+        api={api}
         json={check.json}
         exportHref={`${base}/mapping.json`}
         onLoad={async (mapping) =>
@@ -468,10 +470,11 @@ function FindTopics({ action, api, revision, refresh }: FormBindings & { action:
 
 /** The mapping as text, to keep or to use for another device. */
 function MappingFile({
+  api,
   json,
   exportHref,
   onLoad,
-}: {
+}: Pick<FormBindings, "api"> & {
   json: string;
   exportHref: string;
   onLoad: (json: string) => Promise<void>;
@@ -479,8 +482,30 @@ function MappingFile({
   const [text, setText] = useState<string>();
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const details = useRef<HTMLDetailsElement>(null);
+  /** What was typed and isn't loaded into the form yet. */
+  const typed = useRef<string | undefined>(undefined);
+  typed.current = text === json ? undefined : text;
+  const isTyped = typed.current !== undefined;
+  // It isn't saved by itself, so `ActionForm` can't keep it.
+  useLayoutEffect(() => {
+    const key = `${withoutMessage(location.href)}|mapping as JSON`;
+    const draft = api.takeDraft(key)?.get("mapping");
+    if (draft) {
+      setText(draft.value);
+      setStatus("What you typed before the lock is back.");
+      details.current!.open = true;
+    }
+    const forget = api.watchUnsaved(() => typed.current !== undefined);
+    return () => {
+      forget();
+      if (api.state.peek() === "locked" && typed.current !== undefined)
+        api.keepDraft(key, new Map([["mapping", { value: typed.current, synced: "" }]]));
+    };
+  }, []);
+  useLayoutEffect(() => (isTyped ? api.holdReload() : undefined), [isTyped]);
   return (
-    <details class="disclosure">
+    <details ref={details} class="disclosure">
       <summary>
         Advanced: mapping as JSON<small>Copy, edit, import or export it.</small>
       </summary>
