@@ -2,6 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
+import type { EquipmentView } from "../../src/shared/web/admin-equipment.ts";
 import {
   waitForAdminView,
   addAddress,
@@ -137,6 +138,50 @@ for (const width of [768, 1024, 1280]) {
     }
   });
 }
+
+test("Equipment's warnings keep their words whole beside the menu", async ({ page }) => {
+  await signIn(page);
+  const { path } = await addEquipment(page, `Warned keezer ${Date.now()}`);
+  const time = { datetime: "2026-12-28T22:45:00.000Z", label: "Dec 28, 2026, 10:45 PM" };
+  const warnings: EquipmentView["warnings"] = [
+    {
+      id: "1",
+      label: "Temperature too high",
+      value: "50.5 °F",
+      started: time,
+      ended: time,
+      isSeen: false,
+    },
+    {
+      id: "2",
+      label: "Temperature too low",
+      value: "28.1 °F",
+      started: time,
+      ended: null,
+      isSeen: true,
+    },
+    {
+      id: "3",
+      label: "Temperature readings stopped",
+      value: null,
+      started: time,
+      ended: null,
+      isSeen: false,
+    },
+  ];
+  await page.route(`**/api${path}/view`, async (route) => {
+    const response = await route.fetch();
+    const view = (await response.json()) as EquipmentView;
+    await route.fulfill({ response, json: { ...view, warnings } });
+  });
+  for (const width of [768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(path);
+    await expect(page.getByRole("table", { name: "Warnings, newest first" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mark as seen" })).toBeVisible();
+    expect.soft(await brokenCells(page), `at ${width}px`).toEqual([]);
+  }
+});
 
 test("every Admin section heading has the same size", async ({ page }) => {
   test.setTimeout(60_000);

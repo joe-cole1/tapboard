@@ -269,7 +269,7 @@ function Readings({ readings }: Pick<EquipmentView, "readings">) {
       </p>
     );
   return (
-    <table class="table">
+    <table class="table table--wide">
       <caption class="sr-only">Latest readings</caption>
       <thead>
         <tr>
