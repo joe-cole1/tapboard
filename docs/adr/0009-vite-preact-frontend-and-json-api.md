@@ -184,7 +184,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
 - **Unified UI stack & zero-duplication math:** Eliminates Eta, vanilla DOM reconciliation (`public/js/dashboard.js`), and split SSR/client state; Pour-Replay diagnostics and forecasting execute the exact server `src/shared/` modules in the browser.
 - **Preserved backend & security invariants:** `node:http`, SSE, SQLite ownership, distroless read-only containers, strict production CSP, static asset allowlisting, and Mystery/BJCP privacy boundaries remain intact.
 - **Accepted trade-offs:**
-  - **JavaScript is required on every page**—Public Tapboard, Brew Story, Guest Tasting / BJCP Party, Admin Login, NFC Tag views, and Admin Console—with **no** no-JS fallbacks (explicit owner decision).
+  - **JavaScript is required on every page**—Public Tapboard, Brew Story, Guest Tasting / BJCP Party, Admin Login, NFC Tag views, the BJCP print sheet, and Admin Console—with **no** no-JS fallbacks (explicit owner decision).
   - Adds a Vite 8 build step to CI, `Dockerfile`, and `npm run test:e2e`, plus maintaining the 3-way `tsconfig` boundary and bundle-size guardrail.
 
 ---

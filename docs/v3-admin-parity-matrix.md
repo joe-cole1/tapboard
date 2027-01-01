@@ -1,6 +1,6 @@
 # Tapboard v3.0.0 Admin parity matrix
 
-Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There were no approved drops at this baseline. PRs 4.3 to 4.6 record theirs.
+Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There were no approved drops at this baseline. PRs 4.3 to 4.7 record theirs.
 
 Routes below use literal prefixes and colon-prefixed parameters. A list of suffixes in braces enumerates routes under the preceding prefix. Authentication, session recovery, workspace switching, redirects and common form errors also depend on PRs 2 and 3. Cover these in the owning section's E2E flow against both Live and Simulation when the operation is available in both.
 
@@ -77,7 +77,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 - `GET /admin/tasting-parties`, `/admin/tasting-parties/:partyId` and its `presentation` and `judging` children. `POST /admin/tasting-parties`, `POST /admin/tasting-parties/:partyId/{end,approved,rejected}`, `GET /api/admin/tasting-parties/:partyId/status`. Preserve casual creation, participant links, invite and recovery, entry selection and blind numbering, word/bar comparison, reminders of outstanding responses, independent close/approve/reject, preview and presentation. Cover filtering empties, no eligible entry, zero/few responses, duplicate or stale changes, hidden details, closed/error states and unpublished data.
 - `GET /admin/tasting-parties/:partyId/judging/{exclude/:evaluation,restore/:evaluation,sheet/:evaluation,print}`. `POST /admin/tasting-parties/:partyId/judging/{score,control}`. Preserve host score, stage/un-stage sheets, close, versioned atomic publish/reject, reopen, pre-publication one-tap restore and post-publication exclusion/restore preview, independent Story publish/unpublish and print privacy. Cover zero sheets, limited personal-only results, threshold for group aggregates/Story, late approvals, stale moderation preview, inactive/invalid entries, Mystery and pre-reveal guards. Live discussion follows the deferred release.
 - `GET /admin/tap-wars` and `GET /api/admin/tap-wars`. `POST /admin/tap-wars/{start,:id/resume,:id/stop,:id/mystery,:id/dismiss}`. Preserve candidate taps, live rankings/votes, Mystery and manual controls. Cover no eligible pair, no active/history results, invalid dates or participants, already active/conflicting state and dismissal.
-- Guest printing at `GET /party/:code/print` renders with Eta and has no owning PR. The roadmap proposes PR 4.7 for it.
+- Guest printing at `GET /party/:code/print` and the host's two print pages belong to PR 4.7.
 
 ### PR 4.5 · Display Studio
 
@@ -124,6 +124,21 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 - `GET /admin/logs`, `/admin/logs/{sessions,retention}`, `POST /admin/logs/{sessions/:id/revoke,retention}`. Preserve the category filter, pagination, redaction, active/current session markers and revoke, activity/raw/receipt/reconnect/hourly/daily/outbox retention. Cover no activity or matching results, no remote sessions, expired session, invalid or incompatible settings and storage unavailable.
 - `GET /admin/simulator`, `GET /api/admin/simulation`, `POST /admin/simulation/{enable,disable,reset,pour,sensor,load,noise}`. Preserve entry/exit and workspace banner, reset confirmation, sample pours, sensor load/noise/status, live and named output previews, disabled Simulation and no live sample, reset error. A Sandbox action never affects Live data or sends real deliveries.
 - Existing Admin JSON for connection-capable telemetry sources, global telemetry settings/arbitration/retention, signal mappings, equipment-facing health and maintenance settings feeds these views and remains a migration dependency. PR 1 defines the additive integration changes.
+
+### PR 4.7 · Guest forms, print and the not-found page
+
+**Implemented.** Guests' tasting and judging pages, the three print addresses and the not-found page no longer use Eta or an old script. Their addresses, print options, cookies and limits stay. The form posts of guest pages from before the update still work until PR 5.
+
+- Casual answers, scoresheets, **Switch participant**, recovery links and recovery take JSON at the same addresses and answer with the next page. A refusal names the field and leaves the guest's text in place.
+- Drafts and the judge profile keep their keys and shapes under `tapboard-judging:` on the device, so a draft from before the update is still there. `client/shared/drafts.ts` holds the one copy of that code for guests and hosts.
+- `GET /party/:code/print`, `GET /admin/tastings/solo/:id/print` and `GET /admin/tasting-parties/:partyId/judging/print` draw one Preact print sheet. Email and BJCP ID are sent only when the address asks for them.
+- Owner-approved changes:
+  - **Insights** and `/admin/sections/insights` are hidden until `v3.4.0`.
+  - A print address that the guest can't open shows a page with status 404 instead of raw JSON.
+  - The not-found page has no script.
+- Owner-approved drop: the guests' live discussion script, which no page had used since PR 2. Live discussion returns in `v3.1.0`.
+- Corrected here: a recovery link's secret leaves the address before any other code runs. "Unanswered" no longer breaks inside the word on a phone. A Retention value out of range is shown beside its field again. An unexpected error in Admin names its entry in the log again. The message after a Tap Wars vote fades again.
+- Coverage lives in [guest judging](../test/e2e/guest-judging.spec.ts), [guest tasting](../test/e2e/guest-tasting.spec.ts) and [public shell](../test/e2e/public-shell.spec.ts) browser tests, with [guest forms](../test/guest-forms.test.ts) and [print](../test/judging-print.test.ts) server tests.
 
 ## Template inventory
 
