@@ -4,13 +4,11 @@
 // (#174) set. Dates are text, tables are named, the outline starts with one <h1>. At 1280, 768
 // and 375px, in both Admin schemes: nothing scrolls sideways or spills out of a table cell,
 // controls don't overlap and are 24px targets, text and focus rings keep their contrast,
-// every control has a name, and the CSP reports nothing. Without JavaScript: sign-in works,
-// no inert script-only button shows, the phone menu comes after the content, and the Tap Wars
-// split is visible.
+// every control has a name, and the CSP reports nothing. On a phone the menu stays closed, so the
+// content starts right after the header.
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { waitForAdminView, closeCurrentWar, signIn, startWar } from "./helpers.ts";
-import { signInForEta } from "./helpers.ts";
+import { waitForAdminView, signIn } from "./helpers.ts";
 
 const WIDTHS = [1280, 768, 375] as const;
 const SKIP = /\/logout|\/export|\/api\/|\/admin\/login|\.(csv|json|svg|png|js|css)(\?|$)/u;
@@ -315,12 +313,26 @@ test("every page shows readable dates, named tables, one h1 first, a favicon and
   expect(problems).toEqual([]);
 });
 
+/** On a phone the menu stays closed, and the page's content comes right after the header. */
+const phoneMenuProblems = (page: Page) =>
+  page.evaluate(() => {
+    const sections = document.querySelector("#admin-sections");
+    const header = document.querySelector(".admin-console-header");
+    const main = document.querySelector("main");
+    if (!sections || !header || !main) return [];
+    const gap = main.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+    return [
+      ...(sections.checkVisibility() ? ["the menu is open"] : []),
+      ...(gap > 1 ? [`the content starts ${Math.round(gap)}px below the header`] : []),
+    ];
+  });
+
 for (const colorScheme of ["light", "dark"] as const) {
   test(`every page fits, contrasts and is operable at 1280, 768 and 375px (${colorScheme})`, async ({
     browser,
   }) => {
     test.setTimeout(240_000);
-    // Reduced motion: a resized page settles at once (the drawer slides otherwise).
+    // Reduced motion: a resized page settles at once.
     const context = await browser.newContext({ colorScheme, reducedMotion: "reduce" });
     const cspErrors = watchCsp(context);
     const page = await context.newPage();
@@ -339,6 +351,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           await page.setViewportSize({ width, height: 900 });
           const audit = await page.evaluate(auditPage, width === WIDTHS[0]);
           collect(problems, audit.problems, `${path}@${width}`);
+          if (width === 375) collect(problems, await phoneMenuProblems(page), path);
           texts += audit.texts;
           rings += audit.rings;
         }
@@ -353,58 +366,3 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
-
-test("Eta Admin without JavaScript has no inert buttons and places the phone menu after content", async ({
-  browser,
-}) => {
-  test.setTimeout(180_000);
-  const admin = await browser.newContext();
-  const adminPage = await admin.newPage();
-  await signIn(adminPage);
-  await closeCurrentWar(adminPage);
-  await startWar(adminPage);
-  const paths = await templatePaths(adminPage);
-
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const cspErrors = watchCsp(context);
-  const page = await context.newPage();
-  try {
-    await signInForEta(page);
-
-    const problems = new Map<string, string[]>();
-    for (const path of paths) {
-      await page.setViewportSize({ width: 375, height: 800 });
-      await page.goto(path);
-      if (/^\/admin\/taps(?:[/?]|$)/u.test(path)) {
-        await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
-      }
-      const found = await page.evaluate(() => {
-        const issues: string[] = [];
-        for (const button of document.querySelectorAll("button[type='button']")) {
-          if (button.checkVisibility({ visibilityProperty: true })) {
-            issues.push(`inert button "${(button.textContent ?? "").trim()}" shows`);
-          }
-        }
-        const main = document.querySelector("main");
-        const sidebar = document.querySelector("[data-admin-sidebar]");
-        if (main && sidebar && sidebar.checkVisibility()) {
-          const mainTop = main.getBoundingClientRect().top;
-          if (sidebar.getBoundingClientRect().top < mainTop) {
-            issues.push(
-              `menu renders above the content, which starts ${Math.round(mainTop)}px down`,
-            );
-          }
-        }
-        return issues;
-      });
-      collect(problems, found, path);
-    }
-    expect(report(problems)).toEqual([]);
-
-    expect(cspErrors).toEqual([]);
-  } finally {
-    await context.close();
-    await closeCurrentWar(adminPage);
-    await admin.close();
-  }
-});

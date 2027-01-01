@@ -429,6 +429,6 @@ function registerSwap(dependencies: RegisterTagPagesDependencies): void {
       );
       return reply!;
     },
-    "/api/admin/taps/:id/swap",
+    { apiPath: "/api/admin/taps/:id/swap" },
   );
 }

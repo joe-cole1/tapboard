@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { ConnectionView } from "../src/shared/web/admin-connections.ts";
 import type { ConnectorDependencies } from "../src/features/connectors/registry.ts";
 import { ConnectionService } from "../src/features/connectors/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
@@ -26,12 +27,10 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     clientMessage: "Configure TAPBOARD_SECRET_KEY on the server.",
   });
   let calls = 0;
-  let disclosureFails = false;
   let pageFails = false;
   let results: unknown[] = [];
   let connectionState = "unknown";
   let secretsReadable = false;
-  const renderer = createRenderer();
   const settings = {
     revision: 1,
     tapboardName: "Tapboard",
@@ -44,15 +43,11 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     router: new Router(logger),
     logger,
     canonicalOrigin: origin,
-    renderer: {
-      render: (view: string, data: Readonly<Record<string, unknown>>) => {
-        if (view === "/admin/machine-key" && disclosureFails) throw new Error(sentinel);
-        return renderer.render(view, data);
-      },
-    },
+    renderer: createRenderer(),
     authService: {
       authenticateSession: (token: string) =>
         token === "s".repeat(43) ? { id: "admin" } : undefined,
+      validateSession: (token: string) => (token === "s".repeat(43) ? { id: "admin" } : undefined),
       authorizeCookieMutation: (input: {
         cookieHeader?: string;
         originHeader?: string;
@@ -79,7 +74,7 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
         if (pageFails) throw error;
         return {
           configured: true,
-          account: { id: "default", enabled: true },
+          account: { id: "default", enabled: true, discoveryStatuses: [], updatedAt: "" },
           apiKeyConfigured: true,
           connectionState,
           totalCandidates: 0,
@@ -264,6 +259,9 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   response = await fetch(base + "/admin/connections/default", { headers: { cookie } });
   assert.equal(response.status, 503);
   assert.match(await response.text(), /The integration is unavailable/);
+  response = await fetch(base + "/api/admin/connections/default/view", { headers: { cookie } });
+  assert.equal(response.status, 503);
+  assert.match(await response.text(), /The integration is unavailable/);
   response = await fetch(base + "/admin/connections/default", { redirect: "manual" });
   assert.equal(response.status, 303);
   assert.equal(
@@ -271,23 +269,6 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     "/admin/login?next=%2Fadmin%2Fconnections%2Fdefault",
   );
   pageFails = false;
-
-  disclosureFails = true;
-  for (const path of ["/admin/connections/new/scale", "/admin/connections/source/rotate"]) {
-    const logsBeforeDisclosure: number = logs.length;
-    // The create form is validated before the service runs, so it needs a source name.
-    response = await post(path, `_csrf=${csrf}&name=Disclosure+probe`);
-    assert.match(location(response), /key could not be shown/);
-    assert.match(location(response), /Replace (?:it|the key)[^.]* to get/);
-    assert.doesNotMatch(location(response), new RegExp(sentinel));
-    assert.equal(logs.length, logsBeforeDisclosure + 1);
-    const event = JSON.parse(logs[logsBeforeDisclosure]!) as { context: { reference: string } };
-    assert.match(
-      event.context.reference,
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
-    );
-    assert.ok(location(response).endsWith(`Reference: ${event.context.reference}.`));
-  }
 
   response = await post("/admin/connections/brewfather/sync");
   assert.match(location(response), /was not verified/);
@@ -315,10 +296,16 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   assert.match(location(response), /refresh completed/);
 
   // Without its secret key Tapboard can't sign in, whatever the last refresh said.
-  response = await fetch(base + "/admin/connections/default", { headers: { cookie } });
-  const unreadable = await response.text();
-  assert.match(unreadable, />Needs attention<\/span>/);
-  assert.match(unreadable, /Set a valid TAPBOARD_SECRET_KEY on the server/);
+  const shown = async () => {
+    const page = await fetch(base + "/api/admin/connections/default/view", {
+      headers: { cookie },
+    });
+    assert.equal(page.status, 200);
+    return (await page.json()) as ConnectionView;
+  };
+  const unreadable = await shown();
+  assert.equal(unreadable.badge.label, "Needs attention");
+  assert.equal(unreadable.brewfather?.canStoreSecrets, false);
   secretsReadable = true;
   for (const [state, label] of [
     ["unknown", "Waiting for first data"],
@@ -327,10 +314,8 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     ["disconnected", "Needs attention"],
   ]) {
     connectionState = state!;
-    response = await fetch(base + "/admin/connections/default", { headers: { cookie } });
-    assert.equal(response.status, 200);
-    const html = await response.text();
-    assert.match(html, new RegExp(`>${label}</span>`));
-    assert.doesNotMatch(html, /Set a valid TAPBOARD_SECRET_KEY on the server/);
+    const page = await shown();
+    assert.equal(page.badge.label, label);
+    assert.equal(page.brewfather?.canStoreSecrets, true);
   }
 });

@@ -14,6 +14,7 @@ import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { connectionList, connectionPage } from "./fixtures/connection-views.ts";
 import { equipmentFor } from "./fixtures/equipment.ts";
 import { fakeReceivers, type ReceivedMessage } from "./fixtures/fake-receivers.ts";
 
@@ -419,9 +420,10 @@ void test("the history and the outbox never hold a value, a name or an address",
   assert.deepEqual(b.history(id), ["state webhook_http_400", "state state_sent"]);
   const stored = JSON.stringify(b.database.prepare("SELECT * FROM connection_log").all());
   assert.doesNotMatch(stored, /12000|63\.2|Beer|private-path|hooks\.example/u);
-  const page = await b.admin.get(`/admin/connections/${id}`);
-  assert.match(page, /Live state sent/u);
-  assert.match(page, /Live state not sent: The receiver answered with an error \(400\)/u);
+  const { history } = await connectionPage(b.admin, `/admin/connections/${id}`);
+  const sentences = history.map(({ sentence }) => sentence).join("\n");
+  assert.match(sentences, /Live state sent/u);
+  assert.match(sentences, /Live state not sent: The receiver answered with an error \(400\)/u);
 });
 
 void test("a receiver that refuses states needs attention, though its events arrive", async (context) => {
@@ -432,7 +434,8 @@ void test("a receiver that refuses states needs attention, though its events arr
   await b.run(90, (second) => {
     if (second <= 10) b.levels.set("1:0", 12_000 - second * 50);
   });
-  assert.match(await b.admin.get("/admin/connections?status=attention"), /half/u);
+  const { connections } = await connectionList(b.admin, "?status=attention");
+  assert.ok(connections.some(({ name }) => name === "half"));
   assert.equal(b.outbound.list().find((destination) => destination.id === id)!.state, "healthy");
   assert.equal(b.outbound.countWaiting(id), 0, "and nobody is told its status changed");
 });

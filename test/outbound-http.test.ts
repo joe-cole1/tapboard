@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { ConnectionView } from "../src/shared/web/admin-connections.ts";
 import test from "node:test";
 
 import { HttpServer } from "../src/infrastructure/http/server.ts";
@@ -218,6 +219,7 @@ function buildDependencies(): {
   };
   const authService = {
     authenticateSession: (token: string) => (token === SESSION_TOKEN ? session : undefined),
+    validateSession: (token: string) => (token === SESSION_TOKEN ? session : undefined),
     authorizeCookieMutation: (input: LooseRecord) => {
       const cookieHeader = input.cookieHeader;
       const cookie =
@@ -348,7 +350,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.equal(unauthenticated.status, 303);
   assert.equal(unauthenticated.headers.get("location"), "/admin/login?next=%2Fadmin%2Fconnections");
 
-  const list = await request(base, "/admin/connections");
+  const list = await request(base, "/api/admin/connections/views/list");
   assert.equal(list.status, 200);
   const listHtml = await list.text();
   assert.match(listHtml, /Kitchen Home Assistant/u);
@@ -390,11 +392,17 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.deepEqual(calls.tokens, [TOKEN_SENTINEL]);
   assert.deepEqual(calls.headerSecrets, [HEADER_SENTINEL]);
 
-  const detail = await request(base, `/admin/connections/${DESTINATION_ID}`);
+  const view = `/api/admin/connections/${DESTINATION_ID}/view`;
+  const detail = await request(base, view);
   assert.equal(detail.status, 200);
   const detailHtml = await detail.text();
-  assert.match(detailHtml, /Not delivered[\s\S]*The receiver answered with an error \(503\)/u);
-  assert.match(detailHtml, /Pour finished/u);
+  const { destination, power } = JSON.parse(detailHtml) as ConnectionView;
+  const { revision } = destination!;
+  assert.equal(power?.revision, revision);
+  assert.deepEqual(
+    destination!.undelivered.map(({ id, event, problem }) => [id, event, problem]),
+    [[DELIVERY_ID, "Pour finished", "The receiver answered with an error (503)"]],
+  );
   assert.doesNotMatch(detailHtml, /webhook_http_503/u);
   assert.doesNotMatch(detailHtml, new RegExp(ENDPOINT_SENTINEL, "u"));
   assert.doesNotMatch(detailHtml, new RegExp(TOKEN_SENTINEL, "u"));
@@ -403,6 +411,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   const settings = await request(base, `/admin/connections/${DESTINATION_ID}/settings`, {
     method: "POST",
     body: form({
+      updatedAt: revision,
       label: "Edited destination",
       subscription_fill_assigned: "on",
       subscription_pour_completed: "on",
@@ -421,7 +430,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
 
   const endpoint = await request(base, `/admin/connections/${DESTINATION_ID}/endpoint`, {
     method: "POST",
-    body: form({ url: ENDPOINT_SENTINEL, token: TOKEN_SENTINEL }),
+    body: form({ updatedAt: revision, url: ENDPOINT_SENTINEL, token: TOKEN_SENTINEL }),
     origin: ORIGIN,
   });
   assert.equal(endpoint.status, 303);
@@ -431,6 +440,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   const headers = await request(base, `/admin/connections/${DESTINATION_ID}/headers`, {
     method: "POST",
     body: form({
+      updatedAt: revision,
       static_header_0_name: "X-Source",
       static_header_0_value: "",
       secret_header_0_name: "X-Secret",
@@ -450,7 +460,7 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
 
   const forbidden = await request(base, `/admin/connections/${DESTINATION_ID}/enabled`, {
     method: "POST",
-    body: form({ enabled: "false" }),
+    body: form({ updatedAt: revision, enabled: "false" }),
   });
   assert.equal(forbidden.status, 303);
   assert.match(forbidden.headers.get("location") ?? "", /error=/u);
@@ -459,14 +469,17 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   for (const expected of [false, true]) {
     const response = await request(base, `/admin/connections/${DESTINATION_ID}/enabled`, {
       method: "POST",
-      body: form({ enabled: String(expected) }),
+      body: form({ updatedAt: revision, enabled: String(expected) }),
       origin: ORIGIN,
     });
     assert.equal(response.status, 303);
     assert.equal(calls.enabled.at(-1), expected);
   }
   for (const [path, body] of [
-    [`/admin/connections/${DESTINATION_ID}/required`, form({ required: "false" })],
+    [
+      `/admin/connections/${DESTINATION_ID}/required`,
+      form({ updatedAt: revision, required: "false" }),
+    ],
     [`/admin/connections/${DESTINATION_ID}/token`, form({ token: TOKEN_SENTINEL })],
     [
       `/admin/connections/${DESTINATION_ID}/header-secret`,
@@ -493,26 +506,14 @@ void test("outbound Admin HTTP surface protects mutations and redacts endpoints/
   assert.deepEqual(calls.removedHeaders, ["x-secret"]);
   assert.equal(calls.retired, 1);
 
-  const retiredDetail = await request(base, `/admin/connections/${DESTINATION_ID}`);
+  const retiredDetail = await request(base, view);
   assert.equal(retiredDetail.status, 200);
-  const retiredHtml = await retiredDetail.text();
-  assert.match(retiredHtml, /Removed\./u);
-  for (const mutation of [
-    "/settings",
-    "/endpoint",
-    "/headers",
-    "/enabled",
-    "/required",
-    "/token",
-    "/header-secret",
-    "/remove",
-    "/test",
-    "/retry",
-    "/dismiss",
-  ]) {
-    assert.equal(retiredHtml.includes(`${DESTINATION_ID}${mutation}`), false, mutation);
-  }
-  assert.doesNotMatch(retiredHtml, /Save settings|Save headers|New access token/u);
+  const retired = (await retiredDetail.json()) as ConnectionView;
+  // Without these, the page has none of its forms.
+  assert.deepEqual(
+    [retired.isRemoved, retired.statusNote, retired.canTest, retired.power, retired.remove],
+    [true, "Removed.", false, null, null],
+  );
 
   const webhookCreate = await request(base, "/admin/connections/new/discord", {
     method: "POST",

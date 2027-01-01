@@ -18,7 +18,7 @@ for (const width of [768, 1024]) {
 
     // Tapboard never calls its own server, so this test fails, and says why in words.
     await page.getByRole("button", { name: "Test connection" }).click();
-    await expect(page.getByRole("alert")).toContainText("private network or this server");
+    await expect(page.getByRole("alert").first()).toContainText("private network or this server");
     const history = page.getByRole("region", { name: "History" });
     // The new connection's first event can be tried meanwhile, and lands above the test.
     const result = history.getByRole("row").filter({ hasText: "Test failed:" });
@@ -31,7 +31,7 @@ for (const width of [768, 1024]) {
     // The switch changes the status word and its sentence in place.
     await status.getByRole("switch", { name: "Turned on" }).click();
     await expect(status.getByText("Off", { exact: true })).toBeVisible();
-    await expect(status.getByText("Turned off.")).toBeVisible();
+    await expect(status.getByRole("paragraph")).toHaveText("Turned off.");
 
     for (const path of ["/admin/connections", "/admin/connections/new", detail]) {
       await page.goto(path);
@@ -48,6 +48,7 @@ for (const width of [768, 1024]) {
     await page.goto(detail);
     await page.locator("summary", { hasText: "Remove connection" }).click();
     await page.getByRole("button", { name: "Remove connection" }).click();
-    await expect(page).toHaveURL(/\/admin\/connections\?notice=/u);
+    await expect(page).toHaveURL(/\/admin\/connections$/u);
+    await expect(page.getByText("Connection removed.")).toBeVisible();
   });
 }

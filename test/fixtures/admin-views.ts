@@ -1,4 +1,5 @@
 import { beverageViewPath } from "./beverage-views.ts";
+import { connectionViewPath } from "./connection-views.ts";
 import { displayViewPath } from "./display-views.ts";
 import { eventsViewPath } from "./events-views.ts";
 import { hardwareViewPath } from "./hardware-views.ts";
@@ -12,4 +13,5 @@ export const adminViewPath = (path: string): string | null =>
   kegRoomViewPath(path) ??
   eventsViewPath(path) ??
   displayViewPath(path) ??
-  hardwareViewPath(path);
+  hardwareViewPath(path) ??
+  connectionViewPath(path);

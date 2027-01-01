@@ -110,7 +110,14 @@ const sections: readonly Section[] = [
     ),
   },
   { path: HARDWARE_PATH, label: "Hardware & Settings", links: [] },
-  { path: "/admin/connections", label: "Connections", parent: HARDWARE_PATH },
+  {
+    path: "/admin/connections",
+    label: "Connections",
+    parent: HARDWARE_PATH,
+    Page: lazy("Connections", () =>
+      import("./Connections.tsx").then(({ Connections }) => Connections),
+    ),
+  },
   {
     // Kegs are Equipment, and keep the address from when they were part of Keg Room.
     path: "/admin/keg-room/kegs",

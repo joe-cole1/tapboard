@@ -239,11 +239,11 @@ export class WorkspaceApplication implements Application, SimulationController {
           simulation &&
           ((/^(?:\/api)?\/admin\/connections(?:\/|$)/u.test(path) &&
             request.method !== "GET" &&
-            // These only draw the form again; saving it is refused.
-            !/^(?:\/api)?\/admin\/connections\/[^/]+\/(?:mapping\/(?:preview|load)|format\/preview)$/u.test(
+            // These only answer what the form would do; saving it is refused.
+            !/^\/api\/admin\/connections\/[^/]+\/(?:mapping\/actions\/(?:preview|load)|format\/actions\/preview)$/u.test(
               path,
             )) ||
-            /^(?:\/api)?\/admin\/connections\/new/u.test(path) ||
+            /^(?:\/api)?\/admin\/connections\/(?:views\/)?new/u.test(path) ||
             path.includes("/brewfather") ||
             path.startsWith("/api/admin/outbound"))
         ) {

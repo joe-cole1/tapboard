@@ -7,6 +7,7 @@ const PAGES = [
   /^\/admin\/keg-room(?:\/fills\/[^/]+|\/kegs(?:\/[^/]+(?:\/weigh)?)?)?$/u,
   /^\/admin\/(?:tap-wars|mystery-taps)$/u,
   /^\/admin\/display(?:\/(?:shared|this-display))?$/u,
+  /^\/admin\/connections(?:\/new(?:\/[^/]+)?|\/[^/]+(?:\/(?:mapping|filter|format|live-state))?)?$/u,
   /^\/admin\/equipment(?:\/[^/]+)?$/u,
   /^\/admin\/(?:system|simulator)$/u,
   /^\/admin\/logs(?:\/(?:sessions|retention))?$/u,

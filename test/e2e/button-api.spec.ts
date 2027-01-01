@@ -49,17 +49,6 @@ test("the public Settings link is a secondary button", async ({ page }) => {
   expect(hovered.background).not.toBe(hovered["--surface-raised"]);
 });
 
-test("a neutral button drops its border on hover, like every plain .button", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page);
-  await page.goto("/admin/connections");
-  const toggle = page.getByRole("button", { name: "Admin menu", exact: true });
-  await toggle.hover();
-  const hovered = await colours(toggle, ["--accent-hover"]);
-  expect(hovered.background).toBe(hovered["--accent-hover"]);
-  expect(hovered.border).toBe("rgba(0, 0, 0, 0)");
-});
-
 // On main, `.admin-shell a.button.primary` and `a.button.secondary` came after the link hover
 // rules at the same specificity, so primary and secondary links never changed on hover.
 test("primary and secondary links hover like the matching buttons", async ({ page }) => {

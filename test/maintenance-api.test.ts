@@ -8,6 +8,7 @@ import { ClientKeyService } from "../src/features/read-api/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { act, addKey, connectionPage } from "./fixtures/connection-views.ts";
 import { adminViewPath } from "./fixtures/admin-views.ts";
 
 const START = Date.parse("2026-12-25T18:00:00.000Z");
@@ -27,8 +28,8 @@ async function taproom(context: TestContext) {
       .get(number)!.id;
   await admin.post(`/admin/taps/${tapId(3)}/retire`, {});
   createKegService(database).createKeg({ kegNumber: 3, capacityMl: 19_000 });
-  const added = await admin.submit("/admin/connections/new/maintenance-key", { name: "Button" });
-  const key = /tbk_[\w-]{60}/u.exec(added.body)![0];
+  const { key } = await addKey(admin, "maintenance-key", { name: "Button" });
+  assert.match(key, /^tbk_[\w-]{60}$/u);
   const send = async (body: unknown, bearer: string | null = key) => {
     const answer = await admin.request("POST", "/api/v1/maintenance", {
       headers: {
@@ -81,7 +82,8 @@ void test("a maintenance key logs lines and kegs, and the same again soon only o
   assert.equal((await t.send({ type: "keg_cleaned", keg: 3 })).status, 200);
   assert.equal(t.kegs(), 1);
   assert.match(await t.admin.get(adminViewPath("/admin/logs")!), /./u);
-  assert.match(await t.admin.get(`/admin/connections/${t.keyId()}`), /Got a maintenance message/u);
+  const { history } = await connectionPage(t.admin, `/admin/connections/${t.keyId()}`);
+  assert.ok(history.some(({ sentence }) => sentence.includes("Got a maintenance message")));
 });
 
 void test("a message that isn't exactly right logs nothing", async (context) => {
@@ -140,12 +142,11 @@ void test("each kind of key opens its own door only", async (context) => {
 void test("a replaced or removed maintenance key stops at once", async (context) => {
   const t = await taproom(context);
   const page = `/admin/connections/${t.keyId()}`;
-  const replaced = await t.admin.submit(`${page}/rotate`, {});
-  const next = /tbk_[\w-]{60}/u.exec(replaced.body)![0];
+  const next = (await act(t.admin, `${page}/rotate`)).key!.key;
   assert.equal((await t.send({ type: "other", tap: 1 })).status, 401);
   assert.equal((await t.send({ type: "other", tap: 1 }, next)).status, 201);
-  assert.doesNotMatch(await t.admin.get(page), new RegExp(next, "u"));
-  await t.admin.post(`${page}/remove`, {});
+  assert.equal(JSON.stringify(await connectionPage(t.admin, page)).includes(next), false);
+  assert.equal((await act(t.admin, `${page}/remove`)).status, 200);
   assert.equal((await t.send({ type: "repair", tap: 1 }, next)).status, 401);
 });
 

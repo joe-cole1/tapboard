@@ -13,6 +13,7 @@ import { createSecretsService } from "../src/features/secrets/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { addConnection, saveConnection } from "./fixtures/connection-views.ts";
 import { startFakeBroker, toFakeBroker } from "./fixtures/fake-broker.ts";
 import { startFakeHomeAssistant } from "./fixtures/fake-home-assistant.ts";
 import { fakeReceivers } from "./fixtures/fake-receivers.ts";
@@ -61,13 +62,8 @@ void test("turning Mystery on reaches every output without the name", async (con
   });
   context.after(() => Promise.all([homeAssistant.close(), broker.close()]));
   const add = async (kind: string, form: Record<string, string>) => {
-    const added = await admin.post(`/admin/connections/new/${kind}`, { ...form, enabled: "on" });
-    const page = /\/admin\/connections\/[0-9a-f-]{36}/u.exec(added)![0];
-    const revision = /name="revision" value="([^"]*)"/u.exec(
-      await admin.get(`${page}/live-state`),
-    )![1]!;
-    const saved = await admin.post(`${page}/live-state`, {
-      revision,
+    const page = await addConnection(admin, kind, { ...form, enabled: "on" });
+    const saved = await saveConnection(admin, page, "live-state", {
       enabled: "on",
       units: "metric",
       minPercent: "1",
@@ -76,7 +72,7 @@ void test("turning Mystery on reaches every output without the name", async (con
       repeat: "15",
       ...(kind === "mqtt" ? { topicWord: "tapboard", discovery: "on" } : {}),
     });
-    assert.match(saved, /notice=/u);
+    assert.equal(saved.status, 200, saved.said);
   };
   await add("home-assistant", {
     label: "Home Assistant",

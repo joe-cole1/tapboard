@@ -59,25 +59,6 @@ test("accent circles keep their own colour on hover and theme cards drive the pr
   }
 });
 
-test("the menu button collapses the sidebar on desktop and brings it back", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await signIn(page);
-  await page.goto("/admin/connections");
-  const sidebar = page.locator("[data-admin-sidebar]");
-  const menu = page.getByRole("button", { name: "Admin menu", exact: true });
-  await expect(menu).toHaveAttribute("aria-expanded", "true");
-  await menu.click();
-  await expect(sidebar).toBeHidden();
-  await expect(menu).toHaveAttribute("aria-expanded", "false");
-  await expect(menu).toBeFocused();
-  // The choice is remembered across pages.
-  await page.goto("/admin/connections");
-  await expect(sidebar).toBeHidden();
-  await menu.click();
-  await expect(sidebar).toBeVisible();
-  await expect(menu).toHaveAttribute("aria-expanded", "true");
-});
-
 test("label/value lists put each value beside its label, and stack on phones", async ({ page }) => {
   await signIn(page);
   for (const width of [1280, 375]) {

@@ -19,6 +19,13 @@ import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
 import type { CalibrationView, TasteSetupView } from "../src/shared/web/admin-beverages.ts";
+import type {
+  ConnectionsView,
+  ConnectionView,
+  MappingCheck,
+  MappingView,
+} from "../src/shared/web/admin-connections.ts";
+import { connectionViewPath } from "./fixtures/connection-views.ts";
 import { beverageViewPath } from "./fixtures/beverage-views.ts";
 import { equipmentFor } from "./fixtures/equipment.ts";
 
@@ -182,11 +189,13 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
   );
   assert.doesNotMatch(JSON.stringify(dashboard), /Spiced Lager/u);
   // Connections has a scale in each state: this one is silent, and no Tap uses the spare one.
-  const statusCell = (word: string) =>
-    new RegExp(`<td>\\s*<span\\s+class="badge[^>]*>${word}</span>`, "u");
-  const sampleScales = await (await h.request("/admin/connections")).text();
-  assert.match(sampleScales, statusCell("Needs attention"));
-  assert.match(sampleScales, statusCell("Waiting for first data"));
+  const read = async <View>(page: string) =>
+    (await (await h.request(connectionViewPath(page)!)).json()) as View;
+  const statuses = async () =>
+    (await read<ConnectionsView>("/admin/connections")).connections.map(({ badge }) => badge.label);
+  const silent = await statuses();
+  assert.ok(silent.includes("Needs attention"));
+  assert.ok(silent.includes("Waiting for first data"));
   // Its scale reports again once it is switched on, as after a new battery.
   const resumed = await h.act("/api/admin/simulation/actions/sensor", {
     tapId: quiet.id,
@@ -236,6 +245,12 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     { "X-CSRF-Token": oldCsrf },
   );
   assert.equal(stale.status, 403);
+  for (const path of [
+    "/api/admin/connections/views/new",
+    "/api/admin/connections/views/new/webhook",
+    "/api/admin//connections/views/new/scale/",
+  ])
+    assert.equal((await h.request(path)).status, 409, path);
   for (const path of ["/admin/connections/new/webhook", "/admin//connections/new/brewfather/"]) {
     assert.equal((await h.request(path)).status, 409);
     // A person gets the reason on the Connections page instead of JSON.
@@ -248,24 +263,27 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     current: { left: string | null } | null;
   };
   assert.match(swap.current?.left ?? "", /^\d+%$/u);
-  const connections = await (await h.request("/admin/connections")).text();
-  assert.match(connections, statusCell("Working"));
-  assert.doesNotMatch(connections, /connections\/new/u);
-  const spareSensor = /href="(\/admin\/connections\/[^"]+)">Simulation spare sensor</u.exec(
-    connections,
-  )![1]!;
-  assert.match(
-    await (await h.request(spareSensor)).text(),
-    /Refused a reading for Tap 1, because Tap 1 doesn(?:'|&#39;)t use this scale or sensor/u,
+  const { connections } = await read<ConnectionsView>("/admin/connections");
+  assert.ok((await statuses()).includes("Working"));
+  const hrefOf = (name: string) => connections.find((item) => item.name === name)!.href;
+  const spareSensor = hrefOf("Simulation spare sensor");
+  assert.ok(
+    (await read<ConnectionView>(spareSensor)).history.some(({ sentence }) =>
+      sentence.startsWith(
+        "Refused a reading for Tap 1, because Tap 1 doesn't use this scale or sensor",
+      ),
+    ),
   );
   assert.equal((await h.request("/admin/integrations/telemetry")).status, 303);
   assert.equal((await h.post(`${spareSensor}/remove`)).status, 409, "nothing changes from there");
+  for (const action of ["remove", "rotate", "test"])
+    assert.equal((await h.act(`/api${spareSensor}/actions/${action}`, {})).status, 409, action);
+  const create = await h.act("/api/admin/connections/new/actions/scale", { name: "Real" });
+  assert.equal(create.status, 409);
   // Tap 5's JSON webhook can be explored: a preview changes nothing, and saving is refused.
-  const webhookPage = /href="(\/admin\/connections\/[^"]+)">Simulation sensor 5</u.exec(
-    connections,
-  )![1]!;
-  const mapping = await (await h.request(`${webhookPage}/mapping`)).text();
-  assert.match(mapping, /name="row_0_field" value="scale\.kg"/u);
+  const webhookPage = hrefOf("Simulation sensor 5");
+  const mapping = await read<MappingView>(`${webhookPage}/mapping`);
+  assert.equal(mapping.rows[0]?.field, "scale.kg");
   const typed = {
     timeField: "",
     row_0_field: "scale.kg",
@@ -274,10 +292,14 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     row_0_offset: "0",
     row_0_belongs: "tap:5",
   };
-  const preview = await h.post(`${webhookPage}/mapping/preview`, typed);
+  const preview = await h.act(`/api${webhookPage}/mapping/actions/preview`, typed);
   assert.equal(preview.status, 200);
-  assert.match(await preview.text(), /→ Tap 5 level/u);
-  assert.equal((await h.post(`${webhookPage}/mapping`, typed)).status, 409);
+  assert.match(((await preview.json()) as MappingCheck).rows[0]!.preview, /→ Tap 5 level/u);
+  const save = await h.act(`/api${webhookPage}/actions/mapping`, {
+    ...typed,
+    updatedAt: mapping.revision,
+  });
+  assert.equal(save.status, 409);
   assert.equal((await h.request("/api//admin/simulation/")).status, 200);
   // A real device's JSON webhook reaches the real installation too.
   const { id: webhookId } = h.webhook.source;

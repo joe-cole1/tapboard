@@ -18,24 +18,12 @@ import {
 import { flavorNotes } from "../src/features/web/admin/flavor-notes.ts";
 import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { act, addConnection, addKey, saveConnection } from "./fixtures/connection-views.ts";
 import { kegList, kegRoom, newFilledKeg } from "./fixtures/keg-room-views.ts";
 import { NOT_ON_SCREEN } from "./fixtures/screen-words.ts";
 import { adminViewPath } from "./fixtures/admin-views.ts";
 import { beverageList, beverageTab, tasteForm } from "./fixtures/beverage-views.ts";
 import { newTap, tapList, tapTab } from "./fixtures/tap-views.ts";
-
-/** The text a reader sees or hears: element text, labels, titles and placeholders. */
-function visibleText(html: string): string {
-  const attributes = [...html.matchAll(/(?:aria-label|placeholder|title)="([^"]*)"/gu)].map(
-    (match) => match[1]!,
-  );
-  const text = html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gu, " ")
-    .replace(/<select name="timeZone"[\s\S]*?<\/select>/u, " ")
-    .replace(/<(code|pre)[\s\S]*?<\/\1>/gu, " ")
-    .replace(/<[^>]*>/gu, " ");
-  return [text, ...attributes].join(" | ").replace(/\s+/gu, " ");
-}
 
 /** What a Preact page's JSON puts on screen: its words, not its ids, addresses and codes. */
 function shownStrings(value: unknown, key = ""): string[] {
@@ -50,10 +38,6 @@ function shownStrings(value: unknown, key = ""): string[] {
 
 function titleOf(html: string): string {
   return /<title>([^<]*)<\/title>/u.exec(html)?.[1] ?? "";
-}
-
-function h1Of(html: string): string {
-  return (/<h1[^>]*>([\s\S]*?)<\/h1>/u.exec(html)?.[1] ?? "").replace(/\s+/gu, " ").trim();
 }
 
 /** A taproom with one of everything: a poured Tap, an empty one, On Deck and available kegs. */
@@ -91,61 +75,61 @@ async function taproom(context: TestContext, database: DatabaseConnection) {
     database,
     machineKeyService: createMachineKeyService(database),
   }).createSource({ name: "Kegerator scale" }).source;
-  await admin.post("/admin/connections/new/webhook", {
-    label: "Kitchen light",
-    webhookUrl: "https://example.invalid/events",
-    subscription_keg_low: "on",
-  });
-  await admin.post("/admin/connections/brewfather/account", { userId: "brewer" });
-  const added = await admin.submit("/admin/connections/new/json-webhook", {
+  const idOf = (page: string) => page.split("/").at(-1)!;
+  const destination = {
+    id: idOf(
+      await addConnection(admin, "webhook", {
+        label: "Kitchen light",
+        webhookUrl: "https://example.invalid/events",
+        subscription_keg_low: "true",
+      }),
+    ),
+  };
+  await act(admin, "/admin/connections/brewfather/account", { userId: "brewer" });
+  const { endpointUrl, id: webhookId } = await addKey(admin, "json-webhook", {
     name: "Fridge",
     keyPlace: "address",
   });
-  const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
-  await admin.request("POST", address, { body: '{"temp":4.1,"door":"closed"}' });
+  const address = new URL(endpointUrl).pathname;
+  const send = () => admin.request("POST", address, { body: '{"temp":4.1,"door":"closed"}' });
+  await send();
   const equipmentPage = await admin.post("/admin/equipment/create", {
     name: "Keezer",
     kind: "fridge",
   });
   const equipmentPath = equipmentPage.split("?")[0]!;
-  await admin.post(`/admin/connections/${webhookId}/mapping`, {
-    revision: /name="revision" value="([^"]+)"/u.exec(
-      await admin.get(`/admin/connections/${webhookId}/mapping`),
-    )![1]!,
+  const mapped = await saveConnection(admin, `/admin/connections/${webhookId}`, "mapping", {
     timeField: "",
     row_0_field: "temp",
     row_0_is: "temperature:c",
     row_0_belongs: "equipment:Keezer",
   });
-  await admin.request("POST", address, { body: '{"temp":4.1,"door":"closed"}' });
-  const pollingPage = await admin.post("/admin/connections/new/json-polling", {
-    name: "Flow meter",
-    url: "http://192.168.1.50/status",
-    interval: "10",
-    allowPrivateNetwork: "on",
+  assert.equal(mapped.status, 200, mapped.said);
+  await send();
+  const pollingId = idOf(
+    await addConnection(admin, "json-polling", {
+      name: "Flow meter",
+      url: "http://192.168.1.50/status",
+      interval: "10",
+      allowPrivateNetwork: "true",
+    }),
+  );
+  const homeAssistantId = idOf(
+    await addConnection(admin, "home-assistant", {
+      label: "Cellar",
+      baseUrl: "http://homeassistant.lan:8123",
+    }),
+  );
+  const brokerId = idOf(
+    await addConnection(admin, "mqtt", { label: "Garage broker", url: "mqtt://broker.lan" }),
+  );
+  const { id: readKeyId } = await addKey(admin, "read-key", {
+    name: "Hallway screen",
+    taps: "all",
   });
-  const pollingId = /connections\/([0-9a-f-]{36})\/mapping/u.exec(pollingPage)![1]!;
-  const destination = database
-    .prepare<[], { id: string }>("SELECT id FROM outbound_destinations")
-    .get()!;
-  const homeAssistantPage = await admin.post("/admin/connections/new/home-assistant", {
-    label: "Cellar",
-    baseUrl: "http://homeassistant.lan:8123",
+  const { id: maintenanceKeyId } = await addKey(admin, "maintenance-key", {
+    name: "Cleaning button",
   });
-  const homeAssistantId = /connections\/([0-9a-f-]{36})/u.exec(homeAssistantPage)![1]!;
-  const brokerPage = await admin.post("/admin/connections/new/mqtt", {
-    label: "Garage broker",
-    url: "mqtt://broker.lan",
-  });
-  const brokerId = /connections\/([0-9a-f-]{36})/u.exec(brokerPage)![1]!;
-  await admin.submit("/admin/connections/new/read-key", { name: "Hallway screen", taps: "all" });
-  const readKeyId = database
-    .prepare<[], { id: string }>("SELECT connection_id AS id FROM read_clients")
-    .get()!.id;
-  await admin.submit("/admin/connections/new/maintenance-key", { name: "Cleaning button" });
-  const maintenanceKeyId = database
-    .prepare<[], { id: string }>("SELECT id FROM connections WHERE adapter_id = 'maintenance-key'")
-    .get()!.id;
   return {
     admin,
     taps,
@@ -298,7 +282,7 @@ void test("each page's title names the record, the section and the site", async 
       ) as AdminTag;
       assert.equal(tag.documentTitle, title, path);
       assert.equal(tag.header.title, h1, path);
-    } else if (adminViewPath(path) !== null) {
+    } else {
       // Lists and Add pages name themselves in the browser. admin-tap-pages.spec.ts,
       // admin-beverage-pages.spec.ts, admin-keg-room.spec.ts and admin-kegs.spec.ts read those, and
       // the heading of every other Preact page.
@@ -310,10 +294,6 @@ void test("each page's title names the record, the section and the site", async 
       if (view.documentTitle !== undefined) assert.equal(view.documentTitle, title, path);
       const heading = view.header?.title ?? view.title;
       if (heading !== undefined) assert.equal(heading, h1, path);
-    } else {
-      const html = await room.admin.get(path);
-      assert.equal(titleOf(html), `${title} · Tapboard`, path);
-      assert.equal(h1Of(html), h1, path);
     }
     assert.ok(!seen.has(title), `${title} names one page`);
     seen.add(title);
@@ -324,13 +304,12 @@ void test("no page shows internal words, British spelling or metric field labels
   const room = await taproom(context, openDatabase(":memory:"));
   const found: string[] = [];
   for (const [path] of pages(room)) {
+    // The phone tags are read in their own specs, and the words the browser adds in
+    // admin-tap-pages.spec.ts, admin-beverage-pages.spec.ts, admin-keg-room.spec.ts,
+    // admin-kegs.spec.ts and admin-connections.spec.ts.
     const view = adminViewPath(path);
-    // admin-tap-pages.spec.ts, admin-beverage-pages.spec.ts, admin-keg-room.spec.ts and
-    // admin-kegs.spec.ts read the words the browser adds.
-    const text =
-      view === null
-        ? visibleText(await room.admin.get(path))
-        : shownStrings(JSON.parse(await room.admin.get(view))).join(" | ");
+    if (view === null) continue;
+    const text = shownStrings(JSON.parse(await room.admin.get(view))).join(" | ");
     for (const pattern of NOT_ON_SCREEN) {
       const match = pattern.exec(text);
       if (match !== null)
@@ -340,42 +319,6 @@ void test("no page shows internal words, British spelling or metric field labels
     }
   }
   assert.deepEqual(found, []);
-});
-
-void test("each page has at most one main button, and Log out is never it", async (context) => {
-  const room = await taproom(context, openDatabase(":memory:"));
-  for (const [path] of pages(room)) {
-    // The Preact pages are checked in admin-foundation.spec.ts, admin-tap-pages.spec.ts,
-    // admin-beverage-pages.spec.ts, admin-keg-room.spec.ts and admin-kegs.spec.ts.
-    if (/^\/(t|k)\//u.test(path) || adminViewPath(path) !== null) continue;
-    const html = await room.admin.get(path);
-    // The Tap Wars page previews the public banner, whose results dialog opens over the page.
-    const page = html.replace(/<dialog[\s\S]*?<\/dialog>/gu, "");
-    const primary = (page.match(/<(?:a|button)[^>]*button--primary[^>]*>[^<]*/gu) ?? []).filter(
-      (button) => !/ hidden>/u.test(button),
-    );
-    assert.ok(primary.length <= 1, `${path}: ${primary.join(", ")}`);
-    assert.match(html, /button--secondary[^>]*>Log out</u, path);
-  }
-});
-
-// admin-hardware.spec.ts reads the same of Admin sessions.
-void test("removing a key or token asks before it happens", async (context) => {
-  const room = await taproom(context, openDatabase(":memory:"));
-  const source = await room.admin.get(`/admin/connections/${room.source.id}`);
-  const destination = await room.admin.get(`/admin/connections/${room.destination.id}`);
-  for (const [html, action] of [
-    [source, "rotate"],
-    [destination, "remove"],
-  ] as const) {
-    const at = html.search(new RegExp(`<form[^>]*action="[^"]*/${action}"`, "u"));
-    assert.ok(at > 0, action);
-    const before = html.slice(0, at);
-    assert.ok(
-      before.lastIndexOf("<details") > before.lastIndexOf("</details>"),
-      `${action} sits behind a disclosure`,
-    );
-  }
 });
 
 function setHealth(database: DatabaseConnection, tapId: string, state: string, severity: string) {
@@ -540,26 +483,6 @@ void test("Flavor selects legacy values on the five-stop scale without changing 
   const form = await tasteForm(room.admin, `/admin/beverages/${id}/taste?start=1&recipe=1`);
   assert.equal(form.bars.find(({ key }) => key === "bitterness")?.selected, 3);
   assert.equal(beverages.getBeverage(id).sensoryOverrides?.bitterness, 7.3);
-});
-
-void test("the help beside a setting says what the setting really does", async (context) => {
-  const room = await taproom(context, openDatabase(":memory:"));
-  const text = async (path: string) => visibleText(await room.admin.get(path));
-
-  // A required destination counts toward Overview's connection status, not the Connections page.
-  for (const path of [
-    `/admin/connections/${room.destination.id}`,
-    "/admin/connections/new/webhook",
-  ]) {
-    const page = await text(path);
-    assert.match(page, /a connection problem on Overview/u, path);
-    assert.doesNotMatch(page, /problem on the Connections page/u, path);
-  }
-
-  // Logs name the source, never the key's ID.
-  const source = await text(`/admin/connections/${room.source.id}`);
-  assert.match(source, /The key ID is not the key/u);
-  assert.doesNotMatch(source, /in Logs/u);
 });
 
 void test("a custom recipe saves back from its editor unchanged", async (context) => {

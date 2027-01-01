@@ -4,15 +4,18 @@ import test, { type TestContext } from "node:test";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import {
+  act,
+  addConnection,
+  addKey,
+  connectionList,
+  connectionPage,
+  mappingPage,
+  previewMapping,
+  saveConnection,
+  statusOf,
+} from "./fixtures/connection-views.ts";
 import { startFakeHomeAssistant } from "./fixtures/fake-home-assistant.ts";
-
-const text = (html: string) =>
-  html
-    .replace(/<(script|style|datalist)[\s\S]*?<\/\1>/gu, " ")
-    .replace(/<[^>]*>/gu, " ")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&quot;", '"')
-    .replace(/\s+/gu, " ");
 
 const TOKEN = "fake-ha-token";
 const WEIGHT = "sensor.keg_1_weight";
@@ -21,7 +24,7 @@ async function until<T>(read: () => T | Promise<T>, done: (value: T) => boolean,
   for (const deadline = Date.now() + 8_000; ;) {
     const value = await read();
     if (done(value)) return value;
-    if (Date.now() > deadline) assert.fail(`${what}: ${text(String(value)).slice(-1500)}`);
+    if (Date.now() > deadline) assert.fail(`${what}: ${JSON.stringify(value).slice(-1500)}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
@@ -40,17 +43,15 @@ async function taproom(context: TestContext, name = "Home Assistant") {
   const admin = await adminApp(context, database, {
     secretKey: Buffer.alloc(32, 7).toString("base64url"),
   });
-  const location = await admin.post("/admin/connections/new/home-assistant", {
+  const page = await addConnection(admin, "home-assistant", {
     label: name,
     baseUrl: fake.baseUrl,
     token: TOKEN,
     enabled: "on",
   });
-  const page = /\/admin\/connections\/[0-9a-f-]{36}/u.exec(location)?.[0] ?? "";
-  assert.notEqual(page, "", decodeURIComponent(location));
   await until(
-    () => admin.get(page),
-    (html) => /Working/u.test(text(html)),
+    () => statusOf(admin, page),
+    (status) => status.startsWith("Working"),
     "it signs in",
   );
   const rows = (...values: readonly (readonly [string, string, string])[]) =>
@@ -63,8 +64,6 @@ async function taproom(context: TestContext, name = "Home Assistant") {
         [`row_${index}_belongs`, `tap:${tap}`],
       ]),
     );
-  const revision = async () =>
-    /name="revision" value="([^"]*)"/u.exec(await admin.get(`${page}/mapping`))![1]!;
   return {
     fake,
     database,
@@ -72,72 +71,82 @@ async function taproom(context: TestContext, name = "Home Assistant") {
     page,
     id: page.split("/").at(-1)!,
     rows,
-    revision,
-    save: async (...values: readonly (readonly [string, string, string])[]) =>
-      admin.post(`${page}/mapping`, { revision: await revision(), ...rows(...values) }),
+    save: (...values: readonly (readonly [string, string, string])[]) =>
+      saveConnection(admin, page, "mapping", rows(...values)),
   };
 }
 
 void test("a sensor is picked by name and its readings arrive", async (context) => {
   const { fake, admin, page, save, rows } = await taproom(context);
-  const before = text(await admin.get(page));
-  assert.match(before, /Choose sensors No sensors chosen yet\. Home Assistant can give a Tap/u);
+  const before = (await connectionPage(admin, page)).latest!;
+  assert.equal(before.mapping.label, "Choose sensors");
+  assert.match(before.nothingYet, /^No sensors chosen yet\. Home Assistant can give a Tap/u);
   assert.deepEqual(fake.subscriptions, [], "nothing is read before a sensor is chosen");
 
-  const choose = await admin.get(`${page}/mapping`);
-  assert.match(choose, /<h1[^>]*>\s*Choose sensors/u);
-  assert.match(choose, /<option value="sensor\.keg_1_weight">Keg 1 weight, 23\.5 kg<\/option>/u);
-  assert.doesNotMatch(choose, /light\.bar|Time field/u);
-
-  const preview = await admin.submit(`${page}/mapping/preview`, {
-    revision: "",
-    ...rows([WEIGHT, "total_weight:lb", "1"], ["sensor.nothing", "pressure:psi", "1"]),
-  });
-  assert.match(text(preview.body), /23\.5 → .* → Tap 1 level\. Home Assistant gives this in kg\./u);
-  assert.match(text(preview.body), /Not in Home Assistant\./u);
-
-  assert.equal(
-    await save([WEIGHT, "total_weight:kg", "1"], ["sensor.keg_1_temp", "temperature:f", "2"]),
-    `${page}?notice=Mapping%20saved.`,
+  const choose = await mappingPage(admin, page);
+  assert.equal(choose.title, "Choose sensors");
+  assert.ok(
+    choose.fieldNames.some(
+      ({ value, label }) => value === WEIGHT && label === "Keg 1 weight, 23.5 kg",
+    ),
   );
+  assert.doesNotMatch(JSON.stringify(choose), /light\.bar/u);
+  assert.deepEqual([choose.timeField, choose.received], [null, null]);
+
+  const preview = await previewMapping(
+    admin,
+    page,
+    rows([WEIGHT, "total_weight:lb", "1"], ["sensor.nothing", "pressure:psi", "1"]),
+  );
+  assert.match(
+    preview.rows[0]!.preview,
+    /^23\.5 → .* → Tap 1 level\. Home Assistant gives this in kg\.$/u,
+  );
+  assert.equal(preview.rows[1]!.preview, "Not in Home Assistant.");
+
+  const saved = await save(
+    [WEIGHT, "total_weight:kg", "1"],
+    ["sensor.keg_1_temp", "temperature:f", "2"],
+  );
+  assert.deepEqual([saved.path, saved.said], [page, "Mapping saved."]);
   await until(
     () => fake.subscriptions.length,
     (n) => n === 1,
     "Home Assistant is asked",
   );
   assert.deepEqual(fake.subscriptions, [[WEIGHT, "sensor.keg_1_temp"]]);
-  const working = text(
-    await until(
-      () => admin.get(page),
-      (html) => /Last reading/u.test(text(html)),
-      "the first reading arrives",
-    ),
+  const working = await until(
+    () => connectionPage(admin, page),
+    ({ statusNote }) => statusNote.startsWith("Last reading"),
+    "the first reading arrives",
   );
-  assert.match(working, /Edit mapping/u);
-  assert.match(working, /sensor\.keg_1_weight 23\.5/u);
-  assert.match(working, /First reading for Tap 1/u);
-  const list = text(await admin.get("/admin/connections"));
-  assert.match(list, /Home Assistant · Gives Tap 1 level, Tap 2 temperature and pressure/u);
+  assert.equal(working.latest!.mapping.label, "Edit mapping");
+  const [weight] = working.latest!.rows;
+  assert.deepEqual([weight?.field, weight?.received], [WEIGHT, "23.5"]);
+  assert.ok(working.history.some(({ sentence }) => sentence.startsWith("First reading for Tap 1")));
+  assert.match(
+    (await connectionList(admin)).connections[0]!.about,
+    /^Home Assistant · Gives Tap 1 level, Tap 2 temperature and pressure/u,
+  );
 });
 
 void test("only entity IDs are accepted, and a time field has no meaning here", async (context) => {
-  const { admin, page, rows, id, database } = await taproom(context);
-  const refused = await admin.submit(`${page}/mapping`, {
-    revision: "",
-    ...rows(["Keg 1 weight", "total_weight:kg", "1"]),
-  });
-  assert.match(
-    text(refused.body),
-    /Not saved\..*Enter an entity ID, such as sensor\.keg_1_weight\./u,
-  );
-  const loaded = await admin.submit(`${page}/mapping/load`, {
+  const { admin, page, rows, save, id, database } = await taproom(context);
+  const name = ["Keg 1 weight", "total_weight:kg", "1"] as const;
+  const refused = await save(name);
+  assert.deepEqual([refused.status, /^Not saved\./u.test(refused.said)], [400, true]);
+  assert.deepEqual((await previewMapping(admin, page, rows(name))).rows[0]!.problems, [
+    "Enter an entity ID, such as sensor.keg_1_weight.",
+  ]);
+  const loaded = await act(admin, `${page}/mapping/load`, {
     mapping: JSON.stringify({
       tapboard_mapping: 1,
       time_field: "sensor.time",
       rows: [{ field: WEIGHT, metric: "total_weight", unit: "kg", scale: 1, offset: 0, tap: 1 }],
     }),
   });
-  assert.match(text(loaded.body), /Not loaded\. Home Assistant's values are always the current/u);
+  assert.equal(loaded.status, 400);
+  assert.match(loaded.said, /Home Assistant's values are always the current/u);
   assert.equal(
     database
       .prepare<[string], { n: number }>("SELECT count(*) AS n FROM telemetry_sources WHERE id = ?")
@@ -159,16 +168,16 @@ void test("turning it off stops the readings, and after a restart they come back
     (n) => n === 2,
     "it asks again after Home Assistant restarts",
   );
-  await admin.post(`${page}/enabled`, { enabled: "false" });
+  assert.equal((await saveConnection(admin, page, "enabled", { enabled: "false" })).status, 200);
   const stopped = count();
   await new Promise((resolve) => setTimeout(resolve, 5_500));
   assert.equal(count(), stopped);
-  assert.match(text(await admin.get(page)), /Turned off\./u);
+  assert.equal(await statusOf(admin, page), "Off: Turned off.");
 });
 
 void test("it is renamed and removed as one connection", async (context) => {
   const { admin, page, id, save, database } = await taproom(context);
-  await admin.post("/admin/connections/new/scale", { name: "Kitchen" }).catch(() => "");
+  await addKey(admin, "scale", { name: "Kitchen" });
   await save([WEIGHT, "total_weight:kg", "1"]);
   const source = () =>
     database
@@ -177,25 +186,27 @@ void test("it is renamed and removed as one connection", async (context) => {
       )
       .get(id)!;
   const settings = (label: string, events: Record<string, string> = {}) =>
-    admin.post(`${page}/settings`, { label, ...events });
+    saveConnection(admin, page, "settings", { label, ...events });
   await settings("Cellar");
   assert.equal(source().name, "Cellar");
   await settings("Basement", { subscription_keg_low: "on" });
   assert.equal(source().name, "Basement", "also when its events change with it");
   await settings("Cellar");
-  assert.match(decodeURIComponent(await settings("Kitchen")), /called Kitchen/u);
+  const taken = await settings("Kitchen");
+  assert.notEqual(taken.status, 200);
+  assert.match(taken.said, /called Kitchen/u);
   assert.equal(source().name, "Cellar");
-  assert.match(await admin.get(page), /<h1[^>]*>\s*Cellar/u, "neither name changed");
+  assert.equal((await connectionPage(admin, page)).name, "Cellar", "neither name changed");
 
-  assert.match(decodeURIComponent(await admin.post(`${page}/remove`, {})), /assigned to a Tap/u);
+  assert.match((await act(admin, `${page}/remove`)).said, /assigned to a Tap/u);
   assert.equal(source().disabled_at, null);
   await save();
-  assert.match(await admin.post(`${page}/remove`, {}), /Connection%20removed/u);
+  assert.equal((await act(admin, `${page}/remove`)).said, "Connection removed.");
   assert.notEqual(source().disabled_at, null);
-  assert.match(text(await admin.get(page)), /Removed\./u);
+  assert.equal((await connectionPage(admin, page)).statusNote, "Removed.");
 });
 
-void test("names from Home Assistant are escaped, and no value or token is kept", async (context) => {
+void test("names from Home Assistant stay out of the page's markup, and no value or token is kept", async (context) => {
   const { fake, admin, page, save, database, id } = await taproom(context);
   fake.set("sensor.hostile", {
     state: '5"><script>alert(1)</script>',
@@ -203,22 +214,27 @@ void test("names from Home Assistant are escaped, and no value or token is kept"
     unit: "<b>kg</b>",
   });
   fake.set("sensor.__proto__", { state: "7", name: "Proto", unit: "kg" });
-  const html = await admin.get(`${page}/mapping`);
-  assert.doesNotMatch(html, /<img src=x|<script>alert|<b>kg/u);
-  assert.match(html, /sensor\.__proto__/u);
+  assert.doesNotMatch(await admin.get(`${page}/mapping`), /<img src=x|<script>alert|<b>kg/u);
+  assert.ok(
+    (await mappingPage(admin, page)).fieldNames.some(({ value }) => value === "sensor.__proto__"),
+  );
 
   fake.set(WEIGHT, { state: "unavailable-private-value", unit: "kg" });
   await save([WEIGHT, "total_weight:kg", "1"], ["sensor.__proto__", "pressure:psi", "1"]);
-  const shown = text(
-    await until(
-      () => admin.get(page),
-      (page_) => /Last reading/u.test(text(page_)),
-      "the other sensor's reading",
-    ),
+  const shown = await until(
+    () => connectionPage(admin, page),
+    ({ statusNote }) => statusNote.startsWith("Last reading"),
+    "the other sensor's reading",
   );
-  assert.match(shown, /sensor\.keg_1_weight Not a number/u);
-  assert.match(shown, /sensor\.__proto__ 7/u, "an odd name is only a name");
-  assert.doesNotMatch(shown, /private-value|fake-ha-token/u);
+  assert.deepEqual(
+    shown.latest!.rows.map(({ field, received }) => [field, received]),
+    [
+      [WEIGHT, "Not a number"],
+      ["sensor.__proto__", "7"],
+    ],
+    "an odd name is only a name",
+  );
+  assert.doesNotMatch(JSON.stringify(shown), /private-value|fake-ha-token/u);
   const stored = JSON.stringify([
     database.prepare("SELECT * FROM connection_log WHERE connection_id = ?").all(id),
     database.prepare("SELECT * FROM activity_log").all(),
@@ -229,21 +245,18 @@ void test("names from Home Assistant are escaped, and no value or token is kept"
 });
 
 void test("live state reaches Home Assistant, and its sensors can't feed a Tap", async (context) => {
-  const { fake, admin, page, save, rows, revision } = await taproom(context);
+  const { fake, admin, page, save, rows } = await taproom(context);
   const OWN = "sensor.tapboard_tap_2_level";
   fake.set(OWN, { state: "62", name: "Tapboard Tap 2 level", unit: "%", fromTapboard: true });
-  assert.equal(
-    await admin.post(`${page}/live-state`, {
-      revision: /name="revision" value="([^"]*)"/u.exec(await admin.get(`${page}/live-state`))![1]!,
-      enabled: "on",
-      units: "metric",
-      minPercent: "1",
-      minTemperature: "0.5",
-      minGap: "60",
-      repeat: "15",
-    }),
-    `${page}?notice=Live%20state%20saved.`,
-  );
+  const live = await saveConnection(admin, page, "live-state", {
+    enabled: "on",
+    units: "metric",
+    minPercent: "1",
+    minTemperature: "0.5",
+    minGap: "60",
+    repeat: "15",
+  });
+  assert.deepEqual([live.path, live.said], [page, "Live state saved."]);
   await until(
     () => fake.states.length,
     (n) => n === 2,
@@ -257,8 +270,12 @@ void test("live state reaches Home Assistant, and its sensors can't feed a Tap",
     ],
   );
   assert.deepEqual(fake.eventIds, [], "and no event with it");
-  assert.match(text(await admin.get(page)), /Live state On, last sent/u);
-  assert.match(text(await admin.get(page)), /Live state sent/u);
+  const sent = await connectionPage(admin, page);
+  assert.match(
+    sent.destination!.outputs.find(({ label }) => label === "Live state")!.value,
+    /^On, last sent/u,
+  );
+  assert.ok(sent.history.some(({ sentence }) => sentence.startsWith("Live state sent")));
 
   // After a restart of Home Assistant it gets them once more.
   fake.drop();
@@ -268,35 +285,28 @@ void test("live state reaches Home Assistant, and its sensors can't feed a Tap",
     "both arrive again",
   );
 
-  const choose = await admin.get(`${page}/mapping`);
-  assert.match(choose, new RegExp(WEIGHT.replaceAll(".", "\\."), "u"));
-  assert.doesNotMatch(choose, /tapboard_tap_2_level/u);
+  const choose = (await mappingPage(admin, page)).fieldNames.map(({ value }) => value);
+  assert.deepEqual([choose.includes(WEIGHT), choose.includes(OWN)], [true, false]);
   const typed = [OWN, "fill_percentage:percent", "1"] as const;
-  const preview = await admin.submit(`${page}/mapping/preview`, { revision: "", ...rows(typed) });
-  assert.match(text(preview.body), /shows what Tapboard itself sends to Home Assistant/u);
-  const refused = await admin.submit(`${page}/mapping`, {
-    revision: await revision(),
-    ...rows(typed),
-  });
-  assert.equal(refused.status, 200);
-  assert.match(
-    text(refused.body),
-    /Not saved\. sensor\.tapboard_tap_2_level shows what Tapboard sends/u,
-  );
+  const preview = await previewMapping(admin, page, rows(typed));
+  assert.match(preview.rows[0]!.preview, /shows what Tapboard itself sends to Home Assistant/u);
+  const refused = await save(typed);
+  assert.notEqual(refused.status, 200);
+  assert.match(refused.said, /sensor\.tapboard_tap_2_level shows what Tapboard sends/u);
 
   // A sensor that turns into one later is no longer read.
   await save([WEIGHT, "total_weight:kg", "1"]);
   await until(
-    () => admin.get(page),
-    (html) => /Last reading/u.test(text(html)),
+    () => statusOf(admin, page),
+    (status) => /Last reading/u.test(status),
     "the scale is read",
   );
   fake.set(WEIGHT, null);
   fake.set(WEIGHT, { state: "11", unit: "kg", fromTapboard: true });
-  await until(
-    () => admin.get(page),
-    (html) => /Not in Home Assistant|sensor\.keg_1_weight (?!11)/u.test(text(html)),
-    "it is gone",
-  );
-  assert.doesNotMatch(text(await admin.get(page)), /sensor\.keg_1_weight 11 /u);
+  const received = async () => (await connectionPage(admin, page)).latest!.rows[0]!.received;
+  // Its last real value stays, and the new one never arrives.
+  for (let tries = 0; tries < 10; tries += 1) {
+    assert.equal(await received(), "23.5");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
 });

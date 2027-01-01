@@ -12,17 +12,14 @@ import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import {
-  activityPage,
-  equipmentList,
-  equipmentPage,
-  hardwareViewPath,
-} from "./fixtures/hardware-views.ts";
+  addConnection,
+  addKey,
+  connectionPage,
+  saveConnection,
+} from "./fixtures/connection-views.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
+import { activityPage, equipmentList, equipmentPage } from "./fixtures/hardware-views.ts";
 
-const text = (html: string) =>
-  html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gu, " ")
-    .replace(/<[^>]*>/gu, " ")
-    .replace(/\s+/gu, " ");
 const NAME = "SECRET_CELLAR_TANK";
 
 /** The whole way a person goes: add a tank, map its scale, set a limit. */
@@ -32,26 +29,27 @@ async function cellar(context: TestContext) {
   const admin = await adminApp(context, database, {
     secretKey: Buffer.alloc(32, 7).toString("base64url"),
   });
-  const phone = await admin.post("/admin/connections/new/webhook", {
+  await addConnection(admin, "webhook", {
     label: "Phone",
     webhookUrl: "https://example.invalid/events",
-    subscription_health_transitioned: "on",
+    subscription_health_transitioned: "true",
+    enabled: "true",
   });
-  await admin.post(`${phone.split("?")[0]!}/enabled`, { enabled: "true" });
   const created = await admin.post("/admin/equipment/create", { name: NAME, kind: "co2_tank" });
   const tank = created.split("?")[0]!;
-  const added = await admin.submit("/admin/connections/new/json-webhook", {
+  const { endpointUrl, href: webhook } = await addKey(admin, "json-webhook", {
     name: "Tank scale",
     keyPlace: "address",
   });
-  const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
-  const mapping = `/admin/connections/${webhookId}/mapping`;
-  const map = async (rows: Record<string, string>) =>
-    admin.post(mapping, {
-      revision: /name="revision" value="([^"]+)"/u.exec(await admin.get(mapping))![1]!,
+  const address = new URL(endpointUrl).pathname;
+  const mapping = `${webhook}/mapping`;
+  const map = async (rows: Record<string, string>) => {
+    const { status, said } = await saveConnection(admin, webhook, "mapping", {
       timeField: "",
       ...rows,
     });
+    assert.equal(status, 200, said);
+  };
   await map({
     row_0_field: "weight",
     row_0_is: "total_weight:kg",
@@ -241,9 +239,9 @@ void test("removing Equipment waits for its mapping, and a removed one is gone",
     (await activityPage(admin)).items.some(({ sentence }) => sentence.includes(`${NAME} removed`)),
   );
   // Its connection's history no longer has a name for it.
-  assert.match(
-    text(await admin.get(room.mapping.replace("/mapping", ""))),
-    /First reading for removed Equipment/u,
+  const { history } = await connectionPage(admin, room.mapping.replace("/mapping", ""));
+  assert.ok(
+    history.some(({ sentence }) => sentence.startsWith("First reading for removed Equipment")),
   );
 });
 
@@ -270,7 +268,17 @@ void test("limits follow the Units setting, and a mistake is said in words", asy
 
 void test("reading a Hardware & Settings page's data never extends the Admin session", async (context) => {
   const database = openDatabase(":memory:");
-  const admin = await adminApp(context, database);
+  const admin = await adminApp(context, database, {
+    secretKey: Buffer.alloc(32, 7).toString("base64url"),
+  });
+  const webhook = await addConnection(admin, "webhook", {
+    label: "Phone",
+    webhookUrl: "https://example.invalid/events",
+  });
+  const { href: scale } = await addKey(admin, "json-webhook", {
+    name: "Scale",
+    keyPlace: "header",
+  });
   await admin.get("/admin/system");
   const sessions = () => database.prepare("SELECT * FROM admin_sessions").all();
   const before = sessions();
@@ -283,8 +291,14 @@ void test("reading a Hardware & Settings page's data never extends the Admin ses
     "/admin/logs",
     "/admin/logs/sessions",
     "/admin/logs/retention",
+    "/admin/connections",
+    "/admin/connections/new",
+    "/admin/connections/new/webhook",
+    webhook,
+    ...["filter", "format", "live-state"].map((part) => `${webhook}/${part}`),
+    `${scale}/mapping`,
   ])
-    assert.equal((await admin.api("GET", hardwareViewPath(page)!)).status, 200, page);
+    assert.equal((await admin.api("GET", adminViewPath(page)!)).status, 200, page);
   assert.deepEqual(sessions(), before);
   // The page itself does, so the check above can tell.
   await admin.get("/admin/system");

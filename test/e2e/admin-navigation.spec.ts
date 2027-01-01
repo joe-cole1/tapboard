@@ -20,59 +20,39 @@ async function trail(page: Page): Promise<(readonly [string, string | null])[]> 
     );
 }
 
-test("Admin has one menu button at every width", async ({ page }) => {
-  await signIn(page);
-  for (const width of [375, 768, 1280]) {
-    await page.setViewportSize({ width, height: 800 });
-    await page.goto("/admin/connections");
-    const buttons = page.locator(".admin-header button:visible");
-    await expect(buttons).toHaveCount(1);
-    await expect(buttons).toHaveAccessibleName("Admin menu");
-    await expect(page.getByRole("button", { name: /menu/iu })).toHaveCount(1);
-    const box = (await buttons.boundingBox())!;
-    expect(box.width).toBeGreaterThanOrEqual(24);
-    expect(box.height).toBeGreaterThanOrEqual(24);
-    // It is the first thing in the header, left of the brand.
-    const brand = (await page.locator(".admin-brand").boundingBox())!;
-    expect(box.x).toBeLessThan(brand.x);
-  }
-});
-
-test("on a phone the menu button opens the drawer below the header and turns into ✕", async ({
+test("the sections always show on a wide screen, and wait behind one Menu button on a phone", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);
   await page.goto("/admin/connections");
-  const menu = page.getByRole("button", { name: "Admin menu", exact: true });
-  const sidebar = page.locator("[data-admin-sidebar]");
-  const openIcon = menu.locator('[data-menu-icon="open"]');
-  const closeIcon = menu.locator('[data-menu-icon="close"]');
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const sections = page.getByRole("navigation", { name: "Admin sections" });
+  for (const width of [768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(sections).toBeVisible();
+    await expect(menu).toBeHidden();
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
   await expect(menu).toHaveAttribute("aria-expanded", "false");
-  await expect(openIcon).toBeVisible();
-  await expect(closeIcon).toBeHidden();
+  await expect(sections).toBeHidden();
+  const box = (await menu.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(24);
+  expect(box.height).toBeGreaterThanOrEqual(24);
 
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
-  await expect(closeIcon).toBeVisible();
-  await expect(openIcon).toBeHidden();
-  const header = (await page.locator(".admin-header").boundingBox())!;
-  await expect(async () => {
-    const drawer = (await sidebar.boundingBox())!;
-    expect(drawer.x).toBeGreaterThanOrEqual(-1);
-    expect(drawer.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
-  }).toPass();
-
+  const header = (await page.getByRole("banner").boundingBox())!;
+  expect((await sections.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
   // The same button closes it, and focus stays on the button.
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "false");
   await expect(menu).toBeFocused();
-  await expect(sidebar).toHaveJSProperty("inert", true);
-
-  // The backdrop closes it too.
+  await expect(sections).toBeHidden();
+  // So does choosing a page.
   await menu.click();
-  await page.locator("[data-admin-drawer-backdrop]").click({ position: { x: 360, y: 700 } });
-  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await sections.getByRole("link", { name: "Activity log" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Activity log" })).toBeVisible();
+  await expect(sections).toBeHidden();
 });
 
 test("every sub-page's breadcrumb links each ancestor, and phones link the parent", async ({
@@ -117,11 +97,25 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
       ],
     ],
     ["/admin/keg-room/fills/new", [["Keg Room", "/admin/keg-room"]]],
-    ["/admin/connections/default", [["Connections", "/admin/connections"]]],
-    [sourceHref!, [["Connections", "/admin/connections"]]],
+    ["/admin/connections", [["Hardware & Settings", "/admin/sections/hardware"]]],
+    [
+      "/admin/connections/default",
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Connections", "/admin/connections"],
+      ],
+    ],
+    [
+      sourceHref!,
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Connections", "/admin/connections"],
+      ],
+    ],
     [
       "/admin/connections/new/webhook",
       [
+        ["Hardware & Settings", "/admin/sections/hardware"],
         ["Connections", "/admin/connections"],
         ["Add connection", "/admin/connections/new"],
       ],

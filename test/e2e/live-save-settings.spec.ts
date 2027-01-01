@@ -83,7 +83,7 @@ test("Brewfather Batch discovery statuses save live, including empty selection",
 }) => {
   const { context, page } = await adminPage(browser);
   await page.goto("/admin/connections/default");
-  const form = page.locator('form[action="/admin/connections/brewfather/discovery-statuses"]');
+  const form = page.locator('form[action$="/brewfather/actions/discovery-statuses"]');
   const statuses = ["Planning", "Brewing", "Fermenting", "Conditioning", "Completed", "Archived"];
   const save = form.getByRole("button", { name: "Save batch statuses" });
   const originals = new Map<string, boolean>();

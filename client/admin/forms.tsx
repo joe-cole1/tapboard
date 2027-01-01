@@ -1,6 +1,7 @@
 import { cloneElement, createContext, type ComponentChildren, type VNode } from "preact";
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ActionLink, AdminBadge } from "../../src/shared/web/admin.ts";
+import type { IssuedKey } from "../../src/shared/web/admin-connections.ts";
 import {
   fieldControls,
   fieldLabel,
@@ -27,6 +28,8 @@ export interface ActionReply {
   notice?: string;
   error?: string;
   revision?: string | number;
+  /** A key that this request made. No later reply has it. */
+  key?: IssuedKey;
 }
 
 interface Revision {
@@ -205,6 +208,8 @@ export function useAction({
                 ? revision.current.previous
                 : new Set<string>();
             previous.add(current.updatedAt);
+            // Settings can return to what they were, and then their revision does too.
+            previous.delete(acknowledged);
             revision.current = { acknowledged, previous };
           }
         }

@@ -17,10 +17,10 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { act, connectionPage, newConnection } from "./fixtures/connection-views.ts";
 import { filledKeg, keg } from "./fixtures/keg-room-views.ts";
 import { beverageTab } from "./fixtures/beverage-views.ts";
 import { tapTab } from "./fixtures/tap-views.ts";
-import { withoutTags } from "./fixtures/without-tags.ts";
 
 function seed(database: DatabaseConnection) {
   const beverages = createBeverageService(database);
@@ -38,28 +38,6 @@ function seed(database: DatabaseConnection) {
     return fills.createFill({ beverageId: beverage.beverage.id, kegId: keg.id });
   };
   return { beverages, kegs, taps, telemetry, fill };
-}
-
-/** The `<section>` whose heading has this id, or "" when the page has none. */
-function section(html: string, headingId: string): string {
-  return (
-    new RegExp(`<section[^>]*aria-labelledby="${headingId}"[\\s\\S]*?</section>`, "u").exec(
-      html,
-    )?.[0] ?? ""
-  );
-}
-
-/** Each blocker line as `{ text, href }`; every line must end in a link. */
-function blockers(html: string): { text: string; href: string }[] {
-  const list = /<ul class="blocker-list">([\s\S]*?)<\/ul>/u.exec(html)?.[1] ?? "";
-  return [...list.matchAll(/<li>([\s\S]*?)<\/li>/gu)].map(([, item]) => {
-    const link = /<a href="([^"]+)">/u.exec(item!);
-    assert.ok(link, `blocker without a link: ${item}`);
-    return {
-      text: withoutTags(item!).replaceAll("&#39;", "'").trim(),
-      href: link[1]!,
-    };
-  });
 }
 
 void test("blocker lines put the permanent reason first and always name the way forward", () => {
@@ -258,36 +236,28 @@ void test("a scale is added on its own page and can't be removed while a Tap use
   });
   const admin = await adminApp(context, database);
 
-  const listHtml = await admin.get("/admin/connections");
-  assert.match(listHtml, /href="\/admin\/connections\/new">Add connection<\/a>/u);
-  assert.doesNotMatch(listHtml, /new\/scale|Key label|name="label"/u);
+  // The add form's only field is its name (admin-connections.spec.ts reads it).
+  const { kind, title, readKey } = await newConnection(admin, "scale");
+  assert.deepEqual([kind, title, readKey], ["scale", "Add scale or sensor", null]);
 
-  const newHtml = await admin.get("/admin/connections/new/scale");
-  const form = /<form[^>]*action="\/admin\/connections\/new\/scale"[\s\S]*?<\/form>/u.exec(
-    newHtml,
-  )?.[0];
-  assert.ok(form);
+  const used = await connectionPage(admin, `/admin/connections/${assigned.id}`);
   assert.deepEqual(
-    [...form.matchAll(/name="([^"]+)"/gu)].map(([, name]) => name),
-    ["_csrf", "name"],
+    used.remove!.blockers.map(({ text, linkLabel, href }) => ({
+      text: `${text} ${linkLabel}`,
+      href,
+    })),
+    [
+      {
+        text: "Tap 3 uses this, so it can't be removed. Change Tap 3's sensors",
+        href: `/admin/taps/${tap.id}/sensors`,
+      },
+    ],
   );
-  assert.match(newHtml, /href="\/admin\/connections\/new">Add connection<\/a>/u);
+  const refused = await act(admin, `/admin/connections/${assigned.id}/remove`);
+  assert.notEqual(refused.status, 200, "and the server refuses it too");
+  assert.equal((await connectionPage(admin, `/admin/connections/${assigned.id}`)).isRemoved, false);
 
-  const assignedHtml = await admin.get(`/admin/connections/${assigned.id}`);
-  assert.deepEqual(blockers(section(assignedHtml, "connection-remove-heading")), [
-    {
-      text: "Tap 3 uses this, so it can't be removed. Change Tap 3's sensors →",
-      href: `/admin/taps/${tap.id}/sensors`,
-    },
-  ]);
-  assert.doesNotMatch(assignedHtml, /\/remove"|Key label|name="label"/u);
-  assert.match(assignedHtml, /\/rotate"/u);
-
-  const spareHtml = await admin.get(`/admin/connections/${spare.id}`);
-  assert.deepEqual(blockers(spareHtml), []);
-  assert.match(
-    section(spareHtml, "connection-remove-heading"),
-    /<summary>Remove connection<\/summary>/u,
-  );
-  assert.match(spareHtml, new RegExp(`action="/admin/connections/${spare.id}/remove"`, "u"));
+  const free = await connectionPage(admin, `/admin/connections/${spare.id}`);
+  assert.deepEqual(free.remove!.blockers, []);
+  assert.equal((await act(admin, `/admin/connections/${spare.id}/remove`)).status, 200);
 });

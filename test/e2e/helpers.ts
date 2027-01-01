@@ -257,9 +257,15 @@ export async function addEquipment(page: Page, name: string, kind = "Keezer or f
   return { name, path: new URL(page.url()).pathname };
 }
 
+/** Picks a field of the last message, which gives it a row of its own to say what it is. */
+export async function mapField(page: Page, field: string): Promise<void> {
+  await page.getByRole("button", { name: `Map ${field}`, exact: true }).click();
+}
+
 /** Maps the first field a connection offers to Equipment. */
 export async function belongsTo(page: Page, connection: string, equipment: string, what: string) {
   await page.goto(`${connection}/mapping`);
+  await page.getByRole("button", { name: /^Map /u }).first().click();
   const row = page.getByRole("group", { name: "Field 1", exact: true });
   await row.getByLabel("What it is").selectOption({ label: what });
   await row.getByLabel("Belongs to").selectOption(`equipment:${equipment}`);
