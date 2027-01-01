@@ -408,6 +408,80 @@ void test("checks TSX class use, CSSOM styles and bundled stylesheets", () => {
   );
 });
 
+/** What the checker says about one component's styles. */
+function componentRules(text: string): string[] {
+  return check({ components: [{ path: "client/example.tsx", text }] }).map(({ rule }) => rule);
+}
+
+void test("a style's condition is checked on both sides", () => {
+  assert.deepEqual(
+    componentRules('<div style={{ color: ok ? "#ff0000 !important" : "#00ff00" }} />').sort(),
+    ["colour-literal", "colour-literal", "important"],
+  );
+  assert.deepEqual(componentRules('<div style={{ color: own || "#ff0000" }} />'), [
+    "colour-literal",
+  ]);
+  assert.deepEqual(componentRules('<div style={ok ? { color: "#ff0000" } : undefined} />'), [
+    "colour-literal",
+  ]);
+  assert.deepEqual(
+    componentRules('<div style={{ color: ok ? "var(--text)" : `var(--${role})` }} />'),
+    [],
+  );
+});
+
+void test("a style that is spread into a style is checked, or refused where it can't be read", () => {
+  assert.deepEqual(componentRules('<div style={{ ...{ color: "#ff0000" } }} />'), [
+    "colour-literal",
+  ]);
+  assert.deepEqual(componentRules("<div style={{ ...look }} />"), ["inline-style"]);
+});
+
+void test("a style among spread attributes is checked like any other", () => {
+  assert.deepEqual(componentRules('<div {...{ style: "color: #ff0000" }} />'), ["inline-style"]);
+  assert.deepEqual(componentRules('<div {...(ok ? { style: { color: "#ff0000" } } : {})} />'), [
+    "colour-literal",
+  ]);
+  assert.deepEqual(componentRules('<div {...props} {...{ id: "a" }} />'), []);
+});
+
+void test("a rule inside another rule fails, because its content isn't read", () => {
+  const nested = (text: string) =>
+    check({
+      stylesheets: layered({ "public/css/a.css": text }),
+      views: files({ "a.eta": '<p class="a"></p>' }),
+    });
+  assert.deepEqual(nested('.a { content: "{";\n& .unused { color: #ff0000 !important; } }'), [
+    { rule: "nested-rule", path: "public/css/a.css", line: 2 },
+  ]);
+  assert.deepEqual(nested(".a { @media (width > 1px) { margin: 0; } }"), [
+    { rule: "nested-rule", path: "public/css/a.css", line: 1 },
+  ]);
+  assert.deepEqual(nested("@media (width > 1px) { .a { margin: 0; } }"), []);
+});
+
+void test("the browser's own modules under client/ are read like the other scripts", () => {
+  const root = mkdtempSync(join(tmpdir(), "tapboard-css-"));
+  try {
+    mkdirSync(join(root, "client/admin"), { recursive: true });
+    writeFileSync(
+      join(root, "client/admin/helper.ts"),
+      `element.className = "button--danger";\nelement.innerHTML = "<button>x</button>";\n`,
+    );
+    assert.deepEqual(
+      checkCss(readCheckout(root))
+        .map(({ rule, path, line }) => ({ rule, path, line }))
+        .filter(({ rule }) => rule !== "undefined-class"),
+      [
+        { rule: "button-modifier", path: "client/admin/helper.ts", line: 1 },
+        { rule: "unclassed-button", path: "client/admin/helper.ts", line: 2 },
+      ],
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 void test("components use classes through a shared constant, a condition and a modifier from data", () => {
   const css = (selector: string) => `${selector} { color: var(--text); }`;
   const violations = checkCss({

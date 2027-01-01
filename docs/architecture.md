@@ -432,7 +432,8 @@ Server runtime dependencies include `better-sqlite3`, `eta`, `mqtt` and `qrcode-
 
 `scripts/check-css.ts` (`npm run check:css`) compares classes in `public/css/` and `client/` with markup in templates, scripts, server code and TSX, checks each stylesheet's rules and declarations, and reports the rule and path:
 
-- `[inline-style]` rejects inline CSS in templates and string styles or style tags in TSX. TSX uses classes and CSSOM object styles.
+- `[inline-style]` rejects inline CSS in templates and string styles or style tags in TSX. TSX uses classes and CSSOM object styles, written in place so that every value can be checked.
+- `[nested-rule]`: no rule or at-rule inside another rule. The checks don't read nested blocks.
 - `[layer-order]` requires `tokens.css` to declare the cascade layers first.
 - `[undefined-class]`: every class a template or script puts in markup is defined by a stylesheet. Classes defined only by the generated `/assets/css/display.css` (`.admin-palette`, `.display-preview`) count as defined because the check builds that stylesheet from `src/features/display/palette.ts`.
 - `[unused-selector]`: every class a stylesheet selects is used by a template or script.

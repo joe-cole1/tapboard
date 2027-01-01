@@ -977,11 +977,18 @@ test("targeted tap updates leave every card's bubble animation running", async (
     .click();
   const form = await openTapNameForm(admin);
   const originalName = await form.getByLabel("Tap name").inputValue();
+  // The card doesn't show the Tap's own name, so its new data gets a title to wait for.
+  await publicPage.route(`**/api/public/dashboard/taps/${tap1Id}`, async (route) => {
+    const response = await route.fetch();
+    const tap = (await response.json()) as object;
+    await route.fulfill({ response, json: { ...tap, title: "Bubble continuity Tap" } });
+  });
   const refreshed = publicPage.waitForResponse(`**/api/public/dashboard/taps/${tap1Id}`);
   await form.getByLabel("Tap name").fill("Bubble continuity Tap");
   await saveLive(form, "Save name");
   await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
   expect((await refreshed).ok()).toBe(true);
+  await expect(publicTap1.getByRole("heading")).toHaveText("Bubble continuity Tap");
 
   // Moving a card in the DOM cancels its CSS animations, so the bubbles would jump back.
   expect(

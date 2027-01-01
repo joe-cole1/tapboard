@@ -90,6 +90,7 @@ export type CssRuleName =
   | "unlayered"
   | "layer-order"
   | "invalid-tsx"
+  | "nested-rule"
   | "bare-button-modifier"
   | "button-modifier"
   | "unclassed-button";
@@ -116,6 +117,8 @@ interface StyleRule {
   readonly context: string;
   readonly line: number;
   readonly declarations: readonly Declaration[];
+  /** The line of the first block inside this rule, whose content is not read. */
+  readonly nestedLine?: number;
 }
 
 interface ClassUse {
@@ -228,6 +231,15 @@ function parseDeclarations(
   return declarations;
 }
 
+/** Where a block starts inside the block from `open` to `close`. */
+function nestedBlock(text: string, open: number, close: number): number | undefined {
+  for (let index = open + 1; index < close; index += 1) {
+    if (text[index] === '"' || text[index] === "'") index = skipString(text, index) - 1;
+    else if (text[index] === "{") return index;
+  }
+  return undefined;
+}
+
 /** Every style rule with its at-rule context. Comments are blanked so line numbers hold. */
 export function parseStylesheet(css: string): StyleRule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//gu, (comment) => comment.replace(/[^\n]/gu, " "));
@@ -256,11 +268,13 @@ export function parseStylesheet(css: string): StyleRule[] {
       const close = closingBrace(text, index);
       if (atRule === undefined) {
         const offset = start + prelude.length - prelude.trimStart().length;
+        const nested = nestedBlock(text, index, close);
         rules.push({
           selector: normalizeSelector(head),
           context: contexts.join(" "),
           line: line(offset),
           declarations: parseDeclarations(text, index, close, line),
+          ...(nested === undefined ? {} : { nestedLine: line(nested) }),
         });
       }
       index = close;
@@ -568,6 +582,13 @@ function ruleViolations(sheet: SourceFile, rule: StyleRule): CssViolation[] {
       line: rule.line,
       message: `\`${rule.selector}\` is ${layer === undefined ? "not in a cascade layer" : `in an undeclared layer \`${layer}\``}; put it in @layer ${CASCADE_LAYERS.join(", ")}`,
     });
+  if (rule.nestedLine !== undefined)
+    violations.push({
+      rule: "nested-rule",
+      path: sheet.path,
+      line: rule.nestedLine,
+      message: `\`${rule.selector}\` has a block inside it, which these checks don't read; write it as a rule of its own`,
+    });
   const literalsAllowed = basename(sheet.path) === "tokens.css" || PRINT_CONTEXT.test(rule.context);
   for (const declaration of rule.declarations) {
     const allowed = IMPORTANT_ALLOWED.some(
@@ -605,6 +626,63 @@ function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
     if (literal !== undefined)
       report("colour-literal", start, `\`${literal}\` is a colour literal; use a CSS token`);
   };
+  /** Checks every value that one style property can have. */
+  const styleExpression = (property: string, value: ESTree.Node): void => {
+    if (value.type === "Literal" && typeof value.value === "string")
+      styleValue(property, value.value, value.start);
+    if (value.type === "TemplateLiteral") {
+      for (const part of value.quasis)
+        styleValue(property, part.value.cooked ?? part.value.raw, part.start);
+      for (const part of value.expressions) styleExpression(property, part);
+    }
+    if (value.type === "ConditionalExpression") {
+      styleExpression(property, value.consequent);
+      styleExpression(property, value.alternate);
+    }
+    if (value.type === "LogicalExpression") {
+      styleExpression(property, value.left);
+      styleExpression(property, value.right);
+    }
+  };
+  /** Checks a style, or reports it where it can be anything but an object written in place. */
+  const styleObject = (value: ESTree.Node | null): void => {
+    if (value?.type === "ObjectExpression") {
+      for (const property of value.properties) {
+        if (property.type === "SpreadElement") styleObject(property.argument);
+        else
+          styleExpression(
+            property.key.type === "Identifier" ? property.key.name : "",
+            property.value,
+          );
+      }
+    } else if (value?.type === "ConditionalExpression") {
+      styleObject(value.consequent);
+      styleObject(value.alternate);
+    } else if (value?.type === "LogicalExpression" && value.operator === "&&") {
+      styleObject(value.right);
+    } else if (!(value?.type === "Identifier" && value.name === "undefined")) {
+      report(
+        "inline-style",
+        value?.start ?? 0,
+        "use a CSSOM object style={{ ... }} written in place, or a class",
+      );
+    }
+  };
+  /** Finds a style among attributes that are spread from an object written in place. */
+  const spreadAttributes = (value: ESTree.Node): void => {
+    if (value.type === "ObjectExpression") {
+      for (const property of value.properties) {
+        if (property.type === "SpreadElement") spreadAttributes(property.argument);
+        else if (property.key.type === "Identifier" && property.key.name === "style")
+          styleObject(property.value);
+      }
+    } else if (value.type === "ConditionalExpression") {
+      spreadAttributes(value.consequent);
+      spreadAttributes(value.alternate);
+    } else if (value.type === "LogicalExpression") {
+      spreadAttributes(value.right);
+    }
+  };
   const classExpression = (expression: ESTree.Expression, row: number): void => {
     if (expression.type === "ConditionalExpression") {
       classExpression(expression.consequent, row);
@@ -630,7 +708,7 @@ function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
       classExpression(value.expression, row);
   };
 
-  const parsed = parseSync(file.path, file.text);
+  const parsed = parseSync(file.path, file.text, { preserveParens: false });
   for (const error of parsed.errors) report("invalid-tsx", 0, error.message);
   new Visitor({
     // Button classes that components share, such as `export const danger = "button button--danger"`.
@@ -648,6 +726,7 @@ function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
         report("inline-style", element.start, "put stylesheet rules in CSS files");
       let hasClass = false;
       for (const attribute of element.attributes) {
+        if (attribute.type === "JSXSpreadAttribute") spreadAttributes(attribute.argument);
         if (attribute.type !== "JSXAttribute" || attribute.name.type !== "JSXIdentifier") continue;
         const name = attribute.name.name;
         if (name === "class" || name === "className") {
@@ -656,27 +735,7 @@ function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
         }
         if (name === "style") {
           const value = attribute.value;
-          if (
-            value?.type !== "JSXExpressionContainer" ||
-            value.expression.type !== "ObjectExpression"
-          ) {
-            report(
-              "inline-style",
-              attribute.start,
-              "use a CSSOM object style={{ ... }} or a class",
-            );
-            continue;
-          }
-          for (const property of value.expression.properties) {
-            if (property.type !== "Property") continue;
-            const key = property.key.type === "Identifier" ? property.key.name : "";
-            if (property.value.type === "Literal" && typeof property.value.value === "string")
-              styleValue(key, property.value.value, property.start);
-            if (property.value.type === "TemplateLiteral") {
-              for (const part of property.value.quasis)
-                styleValue(key, part.value.cooked ?? part.value.raw, part.start);
-            }
-          }
+          styleObject(value?.type === "JSXExpressionContainer" ? value.expression : value);
         }
         if (/^(?:fill|stroke|color|stop-?color|flood-?color)$/iu.test(name)) {
           const value =
@@ -814,7 +873,11 @@ export function readCheckout(root: string): CssCheckInput {
       },
     ],
     views: filesUnder(root, "views", ".eta"),
-    scripts: [...filesUnder(root, "public/js", ".js"), ...filesUnder(root, "src", ".ts")],
+    scripts: [
+      ...filesUnder(root, "public/js", ".js"),
+      ...filesUnder(root, "src", ".ts"),
+      ...filesUnder(root, "client", ".ts"),
+    ],
     components: filesUnder(root, "client", ".tsx"),
   };
 }

@@ -2,10 +2,11 @@
 
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import type { ConnectionsView } from "../../src/shared/web/admin-connections.ts";
+import type { ConnectionsView, ConnectionView } from "../../src/shared/web/admin-connections.ts";
 import type { AdminSession } from "../../src/shared/web/admin.ts";
 import {
   addAddress,
+  addHomeAssistant,
   addReceiver,
   addWebhook,
   adminMutationHeaders,
@@ -857,4 +858,80 @@ test("ADR-0010 g: Taplist.io gets each Tap's level with its own method, address 
   await expect(page.getByText("Secret value: Saved")).toHaveCount(1);
   expect(await page.content()).not.toMatch(/E2E_TAPLIST_KEY|current-keg/u);
   await removeConnection(page, pathname);
+});
+
+test("removing a saved key, token or header asks first", async ({ page }) => {
+  await signIn(page);
+  const name = `Secret keeper ${Date.now()}`;
+  const path = await addHomeAssistant(page, name);
+  const removals: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /remove/u.test(request.url()))
+      removals.push(new URL(request.url()).pathname);
+  });
+  const remove = async (summary: string, button: string, address: string) => {
+    const confirm = page.getByRole("button", { name: button });
+    const ask = page.locator("summary").filter({ hasText: new RegExp(`^${summary}$`, "u") });
+    await expect(ask).toBeVisible();
+    await expect(confirm).toBeHidden();
+    await ask.click();
+    await expect(confirm).toBeVisible();
+    expect(removals).toEqual([]);
+    await confirm.click();
+    await expect.poll(() => removals).toEqual([address]);
+    removals.length = 0;
+  };
+  try {
+    const headers = page.locator("summary", { hasText: "Extra headers" });
+    await headers.click();
+    await page.getByRole("button", { name: "Add secret header" }).click();
+    await page.locator('[name="secret_header_0_name"]').fill("X-Proxy-Key");
+    await page.locator('[name="secret_header_0_value"]').fill("fixture-proxy-key");
+    await page.getByRole("button", { name: "Save headers" }).click();
+    await expect(page.getByText("Headers saved.")).toBeVisible();
+    await page.goto(path);
+    await headers.click();
+    await remove(
+      "Remove value",
+      "Remove value and stop sending",
+      `/api${path}/header-secret/actions/remove`,
+    );
+    await expect(page.getByText(/^Secret header value removed\./u)).toBeVisible();
+    await remove(
+      "Remove token",
+      "Remove token and stop sending",
+      `/api${path}/token/actions/remove`,
+    );
+    await expect(page.locator("summary", { hasText: "Remove token" })).toHaveCount(0);
+
+    // A Brewfather key would be tried with Brewfather, so the page only gets the look of one.
+    await page.route(`**/api${path}/view*`, async (route) => {
+      const response = await route.fetch();
+      const view = (await response.json()) as ConnectionView;
+      const brewfather = {
+        revision: "1",
+        canStoreSecrets: true,
+        isKeySaved: true,
+        statuses: [],
+        lastDataUpdate: null,
+        linkedBeverages: 0,
+        links: { refreshed: 0, waiting: 0, failed: 0 },
+        oldestRefresh: null,
+        candidates: 0,
+      } satisfies ConnectionView["brewfather"];
+      await route.fulfill({ response, json: { ...view, destination: undefined, brewfather } });
+    });
+    await page.route("**/connections/brewfather/actions/remove-key", (route) =>
+      route.fulfill({ json: { path, notice: "API key removed." } }),
+    );
+    await page.goto(path);
+    await remove(
+      "Remove API key",
+      "Remove API key and stop updates",
+      "/api/admin/connections/brewfather/actions/remove-key",
+    );
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await removeConnection(page, path);
+  }
 });

@@ -64,16 +64,18 @@ export const SAMPLE_WEBHOOK_MAPPING: SignalMapping = {
   ].map((row) => ({ ...row, scale: 1, offset: 0, tapNumber: SLOW_SCALE_TAP })),
 };
 
+/** What one pulse of Tap 4's flow meter stands for, as its maker would say. */
+const ML_PER_PULSE = 0.2;
+
 /** What Tap 4's flow meter means by its own field names. */
 export const SAMPLE_POLLING_MAPPING: SignalMapping = {
   timeField: null,
   rows: [
-    { field: "flow.total_ml", metric: "dispensed_volume", unit: "ml" },
-    { field: "line.temp_c", metric: "temperature", unit: "c" },
-    { field: "line.psi", metric: "pressure", unit: "psi" },
+    { field: "flow.pulses", metric: "pulses", unit: "ml", scale: ML_PER_PULSE },
+    { field: "line.temp_c", metric: "temperature", unit: "c", scale: 1 },
+    { field: "line.psi", metric: "pressure", unit: "psi", scale: 1 },
   ].map((row) => ({
     ...row,
-    scale: 1,
     offset: 0,
     tapNumber: FLOW_ONLY_TAP,
     ...(row.field.startsWith("line.") ? { line: true as const } : {}),
@@ -116,10 +118,11 @@ export function sampleTankMessage(gasG: number = TANK_START_G): string {
   });
 }
 
+/** The meter also sends millilitres, which the mapping of an older sample workspace reads. */
 function samplePollingAnswer(dispensedMl: number, temperatureC: number, psi: number): string {
   return JSON.stringify({
     device: "flowmeter-4",
-    flow: { total_ml: dispensedMl },
+    flow: { pulses: Math.round(dispensedMl / ML_PER_PULSE), total_ml: dispensedMl },
     line: { temp_c: temperatureC, psi },
   });
 }
