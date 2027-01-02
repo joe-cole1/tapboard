@@ -188,7 +188,7 @@ Every implementation pull request description includes a `## MANUAL DEV TEST` se
 
 ## Releases
 
-The version is in `package.json`. [Operations](operations.md#production-image) says what a major, minor and patch version promise; a migration needs at least a minor one. A pre-release looks like `1.3.0-beta.1` (`alpha`, `beta` or `rc`) and gets only its exact tag.
+The version is in `package.json`. [Operations](operations.md#production-image) says what a major, minor and patch version promise; a migration needs at least a minor one. A pre-release looks like `1.3.0-beta.1` (`alpha`, `beta` or `rc`) and gets only its exact tag. Once it is out, no lower version can be released, so a fix for the version before it has to be built by hand.
 
 1. In a pull request, run `npm version <version> --no-git-tag-version` and set the same version in `compose.production.example.yaml`. Merge it. Until the release is out, the example on `main` names an image that doesn't exist yet.
 2. Run `node scripts/release-notes.ts` to see what the release would say (`git fetch --tags` first).

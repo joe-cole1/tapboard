@@ -1,6 +1,6 @@
 # Tapboard v3.0.0 Admin parity matrix
 
-Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Each row is pending until its owning PR links working UI and API coverage or records an owner-approved drop. There were no approved drops at this baseline. PRs 4.3 to 4.7 record theirs.
+Baseline is `main` at the `v1.2.0` tag (`5b948664addede90fa5f1cd1567e24b844ae1562`, SQLite schema 8). This inventory includes the merged Activities and BJCP workflows. Every section below is implemented: it links its UI and API coverage, or records an owner-approved drop. PRs 4.3 to 4.7 and the QC record theirs.
 
 Routes below use literal prefixes and colon-prefixed parameters. A list of suffixes in braces enumerates routes under the preceding prefix. Authentication, session recovery, workspace switching, redirects and common form errors also depend on PRs 2 and 3. Cover these in the owning section's E2E flow against both Live and Simulation when the operation is available in both.
 

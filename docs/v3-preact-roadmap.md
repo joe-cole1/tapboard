@@ -16,7 +16,7 @@ If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
 2. **Verify the Start Gate (Section 3) before cutting `refactor/preact-admin`:**
    - Do **not** start PR 0 if the current BJCP judging / `flavor-vN` release has not yet been tagged and confirmed running in production (unless the operator explicitly confirms the Start Gate is cleared and supplies the production tag/SHA/schema version).
 3. **Check the PR tracker table below** and open PRs on GitHub (`gh pr list`) to find the next unfinished PR.
-4. **Target `refactor/preact-admin` for PR 0 through PR 5** (never merge `v3.0.0` work into `main` until the Cutover Plan in Section 5 is complete). Update the `State` column in the tracker table in every PR.
+4. **Target `refactor/preact-admin` for PR 0 through PR 5** (`v3.0.0` work reaches `main` only as step 3 of the Cutover Plan in Section 5). Update the `State` column in the tracker table in every PR.
 5. **Run the full quality gate before opening every PR:** `npm run check`, `npm run test:e2e`, and (when Docker is available) `bash scripts/check-production-container.sh`. Keep `src/features/simulation/` current in the same PR whenever domain/UI state changes.
 
 ### PR Tracker (`v3.0.0` on `refactor/preact-admin`)
@@ -37,7 +37,7 @@ If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
 | **PR 4.7** | Guest Scripts & Last Eta Pages                 | `refactor/preact-admin` | Guest tasting and judging forms as JSON at the same addresses and in Preact, the BJCP print sheet in Preact (loaded on demand), a plain not-found page without Eta or a script, both soak items, Insights hidden, and the tests of old form posts moved to the JSON actions                                                                                                                                                                                                                                                                                                        | Implemented in PR 4.7        |
 | **QC**     | Review of the whole branch against `main`      | `refactor/preact-admin` | Report-only review of PR 0–4.7 in five passes: foundation and security, data and contracts, public and guest pages, Admin, completeness and tests. 32 findings are fixed, 6 stay as they are, and the [decisions](#owner-decisions-made-for-the-qc) are recorded                                                                                                                                                                                                                                                                                                                   | Implemented in the QC PR     |
 | **PR 5**   | Deletion, then test clean-up                   | `refactor/preact-admin` | Part A deletes the old templates, scripts and form posts, with no change in behavior ([what was deleted](#pr-5-what-was-deleted)). Part B makes the tests faster without losing a rule: fewer waits, no test twice, real services in place of fakes, and three parts side by side in CI                                                                                                                                                                                                                                                                                            | Implemented in PR 5          |
-| **Ship**   | RC Soak, Cutover & Release `v3.0.0`            | `main`                  | Execute Section 5 Cutover Plan (prod DB upgrade rehearsal, 48–72h real tablet+TV soak, off-server backup, Go/No-Go, merge `refactor/preact-admin` → `main`, tag `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                                                                          | Not started                  |
+| **Ship**   | RC Soak, Cutover & Release `v3.0.0`            | `main`                  | Execute Section 5 Cutover Plan (sync with `main`, prod DB upgrade rehearsal, merge `refactor/preact-admin` → `main` as `v3.0.0-rc.1`, off-server backup, 72h real tablet+TV soak, Go/No-Go, release `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                                      | In progress                  |
 
 ### PR 4.2 Review Follow-Ups
 
@@ -160,7 +160,7 @@ Part B deleted no rule. It merged 20 browser tests into others that check the sa
 1. **Current BJCP / `flavor-v5` work releases from `main` into production first.** The refactor starts after.
 2. **Open Connectors are part of `v3.0.0`** (PR 1 backend gaps + PR 4.6 unified Connector UI), not a later project.
 3. **JavaScript is required on every page**, including guest tasting / BJCP party. Do **not** build no-JS fallbacks.
-4. **Assume BJCP permission is granted.** Do **not** add a permission gate; display the BJCP 2021 copyright and permission credit in the app.
+4. **BJCP permission is granted** for the 2021 beer, 2026 mead and 2025 cider guidelines (confirmed by the operator on 2027-01-02). Do **not** add a permission gate; display the copyright and permission credit of each in the app.
 5. **Taplist.io scope (`ADR-0010` #4g):** Generic webhook `PUT`/`PATCH` + path-only URL templates (`{{tap.number}}`) for keg-level updates; stateful multi-step catalog sync stays out of scope (Home Assistant / n8n / Node-RED).
 6. **Public Story `history` (`ADR-0009` #17):** Strip `history` completely from `GET /api/public/taps/:tapId/story`; serve pour history exclusively under `/api/admin/taps/:id/*`.
 7. **`v3.0.0` cutover bar:** Ship `v3.0.0` at 1:1 parity + the Admin sections decided for PR 4.3 (Home, Taps, Beverages, Keg Room, Events, Display Studio, Hardware & Settings, Sandbox; Insights follows in `v3.4.0`) + Open Connectors, then land Wizards/Studios in `v3.1.0`–`v3.4.0` from `main`.
@@ -222,28 +222,44 @@ Start Gate record:
 
 ## 5. `v3.0.0` Cutover, Hardware Soak & Rollback Plan
 
-1. **Release Candidate (`v3.0.0-rc.1`):**
-   - After PR 5 merges into `refactor/preact-admin`, boot the `v3.0.0-rc.1` distroless image against a **copy of the live production SQLite database**.
-   - Verify clean schema upgrade, intact encrypted secrets/credentials, intact kegs/fills/pours/BJCP history, and green `npm run check`, `npm run test:e2e`, and `bash scripts/check-production-container.sh` (amd64 + arm64).
-2. **Real Hardware Soak (48–72 Hours Minimum):**
-   - Run `v3.0.0-rc.1` on the real **wall-mounted landscape tablet**, **TV display**, and a phone scanning `/t/:number` and `/k/:number` NFC tags.
-   - Reload each screen once by hand after the switch from `v1.2.0`, because those pages don't notice an update: the wall tablet, the TV and every open phone. Later updates reload by themselves.
-   - Verify live scale/flow telemetry, pour detection, >24h SSE stability, stale-client `buildId` reload on a test redeploy, Display Studio iframe previews under strict CSP, and zero `securitypolicyviolation` or console errors.
-3. **Pre-Cutover Off-Server Backup (Mandatory):**
-   - Run `npm run operator:backup`, copy the verified `VACUUM INTO` `.sqlite3` file **off the VPS**, and record its SHA-256 checksum.
-4. **Go / No-Go Checklist:**
+The order matters: migrations are one-way, and the release workflow runs on `main` only.
+
+1. **Bring `main` into `refactor/preact-admin`** in a small pull request, merged with a merge commit. A squash would lose the link to `main`, and the same conflict would return in the next step.
+2. **Rehearse the upgrade on a copy of the production database,** before anything reaches `main`:
+   - Build the production image from the branch. Run every container without a network and without `TAPBOARD_SECRET_KEY`, because the copy's connections are turned on.
+   - Restore the copy into `1.2.0` and into the new image. `src/operator/restore.ts` upgrades the database without starting Tapboard, so nothing else changes it.
+   - Every table has the same rows before and after in the columns that `1.2.0` had: Taps, Kegs, Filled Kegs, pours, Beverages, tastings and judging. The encrypted rows are the same byte for byte.
+   - The new image starts with schema 11, and every page of a Tap, Keg, Filled Keg, Beverage, party and Story opens.
+   - `1.2.0` refuses the upgraded database, and starts again from the copy.
+3. **Release Candidate (`v3.0.0-rc.1`):**
+   - Merge `refactor/preact-admin` into `main` as one commit with version `3.0.0-rc.1`, and release it with the [release workflow](development.md#releases). It tests the image on amd64 and arm64. Only its exact tag is published, never `latest`.
+   - From then on the workflow refuses every lower version. `1.2.0` stays available, but a repaired `1.2.1` would have to be [built by hand](operations.md#build-it-yourself) from its tag.
+4. **Pre-Upgrade Off-Server Backup (Mandatory, before the candidate starts for the first time):**
+   - Run `docker compose exec -T tapboard node src/operator/backup.ts`. The image has no npm. The command checks each copy with `quick_check` and `foreign_key_check` before it names it.
+   - Copy the file, and the Simulation copy if there is one, **off the VPS**. Record the SHA-256 checksum, and restore the file into `1.2.0` once without a network.
+5. **Real Hardware Soak (72 Hours):**
+   - The candidate replaces `1.2.0` on the VPS, so the scales, the NFC tags and the screens keep their address. What it records is lost if the rollback is needed.
+   - Use the real **wall-mounted landscape tablet**, **TV display**, and a phone scanning `/t/:number` and `/k/:number` NFC tags.
+   - Reload each screen once by hand after the switch from `v1.2.0`, because those pages don't notice an update: the wall tablet, the TV and every open phone. Later updates reload by themselves when the browser files changed.
+   - Verify live scale/flow telemetry, pour detection, **Test connection**, weighing, >24h SSE stability, Display Studio iframe previews under strict CSP, and zero `securitypolicyviolation` or console errors. Testing a webhook sends a real request with sample identifiers, so leave out a receiver that would store it.
+   - Test the stale-client `buildId` reload and a full BJCP judging round on a development container. An update from `rc.1` to `3.0.0` with the same browser files doesn't reload a screen, and needn't.
+   - A bug in data, pours, live updates, sign-in or privacy means a new candidate and 72 hours again. Wording or looks mean a new candidate and 24 hours more. The operator decides which it is.
+6. **Go / No-Go Checklist:**
    - [ ] Production DB upgrade rehearsal passed on real DB copy.
-   - [ ] 48–72h real tablet + TV soak passed with zero unhandled errors or SSE drops.
+   - [ ] 72h real tablet + TV soak passed with zero unhandled errors or SSE drops.
    - [ ] Off-server pre-upgrade backup verified (`quick_check` + `foreign_key_check`) and stored off-host.
    - [ ] Someone can reload the wall tablet and the TV once by hand right after the cutover.
    - [ ] 100% of `docs/v3-admin-parity-matrix.md` rows ported or explicitly marked `dropped — owner approved`.
    - [ ] Mystery + unpublished-BJCP leak test suite green across bootstrap, JSON, SSE, and outbound connectors.
    - [ ] CI JS bundle budgets green (`client/public` ≤ 50 KB gz, `client/admin` core ≤ 100 KB gz).
-5. **Rollback Procedure (Migrations Are One-Way):**
-   1. Stop the `v3.0.0` container (`docker compose stop tapboard`).
-   2. Pin the previous `v1.x.y` image digest in `compose.yaml`.
-   3. Restore the off-server pre-upgrade backup: `docker compose run --rm --no-TTY tapboard node src/operator/restore.ts < pre-v3-backup.sqlite3`.
-   4. Start the previous `v1.x.y` container and confirm `GET /healthz` returns `200`.
+7. **Release `v3.0.0`** from `main` with the same workflow, with release notes written by hand.
+
+**Rollback Procedure (Migrations Are One-Way).** What was recorded since the backup is gone.
+
+1. Stop the container: `docker compose stop tapboard`.
+2. Set the `image:` line in `compose.yaml` back to `ghcr.io/joe-cole1/tapboard:1.2.0`. A published version never changes.
+3. Restore the pre-upgrade backup: `docker compose run --rm -T tapboard node src/operator/restore.ts < pre-v3-backup.sqlite3`. If there is a Simulation copy: `docker compose run --rm -T tapboard node src/operator/restore.ts --simulation < pre-v3-backup.sqlite3.simulation.sqlite3`.
+4. Run `docker compose up -d`, and not `start`, which would bring back the version that ran before. Confirm that `GET /healthz` returns `200`, and reload each screen.
 
 ---
 
