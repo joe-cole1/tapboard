@@ -114,7 +114,7 @@ to a version, use the full identifier. Do not use bare `v3`, `v4` or `v5` labels
 
 | Layer                   | Standard and examples                                                                                   | Scope                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| App release             | SemVer `vX.Y.Z`, such as `v3.0.0`, and descriptive branches, such as `refactor/preact-admin`            | Git tags, Docker image tags, changelog                |
+| App release             | SemVer `vX.Y.Z`, such as `v3.0.0`, and descriptive branches, such as `fix/keg-weighing`                 | Git tags, Docker image tags, changelog                |
 | Sensory / flavor engine | `flavor-vN`, such as `flavor-v4` or the current `flavor-v5`. It advances independently of app releases. | Engine code, telemetry and prediction metadata, specs |
 | Specs and ADRs          | Topic-prefixed revisions (`-rN`), such as `bjcp-judging-r4`, or sequential ADRs, such as `ADR-0009`     | `docs/specs/`, `docs/adr/` and named guides           |
 | Database schema         | Monotonic integer with append-only migrations                                                           | `CURRENT_SCHEMA_VERSION` and `migrations.ts`          |
@@ -133,7 +133,7 @@ of the algorithm it describes.
   [locked BJCP release defaults](docs/development.md#locked-bjcp-release-defaults-bjcp-judging-r4)
   and [judging release handoff](docs/development.md#bjcp-judging-release-handoff).
 
-## Frontend migration
+## Frontend and connections
 
 - Follow [ADR-0009](docs/adr/0009-vite-preact-frontend-and-json-api.md),
   [ADR-0010](docs/adr/0010-open-connectors.md) and the [roadmap](docs/v3-preact-roadmap.md).
@@ -141,9 +141,9 @@ of the algorithm it describes.
   within that directory. Client code uses `client/`, `src/shared/` and the approved Preact stack.
   Keep storage, filesystem, entropy and network I/O in server services and adapters.
 - Follow Transport → Mapping → Binding for Open Connectors. Keep the existing telemetry,
-  webhook, read API and outbound envelope contracts compatible during migration.
-- Run the full quality gate on each migration PR. Target `refactor/preact-admin`, record Admin
-  migration coverage in the parity matrix, and follow the roadmap's sync and schema ownership rules.
+  webhook, read API and outbound envelope contracts compatible.
+- The [parity matrix](docs/v3-admin-parity-matrix.md) records what the Admin of `v3.0.0` took over
+  from `v1.2.0`, and what the operator dropped.
 
 ## Keep it simple
 
