@@ -121,11 +121,12 @@ void test("selectUnitTests targets direct and imported tests and falls back safe
 void test("every browser spec runs in parts that share nothing, and chosen specs in one", () => {
   const plan = { retryOnFailure: true, reason: "" };
   const specs = ["test/e2e/judging.spec.ts"];
-  assert.deepEqual(planE2eParts({ ...plan, mode: "targeted", specs, maxFailures: 3 }, "/l", 4176), [
-    { suffix: "", args: ["--max-failures=3", ...specs], env: {} },
-  ]);
+  assert.deepEqual(
+    planE2eParts({ ...plan, mode: "targeted", specs, maxFailures: 3 }, "/l", 4176, "out"),
+    [{ suffix: "", args: ["--max-failures=3", ...specs], env: {} }],
+  );
 
-  const parts = planE2eParts({ ...plan, mode: "full", specs }, "/logs", 4176);
+  const parts = planE2eParts({ ...plan, mode: "full", specs }, "/logs", 4176, "out");
   assert.deepEqual(
     parts.map(({ args }) => args),
     parts.map((_, index) => [`--shard=${index + 1}/${parts.length}`]),
@@ -141,6 +142,11 @@ void test("every browser spec runs in parts that share nothing, and chosen specs
     env.TAPBOARD_E2E_OUTPUT_DIR,
   ]);
   for (const values of [ports, own]) assert.equal(new Set(values).size, values.length);
+  // Two full runs at the same time each choose an output folder, and every part stays inside it.
+  assert.deepEqual(
+    parts.map(({ env }) => env.TAPBOARD_E2E_OUTPUT_DIR),
+    parts.map((_, index) => `out/part-${index + 1}`),
+  );
 });
 
 void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalation", () => {

@@ -536,7 +536,12 @@ export interface E2ePart {
  * The Playwright runs of a plan. All specs run in parts at the same time, each with a server,
  * database and output folder of its own. Chosen specs run in one.
  */
-export function planE2eParts(plan: E2ePlan, logDir: string, basePort: number): readonly E2ePart[] {
+export function planE2eParts(
+  plan: E2ePlan,
+  logDir: string,
+  basePort: number,
+  outputRoot: string,
+): readonly E2ePart[] {
   const args = plan.maxFailures === undefined ? [] : [`--max-failures=${plan.maxFailures}`];
   if (plan.mode !== "full") return [{ suffix: "", args: [...args, ...plan.specs], env: {} }];
   return Array.from({ length: E2E_PARTS }, (_, index) => {
@@ -548,7 +553,7 @@ export function planE2eParts(plan: E2ePlan, logDir: string, basePort: number): r
         // A fixture server uses its port and the one two above it.
         TAPBOARD_E2E_PORT: String(basePort + index * 10),
         TAPBOARD_E2E_DATABASE_PATH: join(logDir, `e2e-part-${part}.sqlite3`),
-        TAPBOARD_E2E_OUTPUT_DIR: join("test-results", `part-${part}`),
+        TAPBOARD_E2E_OUTPUT_DIR: join(outputRoot, `part-${part}`),
       },
     };
   });
@@ -1266,7 +1271,12 @@ async function runE2eStep(
     }
   }
 
-  const parts = planE2eParts(plan, logDir, Number(process.env.TAPBOARD_E2E_PORT ?? "4176"));
+  const parts = planE2eParts(
+    plan,
+    logDir,
+    Number(process.env.TAPBOARD_E2E_PORT ?? "4176"),
+    process.env.TAPBOARD_E2E_OUTPUT_DIR ?? "test-results",
+  );
   return Promise.all(
     parts.map((part) =>
       runE2ePart(repoRoot, logDir, label, part, plan.retryOnFailure && !noRetry, timeoutMs),

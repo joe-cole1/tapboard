@@ -69,7 +69,7 @@ Use one UUID version 4 `Idempotency-Key` per create, remove, kick, swap, cleanin
 | `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                  |
 | `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                        |
 
-`npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--fix` to run `npm run format` (Prettier `--write`) before checking, and `--full-e2e` with `--preflight` to force all Playwright specs. A run of all browser specs uses three parts at the same time, each with its own server, database and output folder (`test-results/part-1` to `part-3`). Chosen specs run in one part.
+`npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--fix` to run `npm run format` (Prettier `--write`) before checking, and `--full-e2e` with `--preflight` to force all Playwright specs. A run of all browser specs uses three parts at the same time, each with its own server, database and output folder (`part-1` to `part-3` in `test-results/`, or in `TAPBOARD_E2E_OUTPUT_DIR`). Chosen specs run in one part.
 
 The browser suite needs Chromium. Install Playwright's build once:
 
@@ -79,7 +79,7 @@ npx playwright install chromium
 
 Don't let a browser test wait for real time. To wait for the next live signal, hold it with `holdLiveSignal(page)` from `test/e2e/helpers.ts` and send it from the test. For a timer in the page, use Playwright's `page.clock`.
 
-Two runs at the same time need their own port, output folder and fixture database: `TAPBOARD_E2E_PORT`, `TAPBOARD_E2E_OUTPUT_DIR` and `TAPBOARD_E2E_DATABASE_PATH`.
+Two runs at the same time need their own port, output folder and fixture database: `TAPBOARD_E2E_PORT`, `TAPBOARD_E2E_OUTPUT_DIR` and `TAPBOARD_E2E_DATABASE_PATH`. A run of all browser specs through `agent-check.sh` has its own databases already, and its parts use the port given, the ones 10 and 20 above it, and the port two above each.
 
 To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHROMIUM_PATH` to its executable.
 
