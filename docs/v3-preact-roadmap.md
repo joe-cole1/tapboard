@@ -37,7 +37,7 @@ If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
 | **PR 4.7** | Guest Scripts & Last Eta Pages                 | `refactor/preact-admin` | Guest tasting and judging forms as JSON at the same addresses and in Preact, the BJCP print sheet in Preact (loaded on demand), a plain not-found page without Eta or a script, both soak items, Insights hidden, and the tests of old form posts moved to the JSON actions                                                                                                                                                                                                                                                                                                        | Implemented in PR 4.7        |
 | **QC**     | Review of the whole branch against `main`      | `refactor/preact-admin` | Report-only review of PR 0–4.7 in five passes: foundation and security, data and contracts, public and guest pages, Admin, completeness and tests. 32 findings are fixed, 6 stay as they are, and the [decisions](#owner-decisions-made-for-the-qc) are recorded                                                                                                                                                                                                                                                                                                                   | Implemented in the QC PR     |
 | **PR 5**   | Deletion, then test clean-up                   | `refactor/preact-admin` | Part A deletes the old templates, scripts and form posts, with no change in behavior ([what was deleted](#pr-5-what-was-deleted)). Part B makes the tests faster without losing a rule: fewer waits, no test twice, real services in place of fakes, and three parts side by side in CI                                                                                                                                                                                                                                                                                            | Implemented in PR 5          |
-| **Ship**   | RC Soak, Cutover & Release `v3.0.0`            | `main`                  | Execute Section 5 Cutover Plan (sync with `main`, prod DB upgrade rehearsal, merge `refactor/preact-admin` → `main` as `v3.0.0-rc.1`, off-server backup, 72h real tablet+TV soak, Go/No-Go, release `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                                      | In progress                  |
+| **Ship**   | RC Soak, Cutover & Release `v3.0.0`            | `main`                  | Execute Section 5 Cutover Plan (sync with `main`, upgrade rehearsal on sample data, merge `refactor/preact-admin` → `main` as `v3.0.0-rc.1`, empty database on the VPS, 72h real tablet+TV soak, Go/No-Go, release `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                       | In progress                  |
 
 ### PR 4.2 Review Follow-Ups
 
@@ -96,7 +96,7 @@ A QC review of `refactor/preact-admin` at `18af5dc` found defects in the shared 
 - [x] Guest pages request the Admin session on each load and log a `401` in the console. The soak requires zero console errors. (PR 4.7: `/api/admin/display/access` answers `200` with `signedIn`.)
 - [x] Two new builds within 30 seconds left a guest page without live updates. (PR 4.7: the page shows **Offline** and asks for the reload again until it happens.)
 - [ ] Verify real scales, NFC tags, the wall tablet and TV, a screen reader, long live connections and a full BJCP judging round.
-- [ ] Tick the Start Gate boxes in Section 3, or record why they stay open. Confirm that the off-server database copy exists.
+- [ ] Tick the Start Gate boxes in Section 3, or record why they stay open. The off-server database copy is no longer needed, because production starts from an empty database.
 
 **Owner decisions made for PR 4.7:**
 
@@ -222,44 +222,47 @@ Start Gate record:
 
 ## 5. `v3.0.0` Cutover, Hardware Soak & Rollback Plan
 
-The order matters: migrations are one-way, and the release workflow runs on `main` only.
+The order matters: migrations are one-way, and the release workflow runs on `main` only. The operator decided on 2027-01-02 that production starts `v3.0.0` from an empty database, so nothing of `v1.2.0` is carried over there. Other installations still upgrade in place, as [operations](operations.md#update) describes.
 
 1. **Bring `main` into `refactor/preact-admin`** in a small pull request, merged with a merge commit. A squash would lose the link to `main`, and the same conflict would return in the next step.
-2. **Rehearse the upgrade on a copy of the production database,** before anything reaches `main`:
-   - Build the production image from the branch. Run every container without a network and without `TAPBOARD_SECRET_KEY`, because the copy's connections are turned on.
-   - Restore the copy into `1.2.0` and into the new image. `src/operator/restore.ts` upgrades the database without starting Tapboard, so nothing else changes it.
-   - Every table has the same rows before and after in the columns that `1.2.0` had: Taps, Kegs, Filled Kegs, pours, Beverages, tastings and judging. The encrypted rows are the same byte for byte.
-   - The new image starts with schema 11, and every page of a Tap, Keg, Filled Keg, Beverage, party and Story opens.
-   - `1.2.0` refuses the upgraded database, and starts again from the copy.
+2. **Rehearse the upgrade on sample data,** before anything reaches `main`:
+   - Build the production image from the branch, and fill a database with the Simulation of the published `1.2.0` image. Run every container without a network.
+   - Restore a backup of it into `1.2.0` and into the new image. `src/operator/restore.ts` upgrades the database without starting Tapboard, so nothing else changes it.
+   - Every table has the same rows before and after in the columns that `1.2.0` had.
+   - The new image starts with schema 11, and its Admin and guest views answer.
+   - `1.2.0` refuses the upgraded database, and starts again from the backup.
+   - Sample data has no saved passwords or tokens. `test/database.test.ts` covers those ("ADR-0010 upgrades schema 8 bindings, authorities, and credentials in place").
 3. **Release Candidate (`v3.0.0-rc.1`):**
    - Merge `refactor/preact-admin` into `main` as one commit with version `3.0.0-rc.1`, and release it with the [release workflow](development.md#releases). It tests the image on amd64 and arm64. Only its exact tag is published, never `latest`.
    - From then on the workflow refuses every lower version. `1.2.0` stays available, but a repaired `1.2.1` would have to be [built by hand](operations.md#build-it-yourself) from its tag.
-4. **Pre-Upgrade Off-Server Backup (Mandatory, before the candidate starts for the first time):**
-   - Run `docker compose exec -T tapboard node src/operator/backup.ts`. The image has no npm. The command checks each copy with `quick_check` and `foreign_key_check` before it names it.
-   - Copy the file, and the Simulation copy if there is one, **off the VPS**. Record the SHA-256 checksum, and restore the file into `1.2.0` once without a network.
-5. **Real Hardware Soak (72 Hours):**
-   - The candidate replaces `1.2.0` on the VPS, so the scales, the NFC tags and the screens keep their address. What it records is lost if the rollback is needed.
+4. **Empty Database on the VPS:**
+   - Stop `1.2.0`. In `compose.yaml`, set the new version in the `image:` line and give the volume a new name, with `name: tapboard-data-v3` under `tapboard-data:` in the `volumes:` section at the end. Then run `docker compose pull` and `docker compose up -d`.
+   - The volume of `1.2.0` stays untouched and is the way back. Never use `down --volumes`.
+   - [Set the PIN](operations.md#initialize-and-update), then set up the Taps, Kegs, Beverages and connections again. Devices need their new keys. NFC tags keep working for the same Tap and Keg numbers.
+5. **Real Hardware Soak (72 Hours, from the end of the setup):**
+   - The candidate replaces `1.2.0` on the VPS, so the NFC tags and the screens keep their address.
    - Use the real **wall-mounted landscape tablet**, **TV display**, and a phone scanning `/t/:number` and `/k/:number` NFC tags.
    - Reload each screen once by hand after the switch from `v1.2.0`, because those pages don't notice an update: the wall tablet, the TV and every open phone. Later updates reload by themselves when the browser files changed.
    - Verify live scale/flow telemetry, pour detection, **Test connection**, weighing, >24h SSE stability, Display Studio iframe previews under strict CSP, and zero `securitypolicyviolation` or console errors. Testing a webhook sends a real request with sample identifiers, so leave out a receiver that would store it.
    - Test the stale-client `buildId` reload and a full BJCP judging round on a development container. An update from `rc.1` to `3.0.0` with the same browser files doesn't reload a screen, and needn't.
    - A bug in data, pours, live updates, sign-in or privacy means a new candidate and 72 hours again. Wording or looks mean a new candidate and 24 hours more. The operator decides which it is.
 6. **Go / No-Go Checklist:**
-   - [ ] Production DB upgrade rehearsal passed on real DB copy.
+   - [x] Upgrade rehearsal from `1.2.0` passed on sample data (2027-01-02: no row differs in 78 tables with data, and 242 pages opened without an error).
    - [ ] 72h real tablet + TV soak passed with zero unhandled errors or SSE drops.
-   - [ ] Off-server pre-upgrade backup verified (`quick_check` + `foreign_key_check`) and stored off-host.
+   - [ ] The volume of `1.2.0` is still on the VPS.
    - [ ] Someone can reload the wall tablet and the TV once by hand right after the cutover.
    - [ ] 100% of `docs/v3-admin-parity-matrix.md` rows ported or explicitly marked `dropped — owner approved`.
    - [ ] Mystery + unpublished-BJCP leak test suite green across bootstrap, JSON, SSE, and outbound connectors.
    - [ ] CI JS bundle budgets green (`client/public` ≤ 50 KB gz, `client/admin` core ≤ 100 KB gz).
-7. **Release `v3.0.0`** from `main` with the same workflow, with release notes written by hand.
+7. **Release `v3.0.0`** from `main` with the same workflow, with release notes written by hand. On the VPS this is an ordinary [update](operations.md#update) that keeps the new database. Take a backup first.
 
-**Rollback Procedure (Migrations Are One-Way).** What was recorded since the backup is gone.
+**Rollback on the VPS.** It brings back `1.2.0` with the data it had. What the candidate recorded stays in its own volume.
 
 1. Stop the container: `docker compose stop tapboard`.
-2. Set the `image:` line in `compose.yaml` back to `ghcr.io/joe-cole1/tapboard:1.2.0`. A published version never changes.
-3. Restore the pre-upgrade backup: `docker compose run --rm -T tapboard node src/operator/restore.ts < pre-v3-backup.sqlite3`. If there is a Simulation copy: `docker compose run --rm -T tapboard node src/operator/restore.ts --simulation < pre-v3-backup.sqlite3.simulation.sqlite3`.
-4. Run `docker compose up -d`, and not `start`, which would bring back the version that ran before. Confirm that `GET /healthz` returns `200`, and reload each screen.
+2. In `compose.yaml`, set the `image:` line back to `ghcr.io/joe-cole1/tapboard:1.2.0` and remove the line `name: tapboard-data-v3`.
+3. Run `docker compose up -d`, and not `start`, which would bring back the version that ran before. Confirm that `GET /healthz` returns `200`, and reload each screen.
+
+An installation that upgraded its database in place goes back with its [backup](operations.md#go-back) instead.
 
 ---
 
