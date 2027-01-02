@@ -524,6 +524,63 @@ async function openStopped(page: Page, url: string): Promise<void> {
   await page.clock.pauseAt(Date.now() + 10_000);
 }
 
+test("forty silent seconds are a lost connection, and a heartbeat keeps it", async ({ page }) => {
+  // The test sends the heartbeats itself. The server's own would come at their real pace.
+  await page.addInitScript(() => {
+    const Native = window.EventSource;
+    const streams: EventSource[] = [];
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        streams.push(this);
+        this.addEventListener("heartbeat", (event) => {
+          if (event.isTrusted) event.stopImmediatePropagation();
+        });
+      }
+    };
+    Object.assign(window, { streams });
+  });
+  const streams = () =>
+    page.evaluate(() =>
+      (window as unknown as { streams: EventSource[] }).streams.map(({ readyState }) => readyState),
+    );
+  const beat = () =>
+    page.evaluate(() =>
+      (window as unknown as { streams: EventSource[] }).streams
+        .at(-1)!
+        .dispatchEvent(new MessageEvent("heartbeat", { data: "{}" })),
+    );
+  const stream = page.waitForResponse((response) => response.url().includes("/events"));
+  await openStopped(page, server.url);
+  await stream;
+  for (let beats = 0; beats < 3; beats += 1) {
+    await beat();
+    await page.clock.fastForward(39_000);
+    await expect(offline(page)).toHaveCount(0);
+  }
+  expect(await streams()).toHaveLength(1);
+
+  await page.clock.fastForward(1_000);
+  await expect(offline(page)).toBeVisible();
+  expect(await streams()).toEqual([2]);
+  await page.clock.fastForward(1_500);
+  await expect(offline(page)).toHaveCount(0);
+  expect(await streams()).toHaveLength(2);
+});
+
+test("a Tap with a problem says so to guests, and one nothing is known about doesn't", async ({
+  page,
+}) => {
+  const { show } = await openSix(page);
+  for (const health of ["healthy", "unknown"]) {
+    await show({ ...READING, health });
+    await expect(page.locator(".tap-card")).toHaveCount(6);
+    await expect(page.locator("main")).not.toContainText(/attention|unknown|degraded|healthy/iu);
+  }
+  await show({ ...READING, health: "degraded" });
+  await expect(cardAt(page, 1)).toContainText("Needs attention");
+});
+
 test("each tap on a rating button counts, and the buttons come back for the next guest", async ({
   page,
 }) => {

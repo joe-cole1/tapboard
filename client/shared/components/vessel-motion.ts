@@ -216,7 +216,7 @@ export function updateVesselFill(
   const animate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const geometry = geometryFor(graphic);
   let state = states.get(svg);
-  // Preserve the visible server-rendered level on the first live update.
+  // Starts from the level that is already drawn.
   const initialPercentage = !state && animate ? renderedPercentage(svg, geometry) : null;
   const firstPaint = !state && initialPercentage === null;
   const geometryChanged =
@@ -258,7 +258,7 @@ export function previewVesselPour(svg: SVGSVGElement) {
   if (!state) {
     const liquid = svg.querySelector<SVGElement>(".beer-liquid-rect");
     if (!liquid) return;
-    // Server-rendered cards can be previewed before the first live refresh.
+    // A glass can be previewed before its first update.
     state = createState(
       svg,
       { topY: svg.dataset.fillTopY, bottomY: svg.dataset.fillBottomY },

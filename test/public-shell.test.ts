@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { readClientBuild } from "../src/infrastructure/http/vite-manifest.ts";
-import { renderShell, shellAssets } from "../src/features/web/shell.ts";
+import { renderNotFound, renderShell, shellAssets } from "../src/features/web/shell.ts";
 import type { Bootstrap, PublicPage } from "../src/shared/web/bootstrap.ts";
+import type { PublicDisplayDefaultsView } from "../src/shared/web/dashboard.ts";
 import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 
 void test("the shell uses the manifest graph and safely round-trips projected JSON", (context) => {
@@ -62,4 +63,42 @@ void test("the shell uses the manifest graph and safely round-trips projected JS
   );
   assert.notEqual(readClientBuild(root).buildId, build.buildId);
   assert.deepEqual(shellAssets(build, true).scripts, ["/@vite/client", "/client/public/main.tsx"]);
+});
+
+void test("no page the server writes holds an inline style or script of its own", () => {
+  const assets = { scripts: ["/assets/app/main.js"], styles: ["/assets/app/main.css"] };
+  const display = {
+    revision: 3,
+    theme: "blueprint",
+    font: "system",
+    accent: "theme",
+    unitSystem: "us",
+    showServingTemperature: true,
+    layoutMode: "auto",
+    remainingMode: "percent",
+  } as unknown as PublicDisplayDefaultsView;
+  const themeColors = [{ color: "#123456", media: "(prefers-color-scheme: dark)" }];
+  const stylesheet = "/assets/css/display.css?v=1";
+  const shell = (workspace: "live" | "simulation", data: unknown) =>
+    renderShell(assets, {
+      title: "Test",
+      stylesheet,
+      themeColors,
+      bootstrap: { buildId: "b", livePosition: "1", workspace, data: data as PublicPage },
+    });
+  const pages = ["login", "admin", "preview", "party", "judging", "recovery", "print"];
+  for (const simulation of [false, true]) {
+    const workspace = simulation ? "simulation" : "live";
+    const documents = [
+      renderNotFound({ siteName: "Test", display, stylesheet, themeColors, simulation }),
+      shell(workspace, { page: "dashboard", dashboard: { sharedDisplay: display } }),
+      shell(workspace, { page: "story", sharedDisplay: display }),
+      ...pages.map((page) => shell(workspace, { page })),
+    ];
+    for (const html of documents) {
+      assert.doesNotMatch(html, /<style|\sstyle=|\son[a-z]+=/iu);
+      for (const [, attributes] of html.matchAll(/<script([^>]*)>/gu))
+        assert.match(attributes!, / src="\/assets\/|type="application\/json"/u);
+    }
+  }
 });

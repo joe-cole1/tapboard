@@ -56,13 +56,12 @@ class VesselSvg extends SvgElement {
 }
 
 const { updateVesselFill, previewVesselPour, stopVesselPour, cancelVesselAnimation } =
-  (await import(new URL("../public/js/vessel-fill.js", import.meta.url).href)) as {
+  (await import(new URL("../client/shared/components/vessel-motion.ts", import.meta.url).href)) as {
     updateVesselFill: (
       svg: VesselSvg,
       graphic: Geometry,
       percentage: unknown,
       color: string,
-      animate?: boolean,
     ) => void;
     previewVesselPour: (svg: VesselSvg) => void;
     stopVesselPour: (svg: VesselSvg) => void;
@@ -79,26 +78,37 @@ function installClock(context: TestContext, reduced = false) {
     addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
   };
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
+  const matchMedia = () => media;
+  const browser = {
+    matchMedia,
+    window: {
       performance: { now: () => now },
-      matchMedia: () => media,
+      matchMedia,
       requestAnimationFrame(callback: (timestamp: number) => void) {
         frames.set(++nextId, callback);
         return nextId;
       },
       cancelAnimationFrame: (id: number) => frames.delete(id),
     },
-  });
+  };
+  for (const [name, value] of Object.entries(browser))
+    Object.defineProperty(globalThis, name, { configurable: true, value });
   context.after(() => {
-    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
-    else Reflect.deleteProperty(globalThis, "window");
+    for (const name of Object.keys(browser)) Reflect.deleteProperty(globalThis, name);
   });
+  const reduceMotion = (matches: boolean) => {
+    media.matches = matches;
+    for (const listener of [...listeners]) listener();
+  };
   return {
     frames,
     listeners,
+    /** Draws a level at once, as the page does for someone who wants less motion. */
+    draw(...update: Parameters<typeof updateVesselFill>) {
+      reduceMotion(true);
+      updateVesselFill(...update);
+      reduceMotion(false);
+    },
     step(timestamp: number) {
       assert.ok(timestamp >= now, "animation clock moves forward");
       now = timestamp;
@@ -107,10 +117,7 @@ function installClock(context: TestContext, reduced = false) {
         callback(timestamp);
       }
     },
-    reduceMotion(matches: boolean) {
-      media.matches = matches;
-      for (const listener of [...listeners]) listener();
-    },
+    reduceMotion,
   };
 }
 
@@ -158,7 +165,7 @@ void test("every vessel empties without residue and keeps all liquid layers abov
     const svg = new VesselSvg();
     const liquid = svg.part(".beer-liquid-rect");
     for (const percentage of [0, 0.0001, 1, 50, 100, 0]) {
-      updateVesselFill(svg, graphic, percentage, "#C57216", false);
+      clock.draw(svg, graphic, percentage, "#C57216");
       assertFrame(svg, graphic, percentage);
       assert.equal(liquid.dataset.fillPercent, String(percentage));
       assert.equal(svg.part(".beer-liquid-rect"), liquid, "liquid identity is preserved");
@@ -195,7 +202,7 @@ void test("first paint and nonfinite or out-of-range values settle safely withou
     [140, 100],
     ["35", 35],
   ] as const) {
-    updateVesselFill(svg, graphic, input, "url(unsafe)", false);
+    clock.draw(svg, graphic, input, "url(unsafe)");
     assertFrame(svg, graphic, expected);
     assert.equal(svg.part(".beer-liquid-rect").dataset.fillPercent, String(expected));
     assert.equal(svg.part(".beer-liquid-rect").getAttribute("fill"), "#D97706");
@@ -204,7 +211,7 @@ void test("first paint and nonfinite or out-of-range values settle safely withou
   assert.equal(clock.frames.size, 0);
 });
 
-void test("the first live update animates from the server-rendered fill", (context) => {
+void test("the first update animates from the level that is already drawn", (context) => {
   const clock = installClock(context);
   const graphic = getVesselDescriptor("tulip_glass");
   const svg = new VesselSvg();
@@ -281,7 +288,7 @@ void test("repeated live updates start at the visible level and stale callbacks 
   assert.equal(clock.listeners.size, 0);
 });
 
-void test("preview bootstraps server-rendered geometry and fills from the empty bowl in three seconds", (context) => {
+void test("a preview starts from the drawn glass and fills from the empty bowl in three seconds", (context) => {
   const clock = installClock(context);
   const graphic = getVesselDescriptor("snifter");
   const svg = new VesselSvg();
@@ -337,7 +344,7 @@ void test("stopping a preview restores the latest authority and live updates sup
   assert.equal(clock.frames.size, 0);
   previewVesselPour(svg);
   clock.step(10000);
-  updateVesselFill(svg, graphic, 80, "#250100", false);
+  clock.draw(svg, graphic, 80, "#250100");
   assertFrame(svg, graphic, 80);
   assert.equal(clock.frames.size, 0);
   assert.equal(clock.listeners.size, 0);
