@@ -409,6 +409,33 @@ test("a newer revision or closed scoring keeps what a guest is typing", async ({
   }
 });
 
+test("a mead and a cider session credit their own BJCP guidelines", async ({ page, browser }) => {
+  const host = await secondDevice(browser);
+  const sessions = [
+    { format: "mead", styleId: "M4D", guidelines: "BJCP 2026 Mead Style Guidelines", year: 2026 },
+    { format: "cider", styleId: "C1A", guidelines: "BJCP 2025 Cider Style Guidelines", year: 2025 },
+  ];
+  try {
+    for (const { format, styleId, guidelines, year } of sessions) {
+      const name = `Credited ${format}`;
+      const id = await createBeverageFixture(host, { name });
+      try {
+        const party = await startGuestParty(host, id, { ...JUDGED, format, styleId });
+        await page.goto(party.link);
+        await expect(page.locator("footer", { hasText: "Style reference" })).toHaveText(
+          `Style reference ${guidelines}.Used with permission. Copyright ${year}, Beer Judge ` +
+            "Certification Program, Inc. Current guidelines are available at bjcp.org.",
+        );
+        await expect(page.getByRole("link", { name: guidelines })).toBeVisible();
+      } finally {
+        await deleteBeverageFixture(host, id, name);
+      }
+    }
+  } finally {
+    await host.context().close();
+  }
+});
+
 test("a batch prints each scoresheet on its own page, and no print opens without access", async ({
   page,
   browser,

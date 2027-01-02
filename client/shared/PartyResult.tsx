@@ -1,4 +1,5 @@
 import type { ComponentChildren } from "preact";
+import type { JudgingFormat } from "../../src/shared/judging/catalog.ts";
 import type { Statistics } from "../../src/shared/judging/types.ts";
 import type {
   GuestJudgingResult,
@@ -157,15 +158,35 @@ export function Comparison({
   );
 }
 
-export function Credit({ source }: { readonly source?: string | undefined }) {
+const GUIDELINES: Readonly<
+  Record<JudgingFormat, { readonly name: string; readonly year: number }>
+> = {
+  beer: { name: "Beer", year: 2021 },
+  mead: { name: "Mead", year: 2026 },
+  cider: { name: "Cider", year: 2025 },
+};
+
+/** The BJCP's credit for its guidelines. Casual parties only know the beer styles. */
+export function Credit({
+  format = "beer",
+  source,
+}: {
+  readonly format?: JudgingFormat | undefined;
+  readonly source?: string | undefined;
+}) {
+  const { name, year } = GUIDELINES[format];
   const guidelines = "https://www.bjcp.org/bjcp-style-guidelines/";
   return (
     <footer class="party-credit">
       <p class="muted taste-credit">
-        Style reference <a href={source ?? guidelines}>BJCP 2021 Beer Style Guidelines</a>.
+        Style reference{" "}
+        <a href={source ?? guidelines}>
+          BJCP {year} {name} Style Guidelines
+        </a>
+        .
       </p>
       <p class="muted taste-credit">
-        Used with permission. Copyright 2021, Beer Judge Certification Program, Inc. Current
+        Used with permission. Copyright {year}, Beer Judge Certification Program, Inc. Current
         guidelines are available at <a href={guidelines}>bjcp.org</a>.
       </p>
     </footer>
