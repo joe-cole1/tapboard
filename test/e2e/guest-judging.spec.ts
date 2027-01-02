@@ -60,6 +60,9 @@ test("a sheet from before the update opens, survives a reload and Back, and is s
     const sent = submissions(page);
     await page.goto(link);
     await expect(aroma(page)).toHaveAttribute("aria-valuetext", "Unanswered");
+    await expect(
+      page.getByText(/^Used with permission\. Copyright 2021, Beer Judge/u),
+    ).toBeVisible();
     await page.getByLabel("Display name").fill("x");
     const [key] = await draftKeys(page);
     // As `judging.js` stored it: every field by its name, and the submission's ID among them.

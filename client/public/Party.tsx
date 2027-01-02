@@ -817,6 +817,7 @@ function Judging({ party, sender }: { readonly party: JudgingPage; readonly send
                 </button>
               </details>
             </section>
+            {party.entry?.format === "beer" && <Credit />}
           </>
         )
       )}
