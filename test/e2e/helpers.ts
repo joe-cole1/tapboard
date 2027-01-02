@@ -321,6 +321,26 @@ export async function secondDevice(browser: Browser): Promise<Page> {
   return page;
 }
 
+/** Lets a test send the live signal itself, in place of waiting up to 15 seconds for the server's. */
+export async function holdLiveSignal(page: Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    const Native = window.EventSource;
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        Object.assign(window, { liveStream: this });
+      }
+    };
+  });
+  return async () => {
+    await page.evaluate(() =>
+      (window as unknown as { liveStream: EventSource }).liveStream.dispatchEvent(
+        new MessageEvent("heartbeat", { data: "{}" }),
+      ),
+    );
+  };
+}
+
 /** Ends the session on the server, as a timeout would, while the page stays open. */
 export async function logOut(page: Page): Promise<void> {
   const session = (await (await page.request.get("/api/admin/session")).json()) as AdminSession;

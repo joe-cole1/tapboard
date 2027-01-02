@@ -12,6 +12,7 @@ import {
   signIn,
   unlock,
   waitForAdminView,
+  holdLiveSignal,
 } from "./helpers.ts";
 
 // Equipment, System, Activity log and Simulation in the console.
@@ -75,6 +76,7 @@ test("Equipment details save by themselves, Undo takes a save back, and two devi
   test.setTimeout(60_000);
   await signIn(page);
   leaveFreely(page);
+  const signal = await holdLiveSignal(page);
   const { path } = await addEquipment(page, "Cellar <i>fridge</i>");
   const other = await secondDevice(browser);
   try {
@@ -93,6 +95,7 @@ test("Equipment details save by themselves, Undo takes a save back, and two devi
     await theirs.fill("Theirs");
     await theirs.blur();
     await expect(other.getByRole("heading", { level: 1 })).toHaveText("Theirs");
+    await signal();
     await expect(
       page.getByRole("alert").filter({ hasText: "changed on another device" }),
     ).toContainText("Theirs", { timeout: 25_000 });
