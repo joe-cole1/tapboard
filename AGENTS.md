@@ -164,8 +164,13 @@ of the algorithm it describes.
 
 - Test pure calculations, data transformations, HTTP behavior, telemetry and event contracts,
   and privacy guarantees. Avoid asserting incidental markup or class names.
-- Never delete, skip, or weaken a test to make a change pass. Change a test only when behavior
-  intentionally changes, and say so in the PR.
+- Never delete, skip, or weaken a test to make a change pass. Change what a test expects only when
+  behavior intentionally changes, and say so in the PR.
+- Remove or merge a test only when another test covers the same rule. In the PR, name the covering
+  test by file and title, and show that it fails when the rule is broken in a scratch copy. This
+  holds for every kind of test.
+- When approved work removes a rule itself, its test goes with it. Name the rule in the PR.
+- Ask the operator before removing any other test.
 - Every bug fix gets a regression test that fails without the fix.
 - When a form carries a record ID and revision, derive both from the same record. Submit the
   rendered form in a regression test with a newer record excluded by the selection filter, and
