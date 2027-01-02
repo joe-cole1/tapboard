@@ -48,7 +48,7 @@ import {
   type Measurement,
   type UnitSystem,
 } from "./units.ts";
-import { registerFormAction, registerView } from "./views.ts";
+import { registerAutosave, registerFormAction, registerView } from "./views.ts";
 
 type Form = Readonly<Record<string, string>>;
 type Params = Readonly<Record<string, string>>;
@@ -290,8 +290,7 @@ export function registerKegMutations(dependencies: RegisterKegMutationsDependenc
   registerFormAction(
     dependencies,
     "/admin/kegs/create",
-    // A refused form post goes back to the form. The page's own form keeps what was typed.
-    `${KEGS}/new`,
+    KEGS,
     (form, context) => {
       dependencies.kegService.createKeg(
         {
@@ -311,8 +310,8 @@ export function registerKegMutations(dependencies: RegisterKegMutationsDependenc
         },
         actor(context),
       );
-      return { path: KEGS, notice: "Keg added." };
     },
+    { notice: "Keg added." },
   );
   const checkRevision = (form: Form, params: Params): void => {
     if (form.updatedAt !== dependencies.kegService.getKeg(params.id!).keg.updatedAt)
@@ -325,9 +324,8 @@ export function registerKegMutations(dependencies: RegisterKegMutationsDependenc
   /**
    * Saves one Keg form: each posts only its own fields, and the rest of the Keg stays as it is.
    * A correction reason is recorded with a tare change, so a reason alone changes nothing.
-   * Returns whether the tare changed.
    */
-  const saveKeg = (form: Form, context: AdminContext, params: Params): boolean => {
+  const saveKeg = (form: Form, context: AdminContext, params: Params): void => {
     const existing = dependencies.kegService.getKeg(params.id!).keg;
     const measured = (kind: Measurement, raw: string, current: number): number =>
       measurementFromForm(kind, raw, formUnitSystem(form), current);
@@ -347,64 +345,41 @@ export function registerKegMutations(dependencies: RegisterKegMutationsDependenc
         ([field, value]) => existing[field as keyof typeof existing] === value,
       )
     )
-      return false;
+      return;
     dependencies.kegService.updateKeg(
       params.id!,
       { ...input, reason: nullable(form.reason) },
       actor(context),
     );
-    return input.currentTareG !== undefined && input.currentTareG !== existing.currentTareG;
   };
-  registerFormAction(
-    dependencies,
-    "/admin/kegs/:id/update",
-    kegPage,
-    (form, context, params) => {
-      saveKeg(form, context, params);
+  registerAutosave(dependencies, "/admin/kegs/:id/update", kegPage, {
+    validate: checkRevision,
+    handle: (form, context, params) => {
+      if (KEG_SETTINGS_FIELDS.some((field) => Object.hasOwn(form, field))) {
+        // Number, capacity, status and tare save their whole form.
+        saveKeg(autosaveFieldStrings(form, KEG_SETTINGS_FIELDS), context, params);
+        return { revision: dependencies.kegService.getKeg(params.id!).keg.updatedAt };
+      }
+      // The label saves on its own, with its revision check.
+      const fields = autosaveFieldStrings(form, ["updatedAt", "label"]);
+      const updated = dependencies.kegService.autosaveLabel(
+        params.id!,
+        requiredAutosaveField(fields, "updatedAt"),
+        { label: nullable(fields.label) },
+        actor(context),
+      );
+      return { revision: updated.updatedAt };
     },
-    {
-      notice: "Keg updated.",
-      validate: checkRevision,
-      autosave: {
-        handle: (body, context, params) => {
-          if (KEG_SETTINGS_FIELDS.some((field) => Object.hasOwn(body, field))) {
-            // Number, capacity, status and tare save their whole form. The reason clears once
-            // it is recorded with a tare change, so the next correction needs its own.
-            const tareChanged = saveKeg(
-              autosaveFieldStrings(body, KEG_SETTINGS_FIELDS),
-              context,
-              params,
-            );
-            return {
-              resource: tareChanged ? { reason: "" } : {},
-              revision: dependencies.kegService.getKeg(params.id!).keg.updatedAt,
-            };
-          }
-          // The label saves on its own, with its revision check.
-          const fields = autosaveFieldStrings(body, ["updatedAt", "label"]);
-          const updated = dependencies.kegService.autosaveLabel(
-            params.id!,
-            requiredAutosaveField(fields, "updatedAt"),
-            { label: nullable(fields.label) },
-            actor(context),
-          );
-          return {
-            resource: { label: updated.label },
-            revision: updated.updatedAt,
-          };
-        },
-        current: (params) => {
-          const { kegNumber, label, capacityMl, currentTareG, isActive, updatedAt } =
-            dependencies.kegService.getKeg(params.id!).keg;
-          return {
-            current: { kegNumber, label, capacityMl, currentTareG, isActive, updatedAt },
-            revision: updatedAt,
-          };
-        },
-        validationFields: validationFieldsFor(["updatedAt", "label", ...KEG_SETTINGS_FIELDS]),
-      },
+    current: (params) => {
+      const { kegNumber, label, capacityMl, currentTareG, isActive, updatedAt } =
+        dependencies.kegService.getKeg(params.id!).keg;
+      return {
+        current: { kegNumber, label, capacityMl, currentTareG, isActive, updatedAt },
+        revision: updatedAt,
+      };
     },
-  );
+    validationFields: validationFieldsFor(["updatedAt", "label", ...KEG_SETTINGS_FIELDS]),
+  });
   registerFormAction(
     dependencies,
     "/admin/kegs/:id/maintenance",

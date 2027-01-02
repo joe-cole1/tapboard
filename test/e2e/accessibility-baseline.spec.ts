@@ -23,12 +23,15 @@ function template(path: string): string {
 let crawled: string[] | undefined;
 
 /**
- * One path per page template, found by following links from Overview and the dashboard.
+ * One path per page template, found by following links from Overview and the dashboard. Every
+ * link has to lead to a page.
  * `visit` runs on each page as the crawl loads it.
  */
 async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promise<string[]> {
   const origin = new URL(page.url()).origin;
   const queue = ["/admin/taps", "/"];
+  const from = new Map<string, string>();
+  const broken: string[] = [];
   const templates = new Set<string>();
   const paths: string[] = [];
   while (queue.length > 0) {
@@ -37,6 +40,12 @@ async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promi
     templates.add(template(path));
     const response = await page.goto(path);
     await waitForAdminView(page);
+    // A page that Admin draws says it itself: the server answers 200 for it.
+    if (
+      !response?.ok() ||
+      (await page.getByRole("heading", { level: 1, name: "Page not found" }).count()) > 0
+    )
+      broken.push(`${path} (linked from ${from.get(path)})`);
     if (!(response?.headers()["content-type"] ?? "").includes("text/html")) continue;
     if (/^\/admin(?:\/overview)?$/u.test(path))
       await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
@@ -49,9 +58,12 @@ async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promi
       const url = new URL(href, new URL(path, origin));
       if (url.origin !== origin) continue;
       const next = url.pathname + url.search;
-      if (!SKIP.test(next) && !templates.has(template(next))) queue.push(next);
+      if (SKIP.test(next) || templates.has(template(next))) continue;
+      queue.push(next);
+      if (!from.has(next)) from.set(next, path);
     }
   }
+  expect(broken).toEqual([]);
   crawled = paths;
   return paths;
 }

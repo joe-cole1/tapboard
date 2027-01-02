@@ -209,6 +209,67 @@ test("a solo scoresheet never replaces an open sheet, and a lost answer never sa
   }
 });
 
+test("a cleared judge profile leaves the device, and a save is found although its answer was lost", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  await signIn(page);
+  const name = "Shared Tablet Schwarzbier";
+  const id = await createBeverageFixture(page, { name });
+  const stored = () => page.evaluate(() => JSON.stringify(localStorage));
+  const PROFILE = /judge@home|TEST42|Ada/u;
+  const withoutAnswer = async (press: () => Promise<void>) => {
+    await page.route("**/actions/save", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await press();
+    await expect(page.getByRole("alert")).toHaveText("Tapboard could not be reached. Try again.");
+    await page.unroute("**/actions/save");
+  };
+  try {
+    await page.goto(`/admin/tastings/solo/start?beverage=${id}&format=beer&styleId=20A`);
+    await page.getByRole("button", { name: "Start evaluation" }).click();
+    const judge = page.getByLabel("Display name");
+    await judge.fill("Ada");
+    await page.getByText("Judge details (optional)", { exact: true }).click();
+    await page.getByLabel("Email (optional)").fill("judge@home");
+    await page.getByLabel("BJCP ID (optional)").fill("TEST42");
+    await page.getByLabel("Remember my judge profile on this device").check();
+    await fillSheet(page, "2");
+    // The server refuses the address, so the sheet was sent once with the profile.
+    await submitSheet(page);
+    await expect(page.getByLabel("Email (optional)")).toHaveAttribute("aria-invalid", "true");
+    expect(await stored()).toMatch(PROFILE);
+    await page.getByRole("button", { name: "Clear saved judge profile" }).click();
+    expect(await stored()).not.toMatch(PROFILE);
+
+    await page.getByLabel("Email (optional)").fill("");
+    await withoutAnswer(() => submitSheet(page));
+    expect(await stored()).not.toMatch(PROFILE);
+    await page.reload();
+    await expect(page.getByText("Saved · 10 / 50 · Problematic")).toBeVisible();
+    await expect(page.getByText("kept on this device")).toHaveCount(0);
+
+    // Saving after another device's revision is found as well.
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await fillSheet(other, "3");
+    await submitSheet(other);
+    await expect(other.getByText("Saved · 15 / 50 · Fair")).toBeVisible();
+    await fillSheet(page, "1");
+    await submitSheet(page);
+    await expect(page.getByText("Revision 2 was saved elsewhere.")).toBeVisible();
+    await withoutAnswer(() => page.getByRole("button", { name: "Save this one after it" }).click());
+    await page.reload();
+    await expect(page.getByText("Saved · 5 / 50 · Problematic")).toBeVisible();
+    await expect(page.getByText("kept on this device")).toHaveCount(0);
+  } finally {
+    await deleteBeverageFixture(page, id, name);
+  }
+});
+
 test("a solo scoresheet can be filled in while the browser refuses storage", async ({ page }) => {
   await signIn(page);
   const name = "No Storage Saison";

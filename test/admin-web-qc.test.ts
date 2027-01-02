@@ -15,7 +15,6 @@ import test from "node:test";
 import { DEFAULT_HEALTH_CONFIG } from "../src/features/health/config.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
-import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
 import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import { ConnectionService } from "../src/features/connectors/service.ts";
@@ -465,7 +464,6 @@ void test("admin web pages and mutations keep projections safe and PRG-protected
 
   const dependencies = {
     router: new Router(createLogger({ sink: () => undefined })),
-    renderer: createRenderer(),
     canonicalOrigin: ORIGIN,
     authService,
     dashboardService: {

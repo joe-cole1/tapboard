@@ -1,39 +1,41 @@
 /// <reference lib="dom" />
 
-import { readFileSync } from "node:fs";
+import preact from "@preact/preset-vite";
 import { expect, test, type Page } from "@playwright/test";
-import { Eta } from "eta";
+import { build } from "vite";
 import { getVesselDescriptor, VESSEL_IDS } from "../../src/features/story/vessels.ts";
 import type { VesselGeometryDescriptor, VesselId } from "../../src/shared/story/types.ts";
 
-interface SampleTap {
-  readonly id: string;
-  readonly tapNumber: number;
-  readonly title: string;
-  readonly graphicId: VesselId;
-  readonly graphic: VesselGeometryDescriptor;
-  readonly fillPercent: number;
-  readonly displayColor: string;
-}
-
 interface VesselHarness {
-  readonly taps: readonly SampleTap[];
   readonly graphics: readonly SVGSVGElement[];
-  readonly renderer: {
-    createGraphic(tap: SampleTap): SVGSVGElement;
-    applyGraphic(svg: SVGSVGElement, tap: SampleTap): void;
-  };
-  readonly fill: {
-    previewVesselPour(this: void, svg: SVGSVGElement): void;
-    stopVesselPour(this: void, svg: SVGSVGElement): void;
-  };
+  draw(fillPercent: number): void;
+  preview(): void;
+  stop(): void;
 }
 
 declare global {
   interface Window {
+    drawVessels(vessels: readonly VesselGeometryDescriptor[], fillPercent: number): VesselHarness;
     vesselHarness: VesselHarness;
   }
 }
+
+/** The glasses as the pages draw them, built on their own. */
+let harness: string;
+test.beforeAll(async () => {
+  const built = await build({
+    configFile: false,
+    logLevel: "error",
+    plugins: [preact({ reactAliasesEnabled: false, devToolsEnabled: false })],
+    build: {
+      write: false,
+      rolldownOptions: { input: "test/fixtures/vessel-harness.tsx" },
+      modulePreload: false,
+    },
+  });
+  if (!("output" in built)) throw new Error("Expected one build.");
+  harness = built.output[0].code;
+});
 
 const originalViewBoxes: Record<VesselId, string> = {
   corny_keg: "0 0 160 250",
@@ -56,26 +58,9 @@ const originalViewBoxes: Record<VesselId, string> = {
 };
 
 async function openArtwork(page: Page, fillPercent = 57): Promise<void> {
-  const taps = VESSEL_IDS.map((id, index) => ({
-    id: `artwork-${id}`,
-    tapNumber: index + 1,
-    title: id,
-    graphicId: id,
-    graphic: getVesselDescriptor(id),
-    fillPercent,
-    displayColor: "#C77C18",
-  }));
-  const eta = new Eta();
-  const template = readFileSync(
-    new URL("../../views/partials/fill-graphic.eta", import.meta.url),
-    "utf8",
+  await page.route("**/__vessel-harness.js", (route) =>
+    route.fulfill({ contentType: "text/javascript", body: harness }),
   );
-  // Repeated copies of one tap must still own their gradient and clipping IDs.
-  const serverMarkup = [...taps, taps[0]!]
-    .map(
-      (tap) => `<article class="sample tap-card">${eta.renderString(template, { tap })}</article>`,
-    )
-    .join("");
   await page.route("**/__vessel-artwork", async (route) => {
     await route.fulfill({
       contentType: "text/html",
@@ -84,35 +69,21 @@ async function openArtwork(page: Page, fillPercent = 57): Promise<void> {
         <link rel="stylesheet" href="/assets/css/tokens.css">
         <link rel="stylesheet" href="/assets/css/dashboard.css">
         <style>
-          body { margin: 12px; }
-          #server, #live { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+          body { margin: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
           .sample { display: block; min-width: 0; padding: 8px; }
           .sample .tap-graphic { width: 100%; height: 230px; max-height: none; }
         </style>
-      </head><body><section id="server">${serverMarkup}</section><section id="live"></section></body></html>`,
+        <script type="module" src="/__vessel-harness.js"></script>
+      </head><body></body></html>`,
     });
   });
   await page.goto("/__vessel-artwork");
-  await page.evaluate(async (samples) => {
-    const rendererPath = "/assets/js/vessel-renderer.js";
-    const fillPath = "/assets/js/vessel-fill.js";
-    const renderer = (await import(rendererPath)) as VesselHarness["renderer"];
-    const fill = (await import(fillPath)) as VesselHarness["fill"];
-    const graphics = [...samples, samples[0]!].map((tap) => {
-      const card = document.createElement("article");
-      card.className = "sample tap-card";
-      const graphic = renderer.createGraphic(tap);
-      card.append(graphic);
-      document.querySelector("#live")!.append(card);
-      return graphic;
-    });
-    window.vesselHarness = {
-      taps: samples,
-      graphics: graphics.slice(0, samples.length),
-      renderer,
-      fill,
-    };
-  }, taps);
+  await page.evaluate(
+    ([vessels, percent]) => {
+      window.vesselHarness = window.drawVessels(vessels, percent);
+    },
+    [VESSEL_IDS.map(getVesselDescriptor), fillPercent] as const,
+  );
 }
 
 async function surfaces(page: Page) {
@@ -168,56 +139,10 @@ function expectSynchronized(frames: Awaited<ReturnType<typeof surfaces>>, target
   }
 }
 
-test("all 17 server and live vessels share artwork, local paint, and bowl-only clipping", async ({
-  page,
-}) => {
+test("all 17 vessels keep their artwork, local paint, and bowl-only clipping", async ({ page }) => {
   await openArtwork(page);
   const artwork = await page.evaluate(() => {
-    const canonical = (svg: SVGSVGElement) => {
-      const ids = new Map(
-        [...svg.querySelectorAll("[id]")].map((node, index) => [node.id, `local-${index}`]),
-      );
-      const numeric = new Set([
-        "x",
-        "y",
-        "width",
-        "height",
-        "cx",
-        "cy",
-        "r",
-        "opacity",
-        "offset",
-        "stroke-width",
-        "stroke-opacity",
-        "fill-opacity",
-        "stop-opacity",
-        "data-fill-percent",
-      ]);
-      return [svg, ...svg.querySelectorAll("*")].map((node) => ({
-        tag: node.tagName,
-        attributes: [...node.attributes]
-          .filter(
-            (attribute) =>
-              !attribute.name.startsWith("data-") ||
-              ["data-glass-contour", "data-field", "data-fill-percent"].includes(attribute.name),
-          )
-          .map((attribute) => [
-            attribute.name,
-            attribute.name === "id"
-              ? ids.get(attribute.value)
-              : numeric.has(attribute.name)
-                ? String(Number(attribute.value))
-                : attribute.value.replace(
-                    /url\(#([\w-]+)\)/gu,
-                    (_match: string, id: string) => `url(#${ids.get(id)})`,
-                  ),
-          ])
-          .sort(([left], [right]) => left!.localeCompare(right!)),
-        text: node.tagName === "title" ? node.textContent : null,
-      }));
-    };
-    const all = [...document.querySelectorAll<SVGSVGElement>(".tap-graphic")];
-    const server = [...document.querySelectorAll<SVGSVGElement>("#server .tap-graphic")];
+    const all = [...window.vesselHarness.graphics];
     const ids = all.flatMap((svg) => [...svg.querySelectorAll("[id]")].map((node) => node.id));
     return {
       uniqueIds: new Set(ids).size === ids.length,
@@ -233,12 +158,7 @@ test("all 17 server and live vessels share artwork, local paint, and bowl-only c
           }),
         ),
       ),
-      pairs: window.vesselHarness.graphics.map((svg, index) => ({
-        id: svg.dataset.graphicId,
-        server: canonical(server[index]!),
-        live: canonical(svg),
-      })),
-      geometry: server.slice(0, 17).map((svg) => {
+      geometry: all.map((svg) => {
         const clip = svg.querySelector<SVGPathElement>("clipPath.beer-liquid-clip path")!;
         const bowl = clip.getBBox();
         const view = svg.viewBox.baseVal;
@@ -280,8 +200,7 @@ test("all 17 server and live vessels share artwork, local paint, and bowl-only c
   });
   expect(artwork.uniqueIds).toBe(true);
   expect(artwork.localReferences).toBe(true);
-  expect(artwork.pairs).toHaveLength(17);
-  for (const pair of artwork.pairs) expect(pair.live, pair.id).toEqual(pair.server);
+  expect(artwork.geometry).toHaveLength(17);
   for (const geometry of artwork.geometry) {
     expect(geometry.version, geometry.id).toBe("astra-1");
     expect(geometry.viewBox, geometry.id).toBe(originalViewBoxes[geometry.id]);
@@ -306,19 +225,16 @@ test("moving liquid, foam, clipping, and stream stay synchronized through fill a
   page,
 }) => {
   await page.clock.install({ time: new Date("2026-08-15T12:00:00Z") });
-  await openArtwork(page, 0);
+  await openArtwork(page, 10);
   await page.clock.pauseAt(new Date("2026-08-15T12:00:10Z"));
+  await page.evaluate(() => window.vesselHarness.draw(0));
+  await page.clock.fastForward(8_024);
   const empty = await surfaces(page);
   expectSynchronized(empty, 0);
   expect(
     empty.every((frame) => frame.liquid.height === 0 && frame.foamHidden && frame.bubblesHidden),
   ).toBe(true);
-  await page.evaluate(() => {
-    const { graphics, renderer, taps } = window.vesselHarness;
-    graphics.forEach((svg, index) =>
-      renderer.applyGraphic(svg, { ...taps[index]!, fillPercent: 80 }),
-    );
-  });
+  await page.evaluate(() => window.vesselHarness.draw(80));
   let previous = empty;
   for (const elapsed of [1_000, 2_000, 2_000]) {
     await page.clock.fastForward(elapsed);
@@ -340,9 +256,7 @@ test("moving liquid, foam, clipping, and stream stay synchronized through fill a
       frame.bottom - (frame.bottom - frame.top) * 0.8,
       4,
     );
-  await page.evaluate(() =>
-    window.vesselHarness.graphics.forEach(window.vesselHarness.fill.previewVesselPour),
-  );
+  await page.evaluate(() => window.vesselHarness.preview());
   const previewStart = await surfaces(page);
   expectSynchronized(previewStart, 80);
   expect(
@@ -356,12 +270,7 @@ test("moving liquid, foam, clipping, and stream stay synchronized through fill a
       (frame) => frame.liquid.height > 0 && !frame.foamHidden && !frame.bubblesHidden,
     ),
   ).toBe(true);
-  await page.evaluate(() => {
-    const { graphics, renderer, taps } = window.vesselHarness;
-    graphics.forEach((svg, index) =>
-      renderer.applyGraphic(svg, { ...taps[index]!, fillPercent: 35 }),
-    );
-  });
+  await page.evaluate(() => window.vesselHarness.draw(35));
   const retargeted = await surfaces(page);
   expectSynchronized(retargeted, 35);
   retargeted.forEach((frame, index) =>
@@ -369,9 +278,7 @@ test("moving liquid, foam, clipping, and stream stay synchronized through fill a
   );
   await page.clock.fastForward(2_500);
   const beforeTimeout = await surfaces(page);
-  await page.evaluate(() =>
-    window.vesselHarness.graphics.forEach(window.vesselHarness.fill.stopVesselPour),
-  );
+  await page.evaluate(() => window.vesselHarness.stop());
   const afterTimeout = await surfaces(page);
   afterTimeout.forEach((frame, index) =>
     expect(frame.liquid.y, frame.id).toBeCloseTo(beforeTimeout[index]!.liquid.y, 4),
@@ -382,9 +289,7 @@ test("moving liquid, foam, clipping, and stream stay synchronized through fill a
       frame.bottom - (frame.bottom - frame.top) * 0.35,
       4,
     );
-  await page.evaluate(() =>
-    window.vesselHarness.graphics.forEach(window.vesselHarness.fill.previewVesselPour),
-  );
+  await page.evaluate(() => window.vesselHarness.preview());
   await page.clock.fastForward(3_024);
   const restored = await surfaces(page);
   expectSynchronized(restored, 35);
@@ -398,27 +303,19 @@ test("moving liquid, foam, clipping, and stream stay synchronized through fill a
       window.vesselHarness.graphics.every(
         (svg) =>
           svg.isConnected &&
-          svg === document.querySelector(`#live [data-graphic-id="${svg.dataset.graphicId}"]`),
+          svg === document.querySelector(`[data-graphic-id="${svg.dataset.graphicId}"]`),
       ),
     ),
   ).toBe(true);
 });
 
-test("the first live update smoothly hydrates every server-rendered vessel", async ({ page }) => {
+test("the first update moves every vessel smoothly from the level it was drawn with", async ({
+  page,
+}) => {
   await page.clock.install({ time: new Date("2026-08-15T12:00:00Z") });
   await openArtwork(page, 80);
   await page.clock.pauseAt(new Date("2026-08-15T12:00:10Z"));
-  await page.evaluate(() => {
-    const { renderer, taps } = window.vesselHarness;
-    const graphics = [...document.querySelectorAll<SVGSVGElement>("#server .tap-graphic")].slice(
-      0,
-      17,
-    );
-    window.vesselHarness = { ...window.vesselHarness, graphics };
-    graphics.forEach((svg, index) =>
-      renderer.applyGraphic(svg, { ...taps[index]!, fillPercent: 20 }),
-    );
-  });
+  await page.evaluate(() => window.vesselHarness.draw(20));
   const start = await surfaces(page);
   expectSynchronized(start, 20);
   for (const frame of start)
@@ -446,11 +343,11 @@ test("reduced motion keeps static bubbles visible and settles the authoritative 
 }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openArtwork(page, 70);
-  const bubbles = page.locator("#live .beer-bubbles");
+  const bubbles = page.locator(".beer-bubbles");
   await expect(bubbles.first()).not.toHaveCSS("display", "none");
   expect(
     await page
-      .locator("#live .beer-bubble")
+      .locator(".beer-bubble")
       .evaluateAll((nodes) =>
         nodes.every(
           (node) =>
@@ -460,11 +357,8 @@ test("reduced motion keeps static bubbles visible and settles the authoritative 
       ),
   ).toBe(true);
   await page.evaluate(() => {
-    const { graphics, renderer, taps, fill } = window.vesselHarness;
-    graphics.forEach((svg, index) => {
-      renderer.applyGraphic(svg, { ...taps[index]!, fillPercent: 25 });
-      fill.previewVesselPour(svg);
-    });
+    window.vesselHarness.draw(25);
+    window.vesselHarness.preview();
   });
   const reduced = await surfaces(page);
   expectSynchronized(reduced, 25);
@@ -475,12 +369,7 @@ test("reduced motion keeps static bubbles visible and settles the authoritative 
     );
     expect(frame.bubblesHidden, frame.id).toBe(false);
   }
-  await page.evaluate(() => {
-    const { graphics, renderer, taps } = window.vesselHarness;
-    graphics.forEach((svg, index) =>
-      renderer.applyGraphic(svg, { ...taps[index]!, fillPercent: 0 }),
-    );
-  });
+  await page.evaluate(() => window.vesselHarness.draw(0));
   const empty = await surfaces(page);
   expectSynchronized(empty, 0);
   expect(

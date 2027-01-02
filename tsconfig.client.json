@@ -9,5 +9,5 @@
     "jsxImportSource": "preact",
     "erasableSyntaxOnly": false
   },
-  "include": ["client/**/*.ts", "client/**/*.tsx"]
+  "include": ["client/**/*.ts", "client/**/*.tsx", "test/fixtures/*.tsx"]
 }

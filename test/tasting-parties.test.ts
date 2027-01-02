@@ -133,24 +133,6 @@ async function fixture(
     });
   }
 
-  /** A form of a page from before the update. PR 5 removes these. */
-  async function guestForm(
-    path: string,
-    form: Record<string, string>,
-    token?: string,
-    suppliedOrigin = origin,
-    answerId = randomUUID(),
-  ) {
-    return admin.request("POST", path, {
-      headers: {
-        "content-type": "application/x-www-form-urlencoded",
-        origin: suppliedOrigin,
-        ...(token ? { cookie: "tapboard_party=" + token } : {}),
-      },
-      body: new URLSearchParams({ id: answerId, ...form }).toString(),
-    });
-  }
-
   return {
     admin,
     db,
@@ -165,7 +147,6 @@ async function fixture(
     start,
     startFields,
     guestPost,
-    guestForm,
   };
 }
 
@@ -220,8 +201,8 @@ void test("party answers skip untouched bars, validate the shared vocabulary and
   assert.equal(totals.none, 1);
 });
 
-void test("guest HTML independently gates identity and predictions, with no Admin or party JSON exposure", async (context) => {
-  const { admin, beverage, tap, start, guestForm, repository } = await fixture(context);
+void test("guest pages independently gate identity and predictions, with no Admin or party JSON exposure", async (context) => {
+  const { admin, beverage, tap, start, guestPost, repository } = await fixture(context);
   assert.equal((await beverageTab(admin, beverage.id, "flavor")).beer, true);
   for (const predictions of ["0", "1"]) {
     for (const identity of ["0", "1"]) {
@@ -256,22 +237,22 @@ void test("guest HTML independently gates identity and predictions, with no Admi
       assert.ok(!first.body.includes(tap.id));
       assert.ok(!first.body.includes(token));
       assert.equal(
-        (await guestForm(party.guest, { note: "do not echo", body: "2" }, token)).status,
-        303,
+        (await guestPost(party.guest, { note: "do not echo", body: "2" }, token)).status,
+        400,
       );
       assert.equal(repository.count(party.id), 0);
-      const rejected = await guestForm(
+      const rejected = await guestPost(
         party.guest,
         { body: "2" },
         token,
         "http://elsewhere.invalid",
       );
-      assert.match(rejected.location!, /feedback=origin/u);
+      assert.equal(rejected.status, 403);
       assert.equal(repository.count(party.id), 0);
-      const tooBig = await guestForm(party.guest, { body: "x".repeat(2300) }, token);
-      assert.match(tooBig.location!, /feedback=invalid/u);
-      const wrong = await admin.request("GET", party.guest + "?feedback=Fixture%20Oktoberfest");
-      if (identity === "0") assert.doesNotMatch(wrong.body, forbidden);
+      const tooBig = await guestPost(party.guest, { body: "x".repeat(2300) }, token);
+      assert.equal(tooBig.status, 413);
+      if (identity === "0")
+        for (const refusal of [rejected, tooBig]) assert.doesNotMatch(refusal.body, forbidden);
       for (const read of ["/status", "/view", "/presentation/view"])
         assert.equal((await admin.request("GET", "/api" + party.path + read)).status, 401);
       const publicJson = await admin.request("GET", "/api/public/taps/" + tap.id + "/story");
@@ -485,29 +466,6 @@ void test("a full party accepts a returning browser’s edit without adding a ro
   assert.equal(edit.status, 200);
   assert.equal(repository.count(party.id), ANSWER_LIMIT);
   assert.deepEqual(tally(repository.answers(party.id)).bars.body, [ANSWER_LIMIT - 1, 0, 0, 0, 1]);
-});
-
-void test("a blocked cookie returns the typed choices and the original answer ID", async (context) => {
-  const { admin, start, repository, guestForm } = await fixture(context);
-  const party = start("1", "0");
-  const page = await admin.request("GET", party.guest);
-  const id = casualPage(page.body).form?.answerId;
-  assert.ok(id);
-  assert.ok(page.headers["set-cookie"]);
-  const blocked = await guestForm(
-    party.guest,
-    { body: "2", word_bready: "1" },
-    undefined,
-    origin,
-    id as ReturnType<typeof randomUUID>,
-  );
-  assert.equal(blocked.status, 409);
-  assert.match(blocked.body, /Cookies are blocked/u);
-  const draft = casualPage(blocked.body).form;
-  assert.equal(draft?.answerId, id);
-  assert.equal(draft?.bars.find(({ key }) => key === "body")?.selected, 2);
-  assert.deepEqual(draft?.picks, ["bready"]);
-  assert.equal(repository.count(party.id), 0);
 });
 
 void test("a party from before schema 7 takes its answers as JSON", async (context) => {
@@ -733,40 +691,6 @@ void test("reject requires confirmation and deletion warnings count retained or 
   beverages.deleteBeverage(beverage.id, { confirmationName: "Fixture Oktoberfest" });
   assert.equal(repository.get(party.id), undefined);
   assert.equal((await admin.request("GET", party.guest)).status, 404);
-});
-
-void test("guest validation errors keep posted bar and word choices with the original answer ID", async (context) => {
-  const { start, repository, guestForm } = await fixture(context);
-  const party = start("0", "1");
-  const token = randomPartyToken();
-  const id = randomUUID();
-  const invalidWords = await guestForm(
-    party.guest,
-    {
-      body: "3",
-      word_bready: "1",
-      word_citrus: "1",
-      word_pine: "1",
-      word_roast: "1",
-    },
-    token,
-    origin,
-    id,
-  );
-  assert.equal(invalidWords.status, 400);
-  assert.match(invalidWords.body, /Choose up to three flavor words/u);
-  const draft = casualPage(invalidWords.body).form;
-  assert.equal(draft?.answerId, id);
-  assert.equal(draft?.bars.find(({ key }) => key === "body")?.selected, 3);
-  assert.ok(draft?.picks.includes("bready"));
-  assert.ok(draft.picks.includes("roast"));
-  assert.equal(repository.count(party.id), 0);
-
-  const empty = await guestForm(party.guest, {}, token, origin, id);
-  assert.equal(empty.status, 400);
-  assert.match(empty.body, /Answer at least one bar or choose a flavor word\./u);
-  assert.equal(casualPage(empty.body).form?.answerId, id);
-  assert.equal(repository.count(party.id), 0);
 });
 
 void test("live group results follow a saved vote, freeze on close, and reveal after approval to the same browser", async (context) => {

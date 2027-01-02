@@ -266,7 +266,7 @@ function stemsForChangedFile(file: string): readonly string[] {
     ) {
       stems.add(fileStem);
     }
-  } else if (file.startsWith("views/") || file.startsWith("public/")) {
+  } else if (file.startsWith("public/")) {
     stems.add("-web.test.ts");
     const fileStem = basename(file).replace(/\.[^.]+$/, "");
     if (fileStem.length >= 4) stems.add(fileStem);
@@ -386,8 +386,6 @@ function isFullE2eTrigger(file: string): boolean {
   if (FULL_E2E_TRIGGER_PATHS.has(file)) return true;
   return (
     file.startsWith("client/shared/") ||
-    file.startsWith("views/layouts/") ||
-    file.startsWith("views/partials/") ||
     file.startsWith("public/css/") ||
     file.startsWith("src/features/auth/") ||
     file.startsWith("src/infrastructure/")
@@ -397,7 +395,6 @@ function isFullE2eTrigger(file: string): boolean {
 function isUiOrRouteChange(file: string): boolean {
   return (
     file.startsWith("client/") ||
-    file.startsWith("views/") ||
     file.startsWith("public/") ||
     file.startsWith("src/features/web/") ||
     /^src\/features\/[^/]+\/routes\.ts$/.test(file) ||

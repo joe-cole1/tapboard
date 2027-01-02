@@ -21,12 +21,7 @@ export type PartyTotals = {
 
 export const ANSWER_LIMIT = 100;
 
-export function readAnswer(
-  vocabulary: readonly string[],
-  form: Form,
-  allowed = axes,
-  draft = false,
-): PartyAnswer {
+export function readAnswer(vocabulary: readonly string[], form: Form, allowed = axes): PartyAnswer {
   const stops: PartyAnswer["stops"] = {};
   const words: string[] = [];
   for (const [key, value] of Object.entries(form)) {
@@ -40,8 +35,8 @@ export function readAnswer(
   }
   const none = form.none === "1";
   const error = tastingWordError(words, none);
-  if (error && !draft) throw validationError("words", error.message);
-  if (!draft && !Object.keys(stops).length && !words.length && !none)
+  if (error) throw validationError("words", error.message);
+  if (!Object.keys(stops).length && !words.length && !none)
     throw validationError("answers", "Answer at least one bar or choose a flavor word.");
   return { stops, words: words.length || none ? words : null };
 }

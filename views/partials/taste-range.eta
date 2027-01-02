@@ -1,5 +1,0 @@
-<div class="taste-steps taste-range" aria-hidden="true">
-  <% for(const [index] of it.stops.entries()){ %>
-    <span<% if(index>=it.range.first&&index<=it.range.last){ %> class="taste-range__segment<%= index<it.range.last?' taste-range__segment--join':'' %>"<% } %>></span>
-  <% } %>
-</div>

@@ -399,7 +399,7 @@ One Admin page, linked from the Beverages list, that answers: how close are the 
 
 ## 7. PR 5: style notes
 
-Tapboard uses the BJCP 2021 Beer Style Guidelines with permission. Guest party pages include the style reference, copyright credit and link to the current guidelines. See the [BJCP reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/).
+Tapboard uses the BJCP 2021 Beer Style Guidelines with permission. Guest party pages for a beer include the style reference, copyright credit and link to the current guidelines. See the [BJCP reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/).
 
 The current beer edition is [2021](https://www.bjcp.org/bjcp-style-guidelines/). Many recipes carry 2015 tags because Brewfather writes them.
 

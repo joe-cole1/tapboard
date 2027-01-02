@@ -11,10 +11,10 @@ import { swapKeg } from "../../fills/swap.ts";
 import { KEG_CLEANED } from "../../maintenance/service.ts";
 import type { AdminTapView } from "../../taps/types.ts";
 import type { RegisterTagPagesDependencies } from "../contracts.ts";
-import { actor, requestUrl } from "./context.ts";
+import { requestUrl } from "./context.ts";
 import { invalidForm } from "./forms.ts";
-import { registerAdminAction, registerAdminGet } from "./http.ts";
-import { kegTag, tapTag } from "./tag-address.ts";
+import { registerAdminGet } from "./http.ts";
+import { tapTag } from "./tag-address.ts";
 import { tapPagePath } from "./tap-detail.ts";
 import { measurementText, unitSystemOf } from "./units.ts";
 import { timestampLabel } from "./presentation.ts";
@@ -199,19 +199,6 @@ function registerTapTag(dependencies: RegisterTagPagesDependencies): void {
       }));
     },
   );
-
-  registerAdminAction(
-    dependencies,
-    "/admin/taps/:id/line-cleaned",
-    (params) => {
-      const tap = tapService.listTaps().find((item) => item.id === params.id);
-      return tap === undefined ? "/admin/taps" : tapTag(tap.tapNumber);
-    },
-    (form, context, params) => {
-      if (form.lines !== "all" && form.lines !== "this") invalidForm("Choose what was cleaned.");
-      return clean(form.lines, params.id!, actor(context));
-    },
-  );
 }
 
 function registerKegTag(dependencies: RegisterTagPagesDependencies): void {
@@ -320,16 +307,6 @@ function registerKegTag(dependencies: RegisterTagPagesDependencies): void {
       body: clean(params.id!, { actorType: "admin", sessionId: session.id }),
     }));
   });
-
-  registerAdminAction(
-    dependencies,
-    "/admin/kegs/:id/cleaned",
-    (params) => {
-      const keg = kegService.listKegs().find((item) => item.id === params.id);
-      return keg === undefined ? "/admin/keg-room/kegs" : kegTag(keg.kegNumber);
-    },
-    (_form, context, params) => clean(params.id!, actor(context)),
-  );
 }
 
 /** Kicks one keg and puts the next one on, with the line cleaning in between, in one step. */

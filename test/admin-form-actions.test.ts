@@ -83,14 +83,12 @@ void test("a refused value names its field and its rule", async (t) => {
   assert.equal(judging.fields?.serving, "Choose a serving format.");
 });
 
-void test("a refused Add Tap from an older page leads to the new page with the reason", async (t) => {
+void test("a Tap number is used once", async (t) => {
   const admin = await adminApp(t, openDatabase(":memory:"));
-  assert.match(
-    await admin.postForm("/admin/taps/create", { tapNumber: "1", units: "us" }),
-    /^\/admin\/taps\?notice=/u,
-  );
-  const location = await admin.postForm("/admin/taps/create", { tapNumber: "1", units: "us" });
-  assert.match(location, /^\/admin\/taps\/new\?error=Tap%201%20already%20exists/u);
+  const values = { tapNumber: "1", units: "us" };
+  assert.match(await admin.post("/admin/taps/create", values), /^\/admin\/taps\?notice=/u);
+  const second = await admin.refused("/admin/taps/create", values);
+  assert.deepEqual([second.status, second.message], [409, "Tap 1 already exists."]);
 });
 
 void test("the menu's former link pages lead to their sections", async (t) => {

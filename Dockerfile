@@ -22,7 +22,6 @@ RUN npm ci --omit=dev --ignore-scripts \
 # Set the modes here, so they don't depend on the checkout's umask.
 COPY package.json package-lock.json /runtime/
 COPY src/ /runtime/src/
-COPY views/ /runtime/views/
 COPY public/ /runtime/public/
 RUN chmod -R u=rwX,go=rX /runtime \
     && mkdir /data

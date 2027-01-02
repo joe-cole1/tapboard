@@ -122,7 +122,7 @@ export function Guest({
 }) {
   const [view, setView] = useState(() => {
     settle(initial);
-    const message = initial.page !== "recovery" && initial.party.error;
+    const message = initial.page === "judging" && initial.party.error;
     const failure: Failure | undefined = message ? { message } : undefined;
     return { page: initial, failure, count: 0 };
   });
@@ -817,6 +817,7 @@ function Judging({ party, sender }: { readonly party: JudgingPage; readonly send
                 </button>
               </details>
             </section>
+            {party.entry?.format === "beer" && <Credit />}
           </>
         )
       )}

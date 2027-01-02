@@ -608,6 +608,34 @@ test("Tap Wars meters show the split in the public client and Admin", async ({ b
   await context.close();
 });
 
+test("a counted vote says so, also when the refresh after it fails", async ({ browser }) => {
+  const context = await browser.newContext();
+  const admin = await context.newPage();
+  await login(admin);
+  await closeCurrentWar(admin);
+  await startWar(admin, 4, 5);
+  const page = await context.newPage();
+  await page.goto("/");
+  await expect(page.locator("[data-tap-wars-participant]")).toHaveCount(2);
+  let refused = 0;
+  await page.route(
+    /\/api\/public\/(?:dashboard|tap-wars)(?:$|\/(?!.*\/votes$))/u,
+    async (route) => {
+      refused += 1;
+      await route.abort();
+    },
+  );
+  const participant = page.locator("[data-tap-wars-participant]").first();
+  await participant.getByRole("button", { name: "Vote for this tap" }).click();
+  const status = participant.locator("[data-tap-wars-vote-status]");
+  await expect(status).toHaveText("Vote counted!");
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect(status).toHaveText("Vote counted!");
+  await expect.poll(async () => (await publicWar(page)).totalVotes).toBe(1);
+  await closeCurrentWar(admin);
+  await context.close();
+});
+
 test("a live update with no Tap War running keeps the start form (#220)", async ({ page }) => {
   // Record the page's EventSource so the test can make it reconnect.
   await page.addInitScript(() => {

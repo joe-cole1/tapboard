@@ -95,7 +95,6 @@ export function TapCard({
   const readout = remaining(tap, display);
   const describedBy = id + "-readings " + id + "-badges";
   const attributes = {
-    class: tap.pouring ? "tap-card is-pouring" : preview ? "tap-card is-pour-preview" : "tap-card",
     "data-admin-pour-preview": previewEnabled || undefined,
     hidden: hidden === true,
     "data-tap-id": tap.id,
@@ -273,6 +272,9 @@ export function TapCard({
   );
   return story && !side ? (
     <a
+      class={
+        tap.pouring ? "tap-card is-pouring" : preview ? "tap-card is-pour-preview" : "tap-card"
+      }
       href={story}
       {...attributes}
       {...handlers}
@@ -282,6 +284,9 @@ export function TapCard({
     </a>
   ) : (
     <article
+      class={
+        tap.pouring ? "tap-card is-pouring" : preview ? "tap-card is-pour-preview" : "tap-card"
+      }
       {...attributes}
       {...handlers}
       tabIndex={story ? -1 : 0}

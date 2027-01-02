@@ -18,7 +18,6 @@ export function useSheet(
     const profile = readProfile();
     const hasProfile = Object.keys(profile).length > 0;
     const fields: Fields = {
-      ...editor.fields,
       ...profile,
       ...(hasProfile ? { remember: "1" } : {}),
       ...kept,

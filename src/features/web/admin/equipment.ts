@@ -15,9 +15,9 @@ import type {
 import type { RegisterEquipmentPagesDependencies } from "../contracts.ts";
 import { equipmentRemoveBlockers } from "./blockers.ts";
 import { connectionPath, readingValue } from "./connection-presentation.ts";
-import { actor, type AdminContext } from "./context.ts";
+import { actor } from "./context.ts";
 import { healthCheckPresentation } from "./detector-presentation.ts";
-import { autosaveFieldStrings, registerAdminGet, validationFieldsFor } from "./http.ts";
+import { registerAdminGet, validationFieldsFor } from "./http.ts";
 import { adminTabs } from "./layout.ts";
 import { relativeTimeLabel, timestampLabel, type StatusBadge } from "./presentation.ts";
 import { sendAdminShell } from "./shell.ts";
@@ -30,7 +30,7 @@ import {
   type Measurement,
   type UnitSystem,
 } from "./units.ts";
-import { registerFormAction, registerView } from "./views.ts";
+import { registerAutosave, registerFormAction, registerView } from "./views.ts";
 
 export const EQUIPMENT_PATH = "/admin/equipment";
 export const equipmentPath = (id: string): string => `${EQUIPMENT_PATH}/${encodeURIComponent(id)}`;
@@ -236,32 +236,17 @@ export function registerEquipmentPages(dependencies: RegisterEquipmentPagesDepen
       };
     },
   );
-  const saveDetails = (
-    { name, kind, updatedAt = "" }: Readonly<Record<string, string>>,
-    context: AdminContext,
-    id: string,
-  ) => equipmentService.update(id, { name, kind }, updatedAt, actor(context));
-  registerFormAction(
-    dependencies,
-    `${EQUIPMENT_PATH}/:id/update`,
-    pageOf,
-    (form, context, { id = "" }) => {
-      saveDetails(form, context, id);
+  registerAutosave(dependencies, `${EQUIPMENT_PATH}/:id/update`, pageOf, {
+    handle: ({ name, kind, updatedAt = "" }, context, { id = "" }) => {
+      equipmentService.update(id, { name, kind }, updatedAt, actor(context));
+      return { revision: revisionOf(id) };
     },
-    {
-      autosave: {
-        handle: (body, context, { id = "" }) => {
-          saveDetails(autosaveFieldStrings(body, DETAIL_FIELDS), context, id);
-          return { resource: {}, revision: revisionOf(id) };
-        },
-        current: ({ id = "" }) => {
-          const { name, kind, updatedAt } = equipmentService.get(id);
-          return { current: { name, kind }, revision: updatedAt };
-        },
-        validationFields: validationFieldsFor(DETAIL_FIELDS),
-      },
+    current: ({ id = "" }) => {
+      const { name, kind, updatedAt } = equipmentService.get(id);
+      return { current: { name, kind }, revision: updatedAt };
     },
-  );
+    validationFields: validationFieldsFor(DETAIL_FIELDS),
+  });
   registerFormAction(
     dependencies,
     `${EQUIPMENT_PATH}/:id/limits/:metric`,

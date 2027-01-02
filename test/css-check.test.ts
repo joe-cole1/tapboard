@@ -39,7 +39,6 @@ function check(input: Partial<CssCheckInput>): { rule: string; path: string; lin
   return checkCss({
     stylesheets: [],
     generatedStylesheets: [],
-    views: [],
     scripts: [],
     ...input,
   }).map(({ rule, path, line }) => ({ rule, path, line }));
@@ -61,18 +60,16 @@ void test("markup that uses every rule, and only defined classes, passes", () =>
     check({
       stylesheets: layered({ "public/css/app.css": cleanStylesheet }),
       generatedStylesheets: files({ "display.css": ".generated-shell{--x:1}" }),
-      views: files({
-        "views/page.eta": [
-          '<main class="generated-shell"><article class="card <%= it.wide ? "card--wide" : "" %>">',
-          '<h2 class="card__title<% if (it.open) { %> is-open<% } %>" data-preview-style="x">',
-          '<span class="badge badge--<%= it.state %>"></span>',
-          '<span class="badge badge--<%= it.ok === "yes" ? "healthy" : "muted" %>"></span>',
-          '<input name="style" value="<%= it.beverage.style === null ? "" : it.beverage.style %>" />',
+      scripts: files({
+        "src/page.ts": [
+          '<main class="generated-shell"><article class="card ${wide ? "card--wide" : ""}">',
+          '<h2 class="card__title${open ? " is-open" : ""}" data-preview-style="x">',
+          '<span class="badge badge--${state}"></span>',
+          '<span class="badge badge--${ok === "yes" ? "healthy" : "muted"}"></span>',
+          '<input name="style" value="${beverage.style === null ? "" : beverage.style}" />',
           "</h2></article></main>",
         ].join("\n"),
-      }),
-      scripts: files({
-        "public/js/app.js":
+        "client/app.ts":
           'element.className = "script-made";\nelement.classList.toggle("toggled", open);\n',
       }),
     }),
@@ -80,18 +77,18 @@ void test("markup that uses every rule, and only defined classes, passes", () =>
   );
 });
 
-void test("a style attribute or a <style> element in a view fails", () => {
+void test("a style attribute or a <style> element in written markup fails", () => {
   assert.deepEqual(
     check({
       stylesheets: layered({ "public/css/app.css": ".card { padding: 0; }" }),
-      views: files({
-        "views/a.eta": '<div class="card" style="color: red"></div>',
-        "views/b.eta": '<style>.card { color: red; }</style>\n<p class="card"></p>',
+      scripts: files({
+        "src/a.ts": '<div class="card" style="color: red"></div>',
+        "src/b.ts": '<style>.card { color: red; }</style>\n<p class="card"></p>',
       }),
     }),
     [
-      { rule: "inline-style", path: "views/a.eta", line: 1 },
-      { rule: "inline-style", path: "views/b.eta", line: 1 },
+      { rule: "inline-style", path: "src/a.ts", line: 1 },
+      { rule: "inline-style", path: "src/b.ts", line: 1 },
     ],
   );
 });
@@ -100,20 +97,18 @@ void test("a class used in markup that no stylesheet defines fails", () => {
   assert.deepEqual(
     check({
       stylesheets: layered({ "public/css/app.css": ".card { padding: 0; }" }),
-      views: files({
-        "views/page.eta": '<div class="card">\n<p class="card__missing"></p></div>',
-      }),
       scripts: files({
-        "public/js/app.js":
+        "src/page.ts": '<div class="card">\n<p class="card__missing"></p></div>',
+        "client/app.ts":
           'node.className = flag ? "card" : "card--missing";\nsvgElement("rect", { class: "card-rect" });\n',
         "src/types.ts": 'readonly className: "card" | "card-part";\n',
       }),
     }),
     [
-      { rule: "undefined-class", path: "public/js/app.js", line: 1 },
-      { rule: "undefined-class", path: "public/js/app.js", line: 2 },
+      { rule: "undefined-class", path: "client/app.ts", line: 1 },
+      { rule: "undefined-class", path: "client/app.ts", line: 2 },
+      { rule: "undefined-class", path: "src/page.ts", line: 2 },
       { rule: "undefined-class", path: "src/types.ts", line: 1 },
-      { rule: "undefined-class", path: "views/page.eta", line: 2 },
     ],
   );
 });
@@ -124,7 +119,7 @@ void test("a selector class nothing uses fails", () => {
       stylesheets: layered({
         "public/css/app.css": ".card { padding: 0; }\n\n.card .forgotten { margin: 0; }\n",
       }),
-      views: files({ "views/page.eta": '<div class="card"></div>' }),
+      scripts: files({ "src/page.ts": '<div class="card"></div>' }),
     }),
     [{ rule: "unused-selector", path: "public/css/app.css", line: 3 }],
   );
@@ -144,7 +139,7 @@ void test("the same selector declared twice in one context of one file fails", (
         ].join("\n"),
         "public/css/other.css": ".card { color: var(--secondary); }",
       }),
-      views: files({ "views/page.eta": '<div class="card card--wide"></div>' }),
+      scripts: files({ "src/page.ts": '<div class="card card--wide"></div>' }),
     }),
     [{ rule: "duplicate-selector", path: "public/css/app.css", line: 4 }],
   );
@@ -156,11 +151,11 @@ void test("a class built from data needs an allowed modifier family", () => {
       stylesheets: layered({
         "public/css/app.css": ".card { padding: 0; } .card--a { margin: 0; }",
       }),
-      views: files({ "views/page.eta": '<div class="card card--<%= it.kind %>"></div>' }),
+      scripts: files({ "src/page.ts": '<div class="card card--${kind}"></div>' }),
     }),
     [
       { rule: "unused-selector", path: "public/css/app.css", line: 1 },
-      { rule: "dynamic-class", path: "views/page.eta", line: 1 },
+      { rule: "dynamic-class", path: "src/page.ts", line: 1 },
     ],
   );
 });
@@ -227,7 +222,7 @@ void test("a colour literal outside tokens.css, the generated palettes and print
         ].join("\n"),
       }),
       generatedStylesheets: files({ "display.css": ".h{--x:#fff;background:#000}" }),
-      views: files({ "views/page.eta": '<p class="a b c d e f g h i"></p>' }),
+      scripts: files({ "src/page.ts": '<p class="a b c d e f g h i"></p>' }),
     }),
     [
       { rule: "colour-literal", path: "public/css/app.css", line: 1 },
@@ -252,7 +247,7 @@ void test("a rule outside a declared cascade layer fails", () => {
           "@keyframes k { to { opacity: 0; } }",
         ].join("\n"),
       }),
-      views: files({ "views/page.eta": '<p class="a b c d e"></p>' }),
+      scripts: files({ "src/page.ts": '<p class="a b c d e"></p>' }),
     }),
     [
       { rule: "unlayered", path: "public/css/app.css", line: 2 },
@@ -278,7 +273,7 @@ void test("!important outside the allow-list fails", () => {
           '.d { content: "!important"; }',
         ].join("\n"),
       }),
-      views: files({ "views/page.eta": '<p class="a b c d"></p>' }),
+      scripts: files({ "src/page.ts": '<p class="a b c d"></p>' }),
     }),
     [
       { rule: "important", path: "public/css/app.css", line: 1 },
@@ -298,20 +293,18 @@ void test("buttons use .button with its modifiers, and every <button> has a clas
           ".button--small, .secondary, .switch { margin: 0; }",
         ].join("\n"),
       }),
-      views: files({
-        "views/page.eta": [
+      scripts: files({
+        "src/page.ts": [
           '<button class="button button--primary" type="submit">Save</button>',
           '<a class="secondary" href="/x">Back</a>',
-          '<button type="submit"<% if (it.busy) { %> disabled<% } %>>Go</button>',
+          '<button type="submit"${busy ? " disabled" : ""}>Go</button>',
           '<summary class="button--small">More</summary>',
-          '<button type="button"<% if (it.on) { %> aria-checked="true"<% } %> class="switch">On</button>',
-          '<a class="button <%= it.risky ? "button--danger" : "button--secondary" %>" href="/y">Y</a>',
-          '<a class="<%= it.on ? "button button--primary" : "button--danger" %>" href="/z">Z</a>',
-          '<a class="<%= it.on ? "button button--primary" : "button button--danger" %>">Z</a>',
+          '<button type="button"${on ? " aria-checked" : ""} class="switch">On</button>',
+          '<a class="button ${risky ? "button--danger" : "button--secondary"}" href="/y">Y</a>',
+          '<a class="${on ? "button button--primary" : "button--danger"}" href="/z">Z</a>',
+          '<a class="${on ? "button button--primary" : "button button--danger"}">Z</a>',
         ].join("\n"),
-      }),
-      scripts: files({
-        "public/js/app.js": [
+        "client/app.ts": [
           'undo.className = "button button--secondary";',
           'remove.className = "button--danger";',
           'node.classList.add("button--small");',
@@ -320,12 +313,12 @@ void test("buttons use .button with its modifiers, and every <button> has a clas
       }),
     }),
     [
-      { rule: "button-modifier", path: "public/js/app.js", line: 2 },
-      { rule: "bare-button-modifier", path: "public/js/app.js", line: 4 },
-      { rule: "bare-button-modifier", path: "views/page.eta", line: 2 },
-      { rule: "unclassed-button", path: "views/page.eta", line: 3 },
-      { rule: "button-modifier", path: "views/page.eta", line: 4 },
-      { rule: "button-modifier", path: "views/page.eta", line: 7 },
+      { rule: "button-modifier", path: "client/app.ts", line: 2 },
+      { rule: "bare-button-modifier", path: "client/app.ts", line: 4 },
+      { rule: "bare-button-modifier", path: "src/page.ts", line: 2 },
+      { rule: "unclassed-button", path: "src/page.ts", line: 3 },
+      { rule: "button-modifier", path: "src/page.ts", line: 4 },
+      { rule: "button-modifier", path: "src/page.ts", line: 7 },
     ],
   );
 });
@@ -361,7 +354,7 @@ void test("the command reports each violation and exits non-zero", () => {
   };
   try {
     write("public/css/app.css", "@layer components { .card { padding: 0; } }\n");
-    write("views/page.eta", '<div class="card admin-palette"></div>\n');
+    write("src/page.ts", '<div class="card admin-palette"></div>\n');
     const clean = spawnSync(process.execPath, [checker], {
       encoding: "utf8",
       env: { ...process.env, TAPBOARD_CSS_ROOT: root },
@@ -369,13 +362,13 @@ void test("the command reports each violation and exits non-zero", () => {
     assert.equal(clean.status, 0, clean.stderr);
     assert.match(clean.stdout, /CSS guardrails passed\./u);
 
-    write("views/page.eta", '<div class="card" style="color: red"></div>\n');
+    write("src/page.ts", '<div class="card" style="color: red"></div>\n');
     const failing = spawnSync(process.execPath, [checker], {
       encoding: "utf8",
       env: { ...process.env, TAPBOARD_CSS_ROOT: root },
     });
     assert.equal(failing.status, 1);
-    assert.match(failing.stderr, /css violation: \[inline-style\] views\/page\.eta:1 /u);
+    assert.match(failing.stderr, /css violation: \[inline-style\] src\/page\.ts:1 /u);
     assert.match(failing.stderr, /1 CSS violation\(s\) found\./u);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -389,7 +382,6 @@ void test("checks TSX class use, CSSOM styles and bundled stylesheets", () => {
     ],
     generatedStylesheets: [],
     scripts: [],
-    views: [],
     components: [
       {
         path: "client/example.tsx",
@@ -449,7 +441,7 @@ void test("a rule inside another rule fails, because its content isn't read", ()
   const nested = (text: string) =>
     check({
       stylesheets: layered({ "public/css/a.css": text }),
-      views: files({ "a.eta": '<p class="a"></p>' }),
+      scripts: files({ "src/a.ts": '<p class="a"></p>' }),
     });
   assert.deepEqual(nested('.a { content: "{";\n& .unused { color: #ff0000 !important; } }'), [
     { rule: "nested-rule", path: "public/css/a.css", line: 2 },
@@ -493,7 +485,6 @@ void test("components use classes through a shared constant, a condition and a m
     ],
     generatedStylesheets: [],
     scripts: [],
-    views: [],
     components: [
       {
         path: "client/example.tsx",

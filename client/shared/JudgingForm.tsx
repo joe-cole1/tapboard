@@ -276,7 +276,8 @@ export function JudgingForm({
   allowGuess,
   control,
 }: {
-  readonly editor: JudgeEditor;
+  /** With what a draft or the saved profile already holds, by field name. */
+  readonly editor: JudgeEditor & { readonly fields: Readonly<Record<string, string>> };
   readonly allowGuess?: boolean | undefined;
   readonly control: SheetControl;
 }) {

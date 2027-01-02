@@ -1,7 +1,7 @@
 /**
  * Stylesheet guardrails; docs/architecture.md ("Architecture enforcement") describes each rule.
  * Compares every class in public/css (plus the generated /assets/css/display.css) with the
- * markup in views/, public/js and src/, checks each hand-written rule's layer and declarations,
+ * markup in client/, public/js and src/, checks each hand-written rule's layer and declarations,
  * and reports the violated rule and path.
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -12,7 +12,7 @@ import { parseSync, Visitor, type ESTree } from "vite";
 
 import { generateDisplayStylesheet } from "../src/features/display/palette.ts";
 
-/** Class families whose modifier comes from data, such as `badge--<%= fill.state %>`. */
+/** Class families whose modifier comes from data, such as `badge--${fill.state}`. */
 export const DYNAMIC_MODIFIER_PREFIXES: readonly string[] = [
   "badge--",
   "display-accent-swatch--",
@@ -72,9 +72,7 @@ export interface CssCheckInput {
   readonly stylesheets: readonly SourceFile[];
   /** Stylesheets built by code: they only define classes. */
   readonly generatedStylesheets: readonly SourceFile[];
-  /** Eta templates: markup, and the no-inline-CSS rule. */
-  readonly views: readonly SourceFile[];
-  /** Browser scripts and server code that build class names. */
+  /** Browser scripts and server code that write markup or build class names. */
   readonly scripts: readonly SourceFile[];
   readonly components?: readonly SourceFile[];
 }
@@ -393,7 +391,7 @@ function classTokens(
   }
 }
 
-/** Reads `<% %>` (Eta) or `${ }` (template literal) expressions until the closing quote. */
+/** Reads a template literal's `${ }` expressions until the closing quote. */
 function readTemplate(
   text: string,
   start: number,
@@ -403,22 +401,7 @@ function readTemplate(
   const expressions: string[] = [];
   let index = start;
   while (index < text.length && text[index] !== quote) {
-    if (text.startsWith("<%", index)) {
-      const close = text.indexOf("%>", index + 2);
-      const end = close < 0 ? text.length : close;
-      const body = text.slice(index + 2, end);
-      const output = /^[=~]/u.exec(body);
-      if (output !== null) {
-        expressions.push(
-          body
-            .slice(1)
-            .replace(/^-|-$|_$/gu, "")
-            .trim(),
-        );
-        literal += EXPRESSION_MARK;
-      }
-      index = end + 2;
-    } else if (text.startsWith("${", index)) {
+    if (text.startsWith("${", index)) {
       const end = closingBrace(text, index + 1);
       expressions.push(text.slice(index + 2, end).trim());
       literal += EXPRESSION_MARK;
@@ -487,15 +470,9 @@ function collectScriptClasses(file: SourceFile, markup: Markup): void {
     add(rightHandSide(file.text, match.index + match[0].length), match.index);
 }
 
-/** The text with Eta tags blanked: they hold JavaScript (`it.beverage.style === null`), not markup. */
-function withoutEta(text: string): string {
-  return text.replace(/<%[\s\S]*?%>/gu, (tag) => tag.replace(/[^\n]/gu, " "));
-}
-
 function inlineStyles(file: SourceFile): CssViolation[] {
   const violations: CssViolation[] = [];
-  const markup = withoutEta(file.text);
-  for (const match of markup.matchAll(/<style[\s>]|<[a-zA-Z][^>]*?(?<![\w:.-])style\s*=/gu)) {
+  for (const match of file.text.matchAll(/<style[\s>]|<[a-zA-Z][^>]*?(?<![\w:.-])style\s*=/gu)) {
     const element = match[0].startsWith("<style");
     violations.push({
       rule: "inline-style",
@@ -511,7 +488,7 @@ function inlineStyles(file: SourceFile): CssViolation[] {
 
 /** A `<button>` written in markup with no class: the base layer no longer styles bare buttons. */
 function unclassedButtons(file: SourceFile): CssViolation[] {
-  return [...withoutEta(file.text).matchAll(/<button\b[^>]*>/gu)]
+  return [...file.text.matchAll(/<button\b[^>]*>/gu)]
     .filter((match) => !/(?<![\w:.-])class\s*=/u.test(match[0]))
     .map((match) => ({
       rule: "unclassed-button",
@@ -756,12 +733,11 @@ function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
 
 export function checkCss(input: CssCheckInput): CssViolation[] {
   const violations: CssViolation[] = [
-    ...input.views.flatMap(inlineStyles),
-    ...[...input.views, ...input.scripts].flatMap(unclassedButtons),
+    ...input.scripts.flatMap(inlineStyles),
+    ...input.scripts.flatMap(unclassedButtons),
   ];
 
   const markup: Markup = { classes: [], dynamicPrefixes: [], serial: 0 };
-  for (const view of input.views) collectClassAttributes(view, markup);
   for (const script of input.scripts) collectScriptClasses(script, markup);
   for (const component of input.components ?? [])
     violations.push(...checkComponent(component, markup));
@@ -827,7 +803,7 @@ export function checkCss(input: CssCheckInput): CssViolation[] {
           rule: "unused-selector",
           path: sheet.path,
           line: rule.line,
-          message: `\`.${name}\` is not used by any template or script; delete the rule`,
+          message: `\`.${name}\` is not used by any component or script; delete the rule`,
         });
       }
       const key = `${rule.context}\u0000${rule.selector}`;
@@ -872,7 +848,6 @@ export function readCheckout(root: string): CssCheckInput {
         text: generateDisplayStylesheet("auto", "theme", "all").css,
       },
     ],
-    views: filesUnder(root, "views", ".eta"),
     scripts: [
       ...filesUnder(root, "public/js", ".js"),
       ...filesUnder(root, "src", ".ts"),

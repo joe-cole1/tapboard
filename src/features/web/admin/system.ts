@@ -16,9 +16,9 @@ import { registerAdminGet, autosaveFieldStrings, validationFieldsFor } from "./h
 import { actor, cookieValue, type AdminContext } from "./context.ts";
 import { sendAdminShell } from "./shell.ts";
 import {
+  registerAutosave,
   actionForm,
   readAction,
-  registerFormAction,
   registerView,
   requireRevision,
   revisionOfValues,
@@ -192,8 +192,8 @@ export function registerSystemPages(dependencies: RegisterSystemPagesDependencie
 
 export function registerSystemMutations(dependencies: RegisterSystemMutationsDependencies): void {
   const calculationFields = ["fallbackFg", "servingSizeMl", "units"] as const;
-  const calculation = (units: UnitSystem) =>
-    calculationView(requireSystemService(dependencies), units);
+  const calculationRevision = () =>
+    calculationView(requireSystemService(dependencies), "metric").revision;
   const saveCalculation = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     systemFormFields(form, calculationFields);
     const service = requireSystemService(dependencies);
@@ -211,33 +211,19 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       },
       { sessionId: context.session.id },
     );
-    const saved = calculation(units);
-    return {
-      resource: { fallbackFg: Number(saved.fallbackFg), servingSizeMl: saved.servingSize },
-      revision: saved.revision,
-    };
   };
-  registerFormAction(
-    dependencies,
-    "/admin/system/calculation",
-    SYSTEM,
-    (form, context) => {
-      saveCalculation(form, context);
+  registerAutosave(dependencies, "/admin/system/calculation", SYSTEM, {
+    validate: (form) => requireRevision(form, calculationRevision()),
+    handle: (form, context) => {
+      saveCalculation(autosaveFieldStrings(form, calculationFields), context);
+      return { revision: calculationRevision() };
     },
-    {
-      notice: "Default values saved.",
-      validate: (form) => requireRevision(form, calculation("metric").revision),
-      autosave: {
-        handle: (body, context) =>
-          saveCalculation(autosaveFieldStrings(body, calculationFields), context),
-        current: () => ({
-          current: requireSystemService(dependencies).getCalculationSettings(),
-          revision: calculation("metric").revision,
-        }),
-        validationFields: validationFieldsFor(calculationFields),
-      },
-    },
-  );
+    current: () => ({
+      current: requireSystemService(dependencies).getCalculationSettings(),
+      revision: calculationRevision(),
+    }),
+    validationFields: validationFieldsFor(calculationFields),
+  });
   const tastingFields = ["recipe", "style"] as const;
   const saveTastingDefaults = (form: Readonly<Record<string, string>>) => {
     systemFormFields(
@@ -253,78 +239,44 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       showRecipe: form.recipe === "true",
       showStyle: form.style === "true",
     });
-    const { revision, ...resource } = tastingView(dependencies);
-    return { resource, revision };
   };
-  const tastingSaved = "Tasting defaults saved.";
-  registerFormAction(
-    dependencies,
-    "/admin/system/tasting",
-    SYSTEM,
-    (form) => {
-      saveTastingDefaults(form);
+  registerAutosave(dependencies, "/admin/system/tasting", SYSTEM, {
+    validate: (form) => requireRevision(form, tastingView(dependencies).revision),
+    handle: (form) => {
+      saveTastingDefaults(autosaveFieldStrings(form, tastingFields));
+      return {
+        revision: tastingView(dependencies).revision,
+        message: "Tasting defaults saved.",
+      };
     },
-    {
-      notice: tastingSaved,
-      validate: (form) => requireRevision(form, tastingView(dependencies).revision),
-      autosave: {
-        handle: (body) => ({
-          ...saveTastingDefaults(autosaveFieldStrings(body, tastingFields)),
-          message: tastingSaved,
-        }),
-        current: () => {
-          const { revision, ...current } = tastingView(dependencies);
-          return { current, revision };
-        },
-        validationFields: validationFieldsFor(tastingFields),
-      },
+    current: () => {
+      const { revision, ...current } = tastingView(dependencies);
+      return { current, revision };
     },
-  );
-  /** Empty keeps guest access until it is revoked. */
-  const saveGuestRetention = (days: string) => {
-    const value = days === "" ? null : wholePoint(days, 36500, "days");
-    if (value === 0) invalidForm("Enter a positive number of days or leave it empty.", "days");
-    dependencies.partyJudgingService.setDefaults(value);
-  };
-  const guestRetentionSaved = "Guest access default saved.";
-  registerFormAction(
-    dependencies,
-    "/admin/system/guest-retention",
-    SYSTEM,
-    (form) => {
-      saveGuestRetention(form.days ?? invalidForm("Complete all fields before saving.", "days"));
+    validationFields: validationFieldsFor(tastingFields),
+  });
+  registerAutosave(dependencies, "/admin/system/guest-retention", SYSTEM, {
+    validate: (form) => requireRevision(form, guestRetentionView(dependencies).revision),
+    // Empty keeps guest access until it is revoked.
+    handle: ({ days }) => {
+      if (days === undefined) invalidForm("Complete all fields before saving.", "days");
+      const value = days === "" ? null : wholePoint(days, 36500, "days");
+      if (value === 0) invalidForm("Enter a positive number of days or leave it empty.", "days");
+      dependencies.partyJudgingService.setDefaults(value);
+      return {
+        revision: guestRetentionView(dependencies).revision,
+        message: "Guest access default saved.",
+      };
     },
-    {
-      notice: guestRetentionSaved,
-      validate: (form) => requireRevision(form, guestRetentionView(dependencies).revision),
-      autosave: {
-        handle: (body) => {
-          const { days } = autosaveFieldStrings(body, ["days"]);
-          saveGuestRetention(days ?? invalidForm("Complete all fields before saving.", "days"));
-          const { revision, ...resource } = guestRetentionView(dependencies);
-          return { resource, revision, message: guestRetentionSaved };
-        },
-        current: () => {
-          const { revision, ...current } = guestRetentionView(dependencies);
-          return { current, revision };
-        },
-        validationFields: validationFieldsFor(["days"]),
-      },
+    current: () => {
+      const { revision, ...current } = guestRetentionView(dependencies);
+      return { current, revision };
     },
-  );
-  const sessionPolicyFields = [
-    "inactivityMinutes",
-    "absoluteMinutes",
-    "updatedAt",
-    "expectedRevision",
-  ] as const;
-  const saveSessionPolicy = (
-    { updatedAt, ...fields }: Readonly<Record<string, string>>,
-    context: AdminContext,
-  ) => {
-    // The page's own saves name the revision `updatedAt`, as every form of the console does.
-    const form = updatedAt === undefined ? fields : { ...fields, expectedRevision: updatedAt };
-    systemFormFields(form, ["inactivityMinutes", "absoluteMinutes", "expectedRevision"]);
+    validationFields: validationFieldsFor(["days"]),
+  });
+  const sessionPolicyFields = ["inactivityMinutes", "absoluteMinutes", "updatedAt"] as const;
+  const saveSessionPolicy = (form: Readonly<Record<string, string>>, context: AdminContext) => {
+    systemFormFields(form, sessionPolicyFields);
     // The auth service checks these too, but reports one message for both fields; checking
     // here names the field that is wrong. The bounds match the inputs' min and max.
     const lifetime = (field: string) => {
@@ -346,47 +298,31 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       {
         inactivityMs,
         absoluteMs,
-        expectedRevision: systemFormNumber(form, "expectedRevision"),
+        expectedRevision: systemFormNumber(form, "updatedAt"),
       },
       actor(context),
     );
   };
-  /** The policy as the form shows it: minutes, and the revision a save must name. */
-  const sessionPolicyView = (
-    policy: ReturnType<typeof dependencies.authService.getSessionPolicy>,
-  ) => ({
-    resource: {
-      inactivityMinutes: policy.inactivityMs / 60_000,
-      absoluteMinutes: policy.absoluteMs / 60_000,
-    },
-    revision: policy.revision,
-  });
-  const sessionPolicySaved = "Sign-in times saved. Shorter times apply right away.";
-  registerFormAction(
-    dependencies,
-    "/admin/system/session-policy",
-    SYSTEM,
-    (form, context) => {
-      saveSessionPolicy(form, context);
-    },
-    {
-      notice: sessionPolicySaved,
-      autosave: {
-        // The service checks the revision, so a stale one answers 409.
-        handle: (body, context) => ({
-          ...sessionPolicyView(
-            saveSessionPolicy(autosaveFieldStrings(body, sessionPolicyFields), context),
-          ),
-          message: sessionPolicySaved,
-        }),
-        current: () => {
-          const view = sessionPolicyView(dependencies.authService.getSessionPolicy());
-          return { current: view.resource, revision: view.revision };
+  registerAutosave(dependencies, "/admin/system/session-policy", SYSTEM, {
+    // The service checks the revision, so a stale one answers 409.
+    handle: (form, context) => ({
+      revision: saveSessionPolicy(autosaveFieldStrings(form, sessionPolicyFields), context)
+        .revision,
+      message: "Sign-in times saved. Shorter times apply right away.",
+    }),
+    current: () => {
+      const { inactivityMs, absoluteMs, revision } = dependencies.authService.getSessionPolicy();
+      const minutes = (milliseconds: number) => milliseconds / 60_000;
+      return {
+        current: {
+          inactivityMinutes: minutes(inactivityMs),
+          absoluteMinutes: minutes(absoluteMs),
         },
-        validationFields: validationFieldsFor(sessionPolicyFields),
-      },
+        revision,
+      };
     },
-  );
+    validationFields: validationFieldsFor(sessionPolicyFields),
+  });
   // Nothing about this request is stored for a retry: a hash of it would give the PIN away. A retry
   // of a change that was made finds its session ended.
   dependencies.router.post("/api/admin/system/actions/pin", async (request, response) => {

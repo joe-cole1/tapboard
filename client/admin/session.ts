@@ -24,6 +24,8 @@ interface KeptDraft {
 type SessionState = "loading" | "ready" | "switching" | "locked" | "unavailable";
 
 const RELOAD_RETRY_MS = 5_000;
+/** The one action whose answer brings a new session. Until it arrives, the old one is refused. */
+const REPLACES_SESSION = "/api/admin/simulation/actions/reset";
 const eventNames = [
   "tap.updated",
   "fill.updated",
@@ -94,6 +96,8 @@ export class AdminClient {
   readonly #drafts = new Map<string, KeptDraft>();
   readonly #forms = new Set<() => boolean>();
   readonly #saves = new Set<Promise<boolean>>();
+  /** Counts the starts and ends of replacing the session, so it is odd while one is under way. */
+  #replaced = 0;
 
   constructor(bootstrap: { workspace: Workspace; buildId: string; livePosition: string }) {
     this.workspace.value = bootstrap.workspace;
@@ -135,6 +139,18 @@ export class AdminClient {
     if (this.state.peek() === "locked") return;
     this.state.value = "locked";
     this.#clear();
+  }
+
+  /**
+   * A 401 locks the page, unless the session was being replaced since `replaced` was read. The
+   * replacing request passes none: its own 401 is about the session it was sent with.
+   */
+  #refused(error: unknown, replaced: number | undefined): unknown {
+    if (!(error instanceof AdminRequestError) || error.status !== 401) return error;
+    if (replaced !== undefined && (replaced % 2 === 1 || replaced !== this.#replaced))
+      return new DOMException("Admin session replaced", "AbortError");
+    this.#lock();
+    return error;
   }
 
   #closeStream(): void {
@@ -241,6 +257,7 @@ export class AdminClient {
   #refresh(): Promise<AdminSession> {
     if (this.#probe !== undefined) return this.#probe;
     const signal = this.#pending.signal;
+    const replaced = this.#replaced;
     const probe = json<AdminSession>("/api/admin/session", { signal })
       .then((session) => {
         if (this.state.peek() === "switching" && this.#session?.workspace === session.workspace) {
@@ -251,9 +268,7 @@ export class AdminClient {
         return session;
       })
       .catch((error: unknown) => {
-        if (!signal.aborted && error instanceof AdminRequestError && error.status === 401)
-          this.#lock();
-        throw error;
+        throw signal.aborted ? error : this.#refused(error, replaced);
       })
       .finally(() => {
         if (this.#probe === probe) this.#probe = undefined;
@@ -304,7 +319,10 @@ export class AdminClient {
       signal,
     }: { key?: string; method?: MutationMethod; signal?: AbortSignal } = {},
   ): Promise<T> {
-    return this.#request<T>(path, method, JSON.stringify(input), key, signal);
+    const answer = this.#request<T>(path, method, JSON.stringify(input), key, signal);
+    if (path !== REPLACES_SESSION) return answer;
+    this.#replaced += 1;
+    return answer.finally(() => (this.#replaced += 1));
   }
 
   async #request<T>(
@@ -319,6 +337,7 @@ export class AdminClient {
     const signal = callerSignal
       ? AbortSignal.any([this.#pending.signal, callerSignal])
       : this.#pending.signal;
+    const replaced = path === REPLACES_SESSION ? undefined : this.#replaced;
     const attempt = (csrfToken: string) =>
       json<T>(path, {
         method,
@@ -354,14 +373,13 @@ export class AdminClient {
       }
     } catch (error) {
       if (signal.aborted) throw signal.reason;
-      if (error instanceof AdminRequestError && error.status === 401) this.#lock();
       if (error instanceof AdminRequestError && error.error.code === "workspace.mismatch") {
         this.state.value = "switching";
         this.#clear();
         this.#position = "";
         await this.start();
       }
-      throw error;
+      throw this.#refused(error, replaced);
     }
   }
 

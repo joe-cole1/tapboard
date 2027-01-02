@@ -355,15 +355,6 @@ void test("a solo scoresheet records its keg at the first save, keeps revisions,
     await admin.get(`/admin/tastings/solo/${id}/print?email=1`),
     /solo-judge@example\.test/u,
   );
-  // A page from before the update still posts its form.
-  const posted = await admin.postForm(`/admin/tastings/solo/${id}`, {
-    ...edit,
-    submissionId: randomUUID(),
-    expectedRevision: "2",
-    ...sheetFields("1"),
-  });
-  assert.equal(posted, `/admin/tastings/solo/${id}?notice=Evaluation%20saved.`);
-  assert.equal((await soloSheet(admin, id)).editor.total, 33);
 });
 
 void test("a solo scoresheet asks which Tap poured it, and outlives its Filled Keg", async (context) => {

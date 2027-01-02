@@ -1258,18 +1258,6 @@
     margin: 0;
   }
 
-  .taste-skip {
-    min-block-size: 2.75rem;
-    margin-block-start: var(--space-1);
-    color: var(--muted);
-    font-size: var(--text-small);
-  }
-
-  .party-page .taste-axis:not(:has(.taste-choice :checked)) > .taste-skip:not(:focus-within),
-  .party-page[data-party-js] .taste-skip {
-    display: none;
-  }
-
   .party-section {
     margin-block-start: var(--space-5);
     padding-block-start: var(--space-5);

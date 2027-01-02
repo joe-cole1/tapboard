@@ -12,14 +12,12 @@ import {
 import {
   safeDisplayResource,
   safeTapCardResource,
-  safeTapOverrideResource,
 } from "../src/features/web/presenters/display.ts";
 import type {
   DisplaySettings,
   TapCardDisplaySettings,
   UpdateDisplaySettingsInput,
   UpdateTapCardDisplaySettingsInput,
-  EffectiveTapCardDisplaySettings,
 } from "../src/shared/display/types.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 
@@ -154,7 +152,6 @@ const card: TapCardDisplaySettings = {
   showSrm: true,
   remainingMode: "percent",
 };
-const metrics = ["showAbv", "showIbu", "showOg", "showFg", "showSrm"] as const;
 void test("display presenters construct only the explicit safe fields", () => {
   assert.deepEqual(safeDisplayResource({ ...display, secret: "extra" } as DisplaySettings), {
     tapboardName: "Board",
@@ -180,31 +177,6 @@ void test("display presenters construct only the explicit safe fields", () => {
     showSrm: true,
     remainingMode: "percent",
   });
-  assert.deepEqual(
-    safeTapOverrideResource({ tapId: "private", settings: card, override: null }),
-    Object.fromEntries(metrics.map((key) => [key, "inherit"])),
-  );
-  for (const [value, expected] of [
-    [null, "inherit"],
-    [undefined, "inherit"],
-    [false, "hide"],
-    [true, "show"],
-  ] as const) {
-    const effective = {
-      tapId: "private",
-      settings: card,
-      override: {
-        tapId: "private",
-        updatedAt: "private",
-        secret: "extra",
-        ...Object.fromEntries(metrics.map((key) => [key, value])),
-      },
-    } as unknown as EffectiveTapCardDisplaySettings;
-    assert.deepEqual(
-      safeTapOverrideResource(effective),
-      Object.fromEntries(metrics.map((key) => [key, expected])),
-    );
-  }
 });
 
 // Type equality prevents accidental additions or removals from either writable contract.

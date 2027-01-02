@@ -1,10 +1,13 @@
-import type { ThemeColor } from "../display/palette.ts";
+import { displayStylesheetHref, displayThemeColors, type ThemeColor } from "../display/palette.ts";
 import type { ServerResponse } from "node:http";
 import { sendHtml } from "../../infrastructure/http/html.ts";
 import { CLIENT_ENTRIES, type ClientBuild } from "../../infrastructure/http/vite-manifest.ts";
 import type { AdminPage } from "../../shared/web/admin.ts";
 import type { Bootstrap, PublicPage } from "../../shared/web/bootstrap.ts";
 import type { PublicDisplayDefaultsView } from "../../shared/web/dashboard.ts";
+import type { WebRouteDependencies } from "./contracts.ts";
+
+export type PlainPageDependencies = Pick<WebRouteDependencies, "dashboardService" | "publicShell">;
 
 /** The preview frame of Display Studio. It draws what the page around it sends. */
 type ShellPage = PublicPage | AdminPage | { readonly page: "preview" };
@@ -95,14 +98,18 @@ function head(
   <link rel="stylesheet" data-display-stylesheet id="display-stylesheet" href="${html(stylesheet)}">`;
 }
 
-/** The page for an address that leads nowhere. It is complete as it is, without a script. */
-export function renderNotFound({
+/** A page that only says one thing. It is complete as it is, without a script. */
+export function renderPlainPage({
+  title,
+  text,
   siteName,
   display,
   stylesheet,
   themeColors,
   simulation,
 }: {
+  readonly title: string;
+  readonly text: string;
   readonly siteName: string;
   readonly display: PublicDisplayDefaultsView;
   readonly stylesheet: string;
@@ -117,7 +124,7 @@ export function renderNotFound({
   return `<!doctype html>
 <html lang="en" data-workspace-enabled="${simulation}"${displayAttributes(display)}>
 <head>
-  ${head("Page not found · " + siteName, styles, stylesheet, themeColors)}
+  ${head(title + " · " + siteName, styles, stylesheet, themeColors)}
 </head>
 <body data-workspace-enabled="${simulation}">
   <a class="skip-link" href="#main-content">Skip to content</a>
@@ -133,12 +140,44 @@ export function renderNotFound({
   </header>
   <main id="main-content" class="story-page" tabindex="-1">
     <p><a class="story-back" href="/">← See what's on tap</a></p>
-    <h1>Page not found</h1>
-    <p>There is nothing at this address.</p>
+    <h1>${html(title)}</h1>
+    <p>${html(text)}</p>
   </main>
   </div>
 </body>
 </html>`;
+}
+
+function sendPlainPage(
+  { dashboardService, publicShell }: PlainPageDependencies,
+  response: ServerResponse,
+  status: number,
+  title: string,
+  text: string,
+): void {
+  const display = dashboardService.getDisplayDefaults();
+  const { theme, accent, font } = display;
+  const page = renderPlainPage({
+    title,
+    text,
+    siteName: dashboardService.getHeader().tapboardName,
+    display,
+    themeColors: displayThemeColors(theme),
+    stylesheet: displayStylesheetHref(theme, accent, font),
+    simulation: publicShell?.workspace === "simulation",
+  });
+  sendHtml(response, status, page);
+}
+
+/** For an address that leads nowhere. */
+export function sendNotFound(d: PlainPageDependencies, response: ServerResponse): void {
+  sendPlainPage(d, response, 404, "Page not found", "There is nothing at this address.");
+}
+
+/** For a form of a page that was open since before an update. */
+export function sendOldForm(d: PlainPageDependencies, response: ServerResponse): void {
+  const text = "This page is from before an update. Go back to what's on tap, or open it again.";
+  sendPlainPage(d, response, 410, "Open this page again", text);
 }
 
 const BODY_ATTRIBUTES: { readonly [page in ShellPage["page"]]?: string } = {

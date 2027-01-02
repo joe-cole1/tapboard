@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { reportFailure } from "../../infrastructure/diagnostics.ts";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
-import { redirect } from "../../infrastructure/http/html.ts";
 import { parseCookieHeader } from "../../infrastructure/http/security/cookie.ts";
 import { validateMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { isApplicationError } from "../../shared/errors.ts";
@@ -19,7 +18,7 @@ import {
 } from "../tasting-parties/service.ts";
 import { common } from "../../shared/tasting/answers.ts";
 import type { CasualPage, GuestRefusal, GuestReply } from "../../shared/web/party.ts";
-import { readGuestForm, sendsJson } from "./guest-forms.ts";
+import { readGuestForm, registerGuestForm } from "./guest-forms.ts";
 import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
 import { requestUrl } from "./admin/context.ts";
@@ -28,6 +27,7 @@ import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-vie
 type Dependencies = Pick<
   WebRouteDependencies,
   | "router"
+  | "dashboardService"
   | "liveUpdates"
   | "publicShell"
   | "canonicalOrigin"
@@ -109,15 +109,7 @@ export function registerPartyRoutes(
     setCookie(response, path, cookieName, randomPartyToken(), 34560000);
   }
 
-  function showForm(
-    response: ServerResponse,
-    path: string,
-    view: OpenView,
-    error: string | null,
-    draft?: { id: string; choices: PartyAnswer; none: boolean },
-    draftStatus = 409,
-    livePosition = d.liveUpdates.position(),
-  ) {
+  function showForm(response: ServerResponse, path: string, view: OpenView, livePosition: string) {
     const identity = view.identity && d.storyService.getPartyDrink(view.identity);
     if (view.identity && !identity)
       return showPartyPage(d, response, 200, "This tasting party has ended");
@@ -132,14 +124,13 @@ export function registerPartyRoutes(
     const style = partyStyle(d.storyService, view.identity, view.styleCode);
     const tinted = view.predictions?.words ?? [];
     const suggestions = [...new Set([...tinted, ...common])];
-    const shown = draft ?? view.answer;
+    const shown = view.answer;
     showPartyPage(
       d,
       response,
-      draft ? draftStatus : 200,
+      200,
       identity?.beverageName || "Tasting party",
       {
-        error,
         predictions: view.predictions !== null,
         style: style && { name: style.name, source: style.source },
         form: {
@@ -158,7 +149,7 @@ export function registerPartyRoutes(
           picks: shown?.choices.words ?? [],
           tinted,
           extra: vocabulary.filter((word) => !suggestions.includes(word)),
-          none: draft?.none ?? shown?.choices.words?.length === 0,
+          none: shown?.choices.words?.length === 0,
         },
       },
       livePosition,
@@ -201,10 +192,6 @@ export function registerPartyRoutes(
   d.router.get("/party", (_request, response) =>
     showPartyPage(d, response, 404, "Party link not found"),
   );
-  d.router.post("/party", (_request, response) => {
-    setPartyHeaders(response);
-    redirect(response, "/party");
-  });
   d.router.get("/party/:code", (request, response, { code }) => {
     setPartyHeaders(response);
     const livePosition = d.liveUpdates.position();
@@ -221,27 +208,21 @@ export function registerPartyRoutes(
       const view = d.tastingPartyService.guest(code!, token);
       if (view.state === "unknown") return present(404, "Party link not found");
       const path = "/party/" + code;
-      const query = requestUrl(request).searchParams;
-      const notice = query.get("feedback") ?? "";
-      const error = Object.hasOwn(feedback, notice)
-        ? feedback[notice as keyof typeof feedback]
-        : null;
-      const editing = query.get("edit") === "1" || error !== null;
+      const editing = requestUrl(request).searchParams.get("edit") === "1";
       if (view.state !== "open" || (view.answer && !editing)) {
         const { title, ...page } = results(response, code!, token, receipt);
         return present(200, title, page);
       }
       if (wantsJson) return present(200, "Tasting party");
       if (!token) offerCookie(response, path);
-      showForm(response, path, view, error, undefined, 409, livePosition);
+      showForm(response, path, view, livePosition);
     } catch {
       if (response.headersSent) response.destroy();
       else present(500, "Tasting party unavailable");
     }
   });
-  d.router.post("/party/:code", async (request, response, { code }) => {
+  registerGuestForm(d, "/party/:code", async (request, response, { code }) => {
     setPartyHeaders(response);
-    const isJson = sendsJson(request);
     const refuse = (status: number, reason: string, message: string, party?: CasualPage) =>
       reply(response, status, {
         error: {
@@ -250,15 +231,10 @@ export function registerPartyRoutes(
           ...(party ? { current: { page: "party", party } } : {}),
         },
       });
-    if (!validPartyToken(code)) {
-      if (isJson) return refuse(404, "not_found", "Party link not found");
-      return redirect(response, "/party");
-    }
+    if (!validPartyToken(code)) return refuse(404, "not_found", "Party link not found");
     const path = "/party/" + code;
-    if (!validateMutationOrigin(request.headers.origin, d.canonicalOrigin)) {
-      if (isJson) return refuse(403, "origin", feedback.origin);
-      return redirect(response, path + "?feedback=origin");
-    }
+    if (!validateMutationOrigin(request.headers.origin, d.canonicalOrigin))
+      return refuse(403, "origin", feedback.origin);
     try {
       const form = await readGuestForm(request, { maxBytes: 2048, maxFields: 20 });
       const { token, receipt } = partyCookies(request);
@@ -270,85 +246,51 @@ export function registerPartyRoutes(
           "The host has closed voting. Your answer was not saved.",
           results(response, code, token, receipt),
         );
-      if (view.state !== "open") return isJson ? ended() : redirect(response, path);
+      if (view.state !== "open") return ended();
       const { id: postedId, ...choices } = form;
       const id = requireUuid(postedId, "answer");
-      const draft = {
-        id,
-        choices: readAnswer(vocabulary, choices, view.axes, true),
-        none: choices.none === "1",
-      };
       if (!token) {
         offerCookie(response, path);
-        const message =
-          "Cookies are blocked. Allow them for this site, then submit again. Your choices are still here.";
-        if (isJson) return refuse(409, "cookies", message);
-        return showForm(response, path, view, message, draft);
+        return refuse(
+          409,
+          "cookies",
+          "Cookies are blocked. Allow them for this site, then submit again. Your choices are still here.",
+        );
       }
       let answer: PartyAnswer;
       try {
         answer = readAnswer(vocabulary, choices, view.axes);
-      } catch (validationError) {
-        if (
-          isApplicationError(validationError) &&
-          (validationError.details?.field === "words" ||
-            validationError.details?.field === "answers")
-        ) {
-          const { field } = validationError.details;
-          const message =
-            field === "words"
-              ? draft.none && draft.choices.words?.length
-                ? "Choose flavor words or None of these, not both."
-                : feedback.words
-              : feedback.empty;
-          if (isJson) return refuse(400, field, message);
-          return showForm(response, path, view, message, draft, 400);
-        }
-        throw validationError;
+      } catch (error) {
+        const field = isApplicationError(error) ? error.details?.field : undefined;
+        if (field === "answers") return refuse(400, field, feedback.empty);
+        if (field !== "words") throw error;
+        const isBoth = choices.none && Object.keys(choices).some((key) => key.startsWith("word_"));
+        return refuse(
+          400,
+          field,
+          isBoth ? "Choose flavor words or None of these, not both." : feedback.words,
+        );
       }
       const result = d.tastingPartyService.submit(code, token, id, answer);
       if (result.state === "saved")
         setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
-      if (isJson) {
-        if (result.state === "unavailable") return ended();
-        if (result.state !== "saved") return refuse(409, result.state, feedback[result.state]);
-        return reply(response, 200, {
-          page: "party",
-          party: results(response, code, token, result.receipt),
-        });
-      }
-      redirect(
-        response,
-        result.state === "saved" || result.state === "unavailable"
-          ? path
-          : path + "?feedback=" + result.state,
-      );
+      if (result.state === "unavailable") return ended();
+      if (result.state !== "saved") return refuse(409, result.state, feedback[result.state]);
+      reply(response, 200, {
+        page: "party",
+        party: results(response, code, token, result.receipt),
+      });
     } catch (error) {
       if (response.headersSent) {
         response.destroy();
         return;
       }
-      let message: keyof typeof feedback = "unavailable";
-      if (isApplicationError(error)) {
-        switch (error.details?.field) {
-          case "words":
-            message = "words";
-            break;
-          case "answers":
-            message = "empty";
-            break;
-          default:
-            message = "invalid";
-        }
-      }
-      if (isJson) {
-        const { status } = reportFailure(error, {
-          operation: "tasting_party.guest",
-          ...(d.logger ? { logger: d.logger } : {}),
-        });
-        return refuse(status, message, feedback[message]);
-      }
-      redirect(response, path + "?feedback=" + message);
+      const { status } = reportFailure(error, {
+        operation: "tasting_party.guest",
+        ...(d.logger ? { logger: d.logger } : {}),
+      });
+      if (isApplicationError(error)) refuse(status, "invalid", feedback.invalid);
+      else refuse(status, "unavailable", feedback.unavailable);
     }
   });
 }

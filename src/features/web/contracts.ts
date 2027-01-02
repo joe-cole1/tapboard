@@ -1,6 +1,5 @@
 import type { DatabaseConnection } from "../../infrastructure/database/connection.ts";
 import type { Router } from "../../infrastructure/http/router.ts";
-import type { Renderer } from "../../infrastructure/rendering/renderer.ts";
 import type { Logger } from "../../infrastructure/logging.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { ConnectionService } from "../connectors/service.ts";
@@ -44,7 +43,6 @@ export interface WebRouteDependencies {
   >;
   readonly logger?: Logger;
   readonly router: Router;
-  readonly renderer: Renderer;
   readonly canonicalOrigin?: string;
   /** Proxies whose `X-Forwarded-For` names the visitor. */
   readonly trustedProxies?: readonly string[];
@@ -94,7 +92,6 @@ export type RegisterPublicRoutesDependencies = Pick<
   | "liveUpdates"
   | "logger"
   | "publicTapWarsService"
-  | "renderer"
   | "router"
   | "storyService"
   | "tapWarsService"
@@ -108,7 +105,6 @@ export type RegisterAuthenticationRoutesDependencies = Pick<
   | "canonicalOrigin"
   | "displayService"
   | "logger"
-  | "renderer"
   | "router"
   | "trustedProxies"
 >;
@@ -174,7 +170,6 @@ export type RegisterBeveragePagesDependencies = Pick<
   | "fillService"
   | "kegService"
   | "logger"
-  | "renderer"
   | "router"
   | "storyService"
   | "ratingsService"
@@ -228,7 +223,6 @@ export type RegisterTapPagesDependencies = Pick<
   | "fillService"
   | "healthService"
   | "logger"
-  | "renderer"
   | "router"
   | "signalService"
   | "systemService"
@@ -266,7 +260,6 @@ export type RegisterTagPagesDependencies = Pick<
   | "kegService"
   | "logger"
   | "maintenanceService"
-  | "renderer"
   | "router"
   | "storyService"
   | "tapService"
@@ -281,7 +274,6 @@ export type RegisterTapWarsPagesDependencies = Pick<
   | "logger"
   | "publicShell"
   | "publicTapWarsService"
-  | "renderer"
   | "router"
   | "tapService"
   | "tapWarsService"
@@ -379,7 +371,6 @@ export type RegisterTapMutationsDependencies = Pick<
   | "router"
   | "tapService"
   | "telemetryService"
-  | "renderer"
 >;
 export type RegisterConnectionMutationsDependencies = Pick<
   WebRouteDependencies,
@@ -424,7 +415,6 @@ export type RenderTapDetailDependencies = Pick<
   | "fillService"
   | "healthService"
   | "logger"
-  | "renderer"
   | "signalService"
   | "systemService"
   | "tapService"
@@ -470,23 +460,11 @@ export type RegisterConnectionOutputsDependencies = ConnectionOutputsDependencie
     | "liveUpdates"
     | "router"
   >;
-export type RegisterAdminFormPageDependencies = Pick<
-  WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "logger" | "router"
->;
 export type RegisterAdminGetDependencies = Pick<
   WebRouteDependencies,
   "authService" | "displayService" | "logger" | "router" | "publicShell"
 > &
   Partial<Pick<WebRouteDependencies, "liveUpdates">>;
-export type RunAdminAutosaveDependencies = Pick<
-  WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "logger"
->;
-export type RegisterAdminActionDependencies = Pick<
-  WebRouteDependencies,
-  "authService" | "canonicalOrigin" | "logger" | "router"
->;
 export type RegisterAdminNotFoundDependencies = Pick<
   WebRouteDependencies,
   "authService" | "dashboardService" | "displayService" | "router" | "publicShell" | "liveUpdates"

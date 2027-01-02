@@ -5,7 +5,7 @@ import type { Fields } from "../shared/drafts.ts";
 import { useSheet } from "../shared/judging-sheet.ts";
 import { JudgingForm } from "../shared/JudgingForm.tsx";
 import { secondary, useAction, type ActionReply, type FormBindings } from "./forms.tsx";
-import { openDraft, readDraft, removeDraft, sentAs, writeDraft } from "./sheet-drafts.ts";
+import { isSent, openDraft, readDraft, removeDraft, sentAs, writeDraft } from "./sheet-drafts.ts";
 
 type SheetProps = Omit<FormBindings, "done"> & {
   editor: JudgeEditor;
@@ -109,13 +109,16 @@ function Sheet({
     release.current = undefined;
   }
 
-  function keep(values: Fields) {
+  function keep(typed: Fields) {
     release.current ??= api.holdReload();
+    const values = { ...fields, ...typed };
+    const { id: submissionId, sent } = submission.current;
     isLost.current = !writeDraft(key, {
       at: Date.now(),
-      values: { ...fields, ...values },
-      submissionId: submission.current.id,
-      ...(submission.current.sent === undefined ? {} : { sent: submission.current.sent }),
+      values,
+      submissionId,
+      // What was sent can hold a profile that was cleared since. Changed, it is no longer needed.
+      ...(sent === undefined ? {} : { sent: isSent(sent, values) ? sent : "" }),
     });
     setIsKept(true);
   }
@@ -123,12 +126,12 @@ function Sheet({
   function submit(expectedRevision: number) {
     if (!sheet.form.current!.reportValidity()) return;
     const values = { ...fields, ...sheet.typed() };
+    const kept = sheet.keepable(values);
     // The same sheet sent again is one save. A changed one is another.
-    const sent = sentAs(expectedRevision, values);
+    const sent = sentAs(expectedRevision, kept);
     if (submission.current.sent !== undefined && submission.current.sent !== sent)
       submission.current.id = actionKey();
     submission.current.sent = sent;
-    const kept = sheet.keepable(values);
     submitted.current = JSON.stringify(kept);
     keep(kept);
     void status.submit(action, {

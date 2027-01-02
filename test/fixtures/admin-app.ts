@@ -37,7 +37,7 @@ class CapturedResponse extends EventEmitter {
 }
 
 /**
- * A real application on `database`, signed in, with GET and form-POST helpers. Pass a
+ * A real application on `database`, signed in, with helpers for pages and actions. Pass a
  * `secretKey` for pages that store credentials (outbound destinations).
  */
 /** What an Admin action answers: where to go, or why it refused. */
@@ -105,20 +105,12 @@ export async function adminApp(
   await application.start();
   assert.ok(router);
   const route = router;
-  async function send(path: string, values?: Record<string, string>) {
-    const body =
-      values === undefined
-        ? ""
-        : new URLSearchParams({ _csrf: login.csrfToken!, ...values }).toString();
-    const input = Object.assign(Readable.from(body ? [Buffer.from(body)] : []), {
-      method: values === undefined ? "GET" : "POST",
+  async function open(path: string) {
+    const input = Object.assign(Readable.from([]), {
+      method: "GET",
       url: path,
       socket: { remoteAddress: "127.0.0.1" },
-      headers: {
-        cookie: `tapboard_admin_session=${login.session!}`,
-        origin: ORIGIN,
-        "content-type": "application/x-www-form-urlencoded",
-      },
+      headers: { cookie: `tapboard_admin_session=${login.session!}`, origin: ORIGIN },
     });
     const response = new CapturedResponse();
     await route.handle(input as IncomingMessage, response as unknown as ServerResponse);
@@ -217,23 +209,14 @@ export async function adminApp(
     },
     api,
     act,
-    /** A page a form post answers with, instead of a redirect. */
-    async submit(path: string, values: Record<string, string>) {
-      const response = await send(path, values);
-      return {
-        status: response.status,
-        body: response.chunks.join(""),
-        location: response.headers.location,
-      };
-    },
     async get(path: string): Promise<string> {
-      const response = await send(path);
+      const response = await open(path);
       assert.equal(response.status, 200, path);
       return response.chunks.join("");
     },
     /** Where a GET leads: the address of its redirect. */
     async redirect(path: string): Promise<string> {
-      const response = await send(path);
+      const response = await open(path);
       assert.equal(response.status, 303, path);
       return response.headers.location ?? "";
     },
@@ -250,12 +233,6 @@ export async function adminApp(
       const { status, body } = await act(path, values);
       assert.ok(status >= 400 && typeof body.error === "object", `${path} answered ${status}`);
       return { status, ...body.error };
-    },
-    /** A form post of a page from before the update, which redirects. PR 5 removes these. */
-    async postForm(path: string, values: Record<string, string>): Promise<string> {
-      const response = await send(path, values);
-      assert.equal(response.status, 303, path);
-      return response.headers.location ?? "";
     },
   };
 }

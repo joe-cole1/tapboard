@@ -8,7 +8,13 @@ import { registerAdminGet, autosaveFieldStrings, validationFieldsFor } from "./h
 import { requestUrl, actor, type AdminContext } from "./context.ts";
 import { adminTabs } from "./layout.ts";
 import { sendAdminShell } from "./shell.ts";
-import { registerFormAction, registerView, requireRevision, revisionOfValues } from "./views.ts";
+import {
+  registerAutosave,
+  registerFormAction,
+  registerView,
+  requireRevision,
+  revisionOfValues,
+} from "./views.ts";
 import { activitySentence } from "./activity-sentences.ts";
 import { invalidForm } from "./forms.ts";
 import { filterForm, timestampLabel } from "./presentation.ts";
@@ -219,30 +225,18 @@ export function registerLogsMutations(dependencies: RegisterSystemMutationsDepen
       throw namedAsInForm(error);
     }
   };
-  registerFormAction(
-    dependencies,
-    "/admin/logs/retention",
-    "/admin/logs/retention",
-    (form, context) => {
-      saveRetention(form, context);
+  registerAutosave(dependencies, "/admin/logs/retention", "/admin/logs/retention", {
+    validate: (form) => requireRevision(form, retentionView(dependencies).revision),
+    handle: (form, context) => {
+      saveRetention(autosaveFieldStrings(form, RETENTION_FIELDS), context);
+      return { revision: retentionView(dependencies).revision };
     },
-    {
-      notice: "Saved. Older records are deleted automatically, a few at a time.",
-      validate: (form) => requireRevision(form, retentionView(dependencies).revision),
-      autosave: {
-        handle: (body, context) => {
-          saveRetention(autosaveFieldStrings(body, RETENTION_FIELDS), context);
-          const { values: resource, revision } = retentionView(dependencies);
-          return { resource, revision };
-        },
-        current: () => {
-          const { values: current, revision } = retentionView(dependencies);
-          return { current, revision };
-        },
-        validationFields: validationFieldsFor(RETENTION_FIELDS),
-      },
+    current: () => {
+      const { values: current, revision } = retentionView(dependencies);
+      return { current, revision };
     },
-  );
+    validationFields: validationFieldsFor(RETENTION_FIELDS),
+  });
 }
 
 const ACTIVITY_CATEGORY_LABELS: Readonly<Record<ActivityCategory, string>> = {

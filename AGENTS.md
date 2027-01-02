@@ -1,7 +1,7 @@
 # Tapboard repository instructions
 
 Tapboard is a self-hosted taproom display for one homebrewing household. It uses Node 24, SQLite,
-and a Vite-built Preact frontend. No page uses Eta any more; PR 5 removes it. It shows what is on tap, detects pours from keg-scale telemetry, syncs
+and a Vite-built Preact frontend. It shows what is on tap, detects pours from keg-scale telemetry, syncs
 recipes from Brewfather, computes deterministic flavor guidance, and raises health incidents that
 can be delivered to any configured destination.
 
@@ -60,8 +60,8 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
   Follow `.claude/skills/flavor-catalog/SKILL.md` to add or update a catalog ingredient from a
   name and data sheet.
 - Build new frontends in `client/public/` and `client/admin/` using Preact and JSON APIs.
-  JavaScript is required for every page except the plain not-found page. No page uses `views/` or
-  the other scripts in `public/js/` besides `preference-bootstrap.js` and `public-reload.js`.
+  JavaScript is required for every page except the two plain ones in `src/features/web/shell.ts`.
+  `public/js/` holds only what runs before the client.
 - `src/infrastructure/database/` houses the SQLite connection and append-only migrations.
 - `src/features/simulation/` houses the built-in sample workspace on a second database. Keep it
   working as the main development tool while hardware is unavailable.
@@ -90,8 +90,8 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
 - Make deliberate, backward-compatible changes to `/api/v1/telemetry`, `/api/v1/state`,
   `/api/public/*` and the outbound event envelope (`schema_version` 1).
 - Keep the CSP in `src/infrastructure/http/security/headers.ts`. Use same-origin script and CSS
-  files and preserve `script-src 'self'` and `style-src 'self'`. Templates must have no inline
-  scripts, inline event handlers, `style` attributes or `<style>` elements.
+  files and preserve `script-src 'self'` and `style-src 'self'`. HTML that the server writes
+  must have no inline scripts, inline event handlers, `style` attributes or `<style>` elements.
 - Run `npm run check:css`. Define only selectors used by markup, give markup classes a
   stylesheet definition and keep each selector unique within its at-rule context. Put rules
   in declared cascade layers. Use palette roles and tokens for color, with literals reserved

@@ -346,7 +346,7 @@ export function registerTastings(d: WebRouteDependencies) {
     savedView(params.id!, params.tastingId!, request),
   );
 
-  const limits = { form: { maxFields: 256, maxBytes: 24_576 }, maxBytes: 24_576 };
+  const limits = { maxFields: 256, maxBytes: 24_576 };
   const flavorPath = (params: Readonly<Record<string, string>>) => base(params.id!) + "/flavor";
   for (const suffix of ["", "/:tastingId"]) {
     registerFormAction(

@@ -75,7 +75,6 @@ void test("application starts on an ephemeral port and exposes only local readin
   const address = await application.start();
   assert.equal(application.isReady(), true);
   assert.deepEqual(application.address(), address);
-  assert.ok(application.renderer());
 
   const health = await fetch(`http://127.0.0.1:${address.port}/healthz`);
   assert.equal(health.status, 200);
@@ -181,35 +180,6 @@ void test("database startup failure occurs before any HTTP server is created", a
   assert.equal(serverCreated, false);
   assert.equal(application.isReady(), false);
   await application.stop();
-});
-
-void test("renderer initialization failure closes the acquired database", async (context) => {
-  let databaseClosed = false;
-  let serverCreated = false;
-  const application = createApplication({
-    config: appConfig(makeDatabasePath(context)),
-    logger: quietLogger,
-    openDatabase: (path) => {
-      const database = openDatabase(path);
-      const close = database.close.bind(database);
-      database.close = () => {
-        databaseClosed = true;
-        close();
-      };
-      return database;
-    },
-    createRenderer: () => {
-      throw new Error("renderer unavailable");
-    },
-    createHttpServer: () => {
-      serverCreated = true;
-      throw new Error("must not create server");
-    },
-  });
-
-  await assert.rejects(application.start(), /renderer unavailable/);
-  assert.equal(databaseClosed, true);
-  assert.equal(serverCreated, false);
 });
 
 void test("graceful shutdown closes HTTP before the database", async (context) => {
@@ -430,7 +400,6 @@ void test("a shutdown signal during startup stops cleanly before readiness", asy
     },
     address: () => undefined,
     isReady: () => false,
-    renderer: () => undefined,
   };
   const listeners = new Map<string, (signal: "SIGINT" | "SIGTERM") => void>();
   const runtimeProcess: RuntimeProcess = {
