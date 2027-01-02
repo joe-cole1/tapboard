@@ -10,16 +10,13 @@ function Meter({
 }) {
   const first = war.side1.percentage ?? 0;
   const second = war.side2.percentage ?? 0;
-  const meterClass = dialog
-    ? "tap-wars-meter tap-wars-dialog__meter"
-    : "tap-wars-meter tap-wars-banner__meter";
   const label =
     war.totalVotes === 0
       ? `${war.side1.title} versus ${war.side2.title}. No votes yet.`
       : `Vote split: ${war.side1.title} ${first} percent; ${war.side2.title} ${second} percent.`;
   return (
     <div
-      class={war.totalVotes === 0 ? meterClass + " is-neutral" : meterClass}
+      class={`tap-wars-meter ${dialog ? "tap-wars-dialog__meter" : "tap-wars-banner__meter"} ${war.totalVotes === 0 ? "is-neutral" : ""}`}
       role="img"
       data-tap-wars-meter={!dialog || undefined}
       data-tap-wars-dialog-meter={dialog || undefined}

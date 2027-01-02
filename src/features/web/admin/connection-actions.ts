@@ -43,9 +43,11 @@ import {
 } from "./connections.ts";
 import { actor, type AdminContext } from "./context.ts";
 import { invalidForm, isOn } from "./forms.ts";
-import { type AdminActionResult, autosaveFieldStrings, validationFieldsFor } from "./http.ts";
+import { autosaveFieldStrings, validationFieldsFor } from "./http.ts";
+import type { AdminActionResult } from "./views.ts";
 import { originOf } from "./tag-address.ts";
 import {
+  registerAutosave,
   registerFollowUpAction,
   registerFormAction,
   registerKeyAction,
@@ -55,7 +57,7 @@ import {
 type Form = Readonly<Record<string, string>>;
 
 /** The most a connection's form posts: sixteen headers of 1 KB, or a box for each Tap. */
-const FORM = { form: { maxBytes: 65_536, maxFields: 400 }, maxBytes: 65_536 } as const;
+const FORM = { maxBytes: 65_536, maxFields: 400 } as const;
 
 /**
  * Fields with a password, a key, or an address that works like one. What is stored to recognize a
@@ -211,26 +213,15 @@ export function registerConnectionMutations(
       settingsFromForm(form, destination.transport),
     );
   };
-  registerFormAction(
-    dependencies,
-    `${CONNECTIONS_PATH}/:id/settings`,
-    pathFromParams,
-    (form, _context, params) => {
-      saveSettings(form, params);
+  registerAutosave(dependencies, `${CONNECTIONS_PATH}/:id/settings`, pathFromParams, {
+    validate: checkDestination,
+    handle: (form, _context, params) => {
+      const saved = saveSettings(autosaveFieldStrings(form, SETTINGS_FIELDS), params);
+      return { revision: destinationRevision(saved) };
     },
-    {
-      notice: "Settings saved.",
-      validate: checkDestination,
-      autosave: {
-        handle: (body, _context, params) => {
-          const saved = saveSettings(autosaveFieldStrings(body, SETTINGS_FIELDS), params);
-          return { resource: settingsResource(saved), revision: destinationRevision(saved) };
-        },
-        current: destinationRecord,
-        validationFields: validationFieldsFor(SETTINGS_FIELDS),
-      },
-    },
-  );
+    current: destinationRecord,
+    validationFields: validationFieldsFor(SETTINGS_FIELDS),
+  });
 
   registerFormAction(
     dependencies,
@@ -293,58 +284,35 @@ export function registerConnectionMutations(
       );
     else requireOutboundService(dependencies).setEnabled(id, enabled);
   };
-  const enabledNotice = ({ enabled }: Form) => (enabled === "true" ? "Turned on." : "Turned off.");
-  registerFormAction(
-    dependencies,
-    `${CONNECTIONS_PATH}/:id/enabled`,
-    pathFromParams,
-    (form, context, params) => {
+  registerAutosave(dependencies, `${CONNECTIONS_PATH}/:id/enabled`, pathFromParams, {
+    validate: (form, params) => requireRevision(form, powerRecord(params).revision),
+    handle: (form, context, params) => {
       saveEnabled(form, context, params);
-      return { notice: enabledNotice(form) };
+      return {
+        revision: powerRecord(params).revision,
+        message: form.enabled === "true" ? "Turned on." : "Turned off.",
+      };
     },
-    {
-      validate: (form, params) => requireRevision(form, powerRecord(params).revision),
-      autosave: {
-        handle: (body, context, params) => {
-          const form = autosaveFieldStrings(body, ["enabled"]);
-          saveEnabled(form, context, params);
-          const { current, revision } = powerRecord(params);
-          return { resource: current, revision, message: enabledNotice(form) };
-        },
-        current: powerRecord,
-        validationFields: validationFieldsFor(["enabled"]),
-      },
-    },
-  );
+    current: powerRecord,
+    validationFields: validationFieldsFor(["enabled"]),
+  });
 
   const saveRequired = (form: Form, { id = "" }: Form): OutboundDestination =>
     requireOutboundService(dependencies).setRequired(id, switchValue(form, "required", "Required"));
-  registerFormAction(
-    dependencies,
-    `${CONNECTIONS_PATH}/:id/required`,
-    pathFromParams,
-    (form, _context, params) => {
-      saveRequired(form, params);
+  registerAutosave(dependencies, `${CONNECTIONS_PATH}/:id/required`, pathFromParams, {
+    validate: checkDestination,
+    handle: (form, _context, params) => ({
+      revision: destinationRevision(saveRequired(form, params)),
+    }),
+    current: (params) => {
+      const destination = destinationFor(params);
+      return {
+        current: { required: destination.required },
+        revision: destinationRevision(destination),
+      };
     },
-    {
-      notice: "Required setting updated.",
-      validate: checkDestination,
-      autosave: {
-        handle: (body, _context, params) => {
-          const saved = saveRequired(autosaveFieldStrings(body, ["required"]), params);
-          return { resource: { required: saved.required }, revision: destinationRevision(saved) };
-        },
-        current: (params) => {
-          const destination = destinationFor(params);
-          return {
-            current: { required: destination.required },
-            revision: destinationRevision(destination),
-          };
-        },
-        validationFields: validationFieldsFor(["required"]),
-      },
-    },
-  );
+    validationFields: validationFieldsFor(["required"]),
+  });
 
   registerFormAction(
     dependencies,
@@ -492,32 +460,15 @@ function registerBrewfatherActions(dependencies: RegisterConnectionMutationsDepe
       brewfatherDiscoveryStatusesFromForm(form),
       actor(context),
     );
-  registerFormAction(
-    dependencies,
-    `${BREWFATHER}/discovery-statuses`,
-    returnPath,
-    (form, context) => {
-      saveStatuses(form, context);
+  registerAutosave(dependencies, `${BREWFATHER}/discovery-statuses`, returnPath, {
+    validate: (form) => requireRevision(form, statusesRecord().revision),
+    handle: (form, context) => {
+      const fields = autosaveFieldStrings(form, BREWFATHER_DISCOVERY_FIELD_NAMES);
+      return { revision: saveStatuses(fields, context).updatedAt };
     },
-    {
-      notice: "Batch statuses saved.",
-      validate: (form) => requireRevision(form, statusesRecord().revision),
-      autosave: {
-        handle: (body, context) => {
-          const saved = saveStatuses(
-            autosaveFieldStrings(body, BREWFATHER_DISCOVERY_FIELD_NAMES),
-            context,
-          );
-          return {
-            resource: brewfatherDiscoveryResource(saved.discoveryStatuses),
-            revision: saved.updatedAt,
-          };
-        },
-        current: statusesRecord,
-        validationFields: validationFieldsFor(BREWFATHER_DISCOVERY_FIELD_NAMES),
-      },
-    },
-  );
+    current: statusesRecord,
+    validationFields: validationFieldsFor(BREWFATHER_DISCOVERY_FIELD_NAMES),
+  });
   registerFollowUpAction(
     dependencies,
     `${BREWFATHER}/sync`,

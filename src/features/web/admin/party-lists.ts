@@ -10,7 +10,7 @@ import { timestampLabel } from "./presentation.ts";
 export const partyRoot = "/admin/tasting-parties";
 export const partyPath = (id: string) => `${partyRoot}/${encodeURIComponent(id)}`;
 
-/** A switch of a party's form. The pages from before the Preact Admin send 1 and 0. */
+/** A switch of a party's form: 1 and true are on. */
 export function isOn(form: Readonly<Record<string, string>>, key: string): boolean {
   const value = form[key] ?? "0";
   if (!["0", "1", "true"].includes(value))

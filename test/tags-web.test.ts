@@ -223,26 +223,19 @@ void test("a kicked keg says it isn't clean until that is logged, and can be fil
   assert.equal(await uncleaned(), null);
 });
 
-void test("a button pressed after the sign-in ended says so, and leads back to the tag", async (context) => {
+void test("a button pressed after the sign-in ended is refused and logs nothing", async (context) => {
   const f = await taproom(context);
-  const pressed = await f.admin.request("POST", `/admin/taps/${f.tapId(1)}/line-cleaned`, {
-    body: "lines=this",
+  const pressed = await f.admin.request("POST", `/api/admin/taps/${f.tapId(1)}/line-cleaned`, {
+    headers: { "content-type": "application/json" },
+    body: '{"lines":"this"}',
   });
-  const location = new URL(pressed.location ?? "", "http://x");
-  assert.equal(location.pathname, "/admin/login");
-  assert.equal(location.searchParams.get("next"), "/t/1");
-  assert.notEqual(location.searchParams.get("error"), null);
+  assert.equal(pressed.status, 401);
   assert.deepEqual(f.lines(), []);
 });
 
-void test("a button for a keg or Tap that is gone answers with a page", async (context) => {
+void test("a button for a keg or Tap that is gone says so", async (context) => {
   const f = await taproom(context);
   const gone = "00000000-0000-4000-8000-000000000000";
-  const keg = await f.admin.postForm(`/admin/kegs/${gone}/cleaned`, {});
-  assert.match(keg, /^\/admin\/keg-room\/kegs\?error=/u);
-  const tap = await f.admin.postForm(`/admin/taps/${gone}/line-cleaned`, { lines: "this" });
-  assert.match(tap, /^\/admin\/taps\?error=/u);
-  // The page's own buttons stay where they are and say why.
   for (const [path, values] of [
     [`/api/admin/kegs/${gone}/cleaned`, {}],
     [`/api/admin/taps/${gone}/line-cleaned`, { lines: "this" }],

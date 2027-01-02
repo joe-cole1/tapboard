@@ -7,16 +7,16 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 ## PR 2 · Public and guest pages
 
 - The Preact login serves `GET /admin/login` and retains the existing PIN POST, throttling, safe return path and session cookies. Browser coverage includes keypad, keyboard, settings return and CSP.
-- Guest `GET /t/:number` redirects to Story or the dashboard. PR 3 adds the signed-in Tap and Keg tag shell and keeps the linked Eta settings, scale, tasting, and swap pages in service.
+- Guest `GET /t/:number` redirects to Story or the dashboard. PR 3 adds the signed-in Tap and Keg tag shell and kept the linked settings, scale, tasting and swap pages in service until PR 4.
 - Public Story carries a numeric like count. The existing Admin Tap History and Keg Room fill pages retain authorized pour history and household-local dates.
 - Casual and BJCP guest tabs, submissions, fragment recovery and participant switches run through the public client. Host moderation, publication, and print continue using their existing handlers. The public shell privacy tests verify guest projections with and without an Admin session.
 
 ## PR 3 · Admin foundation
 
-- `/admin` opens the Preact console. The seven rail sections and Sandbox support browser history and keyboard focus. Each section links to its current Eta pages. PR 4.1 makes the console Home the default login return.
+- `/admin` opens the Preact console. The seven rail sections and Sandbox support browser history and keyboard focus. PR 4.1 makes the console Home the default login return.
 - Signed-in `/t/:number` and `/k/:number` open the Preact tag views. Existing guest redirects, action priorities, localized measurements, notices, legacy form routes and detail links carry forward. Line and keg cleaning use idempotent JSON actions.
 - The JSON session endpoint, request client and one Admin SSE store cover PIN re-entry, CSRF refresh and workspace changes. A locked tab removes Admin data before rendering the PIN curtain. Sandbox can switch between Live and Simulation. The current Simulator continues to own sample sensors, pours and reset.
-- Migration 10 stores completed action replies for ten minutes in the active workspace. It covers existing JSON create and kick actions and the tag cleaning actions. The owning PR 4 sections adopt the same mechanism when they move their remaining Eta actions to JSON.
+- Migration 10 stores completed action replies for ten minutes in the active workspace. It covers existing JSON create and kick actions and the tag cleaning actions. The PR 4 sections adopted the same mechanism.
 - Coverage lives in `test/admin-foundation.test.ts`, `test/live-post-commit.test.ts` and `test/e2e/admin-foundation.spec.ts`. The existing public shell, tag and Simulation suites cover the transitions between the two frontends.
 
 ## Route and action inventory
@@ -25,7 +25,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 - Implemented Home at `GET /admin`, the default after sign-in, with `GET /admin/overview` serving the same page for bookmarks. Safe return paths retain existing query parameters. The rail, session and PIN recovery, signed-in tag routes and Live and Simulation switch use the Foundation.
 - `GET /api/admin/overview` projects the Tap list, inventory and connection counts, and linked Tap and Equipment attention rows. Home shows empty and unreported states, healthy operation, warnings, old readings and degraded connectivity. Links go to the current Tap, Equipment, Keg Room and filtered Connections pages. Home refreshes on relevant Admin SSE invalidations, with the existing heartbeat covering changes that have no targeted event.
-- The authenticated Admin shell renders missing-page and missing-record 404s and safe page errors with a retry or Home link. API errors use the common error contract. Remaining Eta forms continue to own field errors, stale edits, inline save retries and CSRF feedback until their sections migrate.
+- The authenticated Admin shell renders missing-page and missing-record 404s and safe page errors with a retry or Home link. API errors use the common error contract. The PR 4 sections moved field errors, stale edits, save retries and CSRF feedback.
 - Coverage lives in [Home HTTP tests](../test/admin-home.test.ts), [Admin health parity tests](../test/admin-consistency-web.test.ts), [Home Playwright coverage](../test/e2e/admin-home.spec.ts), and the existing Foundation, Equipment and public connectivity suites. The existing Simulation seed supplies a stale Tap and separate inventory for Home coverage.
 
 ### PR 4.2 · Taps, Scale Check and current Insights links
@@ -33,21 +33,20 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 - The Preact Taps list and Add Tap preserve the existing URLs, number order, search, state filters and paging. Tap Detail preserves its Public card, Identity, Sensors, Maintenance and History tabs, including cursor links and Home drill-downs. The Public card tab uses the shared TapCard and the guest-safe Mystery projection.
 - Signed-in Tap tag actions lead into the migrated Swap and Scale Check pages. Swap keeps the current keg and the ordered On Deck and Available choices, accepts the `next` bookmark and records a completed action for safe retry. Tap forms keep the existing server validation, maintenance history, authority and detector settings, and retirement and deletion blockers.
 - Scale Check retains the step URLs and query parameters. It offers assigned weight sources, opens `/api/admin/scales/events` only on steps with a live readout, and closes it on exit. The server rejects stale or missing readings and captured weights from a changed check. Leaving the page preserves the pause so the Tap tag and Home can link back to the check. Finishing resumes the level from the next steady reading.
-- The existing guest tag redirects, public JSON and SSE privacy rules, and the Eta pages for later migrations carry forward. Existing Tap, health and telemetry API routes remain compatible.
-- The JSON pages replace `taps.eta`, `tap-detail.eta`, `tap-scale.eta`, `tap-swap.eta` and `tap-new.eta`, which are deleted.
+- The existing guest tag redirects, and the public JSON and SSE privacy rules carry forward. Existing Tap, health and telemetry API routes remain compatible.
+- The JSON pages replaced the old Tap list, detail, scale, swap and new pages.
 - PR 4.3 restored the 8-second Undo after an autosave and errors beside each field, with the other [roadmap follow-ups](v3-preact-roadmap.md#pr-42-review-follow-ups).
 - Coverage lives in [Tap HTTP tests](../test/admin-taps.test.ts), [scale HTTP tests](../test/scales-web.test.ts), [Live and Simulation browser coverage](../test/e2e/admin-taps.spec.ts) and [Tap Detail browser coverage](../test/e2e/tap-detail-regroup.spec.ts). The existing Simulation quiet Tap supplies the stale-reading and interrupted-check fixture. [Tap form](../test/e2e/admin-tap-forms.spec.ts) and [Tap page](../test/e2e/admin-tap-pages.spec.ts) browser coverage check concurrent edits, locks, reloads, wording and headings. The server tests for Taps read the JSON views.
 
 ### PR 4.3 · Beverages, Keg Room and Kegs
 
-- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. The JSON views and actions sit beside the existing `/api/admin/*` routes, which stay compatible. Most form posts of older pages still work, and a refused one leads to the new page with the reason in its address. The [others](#qc-old-pages-and-accepted-differences) need a reload first.
+- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. The JSON views and actions sit beside the existing `/api/admin/*` routes, which stay compatible. A page from before the update [needs a reload](#qc-old-pages-and-accepted-differences) before it can save.
 - Beverages and Keg Room are separate sections. Physical Kegs belong to Equipment, inside Hardware & Settings, and keep their `/admin/keg-room/kegs` addresses. Keg Room holds Filled Kegs and History.
 - Every form checks the revision of the record it shows, and every save moves it. This is new for a Beverage's tasting style, recipe import, unlink and deletion, a Filled Keg's Featured and Mystery, and a Keg's number, size, status and empty weight. Create, kick, On Deck moves, stage changes, maintenance and Scale Check steps take an `Idempotency-Key`.
 - Weighing listens to `/api/admin/scales/events` only while a scale is being read. It says so when it loses the scale, opens the stream again, and offers no weight meanwhile.
 - Owner-approved drops:
   - Dragging a row to reorder On Deck. **Move up** and **Move down** remain.
   - The new pages without JavaScript, as ADR-0009 decides.
-  - What was typed in a refused form post of an older page. The new forms keep it.
   - The Save button on forms that save themselves. It appears after a failed save, for a conflict and for text restored after a lock.
 - Coverage lives in [Beverage](../test/e2e/admin-beverage-pages.spec.ts) and [Beverage form](../test/e2e/admin-beverage-forms.spec.ts), [recipe import](../test/e2e/recipe-import.spec.ts), [tasting](../test/e2e/tastings.spec.ts), [Keg Room](../test/e2e/admin-keg-room.spec.ts) and [Keg and weighing](../test/e2e/admin-kegs.spec.ts) browser tests, with [weighing and phone tags in Simulation](../test/e2e/kegs-and-tags.spec.ts) and the [shared forms](../test/e2e/admin-shared-forms.spec.ts). The server tests read the JSON views through the fixtures in `test/fixtures/`.
 
@@ -59,7 +58,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.4 · Events
 
-- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. `GET /admin/judging`, `/admin/judging/history` and `/admin/mystery-taps` are new. Most form posts of older pages still work, and a refused one leads to the new page with the reason in its address. The [others](#qc-old-pages-and-accepted-differences) need a reload first.
+- **Implemented.** Every page, address, query parameter and bookmark in the lists below is served by the Preact console. `GET /admin/judging`, `/admin/judging/history` and `/admin/mystery-taps` are new. A page from before the update [needs a reload](#qc-old-pages-and-accepted-differences) before it can save.
 - Casual tastings and BJCP judging are separate pages, and a new party is one or the other. A party that already holds both sections keeps both and appears in both lists.
 - A scoresheet checks its `submissionId` and revision, and a party or session checks its version. A stale one gets `409` with what the form already shows. Creating, closing, approving, rejecting, publishing and every Tap War action take an `Idempotency-Key`, so a retry after a timeout never publishes twice.
 - While the host score guard is on, the session's JSON holds no score, name or count that the page may not show. A blind entry keeps its number until every section stops accepting submissions.
@@ -67,7 +66,6 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 - Owner-approved drops:
   - Admin's live discussion controls, their `POST .../judging/consent` and `GET /api/admin/tasting-parties/:partyId/discussion` routes. They were disabled, and live discussion returns in `v3.1.0`.
   - The buttons **Update preview**, **Refresh count** and **Refresh presentation**, which served pages without JavaScript.
-  - What was typed in a refused form post of an older page. The new forms keep it.
   - The list of beverages at `/admin/tasting-parties` without a beverage. It leads to Tastings.
   - Presentation no longer extends the host's session. It shows the PIN pad when the session ends.
 - Corrected here: Tap Wars never had active or history filters, so none were moved. History dates now use the household's time zone, and a solo scoresheet records its keg, tap and age at its first save.
@@ -81,7 +79,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.5 · Display Studio
 
-**Implemented.** `/admin/display`, `/admin/display/shared` and `/admin/display/this-display` keep their addresses, sections and links, and read JSON views under `/api/admin/display/*`. The look, the Tap cards and the bottom line save themselves, each with its own revision. A save of Units on System makes an open Default theme form stale, and the other way round. The old form addresses still answer pages from before the update.
+**Implemented.** `/admin/display`, `/admin/display/shared` and `/admin/display/this-display` keep their addresses, sections and links, and read JSON views under `/api/admin/display/*`. The look, the Tap cards and the bottom line save themselves, each with its own revision. A save of Units on System makes an open Default theme form stale, and the other way round.
 
 - New: the preview is the guest dashboard at phone, tablet or TV size, on Default theme and This display, and **Tap order** (schema 11) moves the Taps on it.
 - Owner-approved changes:
@@ -92,14 +90,13 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
   - The preview takes the place of the one sample Tap card, which it still shows when no Tap is on display.
 - Owner-approved drops:
   - These pages without JavaScript, and the Save buttons that served them.
-  - What was typed in a refused form post of an older page. The new forms keep it.
 - Corrected here: a browser that refuses storage said that a choice was "applied for this visit", but it changed only the Admin page. It now says that the display still uses the default theme.
 - `POST /admin/system/units` stays with System (PR 4.6). Its save is registered in `src/features/web/admin/display.ts`.
 - Coverage lives in [Display Studio](../test/e2e/admin-display.spec.ts) and [live saves](../test/e2e/live-save-settings.spec.ts) browser tests, with [Tap order](../test/tap-display-order.test.ts), [live saves](../test/admin-live-save-settings-web.test.ts) and [System](../test/system-web.test.ts) server tests.
 
 ### PR 4.6 · Hardware & Settings and Sandbox
 
-**Implemented.** Every page, address, query parameter, bookmark and `/admin/integrations` redirect in the lists below is served by the Preact console. It reads JSON views and saves through JSON actions beside them. Most form posts of older pages still work, and a refused one leads to the new page with the reason in its address. The [others](#qc-old-pages-and-accepted-differences) need a reload first.
+**Implemented.** Every page, address, query parameter, bookmark and `/admin/integrations` redirect in the lists below is served by the Preact console. It reads JSON views and saves through JSON actions beside them. A page from before the update [needs a reload](#qc-old-pages-and-accepted-differences) before it can save.
 
 - Hardware & Settings opens into Connections, Equipment, System and Activity log. Sandbox opens the simulator. The pages are named **System**, **Activity log** and **Simulation**.
 - New in Connections: the **Live Payload Inspector** (the last message's fields with type, number and time, a click to map one, and the outbound preview), one **Test connection** button, and **Taps that use it**, where the device that decides the level, the temperature and the pours of each Tap is chosen with the Tap page's own save.
@@ -110,8 +107,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
   - These pages without JavaScript, and the Save buttons that served them.
   - The **Preview** buttons of Mapping and Message format. The preview follows what is typed.
   - The Sandbox page of links. It is the simulator now.
-  - What was typed in a refused form post of an older page. The new forms keep it, except secrets and PINs.
-- Corrected here: Equipment never had filters, and the Activity log never had a time range. It has a category filter and paging, which were moved. A last message was never shown raw: text values are not kept. The menu no longer collapses on a wide screen, which it did only on the Eta pages.
+- Corrected here: Equipment never had filters, and the Activity log never had a time range. It has a category filter and paging, which were moved. A last message was never shown raw: text values are not kept. The menu no longer collapses on a wide screen, which it did only on the old pages.
 - Coverage lives in [Connections](../test/e2e/admin-connections.spec.ts), [its pages](../test/e2e/connections.spec.ts), [outputs](../test/e2e/connection-outputs.spec.ts), [JSON webhooks](../test/e2e/json-webhook.spec.ts), [JSON addresses](../test/e2e/json-polling.spec.ts), [Home Assistant](../test/e2e/home-assistant-sensors.spec.ts), [MQTT](../test/e2e/mqtt.spec.ts), [Equipment](../test/e2e/equipment.spec.ts), [live saves](../test/e2e/live-save-settings.spec.ts), [Simulation](../test/e2e/simulation.spec.ts) and [Hardware & Settings](../test/e2e/admin-hardware.spec.ts) browser tests, with the server tests that read the JSON views.
 
 - `GET /admin/connections`, `/new`, `/new/:kind`, `/:id` under that prefix. `POST /admin/connections/new/{home-assistant,mqtt,webhook,discord,json-polling,scale,json-webhook,read-key,maintenance-key}`. Preserve saved connector filters and kind chooser, inbound/outbound direction and setup, disabled/required states, credential create handoff and unavailable connector kinds. Cover no connections/no filter matches, missing connector, duplicate/invalid configuration, and degraded security.
@@ -127,7 +123,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### PR 4.7 · Guest forms, print and the not-found page
 
-**Implemented.** Guests' tasting and judging pages, the three print addresses and the not-found page no longer use Eta or an old script. Their addresses, print options, cookies and limits stay. The form posts of guest pages from before the update still work until PR 5.
+**Implemented.** Guests' tasting and judging pages, the three print addresses and the not-found page are drawn without Eta or an old script. Their addresses, print options, cookies and limits stay.
 
 - Casual answers, scoresheets, **Switch participant**, recovery links and recovery take JSON at the same addresses and answer with the next page. A refusal names the field and leaves the guest's text in place.
 - Drafts and the judge profile keep their keys and shapes under `tapboard-judging:` on the device, so a draft from before the update is still there. `client/shared/drafts.ts` holds the one copy of that code for guests and hosts.
@@ -142,17 +138,7 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
 
 ### QC: old pages and accepted differences
 
-An Admin page from `v1.2.0` that is still open after the update can't send these forms. Nothing is half-saved, and a reload fixes it. PR 5 deletes the other form posts too.
-
-- 18 addresses are gone:
-  - `POST /admin/tastings/solo/start/sheet` and `POST /admin/system/pin`
-  - `POST /admin/connections/new/{scale,json-webhook,read-key,maintenance-key}`
-  - `POST /admin/connections/:id/{rotate,mapping/find,mapping/load}`
-  - `POST /admin/simulation/{enable,disable,reset,pour,sensor,load,noise}`
-  - `POST /admin/connections/:id/{mapping/preview,format/preview}`, whose buttons were dropped in PR 4.6
-- 9 addresses refuse the old page, because they ask for the record's revision in `updatedAt`:
-  - `POST /admin/connections/:id/{filter,format,live-state,mapping,polling,scope}`
-  - `POST /admin/beverages/:id/{tasting-style,delete,unlink}`
+PR 5 deleted every old form address of Admin and the guest pages. A page from before the update that is still open can't save. A form it sends gets a plain page that says to open it again (410), and its background saves are refused. Nothing is half-saved, nothing typed is repeated, and a reload fixes it. Sign-in, sign-out, votes and ratings still take a form.
 
 New with the QC: a changed Brewfather account, removing its key, and importing a recipe file answer `409` when the record changed meanwhile. So does a Tap's form after its keg was swapped, moved, taken off or kicked, its level was reset, or its display settings were reset.
 
@@ -165,7 +151,7 @@ Owner-approved differences:
 
 ## Template inventory
 
-All files below are, or were until their PR deleted them, under `views/admin/` with the `.eta` suffix. Grouped routes retain the controls and state branches of every listed template, including shared partials invoked by that template. The source inventories below help reviewers find the underlying field validation and state logic.
+The files below were under `views/admin/` with the `.eta` suffix until their PR deleted them. `v1.2.0` has them. Grouped routes retain the controls and state branches of every listed template, including shared partials invoked by that template. The source inventories below help reviewers find the underlying field validation and state logic.
 
 | PR        | Template                        | Controls and states to carry over                                                                  |
 | --------- | ------------------------------- | -------------------------------------------------------------------------------------------------- |

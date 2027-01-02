@@ -10,12 +10,12 @@ import type {
   TapWarMysterySwitch,
   TapWarsView,
 } from "../../../shared/web/admin-tap-wars.ts";
-import { registerAdminGet, autosaveFieldStrings, validationFieldsFor } from "./http.ts";
+import { registerAdminGet, validationFieldsFor } from "./http.ts";
 import { sendAdminShell } from "./shell.ts";
-import { registerFormAction, registerView } from "./views.ts";
+import { registerAutosave, registerFormAction, registerView } from "./views.ts";
 import { timestampLabel } from "./presentation.ts";
 import { invalidForm } from "./forms.ts";
-import { adminContext, actor, requestUrl, type AdminContext } from "./context.ts";
+import { adminContext, actor, requestUrl } from "./context.ts";
 import type {
   RegisterTapWarsPagesDependencies,
   RegisterAdminTapWarsApiDependencies,
@@ -110,44 +110,25 @@ export function registerTapWarsMutations(dependencies: RegisterTapWarsMutationsD
     },
     { notice: "Tap War stopped." },
   );
-  /** Saves the switch and returns what the page announces. */
-  const saveMystery = (
-    form: Readonly<Record<string, string>>,
-    context: AdminContext,
-    params: Readonly<Record<string, string>>,
-  ): { readonly enabled: boolean; readonly notice: string } => {
-    if (form.enabled !== "true" && form.enabled !== "false") {
-      invalidForm("Choose whether Mystery Tap is on or off.", "enabled");
-    }
-    const enabled = form.enabled === "true";
-    setTapWarMystery(dependencies, params.id!, enabled, actor(context));
-    return {
-      enabled,
-      notice: enabled
-        ? "Mystery Tap is on for both Tap War Taps."
-        : "Mystery Tap is off for both Tap War Taps.",
-    };
-  };
-  registerFormAction(
-    dependencies,
-    `${TAP_WARS}/:id/mystery`,
-    TAP_WARS,
-    (form, context, params) => ({ notice: saveMystery(form, context, params).notice }),
-    {
-      autosave: {
-        // A Tap War keeps no revision; the service checks the war is still current instead.
-        handle: (body, context, params) => {
-          const saved = saveMystery(autosaveFieldStrings(body, ["enabled"]), context, params);
-          return { resource: { enabled: saved.enabled }, message: saved.notice };
-        },
-        current: () => {
-          const sides = tapWarMysteryState(dependencies);
-          return { current: sides === null ? null : mysterySwitchView(sides) };
-        },
-        validationFields: validationFieldsFor(["enabled"]),
-      },
+  registerAutosave(dependencies, `${TAP_WARS}/:id/mystery`, TAP_WARS, {
+    // A Tap War keeps no revision; the service checks the war is still current instead.
+    handle: ({ enabled }, context, params) => {
+      if (enabled !== "true" && enabled !== "false")
+        invalidForm("Choose whether Mystery Tap is on or off.", "enabled");
+      setTapWarMystery(dependencies, params.id!, enabled === "true", actor(context));
+      return {
+        message:
+          enabled === "true"
+            ? "Mystery Tap is on for both Tap War Taps."
+            : "Mystery Tap is off for both Tap War Taps.",
+      };
     },
-  );
+    current: () => {
+      const sides = tapWarMysteryState(dependencies);
+      return { current: sides === null ? null : mysterySwitchView(sides) };
+    },
+    validationFields: validationFieldsFor(["enabled"]),
+  });
   registerFormAction(
     dependencies,
     `${TAP_WARS}/:id/dismiss`,

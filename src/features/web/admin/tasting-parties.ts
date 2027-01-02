@@ -356,7 +356,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
     },
     {
       apiPath: api(root) + "/actions/start",
-      form: { maxBytes: 12000, maxFields: 35 },
+      maxFields: 35,
     },
   );
 
@@ -373,7 +373,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
       else if (form.section === "casual") judging.closeCasual(id);
       else judging.closeAll(id);
     },
-    { notice: "Voting closed.", form: { maxBytes: 1024, maxFields: 2 } },
+    { notice: "Voting closed.", maxFields: 2 },
   );
 
   /** What the host's page shows of a party that someone else changed first. */
@@ -414,7 +414,7 @@ export function registerAdminTastingParties(d: WebRouteDependencies) {
       },
       {
         notice: isApproval ? "Tasting approved." : "Tasting result rejected.",
-        form: { maxBytes: 2048, maxFields: 10 },
+        maxFields: 10,
         record,
       },
     );

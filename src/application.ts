@@ -25,11 +25,6 @@ import {
 } from "./infrastructure/http/server.ts";
 import { Router } from "./infrastructure/http/router.ts";
 import { registerStaticAssets, registerViteAssets } from "./infrastructure/http/static-assets.ts";
-import {
-  createRenderer,
-  type CreateRendererOptions,
-  type Renderer,
-} from "./infrastructure/rendering/renderer.ts";
 import { createAuthService } from "./features/auth/service.ts";
 import { createActivityService } from "./features/activity/index.ts";
 import { SystemService } from "./features/system/index.ts";
@@ -137,7 +132,6 @@ import type { WorkspaceRuntimeHooks } from "./features/simulation/runtime-types.
 
 type ApplicationState = "new" | "starting" | "ready" | "stopping" | "stopped" | "failed";
 type DatabaseOpener = (path: string) => DatabaseConnection;
-type RendererFactory = (options?: CreateRendererOptions) => Renderer;
 
 export interface OutboundRuntimeFactoryOptions {
   readonly database: DatabaseExecutor;
@@ -369,7 +363,6 @@ export interface CreateApplicationOptions {
   readonly configOptions?: LoadConfigOptions;
   readonly logger?: Logger;
   readonly openDatabase?: DatabaseOpener;
-  readonly createRenderer?: RendererFactory;
   readonly createHttpServer?: HttpServerFactory;
   /** Inject a fake outbound runtime for deterministic tests/E2E. */
   readonly createOutboundRuntime?: OutboundRuntimeFactory;
@@ -386,7 +379,6 @@ export interface Application {
   stop(): Promise<void>;
   address(): HttpServerAddress | undefined;
   isReady(): boolean;
-  renderer(): Renderer | undefined;
 }
 
 class FoundationApplication implements Application {
@@ -394,7 +386,6 @@ class FoundationApplication implements Application {
   readonly #config: ApplicationConfig;
   readonly #logger: Logger;
   readonly #openDatabase: DatabaseOpener;
-  readonly #createRenderer: RendererFactory;
   readonly #createHttpServer: HttpServerFactory;
   readonly #createOutboundRuntime: OutboundRuntimeFactory;
   readonly #outboundTransportRouter: OutboundTransportRouter | undefined;
@@ -402,7 +393,6 @@ class FoundationApplication implements Application {
   readonly #mqttListenMs: number | undefined;
   #state: ApplicationState = "new";
   #database: DatabaseConnection | undefined;
-  #renderer: Renderer | undefined;
   #httpServer: HttpServerLifecycle | undefined;
   #beverageService: BeverageService | undefined;
   #detectorService: DetectorService | undefined;
@@ -423,7 +413,6 @@ class FoundationApplication implements Application {
     this.#config = options.config ?? loadConfig(options.configOptions);
     this.#logger = options.logger ?? createLogger();
     this.#openDatabase = options.openDatabase ?? openDatabase;
-    this.#createRenderer = options.createRenderer ?? createRenderer;
     this.#createHttpServer =
       options.createHttpServer ?? ((serverOptions) => new HttpServer(serverOptions));
     this.#createOutboundRuntime = options.createOutboundRuntime ?? createDefaultOutboundRuntime;
@@ -450,7 +439,6 @@ class FoundationApplication implements Application {
     try {
       await mkdir(dirname(this.#config.databasePath), { recursive: true });
       this.#database = this.#openDatabase(this.#config.databasePath);
-      this.#renderer = this.#createRenderer();
 
       const authService =
         this.#workspaceHooks.authService ??
@@ -1332,7 +1320,6 @@ class FoundationApplication implements Application {
           };
         }),
         router,
-        renderer: this.#renderer,
         logger: this.#logger,
         ...(this.#config.canonicalExternalOrigin === undefined
           ? {}
@@ -1447,18 +1434,6 @@ class FoundationApplication implements Application {
           { kind: "css", file: "admin-console.css", path: "css/admin-console.css" },
           { kind: "svg", file: "favicon.svg", path: "img/favicon.svg" },
           { kind: "js", file: "preference-bootstrap.js", path: "js/preference-bootstrap.js" },
-          { kind: "js", file: "display-preferences.js", path: "js/display-preferences.js" },
-          { kind: "js", file: "dirty-targets.js", path: "js/dirty-targets.js" },
-          { kind: "js", file: "sse.js", path: "js/sse.js" },
-          { kind: "js", file: "dashboard.js", path: "js/dashboard.js" },
-          { kind: "js", file: "tap-wars-banner.js", path: "js/tap-wars-banner.js" },
-          { kind: "js", file: "vessel-renderer.js", path: "js/vessel-renderer.js" },
-          { kind: "js", file: "vessel-fill.js", path: "js/vessel-fill.js" },
-          { kind: "js", file: "story.js", path: "js/story.js" },
-          { kind: "js", file: "tasting-party.js", path: "js/tasting-party.js" },
-          { kind: "js", file: "judging.js", path: "js/judging.js" },
-          { kind: "js", file: "judging-party.js", path: "js/judging-party.js" },
-          { kind: "js", file: "workspace.js", path: "js/workspace.js" },
           { kind: "js", file: "public-reload.js", path: "js/public-reload.js" },
           { kind: "font", file: "outfit-6c18d579.woff2", path: "fonts/outfit-6c18d579.woff2" },
           { kind: "font", file: "inter-3100e775.woff2", path: "fonts/inter-3100e775.woff2" },
@@ -1564,10 +1539,6 @@ class FoundationApplication implements Application {
     return this.#state === "ready" && this.#database?.isOpen === true;
   }
 
-  renderer(): Renderer | undefined {
-    return this.#renderer;
-  }
-
   async #disposeResources(): Promise<{ readonly error: unknown } | undefined> {
     // Relinquish ownership before calling any disposer, including one that
     // throws. Every acquired resource gets one attempt in dependency order.
@@ -1593,7 +1564,6 @@ class FoundationApplication implements Application {
     this.#detectorService = undefined;
     this.#httpServer = undefined;
     this.#database = undefined;
-    this.#renderer = undefined;
     let failure: { readonly error: unknown } | undefined;
     const recordFailure = (resource: string, error: unknown): void => {
       failure ??= { error };

@@ -195,8 +195,7 @@ export function registerAdminJudging(d: WebRouteDependencies) {
     {
       notice: "Evaluation saved.",
       apiPath: `/api${evaluate}/actions/save`,
-      form: judgingFormLimits,
-      maxBytes: judgingFormLimits.maxBytes,
+      ...judgingFormLimits,
       record: (params) => {
         const [latest] = service.solo(requireUuid(params.id, "evaluation")).history;
         return {

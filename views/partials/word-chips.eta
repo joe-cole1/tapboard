@@ -1,7 +1,0 @@
-<% for(const w of it.words){const n=it.picks.indexOf(w);const fromStyle=it.styleWords.includes(w);const fromRecipe=it.tinted.includes(w); %>
-<label class="taste-chip<%= fromRecipe?' taste-chip--recipe':'' %>">
-<input type="checkbox" name="word_<%= w %>" value="1"<% if(n>=0){ %> checked<% } %> /><% if(it.unranked){ %><span class="taste-chip__check" aria-hidden="true">✓</span><% }else{ %><b><%= n>=0?n+1:"" %></b><% } %>
-<span<% if(fromStyle){ %> class="taste-chip__style"<% } %>><%= w[0].toUpperCase()+w.slice(1) %></span>
-<% if(fromRecipe){ %><span class="taste-dot" aria-hidden="true"></span><span class="sr-only"> (recipe suggestion)</span><% } %>
-<% if(fromStyle){ %><span class="sr-only"> (usual for the style)</span><% } %></label>
-<% } %>

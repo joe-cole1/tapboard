@@ -135,7 +135,6 @@ void test("all cleanup attempts preserve the first failure, detach owners, and r
   assert.equal(database?.isOpen, false);
   assert.equal(app.isReady(), false);
   assert.equal(app.address(), undefined);
-  assert.equal(app.renderer(), undefined);
   assert.equal(logs.length, 8);
   assert.doesNotMatch(logs.join("\n"), /PRIVATE_|private\.invalid|stack/u);
   for (const line of logs) {
@@ -177,8 +176,8 @@ void test("startup failure survives throwing HTTP and database cleanup without r
   assert.equal(database?.isOpen, false);
 });
 
-void test("partial startup still closes the database when renderer creation and close both fail", async (context) => {
-  const failure = new Error("renderer failed");
+void test("partial startup still closes the database when the HTTP server and close both fail", async (context) => {
+  const failure = new Error("HTTP server failed");
   let closes = 0;
   const app = createApplication({
     config: config(context),
@@ -193,11 +192,8 @@ void test("partial startup still closes the database when renderer creation and 
       };
       return database;
     },
-    createRenderer: () => {
-      throw failure;
-    },
     createHttpServer: () => {
-      throw new Error("HTTP must not be created");
+      throw failure;
     },
   });
   await assert.rejects(app.start(), (error) => error === failure);
@@ -418,7 +414,6 @@ void test("Workspace startup preserves its original error even when cleanup and 
       },
       isReady: () => false,
       address: () => undefined,
-      renderer: () => undefined,
     }),
   );
   await assert.rejects(app.start(), (error) => error === original);

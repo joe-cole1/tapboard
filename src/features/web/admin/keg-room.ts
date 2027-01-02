@@ -26,12 +26,7 @@ import { boundedAdminString, safeVesselForDisplay } from "./beverage-presentatio
 import { deletionImpactSentence, fillDeletionBlockers } from "./blockers.ts";
 import { actor, requestUrl, type AdminContext } from "./context.ts";
 import { invalidForm, nullable } from "./forms.ts";
-import {
-  registerAdminAction,
-  registerAdminGet,
-  validationFieldsFor,
-  type AdminAutosaveSpec,
-} from "./http.ts";
+import { registerAdminGet, validationFieldsFor } from "./http.ts";
 import { adminTabs } from "./layout.ts";
 import { adminFillPageHref, adminFillPageQueryFromRequest } from "./list-query.ts";
 import {
@@ -43,7 +38,12 @@ import {
 } from "./presentation.ts";
 import { sendAdminShell } from "./shell.ts";
 import { safePublicTapCards } from "./tap-presentation.ts";
-import { registerFollowUpAction, registerFormAction, registerView } from "./views.ts";
+import {
+  registerAutosave,
+  registerFollowUpAction,
+  registerFormAction,
+  registerView,
+} from "./views.ts";
 
 type Form = Readonly<Record<string, string>>;
 type Params = Readonly<Record<string, string>>;
@@ -324,8 +324,7 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
   registerFormAction(
     dependencies,
     "/admin/fills/create",
-    // A refused form post goes back to the form. The page's own form keeps what was typed.
-    `${KEG_ROOM}/fills/new`,
+    KEG_ROOM,
     (form, context) => {
       fillService.createFill(
         {
@@ -335,29 +334,8 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
         },
         actor(context),
       );
-      return { path: KEG_ROOM, notice: "Filled Keg added." };
     },
-  );
-  // Pages from before the move buttons still post the whole list after a drag.
-  registerAdminAction(
-    dependencies,
-    "/admin/fills/reorder-on-deck",
-    KEG_ROOM,
-    (form, context) => {
-      const fillIds = (form.fillIds ?? "")
-        .split(",")
-        .map((value) => value.trim())
-        .filter((value) => value.length > 0);
-      if (
-        fillIds.length === 0 ||
-        fillIds.length > 200 ||
-        new Set(fillIds).size !== fillIds.length
-      ) {
-        invalidForm("On Deck order must contain each Filled Keg exactly once.");
-      }
-      fillService.reorderOnDeck({ fillIds }, actor(context));
-    },
-    "On Deck order updated.",
+    { notice: "Filled Keg added." },
   );
   registerFormAction(
     dependencies,
@@ -430,23 +408,17 @@ export function registerKegRoomMutations(dependencies: RegisterKegRoomMutationsD
     title: string,
     save: (id: string, value: boolean, context: AdminContext) => void,
   ): void => {
-    const run = (form: Form, context: AdminContext, params: Params): void => {
-      const value = form[name];
-      if (value !== "true" && value !== "false")
-        invalidForm(`Choose On or Off for the ${title} setting.`, name);
-      save(params.id!, value === "true", context);
-    };
-    const handle: AdminAutosaveSpec["handle"] = (body, context, params) => {
-      run(body as Form, context, params);
-      return {
-        resource: { [name]: body[name] === "true" },
-        revision: fillService.getFill(params.id!).updatedAt,
-      };
-    };
-    registerFormAction(dependencies, `/admin/fills/:id/${name}`, filledKegPage, run, {
-      notice: `${title} setting updated.`,
+    registerAutosave(dependencies, `/admin/fills/:id/${name}`, filledKegPage, {
       validate: checkRevision,
-      autosave: { handle, current: record, validationFields: validationFieldsFor([name]) },
+      handle: (form, context, params) => {
+        const value = form[name];
+        if (value !== "true" && value !== "false")
+          invalidForm(`Choose On or Off for the ${title} setting.`, name);
+        save(params.id!, value === "true", context);
+        return { revision: fillService.getFill(params.id!).updatedAt };
+      },
+      current: record,
+      validationFields: validationFieldsFor([name]),
     });
   };
   registerSetting("featured", "Featured", (id, featured, context) => {

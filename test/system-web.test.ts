@@ -121,32 +121,6 @@ function get(f: Fixture, path: string, browser?: AdminBrowser): Promise<Response
   });
 }
 
-/** A form of a page from before the update. PR 5 removes these. */
-function postForm(
-  f: Fixture,
-  path: string,
-  fields: Readonly<Record<string, string>>,
-  browser: AdminBrowser,
-  options: {
-    readonly origin?: string | null;
-    readonly csrf?: string | null;
-    readonly cookie?: null;
-  } = {},
-): Promise<Response> {
-  const origin = options.origin === undefined ? ORIGIN : options.origin;
-  const csrf = options.csrf === undefined ? browser.csrf : options.csrf;
-  return fetch(`${f.base}${path}`, {
-    method: "POST",
-    redirect: "manual",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      ...(options.cookie === null ? {} : { cookie: browser.cookie }),
-      ...(origin === null ? {} : { origin }),
-    },
-    body: new URLSearchParams({ ...fields, ...(csrf === null ? {} : { _csrf: csrf }) }),
-  });
-}
-
 /** An action of a page, as the console sends it. */
 function act(
   f: Fixture,
@@ -180,21 +154,6 @@ async function view<View>(f: Fixture, path: string, browser: AdminBrowser): Prom
 const system = (f: Fixture, browser: AdminBrowser) => view<SystemView>(f, "/admin/system", browser);
 const retentionView = (f: Fixture, browser: AdminBrowser) =>
   view<RetentionView>(f, "/admin/logs/retention", browser);
-
-function location(response: Response): URL {
-  assert.equal(response.status, 303);
-  const value = response.headers.get("location");
-  assert.ok(value);
-  return new URL(value, ORIGIN);
-}
-
-function assertFormRejected(response: Response, message: RegExp, page = "/admin/system"): void {
-  const redirect = location(response);
-  assert.equal(redirect.pathname, page);
-  assert.ok(redirect.searchParams.has("error"));
-  assert.equal(redirect.searchParams.has("notice"), false);
-  assert.match(redirect.searchParams.get("error") ?? "", message);
-}
 
 /** Where a saved form leads, which also has something to say. */
 async function saved(response: Promise<Response>): Promise<string> {
@@ -330,24 +289,8 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
   const auditCount = activityCount(f);
   const credential = f.auth.getCredentialStatus();
   const calculation = { fallbackFg: "1.020", servingSizeMl: "300" };
-  for (const options of [
-    { origin: null },
-    { origin: "http://other.invalid" },
-    { origin: "null" },
-    { csrf: null },
-    { csrf: "invalid" },
-    { cookie: null },
-  ]) {
-    assertFormRejected(
-      await postForm(f, "/admin/system/calculation", calculation, browser, options),
-      /authorized/u,
-      // Nobody is signed in: the sign-in page says why, and leads back.
-      options.cookie === null ? "/admin/login" : "/admin/system",
-    );
-    assert.deepEqual(settings(f), baseline);
-    assert.equal(activityCount(f), auditCount);
-  }
   for (const [headers, status] of [
+    [{ origin: "" }, 403],
     [{ origin: "http://other.invalid" }, 403],
     [{ origin: "null" }, 403],
     [{ "x-csrf-token": "" }, 403],
@@ -357,37 +300,6 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     await refused(act(f, "system/actions/calculation", calculation, browser, headers), status);
     assert.deepEqual(settings(f), baseline);
     assert.equal(activityCount(f), auditCount);
-  }
-  const attempts: readonly [string, Record<string, string>, string?][] = [
-    ["/admin/system/calculation", calculation],
-    [
-      "/admin/logs/retention",
-      {
-        activityDays: "14",
-        rawSeconds: "300",
-        receiptSeconds: "3600",
-        reconnectSeconds: "60",
-        outboxDays: "7",
-      },
-      "/admin/logs/retention",
-    ],
-    [
-      "/admin/system/session-policy",
-      { inactivityMinutes: "30", absoluteMinutes: "60", expectedRevision: "0" },
-    ],
-    [`/admin/logs/sessions/${other.id}/revoke`, { confirm: "revoke" }, "/admin/logs/sessions"],
-  ];
-  for (const [path, fields, page] of attempts) {
-    assertFormRejected(
-      await postForm(f, path, { ...fields, unsupported: "must-not-be-used" }, browser),
-      /unsupported field/u,
-      page,
-    );
-    assert.deepEqual(settings(f), baseline);
-    assert.equal(activityCount(f), auditCount);
-    assert.deepEqual(f.auth.getCredentialStatus(), credential);
-    assert.ok(f.auth.validateSession(browser.token));
-    assert.ok(f.auth.validateSession(other.token));
   }
   await refused(
     act(
@@ -413,7 +325,17 @@ void test("System rejects Origin/CSRF failures and unsupported form fields witho
     assert.deepEqual(f.auth.getCredentialStatus(), credential);
   }
   // A PIN is never taken as a plain form, which could end up in an address or a log.
-  assert.equal((await postForm(f, "/admin/system/pin", pin, browser)).status, 404);
+  const form = await fetch(`${f.base}/admin/system/pin`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      cookie: browser.cookie,
+      origin: ORIGIN,
+    },
+    body: new URLSearchParams({ ...pin, _csrf: browser.csrf }),
+  });
+  assert.equal(form.status, 410);
+  assert.deepEqual(f.auth.getCredentialStatus(), credential);
 });
 
 void test("invalid retention horizons reject every setting atomically while valid saves persist", async (context) => {

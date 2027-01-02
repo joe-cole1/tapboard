@@ -154,23 +154,6 @@ export function displayColourPicker(input: {
   };
 }
 
-/** The picker's part of a live-save answer, so the page can redraw it without a reload. */
-export function colourPickerResource(detail: BeverageDetailResult): Record<string, unknown> {
-  const effective = detail.effectivePresentation;
-  const overrides = detail.presentationOverrides;
-  const linked = detail.beverage.ownershipType === "brewfather";
-  return {
-    // No SRM selects nothing, as the page renders it.
-    srm: effective.srm === null ? "" : srmChoice(effective.srm),
-    srmExact: effective.srm ?? "",
-    resolvedColor: beverageDisplayColor(effective),
-    colourOverridden: linked
-      ? overrides?.overrideDisplayColorPresent === true
-      : safeColorForDisplay(effective.displayColor) !== null,
-    srmOverridden: linked && overrides?.overrideSrmPresent === true,
-  };
-}
-
 export function safeVesselForDisplay(value: unknown): string | null {
   return typeof value === "string" && (VESSEL_IDS as readonly string[]).includes(value)
     ? value

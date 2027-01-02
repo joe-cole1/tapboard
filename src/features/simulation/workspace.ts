@@ -4,7 +4,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Application, CreateApplicationOptions } from "../../application.ts";
 import { loadConfig, simulationDatabasePath, type ApplicationConfig } from "../../config.ts";
-import { createRenderer, type Renderer } from "../../infrastructure/rendering/renderer.ts";
 import { Router } from "../../infrastructure/http/router.ts";
 import { HttpServer, type HttpServerAddress } from "../../infrastructure/http/server.ts";
 import { sendHttpError, sendJson } from "../../infrastructure/http/error-mapper.ts";
@@ -13,7 +12,6 @@ import { ApplicationError } from "../../shared/errors.ts";
 import { createLogger, type Logger } from "../../infrastructure/logging.ts";
 import { requireAdminMutation } from "../admin-api/guards.ts";
 import type { SessionMaterial } from "../auth/service.ts";
-import { displayStylesheetHref } from "../display/palette.ts";
 import { readSettings, setEnabled, bumpRevision } from "./repository.ts";
 import { seedSimulation } from "./seed.ts";
 import { SimulationRunner } from "./runner.ts";
@@ -76,7 +74,6 @@ export class WorkspaceApplication implements Application, SimulationController {
     this.#primary = factory(
       {
         ...this.#options,
-        createRenderer: () => this.#renderer(false),
         createHttpServer: (serverOptions) => {
           this.#liveRouter = serverOptions.router;
           const wrapped = {
@@ -106,40 +103,6 @@ export class WorkspaceApplication implements Application, SimulationController {
         },
       },
     );
-  }
-
-  #renderer(simulation: boolean): Renderer {
-    const renderer = this.#options.createRenderer?.() ?? createRenderer();
-    return {
-      render: (view, data) => {
-        const workspace = {
-          enabled: simulation,
-          revision: this.#context.getStore()?.revision ?? this.#revision,
-          changing: this.#changing,
-        };
-        const service = simulation ? this.#simulation : this.#live;
-        const display = service?.displayService.getSettings();
-        const page = typeof data.page === "object" && data.page !== null ? data.page : {};
-        return renderer.render(view, {
-          ...data,
-          workspace,
-          page: {
-            ...(display
-              ? {
-                  siteName: display.tapboardName,
-                  displayStylesheetHref: displayStylesheetHref(
-                    display.theme,
-                    display.accent,
-                    display.font,
-                  ),
-                }
-              : {}),
-            ...page,
-            workspace,
-          },
-        });
-      },
-    };
   }
 
   start(): Promise<HttpServerAddress> {
@@ -239,7 +202,7 @@ export class WorkspaceApplication implements Application, SimulationController {
         const simulation = this.#enabled && !machine && path !== "/healthz";
         if (
           simulation &&
-          ((/^(?:\/api)?\/admin\/connections(?:\/|$)/u.test(path) &&
+          ((/^\/api\/admin\/connections(?:\/|$)/u.test(path) &&
             request.method !== "GET" &&
             // These only answer what the form would do; saving it is refused.
             !/^\/api\/admin\/connections\/[^/]+\/(?:mapping\/actions\/(?:preview|load)|format\/actions\/preview)$/u.test(
@@ -432,7 +395,6 @@ export class WorkspaceApplication implements Application, SimulationController {
       {
         ...this.#options,
         config,
-        createRenderer: () => this.#renderer(true),
         createHttpServer: (serverOptions) => {
           this.#simulationRouter = serverOptions.router;
           return {
@@ -580,8 +542,5 @@ export class WorkspaceApplication implements Application, SimulationController {
   }
   isReady(): boolean {
     return this.#primary.isReady() && (!this.#enabled || this.#simulationApp?.isReady() === true);
-  }
-  renderer(): Renderer | undefined {
-    return this.#enabled ? this.#simulationApp?.renderer() : this.#primary.renderer();
   }
 }

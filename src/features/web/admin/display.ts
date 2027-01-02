@@ -31,7 +31,7 @@ import {
 } from "./http.ts";
 import { sendAdminShell } from "./shell.ts";
 import { previewSampleCard } from "./tap-presentation.ts";
-import { registerFormAction, registerView, requireViewSession } from "./views.ts";
+import { registerAutosave, registerFormAction, registerView, requireViewSession } from "./views.ts";
 
 const DISPLAY = "/admin/display";
 const SHARED = `${DISPLAY}/shared`;
@@ -113,17 +113,9 @@ function tapOrder({ tapService }: WebRouteDependencies): DefaultThemeView["tapOr
   };
 }
 
-/**
- * The page's own saves name the revision `updatedAt`, as every form of the console does. Pages
- * from before it still send `expectedRevision`.
- */
-const revisionOf = (form: Readonly<Record<string, string>>): number =>
-  Number(form.updatedAt ?? form.expectedRevision);
-
 export function registerDisplayMutations(dependencies: WebRouteDependencies): void {
   const sharedFields = [
     "updatedAt",
-    "expectedRevision",
     "tapboardName",
     "theme",
     "font",
@@ -131,7 +123,6 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
     "accentCustom",
     "layoutMode",
   ];
-  /** The Default theme form's save, shared by the form post and the live save. */
   const saveShared = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     if (!form.tapboardName?.trim()) invalidForm("Enter a Tapboard name.", "tapboardName");
     // The Custom choice posts accent=custom plus the colour picker's #rrggbb.
@@ -139,11 +130,11 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
     if (form.accent === "custom" && !/^#[0-9a-f]{6}$/u.test(accent ?? ""))
       invalidForm("Choose a custom color as #rrggbb.", "accentCustom");
     // Units and serving temperature live on the System page; keep their current values.
-    // expectedRevision still rejects the save if either changed meanwhile.
+    // The revision still rejects the save if either changed meanwhile.
     const current = dependencies.displayService.getSettings();
     return dependencies.displayService.updateSettings(
       {
-        expectedRevision: revisionOf(form),
+        expectedRevision: Number(form.updatedAt),
         tapboardName: form.tapboardName,
         theme: form.theme,
         font: form.font,
@@ -156,45 +147,24 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
       actor(context),
     );
   };
-  registerFormAction(
-    dependencies,
-    "/admin/display/shared",
-    SHARED,
-    (form, context) => {
-      saveShared(form, context);
+  registerAutosave(dependencies, "/admin/display/shared", SHARED, {
+    // The display service checks the revision, so a stale one (a Units save on System counts)
+    // answers 409.
+    handle: (form, context) => saveShared(autosaveFieldStrings(form, sharedFields), context),
+    current: () => {
+      const current = dependencies.displayService.getSettings();
+      return { current: safeDisplayResource(current), revision: current.revision };
     },
-    {
-      notice: "Default theme saved.",
-      autosave: {
-        // The display service checks the revision, so a stale one (a Units save on System
-        // counts) answers 409.
-        handle: (body, context) => {
-          const fields = autosaveFieldStrings(body, sharedFields);
-          const updated = saveShared(fields, context);
-          return { resource: safeDisplayResource(updated), revision: updated.revision };
-        },
-        current: () => {
-          const current = dependencies.displayService.getSettings();
-          return { current: safeDisplayResource(current), revision: current.revision };
-        },
-        validationFields: validationFieldsFor(sharedFields),
-      },
-    },
-  );
+    validationFields: validationFieldsFor(sharedFields),
+  });
   // Units, serving temperature and the time zone are edited on the System page but stored
   // with the display settings; every other field keeps its current value.
-  const unitsFields = [
-    "updatedAt",
-    "expectedDisplayRevision",
-    "unitSystem",
-    "showServingTemperature",
-    "timeZone",
-  ];
+  const unitsFields = ["updatedAt", "unitSystem", "showServingTemperature", "timeZone"];
   const saveUnits = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     const current = dependencies.displayService.getSettings();
     return dependencies.displayService.updateSettings(
       {
-        expectedRevision: Number(form.updatedAt ?? form.expectedDisplayRevision),
+        expectedRevision: Number(form.updatedAt),
         tapboardName: current.tapboardName,
         theme: current.theme,
         font: current.font,
@@ -202,47 +172,28 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
         unitSystem: form.unitSystem,
         showServingTemperature: form.showServingTemperature === "true",
         layoutMode: current.layoutMode,
-        // A System page opened before this field existed posts none; keep the saved zone.
         timeZone: form.timeZone ?? current.timeZone,
       },
       actor(context),
     );
   };
-  const unitsView = (settings: ReturnType<typeof dependencies.displayService.getSettings>) => ({
-    unitSystem: settings.unitSystem,
-    showServingTemperature: settings.showServingTemperature,
-    timeZone: settings.timeZone,
+  registerAutosave(dependencies, "/admin/system/units", "/admin/system", {
+    // The display service checks the revision, so a stale one (a Default theme save counts)
+    // answers 409.
+    handle: (form, context) => {
+      const fields = autosaveFieldStrings(form, unitsFields);
+      requiredAutosaveField(fields, "updatedAt");
+      return saveUnits(fields, context);
+    },
+    current: () => {
+      const { unitSystem, showServingTemperature, timeZone, revision } =
+        dependencies.displayService.getSettings();
+      return { current: { unitSystem, showServingTemperature, timeZone }, revision };
+    },
+    validationFields: validationFieldsFor(unitsFields),
   });
-  registerFormAction(
-    dependencies,
-    "/admin/system/units",
-    "/admin/system",
-    (form, context) => {
-      saveUnits(form, context);
-    },
-    {
-      notice: "Units and time zone saved.",
-      autosave: {
-        // The display service checks the revision, so a stale one (a Default theme save counts)
-        // answers 409.
-        handle: (body, context) => {
-          const fields = autosaveFieldStrings(body, unitsFields);
-          if (fields.updatedAt === undefined)
-            requiredAutosaveField(fields, "expectedDisplayRevision");
-          const updated = saveUnits(fields, context);
-          return { resource: unitsView(updated), revision: updated.revision };
-        },
-        current: () => {
-          const current = dependencies.displayService.getSettings();
-          return { current: unitsView(current), revision: current.revision };
-        },
-        validationFields: validationFieldsFor(unitsFields),
-      },
-    },
-  );
   const tapCardFields = [
     "updatedAt",
-    "expectedRevision",
     "showAbv",
     "showIbu",
     "showOg",
@@ -254,7 +205,7 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
   const saveTapCard = (form: Readonly<Record<string, string>>, context: AdminContext) =>
     dependencies.displayService.updateTapCardSettings(
       {
-        expectedRevision: revisionOf(form),
+        expectedRevision: Number(form.updatedAt),
         showAbv: form.showAbv === "true",
         showIbu: form.showIbu === "true",
         showOg: form.showOg === "true",
@@ -264,33 +215,17 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
       },
       actor(context),
     );
-  registerFormAction(
-    dependencies,
-    "/admin/display/tap-card",
-    SHARED,
-    (form, context) => {
-      saveTapCard(form, context);
+  registerAutosave(dependencies, "/admin/display/tap-card", SHARED, {
+    // The display service checks this form's own revision, so a stale one answers 409.
+    handle: (form, context) => saveTapCard(autosaveFieldStrings(form, tapCardFields), context),
+    current: () => {
+      const current = dependencies.displayService.getTapCardSettings();
+      return { current: safeTapCardResource(current), revision: current.revision };
     },
-    {
-      notice: "Tap cards saved.",
-      autosave: {
-        // The display service checks this form's own revision, so a stale one answers 409.
-        handle: (body, context) => {
-          const fields = autosaveFieldStrings(body, tapCardFields);
-          const updated = saveTapCard(fields, context);
-          return { resource: safeTapCardResource(updated), revision: updated.revision };
-        },
-        current: () => {
-          const current = dependencies.displayService.getTapCardSettings();
-          return { current: safeTapCardResource(current), revision: current.revision };
-        },
-        validationFields: validationFieldsFor(tapCardFields),
-      },
-    },
-  );
+    validationFields: validationFieldsFor(tapCardFields),
+  });
   const bottomLineFields = [
     "updatedAt",
-    "expectedRevision",
     "showOnDeck",
     "showConditioning",
     "showColdCrashing",
@@ -299,7 +234,7 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
   const saveBottomLine = (form: Readonly<Record<string, string>>, context: AdminContext) =>
     dependencies.displayService.updateBottomLineSettings(
       {
-        expectedRevision: revisionOf(form),
+        expectedRevision: Number(form.updatedAt),
         showOnDeck: form.showOnDeck === "true",
         showConditioning: form.showConditioning === "true",
         showColdCrashing: form.showColdCrashing === "true",
@@ -307,29 +242,15 @@ export function registerDisplayMutations(dependencies: WebRouteDependencies): vo
       },
       actor(context),
     );
-  registerFormAction(
-    dependencies,
-    "/admin/display/bottom-line",
-    SHARED,
-    (form, context) => {
-      saveBottomLine(form, context);
+  registerAutosave(dependencies, "/admin/display/bottom-line", SHARED, {
+    handle: (form, context) =>
+      saveBottomLine(autosaveFieldStrings(form, bottomLineFields), context),
+    current: () => {
+      const current = dependencies.displayService.getBottomLineSettings();
+      return { current: safeBottomLineResource(current), revision: current.revision };
     },
-    {
-      notice: "Bottom line saved.",
-      autosave: {
-        handle: (body, context) => {
-          const fields = autosaveFieldStrings(body, bottomLineFields);
-          const updated = saveBottomLine(fields, context);
-          return { resource: safeBottomLineResource(updated), revision: updated.revision };
-        },
-        current: () => {
-          const current = dependencies.displayService.getBottomLineSettings();
-          return { current: safeBottomLineResource(current), revision: current.revision };
-        },
-        validationFields: validationFieldsFor(bottomLineFields),
-      },
-    },
-  );
+    validationFields: validationFieldsFor(bottomLineFields),
+  });
   registerFormAction(
     dependencies,
     `${DISPLAY}/tap-order`,

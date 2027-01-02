@@ -1,11 +1,11 @@
 import type { ServerResponse } from "node:http";
-import { redirect, sendHtml, wantsPage } from "../../../infrastructure/http/html.ts";
+import { isOldForm } from "../../../infrastructure/http/form.ts";
+import { redirect, wantsPage } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
-import { displayStylesheetHref, displayThemeColors } from "../../display/palette.ts";
 import { adminContext, signInLocation } from "./context.ts";
 import { sendAdminShell, type AdminShellDependencies } from "./shell.ts";
 import { showPartyPage } from "../party-routes.ts";
-import { renderNotFound } from "../shell.ts";
+import { sendNotFound, sendOldForm } from "../shell.ts";
 import type { RegisterAdminNotFoundDependencies } from "../contracts.ts";
 
 export function renderAdminNotFound(
@@ -17,25 +17,18 @@ export function renderAdminNotFound(
 
 export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDependencies): void {
   dependencies.router.setNotFoundHandler((request, response, pathname) => {
+    if (isOldForm(request, pathname)) {
+      sendOldForm(dependencies, response);
+      return;
+    }
     if (pathname.startsWith("/party/")) {
       showPartyPage(dependencies, response, 404, "Party link not found");
       return;
     }
-    if (!pathname.startsWith("/admin/")) {
+    // Only a page leads to the sign-in page. A save that did would look accepted to its sender.
+    if (!pathname.startsWith("/admin/") || request.method === "POST") {
       if (wantsPage(request, pathname)) {
-        const display = dependencies.dashboardService.getDisplayDefaults();
-        const { theme, accent, font } = display;
-        sendHtml(
-          response,
-          404,
-          renderNotFound({
-            siteName: dependencies.dashboardService.getHeader().tapboardName,
-            display,
-            themeColors: displayThemeColors(theme),
-            stylesheet: displayStylesheetHref(theme, accent, font),
-            simulation: dependencies.publicShell?.workspace === "simulation",
-          }),
-        );
+        sendNotFound(dependencies, response);
         return;
       }
       throw new ApplicationError({

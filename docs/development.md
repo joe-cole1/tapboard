@@ -218,8 +218,8 @@ Live discussion is deferred to the post-Preact `v3.1.0` release. The domain impl
 normalized discussion tables and draft workflow tests remain available. Before enabling
 the release gate in `src/features/judging/lifecycle.ts`, complete these items.
 
-- [ ] Build the guest's and Admin's discussion controls in Preact. The old ones were removed with
-      the Eta pages. Commit `6e9ea9b` still has the guest's, in `public/js/judging-party.js` and
+- [ ] Build the guest's and Admin's discussion controls in Preact. Commit `6e9ea9b` still has
+      the guest's old ones, in `public/js/judging-party.js` and
       `views/partials/judging-discussion.eta`. Use protected routes and visibility-aware polling. Keep the static warning usable on its own.
 - [ ] Scope two-judge consent to a single beverage and active round. Remove carry-over.
       Lock the initial score while consent is active and allow pre-peer withdrawal to reset

@@ -265,7 +265,6 @@ void test("Admin tasting names the field of each refused answer and stores nothi
   const admin = await adminApp(ctx, db);
   const f = await fields(admin, root + "/taste?start=1");
   const note = "é".repeat(1000);
-  const post = root + "/tastings";
   // Every word and a full UTF-8 note still fit in one save, so the refusal is about the words.
   const full = {
     ...f,
@@ -288,10 +287,6 @@ void test("Admin tasting names the field of each refused answer and stores nothi
     /2,000 bytes/u,
   );
   await errors({ ...f, body: "5" });
-  // An older page's form post goes to Flavor with the same message.
-  assert.match(await admin.postForm(post, full), /\/flavor\?error=.*three/u);
-  assert.match(await admin.postForm(post, { ...f, body: "5" }), /error=/u);
-  assert.match(await admin.postForm(post, { ...f, body: "1", _csrf: "bad" }), /error=/u);
   assert.equal(new TastingRepository(db).count(), 0);
 });
 
@@ -723,7 +718,7 @@ void test("two lines share answers and keep their keg context, reminder and priv
   assert.equal(data.page, "story");
   assert.equal(data.story?.flavorProfile?.estimated, true);
 });
-void test("a deleted beverage renders the Admin 404, while cider only offers three bars", async (ctx) => {
+void test("a deleted beverage is not found, while cider only offers three bars", async (ctx) => {
   const db = openDatabase(":memory:");
   const { beverage } = createBeverageService(db).createCustomBeverage({
     name: "Cider",
@@ -736,13 +731,6 @@ void test("a deleted beverage renders the Admin 404, while cider only offers thr
   const f = tasteFields(form);
   await admin.post(root + "/tastings", { ...f, body: "1" });
   db.prepare("DELETE FROM beverages WHERE id=?").run(beverage.id);
-  // An older page's form post leads to the beverage's page, which says that it is gone.
-  const missing = await admin.api(
-    "GET",
-    await admin.postForm(root + "/tastings", { ...f, body: "1" }),
-  );
-  assert.equal(missing.status, 404);
-  assert.match(missing.body, /Page not found/u);
   assert.equal((await refused(admin, root, { ...f, body: "1" })).status, 404);
   for (const tab of ["", "/flavor", "/taste"])
     assert.equal((await admin.api("GET", `/api${root}/view${tab}`)).status, 404, tab);

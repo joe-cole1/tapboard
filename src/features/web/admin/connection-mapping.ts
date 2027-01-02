@@ -284,10 +284,7 @@ export function mappingDetail(
 
 const byLabel = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 /** Five fields and an answer a row, plus the ones around them; escaping can triple a field name. */
-const MAPPING_FORM = {
-  form: { maxBytes: 65_536, maxFields: 6 * MAX_MAPPING_ROWS + 10 },
-  maxBytes: 65_536,
-};
+const MAPPING_FORM = { maxBytes: 65_536, maxFields: 6 * MAX_MAPPING_ROWS + 10 };
 
 function rowsFromForm(form: Readonly<Record<string, string>>): readonly MappingFormRow[] {
   return Array.from({ length: MAX_MAPPING_ROWS }, (_, index) => index)

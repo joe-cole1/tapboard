@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { readClientBuild } from "../src/infrastructure/http/vite-manifest.ts";
-import { renderNotFound, renderShell, shellAssets } from "../src/features/web/shell.ts";
+import { renderPlainPage, renderShell, shellAssets } from "../src/features/web/shell.ts";
 import type { Bootstrap, PublicPage } from "../src/shared/web/bootstrap.ts";
 import type { PublicDisplayDefaultsView } from "../src/shared/web/dashboard.ts";
 import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
@@ -90,7 +90,15 @@ void test("no page the server writes holds an inline style or script of its own"
   for (const simulation of [false, true]) {
     const workspace = simulation ? "simulation" : "live";
     const documents = [
-      renderNotFound({ siteName: "Test", display, stylesheet, themeColors, simulation }),
+      renderPlainPage({
+        title: "T",
+        text: "t",
+        siteName: "Test",
+        display,
+        stylesheet,
+        themeColors,
+        simulation,
+      }),
       shell(workspace, { page: "dashboard", dashboard: { sharedDisplay: display } }),
       shell(workspace, { page: "story", sharedDisplay: display }),
       ...pages.map((page) => shell(workspace, { page })),

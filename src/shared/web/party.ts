@@ -52,7 +52,6 @@ export interface PartyComparison {
 
 export interface CasualPage {
   readonly title: string;
-  readonly error?: string | null;
   readonly form?: CasualForm;
   readonly predictions?: boolean;
   readonly style?: { readonly name: string; readonly source: string } | undefined;
@@ -66,7 +65,6 @@ export interface CasualPage {
 export type EntryView = ReturnType<typeof entryView>;
 
 export interface JudgeEditor {
-  readonly fields: Readonly<Record<string, string>>;
   readonly entry: EntryView;
   readonly scoring: (typeof SCORESHEETS)[keyof typeof SCORESHEETS];
   readonly judge: Pick<JudgeProfile, "displayName" | "status"> | undefined;

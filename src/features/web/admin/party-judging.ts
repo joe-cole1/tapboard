@@ -323,8 +323,7 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     },
     {
       apiPath: actionPath("score"),
-      form: judgingFormLimits,
-      maxBytes: judgingFormLimits.maxBytes,
+      ...judgingFormLimits,
       record: (params) => {
         const { hostRevision } = party.host(partyId(params));
         return {
@@ -406,7 +405,7 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     },
     {
       apiPath: actionPath("control"),
-      form: { maxBytes: 6000, maxFields: 10 },
+      maxFields: 10,
       record: (params) => {
         const { version, ...current } = party.status(partyId(params));
         return { current, revision: version ?? "" };

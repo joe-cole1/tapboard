@@ -89,7 +89,7 @@ const STATE_SAMPLES = [
   { value: "equipment", label: "Equipment" },
 ] as const satisfies readonly { readonly value: SampleName; readonly label: string }[];
 
-const FORM = { form: { maxBytes: 65_536, maxFields: 400 }, maxBytes: 65_536 } as const;
+const FORM = { maxBytes: 65_536, maxFields: 400 } as const;
 
 // --- What a connection's page says about them ---
 

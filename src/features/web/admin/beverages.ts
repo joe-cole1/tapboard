@@ -20,14 +20,9 @@ import type {
   RecipeFileView,
 } from "../../../shared/web/admin-beverages.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
-import {
-  registerAdminGet,
-  autosaveFieldStrings,
-  validationFieldsFor,
-  type AdminAutosaveSpec,
-} from "./http.ts";
+import { registerAdminGet, autosaveFieldStrings, validationFieldsFor } from "./http.ts";
 import { sendAdminShell } from "./shell.ts";
-import { registerFormAction, registerView } from "./views.ts";
+import { registerAutosave, registerFormAction, registerView } from "./views.ts";
 import { filterForm } from "./presentation.ts";
 import {
   adminBeverageListItem,
@@ -35,7 +30,6 @@ import {
   adminBrewingList,
   adminRecipeChoice,
   BEVERAGE_TYPE_OPTIONS,
-  colourPickerResource,
   displayColourPicker,
   fillGlassOptions,
   vesselFromForm,
@@ -223,90 +217,33 @@ export function registerBeverageMutations(
   type BeverageParams = Readonly<Record<string, string>>;
   const tabPath = (tab: BeverageTab) => (params: BeverageParams) =>
     beveragePagePath(params.id ?? "", tab);
-  /**
-   * Live save for a Beverage form whose service checks no revision: runs the form post's own
-   * `save` on the posted fields, then answers with the Beverage's current revision, so every
-   * live form on the page keeps the newest one.
-   */
-  const beverageAutosave = (
-    fields: readonly string[],
-    save: (form: BeverageForm, context: AdminContext, params: BeverageParams) => void,
-    maxBytes?: number,
-  ): AdminAutosaveSpec => ({
-    handle: (body, context, params) => {
-      save(autosaveFieldStrings(body, fields), context, params);
-      return {
-        resource: {},
-        revision: dependencies.beverageService.getBeverage(params.id!).beverage.updatedAt,
-      };
-    },
-    current: record,
-    validationFields: validationFieldsFor(fields),
-    ...(maxBytes === undefined ? {} : { maxBytes }),
-  });
   const record = (params: BeverageParams) => {
     const detail = dependencies.beverageService.getBeverage(params.id!);
     return { current: safeBeverageCurrent(detail), revision: detail.beverage.updatedAt };
   };
-  const saveRecipe = (form: BeverageForm, context: AdminContext, params: BeverageParams) => {
-    const expectedUpdatedAt = validateExpectedUpdatedAt(form.updatedAt, "updatedAt");
-    const input = validateUpdateCustomBeverageInput({ recipe: recipeFromForm(form) });
-    dependencies.beverageService.updateCustomBeverage(
-      params.id!,
-      expectedUpdatedAt,
-      input,
-      actor(context),
-    );
-  };
-
-  registerFormAction(
-    dependencies,
-    "/admin/beverages/:id/presentation",
-    tabPath("presentation"),
-    (form, context, params) => {
-      const fields = withPickerModes(form);
+  registerAutosave(dependencies, "/admin/beverages/:id/presentation", tabPath("presentation"), {
+    handle: (form, context, params) => {
+      const fields = withPickerModes(
+        autosaveFieldStrings(form, [...AUTOSAVE_OVERRIDE_FIELDS, "srmExact"]),
+      );
       const expectedUpdatedAt = validateExpectedUpdatedAt(fields.updatedAt, "updatedAt");
       const input = validateUpdatePresentationOverridesInput(presentationOverridesFromForm(fields));
-      dependencies.beverageService.updatePresentation(
+      const updated = dependencies.beverageService.updatePresentation(
         params.id!,
         expectedUpdatedAt,
         input,
         actor(context),
       );
+      return { revision: updated.beverage.updatedAt };
     },
-    {
-      notice: "Saved for this beverage.",
-      autosave: {
-        handle: (body, context, params) => {
-          const fields = withPickerModes(
-            autosaveFieldStrings(body, [...AUTOSAVE_OVERRIDE_FIELDS, "srmExact"]),
-          );
-          const expectedUpdatedAt = validateExpectedUpdatedAt(fields.updatedAt, "updatedAt");
-          const input = validateUpdatePresentationOverridesInput(
-            presentationOverridesFromForm(fields),
-          );
-          const updated = dependencies.beverageService.updatePresentation(
-            params.id!,
-            expectedUpdatedAt,
-            input,
-            actor(context),
-          );
-          return {
-            resource: { ...safeBrewfatherResource(updated), ...colourPickerResource(updated) },
-            revision: updated.beverage.updatedAt,
-          };
-        },
-        current: record,
-        validationFields: validationFieldsFor(AUTOSAVE_OVERRIDE_FIELDS),
-      },
-    },
-  );
+    current: record,
+    validationFields: validationFieldsFor(AUTOSAVE_OVERRIDE_FIELDS),
+  });
 
   registerFormAction(
     dependencies,
     "/admin/beverages/create",
-    // A refused form post goes back to the form. The page's own form keeps what was typed.
-    "/admin/beverages/new",
+    "/admin/beverages",
     (posted, context) => {
       const form = withPickedSrm(posted);
       const input = validateCreateCustomBeverageInput({
@@ -345,7 +282,7 @@ export function registerBeverageMutations(
     },
     { notice: "Filled Keg added." },
   );
-  registerFormAction(
+  registerAutosave(
     dependencies,
     "/admin/beverages/:id/update",
     // Info and Presentation both post here; each form returns to its own tab.
@@ -356,55 +293,30 @@ export function registerBeverageMutations(
           ? "presentation"
           : "info",
       ),
-    (posted, context, params) => {
-      // Each form posts only its own fields; the rest of the Beverage stays as it is.
-      const form = withPickedSrm(posted);
-      const expectedUpdatedAt = validateExpectedUpdatedAt(form.updatedAt, "updatedAt");
-      const input = validateUpdateCustomBeverageInput({
-        ...customBeverageAutosaveInput(form),
-        ...(form.recipeJson !== undefined ? { recipe: recipeFromForm(form) } : {}),
-      });
-      dependencies.beverageService.updateCustomBeverage(
-        params.id!,
-        expectedUpdatedAt,
-        input,
-        actor(context),
-      );
-    },
     {
-      notice: "Beverage updated.",
-      autosave: {
-        handle: (body, context, params) => {
-          const fields = withPickedSrm(
-            autosaveFieldStrings(body, ["updatedAt", ...AUTOSAVE_BEVERAGE_FIELDS, "srmExact"]),
-          );
-          const expectedUpdatedAt = validateExpectedUpdatedAt(fields.updatedAt, "updatedAt");
-          const input = validateUpdateCustomBeverageInput(customBeverageAutosaveInput(fields));
-          const updated = dependencies.beverageService.updateCustomBeverage(
-            params.id!,
-            expectedUpdatedAt,
-            input,
-            actor(context),
-          );
-          return {
-            resource: { ...safeCustomBeverageResource(updated), ...colourPickerResource(updated) },
-            revision: updated.beverage.updatedAt,
-          };
-        },
-        current: record,
-        validationFields: validationFieldsFor([
-          "updatedAt",
-          ...AUTOSAVE_BEVERAGE_FIELDS,
-          "srmExact",
-        ]),
+      // Each form posts only its own fields; the rest of the Beverage stays as it is.
+      handle: (form, context, params) => {
+        const fields = withPickedSrm(
+          autosaveFieldStrings(form, ["updatedAt", ...AUTOSAVE_BEVERAGE_FIELDS, "srmExact"]),
+        );
+        const expectedUpdatedAt = validateExpectedUpdatedAt(fields.updatedAt, "updatedAt");
+        const input = validateUpdateCustomBeverageInput(customBeverageAutosaveInput(fields));
+        const updated = dependencies.beverageService.updateCustomBeverage(
+          params.id!,
+          expectedUpdatedAt,
+          input,
+          actor(context),
+        );
+        return { revision: updated.beverage.updatedAt };
       },
+      current: record,
+      validationFields: validationFieldsFor(["updatedAt", ...AUTOSAVE_BEVERAGE_FIELDS, "srmExact"]),
     },
   );
   registerFormAction(
     dependencies,
     "/admin/beverages/:id/delete",
-    // A refused deletion stays on the Delete tab; a deleted Beverage returns to the list.
-    tabPath("delete"),
+    "/admin/beverages",
     (form, context, params) => {
       if (form.confirmationName === undefined || form.confirmationName.trim() === "") {
         invalidForm("Type the beverage's name exactly as shown to delete it.", "confirmationName");
@@ -416,21 +328,29 @@ export function registerBeverageMutations(
         ...(reason === undefined ? {} : { reason }),
       });
       dependencies.beverageService.deleteBeverage(params.id!, input, actor(context));
-      return { path: "/admin/beverages", notice: "Beverage deleted." };
     },
-    { record },
+    { notice: "Beverage deleted.", record },
   );
-  registerFormAction(dependencies, "/admin/beverages/:id/recipe", tabPath("recipe"), saveRecipe, {
-    notice: "Custom recipe saved.",
-    form: { maxFields: 3, maxBytes: 3_000_000 },
-    // JSON escaping grows the recipe text, so its live save takes the largest JSON body.
-    autosave: beverageAutosave(["updatedAt", "recipeJson"], saveRecipe, MAX_BATCH_JSON_BODY_BYTES),
+  registerAutosave(dependencies, "/admin/beverages/:id/recipe", tabPath("recipe"), {
+    maxFields: 3,
+    // JSON escaping grows the recipe text, so its save takes the largest JSON body.
+    maxBytes: MAX_BATCH_JSON_BODY_BYTES,
+    handle: (form, context, params) => {
+      const expectedUpdatedAt = validateExpectedUpdatedAt(form.updatedAt, "updatedAt");
+      const input = validateUpdateCustomBeverageInput({ recipe: recipeFromForm(form) });
+      const updated = dependencies.beverageService.updateCustomBeverage(
+        params.id!,
+        expectedUpdatedAt,
+        input,
+        actor(context),
+      );
+      return { revision: updated.beverage.updatedAt };
+    },
+    current: record,
+    validationFields: validationFieldsFor(["updatedAt", "recipeJson"]),
   });
-  // Encoding grows the file text: a form post can triple it, and JSON can double it.
-  const recipeFileLimits = {
-    form: { maxFields: 2, maxBytes: 3 * MAX_RECIPE_FILE_BYTES + 1_024 },
-    maxBytes: 2 * MAX_RECIPE_FILE_BYTES + 1_024,
-  };
+  // JSON escaping can double the file's text.
+  const recipeFileLimits = { maxFields: 2, maxBytes: 2 * MAX_RECIPE_FILE_BYTES + 1_024 };
   registerFormAction(
     dependencies,
     "/admin/beverages/from-file",
@@ -464,7 +384,7 @@ export function registerBeverageMutations(
         ? { path: beveragePagePath(added[0]!, "info"), notice: "Beverage added." }
         : { path: "/admin/beverages", notice: `${added.length} beverages added.` };
     },
-    { form: { maxFields: MAX_RECIPES_PER_FILE + 2 } },
+    { maxFields: MAX_RECIPES_PER_FILE + 2 },
   );
   registerFormAction(
     dependencies,
@@ -519,20 +439,20 @@ export function registerBeverageMutations(
         : { notice: `${added.length} batches added.` };
     },
     {
-      form: { maxFields: 2 * MAX_CANDIDATES_SHOWN + 1, maxBytes: 512 * 1_024 },
+      maxFields: 2 * MAX_CANDIDATES_SHOWN + 1,
       maxBytes: MAX_BATCH_JSON_BODY_BYTES,
     },
   );
   // The stage form keeps its own revision, apart from the Beverage's. Every form of the pages names
-  // its record's revision `updatedAt`; older pages still send `brewingRevision`.
-  const brewingFields = ["updatedAt", "brewingRevision", "hidden", "mystery", "stage", "since"];
+  // its record's revision `updatedAt`.
+  const brewingFields = ["updatedAt", "hidden", "mystery", "stage", "since"];
   const saveBrewing = (form: BeverageForm, context: AdminContext, params: BeverageParams) => {
     const stage = BREWING_STAGES.find((candidate) => candidate === form.stage) ?? null;
     if (stage === null && ![undefined, "", "none"].includes(form.stage))
       invalidForm("Choose a stage from the list.", "stage");
     return dependencies.brewingService.save(
       params.id!,
-      form.brewingRevision ?? form.updatedAt ?? "",
+      form.updatedAt ?? "",
       {
         hidden: form.hidden === "true",
         mystery: form.mystery === "true",
@@ -548,28 +468,17 @@ export function registerBeverageMutations(
     stage: choices.stage ?? "none",
     since: choices.since ?? "",
   });
-  registerFormAction(
-    dependencies,
-    "/admin/beverages/:id/brewing",
-    tabPath("info"),
-    (form, context, params) => {
-      saveBrewing(form, context, params);
+  registerAutosave(dependencies, "/admin/beverages/:id/brewing", tabPath("info"), {
+    handle: (form, context, params) => {
+      const fields = autosaveFieldStrings(form, brewingFields);
+      return { revision: saveBrewing(fields, context, params).revision };
     },
-    {
-      notice: "Brewing saved.",
-      autosave: {
-        handle: (body, context, params) => {
-          const saved = saveBrewing(autosaveFieldStrings(body, brewingFields), context, params);
-          return { resource: brewingResource(saved), revision: saved.revision };
-        },
-        current: (params) => {
-          const view = dependencies.brewingService.get(params.id!);
-          return { current: brewingResource(view), revision: view.revision };
-        },
-        validationFields: validationFieldsFor(brewingFields),
-      },
+    current: (params) => {
+      const view = dependencies.brewingService.get(params.id!);
+      return { current: brewingResource(view), revision: view.revision };
     },
-  );
+    validationFields: validationFieldsFor(brewingFields),
+  });
 }
 
 function listQueryFromRequest(request: IncomingMessage): {
@@ -661,43 +570,4 @@ function safeBeverageCurrent(detail: BeverageDetailResult): Readonly<Record<stri
     manualDensityOverride: detail.effectivePresentation.manualDensityOverride,
     updatedAt: detail.beverage.updatedAt,
   };
-}
-
-function safeCustomBeverageResource(
-  detail: BeverageDetailResult,
-): Readonly<Record<string, unknown>> {
-  return {
-    name: detail.effectivePresentation.name,
-    beverageType: detail.effectivePresentation.beverageType,
-    style: detail.effectivePresentation.style ?? "",
-    abv: detail.effectivePresentation.abv ?? "",
-    ibu: detail.effectivePresentation.ibu ?? "",
-    og: detail.effectivePresentation.og ?? "",
-    fg: detail.effectivePresentation.fg ?? "",
-    srm: detail.effectivePresentation.srm ?? "",
-    displayColor: detail.effectivePresentation.displayColor ?? "",
-    description: detail.effectivePresentation.description ?? "",
-    fillGlass: detail.effectivePresentation.fillGlass ?? "",
-    manualDensityOverride: detail.effectivePresentation.manualDensityOverride ?? "",
-  };
-}
-
-function safeBrewfatherResource(detail: BeverageDetailResult): Readonly<Record<string, unknown>> {
-  const overrides = detail.presentationOverrides;
-  const effective = detail.effectivePresentation;
-  const result: Record<string, unknown> = {};
-  for (const field of AUTOSAVE_BEVERAGE_FIELDS) {
-    const capitalized = `${field[0]!.toUpperCase()}${field.slice(1)}`;
-    const present = Boolean(overrides?.[`override${capitalized}Present` as keyof typeof overrides]);
-    const overrideValue = overrides?.[field as keyof typeof overrides];
-    const canClear = field !== "name" && field !== "beverageType";
-    const value = effective[field];
-    result[`${field}Mode`] = !present
-      ? "inherit"
-      : canClear && overrideValue === null
-        ? "clear"
-        : "value";
-    result[field] = value ?? "";
-  }
-  return result;
 }

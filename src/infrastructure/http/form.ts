@@ -31,6 +31,15 @@ export function validateFormContentType(headers: IncomingHttpHeaders): void {
   }
 }
 
+/** Whether a browser sent this as an HTML form. */
+export const isFormPost = (request: IncomingMessage): boolean =>
+  request.method === "POST" &&
+  /^application\/x-www-form-urlencoded(?:;|$)/iu.test(contentType(request.headers) ?? "");
+
+/** A page from before v3.0.0 posts its forms to page addresses. Those take JSON now, or nothing. */
+export const isOldForm = (request: IncomingMessage, pathname: string): boolean =>
+  /^\/(?:admin|party)(?:\/|$)/u.test(pathname) && isFormPost(request);
+
 export interface ReadFormOptions {
   readonly maxBytes?: number;
   readonly maxFields?: number;

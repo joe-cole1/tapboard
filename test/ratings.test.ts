@@ -217,14 +217,14 @@ void test("the operator sees and clears the ratings of a keg", async (context) =
     ],
   });
 
-  const clear = `/admin/fills/${fill.id}/ratings/clear`;
+  const clear = `/api/admin/fills/${fill.id}/actions/clear-ratings`;
   const signedOut = await admin.request("POST", clear, {
-    headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
-    body: "",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: "{}",
   });
-  assert.equal(signedOut.status, 303);
+  assert.equal(signedOut.status, 401);
   assert.equal(ratings.forFill(fill.id)[2]!.count, 2);
-  await admin.post(`/api/admin/fills/${fill.id}/actions/clear-ratings`, {});
+  await admin.post(clear, {});
   assert.equal(await shown(), null);
   assert.equal(ratings.forFill(mystery.id)[1]!.count, 1);
   assert.match(

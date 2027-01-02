@@ -95,12 +95,10 @@ export function judgeEditor(
   entry: JudgingEntry,
   evaluation?: Evaluation,
   revision?: Revision,
-  fields: Readonly<Record<string, string>> = {},
   mystery = false,
 ): JudgeEditor {
   const judge = evaluation?.judge;
   return {
-    fields,
     entry: entryView(entry, mystery),
     scoring: SCORESHEETS[entry.format],
     // It names its judge. The rest of the profile is only for a print.
@@ -109,7 +107,7 @@ export function judgeEditor(
     sheet: revision?.sheet,
     total: revision?.total,
     rank: revision && classification(revision.total),
-    submissionId: fields.submissionId || randomUUID(),
+    submissionId: randomUUID(),
     judgeStatuses: JUDGE_STATUSES,
     qualifications: QUALIFICATIONS,
     intensities: INTENSITIES,

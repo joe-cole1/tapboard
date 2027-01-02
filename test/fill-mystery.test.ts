@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -175,7 +176,7 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
 });
 
 /** The real application on a database file, with everything it publishes collected. */
-async function runApplication(path: string) {
+async function runApplication(path: string, database: DatabaseConnection) {
   let resolver: MessageNamesResolver | undefined;
   const application = createApplication({
     config: {
@@ -212,7 +213,7 @@ async function runApplication(path: string) {
     .find((pair) => pair.startsWith(`${ADMIN_CSRF_COOKIE}=`))!
     .slice(ADMIN_CSRF_COOKIE.length + 1);
 
-  // What an open guest page receives, refetching after every live update as dashboard.js does.
+  // What an open guest page receives, refetching after every live update as the page does.
   const seen: string[] = [];
   const stream = new AbortController();
   const events = await fetch(`${base}/api/public/events`, { signal: stream.signal });
@@ -227,14 +228,26 @@ async function runApplication(path: string) {
   return {
     seen,
     post: async (target: string, values: Record<string, string>) => {
-      const response = await fetch(`${base}${target}`, {
+      // What the page was read from: the revision of its Tap or Filled Keg.
+      const [, table, id] = /^\/admin\/(taps|fills)\/([^/]+)\//u.exec(target)!;
+      const { updatedAt } = database
+        .prepare<[string], { updatedAt: string }>(
+          `SELECT updated_at AS updatedAt FROM ${table} WHERE id = ?`,
+        )
+        .get(id!)!;
+      const response = await fetch(`${base}/api${target.replace(/\/([^/]+)$/u, "/actions/$1")}`, {
         method: "POST",
-        redirect: "manual",
-        headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ _csrf: csrf, ...values }),
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          "content-type": "application/json",
+          "x-csrf-token": csrf,
+          "x-tapboard-workspace": "live",
+          "idempotency-key": randomUUID(),
+        },
+        body: JSON.stringify({ updatedAt, ...values }),
       });
-      assert.equal(response.status, 303, target);
-      assert.match(response.headers.get("location") ?? "", /notice=/u, target);
+      assert.equal(response.status, 200, `${target} ${await response.text()}`);
     },
     /** Every public page and JSON answer, by path. */
     publicSurface: async (tapIds: readonly string[]) => {
@@ -310,7 +323,7 @@ void test("a keg assigned as a mystery never shows its name: live, moved, restar
     return sent;
   };
 
-  let app = await runApplication(path);
+  let app = await runApplication(path, database);
   try {
     // On Deck first, as a mystery: guests may know that something is coming, not what.
     await app.post(`/admin/fills/${secret.id}/mystery`, { mystery: "true" });
@@ -335,7 +348,7 @@ void test("a keg assigned as a mystery never shows its name: live, moved, restar
     await app.stop();
   }
 
-  app = await runApplication(path);
+  app = await runApplication(path, database);
   try {
     await assertHidden(app, "restarted", "Mystery Tap");
     // Off Tap and on again, without choosing anything.

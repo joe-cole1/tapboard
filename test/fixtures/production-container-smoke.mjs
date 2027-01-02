@@ -37,7 +37,7 @@ function sourceManifest(root) {
       paths.push(relative);
     }
   }
-  for (const directory of ["src", "views", "public"]) visit(directory);
+  for (const directory of ["src", "public"]) visit(directory);
   return paths.sort().map((path) => ({
     path,
     sha256: createHash("sha256")
@@ -278,7 +278,6 @@ function verifyRuntime(credentials) {
   const require = createRequire("/app/package.json");
   check(
     typeof require("better-sqlite3") === "function" &&
-      typeof require("eta").Eta === "function" &&
       typeof require("mqtt").MqttClient === "function",
     "production-dependencies",
   );
@@ -296,6 +295,8 @@ function verifyRuntime(credentials) {
     "/app/.env",
     "/app/.git",
     "/app/client",
+    "/app/views",
+    "/app/node_modules/eta",
     "/app/vite.config.ts",
     "/app/test",
     "/app/docs",

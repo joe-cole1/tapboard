@@ -9,7 +9,6 @@ import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { registerWebRoutes, type WebRouteDependencies } from "../src/features/web/routes.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
-import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
 import { NO_EQUIPMENT } from "./fixtures/equipment.ts";
@@ -44,7 +43,6 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     router: new Router(logger),
     logger,
     canonicalOrigin: origin,
-    renderer: createRenderer(),
     authService: {
       authenticateSession: (token: string) =>
         token === "s".repeat(43) ? { id: "admin" } : undefined,
@@ -118,19 +116,12 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   t.after(() => server.stop());
   const address = await server.start("127.0.0.1", 0);
   const base = `http://127.0.0.1:${address.port}`;
-  const post = (path: string, body = `_csrf=${csrf}`, authenticated = true) =>
-    fetch(base + path, {
-      method: "POST",
-      redirect: "manual",
-      headers: {
-        origin,
-        "content-type": "application/x-www-form-urlencoded",
-        ...(authenticated ? { cookie } : {}),
-      },
-      body,
-    });
   /** An action as its page sends it. */
-  const act = (path: string, values: Record<string, string>, extra: Record<string, string> = {}) =>
+  const act = (
+    path: string,
+    values: Record<string, string> | string,
+    extra: Record<string, string> = {},
+  ) =>
     fetch(`${base}/api/admin/${path}`, {
       method: "POST",
       headers: {
@@ -141,22 +132,25 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
         "content-type": "application/json",
         ...extra,
       },
-      body: JSON.stringify(values),
+      body: typeof values === "string" ? values : JSON.stringify(values),
     });
-  const location = (response: Response) =>
-    decodeURIComponent(response.headers.get("location") ?? "");
+  const account = "connections/brewfather/actions/account";
+  const refusal = async (response: Response) =>
+    ((await response.json()) as { error: ApiError }).error;
 
-  let response = await post("/admin/connections/brewfather/account", `_csrf=${csrf}&userId=brewer`);
-  assert.match(location(response), /Configure TAPBOARD_SECRET_KEY/);
-  assert.match(location(response), /Reference:/);
+  let response = await act(account, { updatedAt: "", userId: "brewer" });
+  assert.match((await refusal(response)).message, /Configure TAPBOARD_SECRET_KEY.*Reference:/);
   assert.equal(logs.length, 1);
-  response = await post("/admin/connections/brewfather/account", "%ZZ", false);
-  assert.match(location(response), /could not be authorized/);
-  assert.doesNotMatch(location(response), /TAPBOARD_SECRET_KEY/);
-  assert.equal(calls, 1);
-  response = await post("/admin/connections/brewfather/account", "_csrf=wrong");
-  assert.equal(calls, 1);
-  assert.match(location(response), /could not be authorized/);
+  // Who sent it is checked before the body is read.
+  for (const [headers, body, status] of [
+    [{ cookie: "" }, "%ZZ", 401],
+    [{ "x-csrf-token": "wrong" }, '{"userId":"brewer"}', 403],
+  ] as const) {
+    response = await act(account, body, headers);
+    assert.equal(response.status, status);
+    assert.doesNotMatch((await refusal(response)).message, /TAPBOARD_SECRET_KEY/);
+    assert.equal(calls, 1);
+  }
 
   for (const [category, status] of [
     ["unavailable", 503],
@@ -171,38 +165,6 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
       code: `fixture.${category}`,
       clientMessage: "Safe fixture failure.",
     });
-    response = await fetch(base + "/admin/display/shared", {
-      method: "POST",
-      headers: {
-        cookie,
-        origin,
-        "x-csrf-token": csrf,
-        "content-type": "application/json",
-        accept: "application/json",
-        "x-tapboard-enhancement": "autosave",
-      },
-      body: JSON.stringify({ expectedRevision: "1", tapboardName: "Tapboard" }),
-    });
-    assert.equal(response.status, status, category);
-    const body = (await response.json()) as {
-      message: string;
-      fields?: unknown;
-      current?: unknown;
-      revision?: unknown;
-    };
-    assert.match(body.message, /Safe fixture failure/);
-    if (category === "validation")
-      assert.deepEqual(body, {
-        message: "Safe fixture failure.",
-        fields: { _form: "Safe fixture failure." },
-      });
-    if (category === "conflict")
-      // The current settings come back in the form's shape, never the stored row.
-      assert.deepEqual(body, {
-        message: "Safe fixture failure.",
-        current: { tapboardName: "Tapboard", theme: "dark", font: "system", accent: "amber" },
-        revision: 1,
-      });
     response = await act("display/actions/shared", { updatedAt: "0", tapboardName: "Tapboard" });
     assert.equal(response.status, category === "validation" ? 400 : status, category);
     const { error: refusal } = (await response.json()) as { error: ApiError };
@@ -216,7 +178,6 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
   }
 
   error = new Error(sentinel);
-  const autosaveLogsBefore = logs.length;
   const markers = [
     sentinel,
     "PRIVATE_STACK_MARKER",
@@ -226,46 +187,6 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     "PRIVATE_AUTHORIZATION_MARKER",
   ];
   (error as Error).stack = "PRIVATE_STACK_MARKER";
-  response = await fetch(base + "/admin/display/shared", {
-    method: "POST",
-    headers: {
-      cookie,
-      origin,
-      "x-csrf-token": csrf,
-      "content-type": "application/json",
-      accept: "application/json",
-      "x-tapboard-enhancement": "autosave",
-      authorization: "Bearer PRIVATE_AUTHORIZATION_MARKER",
-      "x-private-cookie": "PRIVATE_COOKIE_MARKER",
-      "x-private-csrf": "PRIVATE_CSRF_MARKER",
-    },
-    body: JSON.stringify({ expectedRevision: "1", tapboardName: "PRIVATE_BODY_MARKER" }),
-  });
-  assert.equal(response.status, 500);
-  const unexpected = (await response.json()) as {
-    message: string;
-    code: string;
-    reference: string;
-  };
-  assert.match(
-    unexpected.reference,
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u,
-  );
-  assert.deepEqual(unexpected, {
-    message: `The autosave could not be completed. Reference: ${unexpected.reference}.`,
-    code: "internal.unexpected",
-    reference: unexpected.reference,
-  });
-  assert.equal(logs.length, autosaveLogsBefore + 1);
-  const event = JSON.parse(logs[autosaveLogsBefore]!) as {
-    context: { operation: string; reference: string };
-  };
-  assert.equal(event.context.operation, "admin.autosave");
-  assert.equal(event.context.reference, unexpected.reference);
-  for (const marker of [...markers, cookie, csrf]) {
-    assert.equal(JSON.stringify(unexpected).includes(marker), false, marker);
-    assert.equal(logs[autosaveLogsBefore]!.includes(marker), false, marker);
-  }
   const beforeAction = logs.length;
   response = await act(
     "display/actions/shared",
@@ -291,9 +212,10 @@ void test("Admin errors authenticate before parsing, preserve statuses and corre
     assert.equal(logs.at(-1)!.includes(marker), false, marker);
   }
   const prior = logs.length;
-  response = await post("/admin/connections/brewfather/account", `_csrf=${csrf}&userId=brewer`);
-  assert.match(location(response), /The change could not be completed.*Reference:/);
-  assert.doesNotMatch(location(response), new RegExp(sentinel));
+  response = await act(account, { updatedAt: "", userId: "brewer" });
+  const { message } = await refusal(response);
+  assert.match(message, /^An unexpected error occurred\. Reference: /);
+  assert.doesNotMatch(message, new RegExp(sentinel));
   assert.equal(logs.length, prior + 1);
   assert.doesNotMatch(logs.join("\n"), new RegExp(sentinel));
   pageFails = true;

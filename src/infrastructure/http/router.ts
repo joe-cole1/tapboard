@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ApplicationError } from "../../shared/errors.ts";
 import type { Logger } from "../logging.ts";
 import { sendHttpError, sendJson } from "./error-mapper.ts";
+import { isOldForm } from "./form.ts";
 import { requestPathname } from "./request-path.ts";
 
 export type RouteHandler = (
@@ -172,7 +173,7 @@ export class Router {
         return;
       }
 
-      if (allowedMethods.size > 0) {
+      if (allowedMethods.size > 0 && !isOldForm(request, path)) {
         const allowed = [...allowedMethods].sort();
         sendJson(
           response,

@@ -129,7 +129,7 @@ void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalatio
     preflight: false,
     fullE2e: false,
     explicitSpecs: [],
-    changedFiles: ["views/public/kegs.eta"],
+    changedFiles: ["client/admin/kegs.tsx"],
     allE2eSpecs: allSpecs,
   });
   assert.equal(iteration.mode, "skip");
@@ -157,7 +157,7 @@ void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalatio
   assert.equal(backendPreflight.mode, "skip");
 
   // Preflight with targeted UI or Preact client change selects matching E2E spec and enables retry
-  for (const uiFile of ["views/public/kegs.eta", "client/admin/kegs.tsx"]) {
+  for (const uiFile of ["src/features/web/admin/kegs.ts", "client/admin/kegs.tsx"]) {
     const targetedPreflight = planE2eRun({
       preflight: true,
       fullE2e: false,
@@ -173,7 +173,6 @@ void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalatio
 
   // Preflight with shared layout/CSS/auth/schema/deps/Vite/shared-client escalates to all specs
   for (const trigger of [
-    "views/layouts/public.eta",
     "public/css/tokens.css",
     "client/shared/mount.tsx",
     "client/admin/main.tsx",

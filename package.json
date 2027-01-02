@@ -30,7 +30,6 @@
   },
   "dependencies": {
     "better-sqlite3": "13.2.0",
-    "eta": "4.6.1",
     "mqtt": "5.18.1",
     "qrcode-generator": "2.0.4"
   },

@@ -99,16 +99,6 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     }
     return response;
   }
-  const post = (
-    path: string,
-    fields: Record<string, string> = {},
-    extra: Record<string, string> = {},
-  ) =>
-    request(path, {
-      method: "POST",
-      headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded", ...extra },
-      body: new URLSearchParams({ _csrf: csrf, ...fields }),
-    });
   /** An action of the console, in the workspace that its page shows. */
   const act = (
     path: string,
@@ -147,7 +137,6 @@ async function setup(context: test.TestContext, hooks: { onOpenSimulation?: () =
     tap,
     beverage,
     request,
-    post,
     act,
     enable,
     disable,
@@ -276,7 +265,6 @@ void test("simulation toggles isolated data, keeps hardware in live, rotates for
     ),
   );
   assert.equal((await h.request("/admin/integrations/telemetry")).status, 303);
-  assert.equal((await h.post(`${spareSensor}/remove`)).status, 409, "nothing changes from there");
   for (const action of ["remove", "rotate", "test"])
     assert.equal((await h.act(`/api${spareSensor}/actions/${action}`, {})).status, 409, action);
   const create = await h.act("/api/admin/connections/new/actions/scale", { name: "Real" });
