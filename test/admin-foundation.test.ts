@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AdminSession, ApiError } from "../src/shared/web/admin.ts";
 import test from "node:test";
 import { AdminIdempotency } from "../src/features/admin-api/idempotency.ts";
+import { createBeverageService } from "../src/features/beverages/service.ts";
+import { createFillService } from "../src/features/fills/service.ts";
+import { createKegService } from "../src/features/kegs/service.ts";
+import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import { adminApp } from "./fixtures/admin-app.ts";
+import { adminApp, storedRows } from "./fixtures/admin-app.ts";
 
 const request = (key: string, url = "/api/admin/taps") => ({
   method: "POST",
@@ -53,6 +57,91 @@ void test("Admin session and mutations enforce the canonical protection and erro
   assert.equal(parseError(conflict.body).code, "idempotency.request_conflict");
   const kegs = JSON.parse((await app.api("GET", path)).body) as { kegs: unknown[] };
   assert.equal(kegs.kegs.length, 1);
+});
+
+void test("no change goes through without this session's token, and Activity names the session of each", async (t) => {
+  const database = openDatabase(":memory:");
+  const beverages = createBeverageService(database);
+  const kegs = createKegService(database);
+  const fills = createFillService(database);
+  const taps = createTapService(database);
+  const beer = beverages.createCustomBeverage({ name: "Guarded Gose" }).beverage.id;
+  const [keg, emptyKeg, endedKeg] = [1, 2, 3].map(
+    (kegNumber) => kegs.createKeg({ kegNumber, capacityMl: 19_000 }).id,
+  );
+  const fill = fills.createFill({ beverageId: beer, kegId: keg! }).id;
+  const ended = fills.createFill({ beverageId: beer, kegId: endedKeg! }).id;
+  await fills.kickFill(ended, { reason: "kicked" });
+  const [tap, spare] = [1, 2].map((tapNumber) => taps.createTap({ tapNumber, name: "Bar" }).id);
+  const admin = await adminApp(t, database, {
+    secretKey: Buffer.alloc(32, 5).toString("base64url"),
+  });
+  const session = database.prepare<[], { id: string }>("SELECT id FROM admin_sessions").get()!.id;
+  const connection = await admin.act("/admin/connections/new/webhook", {
+    label: "Receiver",
+    webhookUrl: "https://receiver.invalid/hook",
+  });
+  const scale = await admin.act("/admin/connections/new/scale", { name: "Scale" });
+
+  const entries = () =>
+    database
+      .prepare<[], { action: string; actor: string; session: string | null }>(
+        "SELECT action, actor_type AS actor, session_id AS session FROM activity_log ORDER BY rowid",
+      )
+      .all();
+  const changes: readonly (readonly [string, Record<string, string>])[] = [
+    ["/admin/display/tap-card", { updatedAt: "1", remainingMode: "pours" }],
+    [`/admin/beverages/${beer}/update`, { name: "Renamed Gose" }],
+    [`/admin/beverages/${beer}/recipe`, { recipeJson: '{"notes":"Salt"}' }],
+    [`/admin/beverages/${beer}/create-fill`, { kegId: emptyKeg! }],
+    [`/admin/taps/${tap!}/assign`, { fillId: fill }],
+    [`/admin/fills/${fill}/featured`, { featured: "true" }],
+    [`/admin/taps/${tap!}/update`, { name: "Porch" }],
+    [`/admin/taps/${tap!}/display`, { showAbv: "hide" }],
+    [`/admin/taps/${tap!}/mystery`, { enabled: "true" }],
+    ["/admin/taps/create", { tapNumber: "9", enabled: "true", units: "metric" }],
+    [`${connection.body.path}/required`, { required: "true" }],
+    [`${scale.body.path}/rotate`, {}],
+    [`${scale.body.path}/remove`, {}],
+    [`/admin/fills/${ended}/delete`, { confirmation: "Renamed Gose — Keg 3" }],
+    [`/admin/kegs/${endedKeg!}/delete`, { confirmation: "Keg 3" }],
+    [`/admin/taps/${spare!}/delete`, { confirmation: "Tap 2 — Bar" }],
+  ];
+  for (const [path, values] of changes) {
+    const address = `/api${path.replace(/\/([^/]+)$/u, "/actions/$1")}`;
+    const before = storedRows(database);
+    for (const headers of [
+      // The right form, from another session.
+      { "x-csrf-token": randomBytes(32).toString("base64url") },
+      { "x-csrf-token": "wrong" },
+      { "x-csrf-token": "" },
+      { origin: "https://elsewhere.invalid" },
+      { origin: "" },
+    ])
+      assert.equal((await admin.api("POST", address, values, headers)).status, 403, path);
+    assert.equal(storedRows(database), before, path);
+
+    const count = entries().length;
+    const id = connection.body.path.split("/").at(-1)!;
+    const revision = path.endsWith("/required")
+      ? {
+          updatedAt: (
+            JSON.parse((await admin.api("GET", `/api/admin/connections/${id}/view`)).body) as {
+              destination: { revision: string };
+            }
+          ).destination.revision,
+        }
+      : {};
+    const accepted = await admin.act(path, { ...values, ...revision });
+    assert.equal(accepted.status, 200, `${path} ${JSON.stringify(accepted.body)}`);
+    assert.notEqual(storedRows(database, ["admin_sessions"]), before, path);
+    const added = entries().slice(count);
+    assert.ok(added.length > 0, path);
+    // A destination's change names Admin, without the session.
+    const expected = path.endsWith("/required") ? null : session;
+    for (const entry of added)
+      assert.deepEqual([entry.actor, entry.session], ["admin", expected], path);
+  }
 });
 
 void test("idempotency isolates workspaces, rejects request changes and expires independently", () => {
