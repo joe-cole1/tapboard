@@ -209,6 +209,12 @@ export async function adminApp(
     },
     api,
     act,
+    /** What an open display hears from now on, one text for each live event. */
+    async publicEvents(): Promise<string[]> {
+      const { chunks } = await open("/api/public/events");
+      chunks.length = 0;
+      return chunks;
+    },
     async get(path: string): Promise<string> {
       const response = await open(path);
       assert.equal(response.status, 200, path);

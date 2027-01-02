@@ -115,7 +115,6 @@ void test(TEST_NAME, async (context) => {
       }
       return { updatedAt: "2026-08-01T00:00:00.000Z" };
     },
-    clearTapCardOverride: () => true,
     getEffectiveTapCardSettings: () => ({
       tapId: TAP_ID,
       settings: {

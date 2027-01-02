@@ -483,3 +483,22 @@ void test("Display › Tap-card metrics save live and the preview shows them", a
   assert.match(await admin.post(path, { ...withoutSrm, updatedAt: current }), /notice=/u);
   assert.ok(!(await shown()).includes("srm"));
 });
+
+void test("a switch on a Tap's own card reaches open displays once, and an unchanged save stays quiet", async (context) => {
+  const database = openDatabase(":memory:");
+  const { taps } = seed(database);
+  const tap = taps.createTap({ tapNumber: 1 });
+  const admin = await adminApp(context, database);
+  const heard = await admin.publicEvents();
+  const save = async (showIbu: string) => {
+    heard.length = 0;
+    assert.equal((await admin.act(`/admin/taps/${tap.id}/display`, { showIbu })).status, 200);
+    return heard.map((event) => event.replace(/^id: .+\n/u, ""));
+  };
+  const updated = [`event: tap.updated\ndata: {"tapId":"${tap.id}"}\n\n`];
+
+  assert.deepEqual(await save("hide"), updated);
+  assert.deepEqual(await save("hide"), []);
+  assert.deepEqual(await save("inherit"), updated);
+  assert.deepEqual(await save("inherit"), []);
+});
