@@ -141,10 +141,13 @@ export class AdminClient {
     this.#clear();
   }
 
-  /** A 401 locks the page, unless the session was being replaced since `replaced` was read. */
-  #refused(error: unknown, replaced: number): unknown {
+  /**
+   * A 401 locks the page, unless the session was being replaced since `replaced` was read. The
+   * replacing request passes none: its own 401 is about the session it was sent with.
+   */
+  #refused(error: unknown, replaced: number | undefined): unknown {
     if (!(error instanceof AdminRequestError) || error.status !== 401) return error;
-    if (replaced % 2 === 1 || replaced !== this.#replaced)
+    if (replaced !== undefined && (replaced % 2 === 1 || replaced !== this.#replaced))
       return new DOMException("Admin session replaced", "AbortError");
     this.#lock();
     return error;
@@ -334,7 +337,7 @@ export class AdminClient {
     const signal = callerSignal
       ? AbortSignal.any([this.#pending.signal, callerSignal])
       : this.#pending.signal;
-    const replaced = this.#replaced;
+    const replaced = path === REPLACES_SESSION ? undefined : this.#replaced;
     const attempt = (csrfToken: string) =>
       json<T>(path, {
         method,

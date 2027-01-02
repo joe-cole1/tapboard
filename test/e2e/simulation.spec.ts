@@ -237,7 +237,22 @@ test("Reset simulation never locks Admin while it replaces the session", async (
     await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
     // A session that really ended still locks the page.
     isReplacing = true;
-    await expect(page.getByRole("dialog", { name: "Admin session locked" })).toBeVisible();
+    const locked = page.getByRole("dialog", { name: "Admin session locked" });
+    await expect(locked).toBeVisible();
+    // So does one that had ended before the reset.
+    isReplacing = false;
+    await page.reload();
+    await page.route("**/simulation/actions/reset", (route) =>
+      route.fulfill({
+        status: 401,
+        json: { error: { code: "auth.unauthorized", message: "Sign in to continue." } },
+      }),
+    );
+    await page
+      .getByRole("switch", { name: "I want to replace my simulation and its history." })
+      .check();
+    await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
+    await expect(locked).toBeVisible();
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.reload();
