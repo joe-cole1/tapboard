@@ -226,7 +226,7 @@ export function VesselSvg({
           fill={fill}
           opacity="0"
         />
-        <g class="beer-bubbles" clip-path={gradient("bubbles")}>
+        <g class="beer-bubbles" clip-path={gradient("bubbles")} hidden={percent === 0}>
           {bubbleSpecs.map(([position, offset, radius], index) => (
             <circle
               key={index}
@@ -242,7 +242,12 @@ export function VesselSvg({
             />
           ))}
         </g>
-        <g class="beer-cloud-foam" data-base-y={y} transform={`translate(0 ${y})`}>
+        <g
+          class="beer-cloud-foam"
+          data-base-y={y}
+          transform={`translate(0 ${y})`}
+          hidden={percent === 0}
+        >
           <g transform={`translate(${graphic.fillX} 0) scale(${graphic.fillWidth / 74} 1)`}>
             <path
               d="M 0 -2 C 1 -6 5 -8 9 -7 C 8 -12 14 -16 20 -12 C 23 -17 30 -17 34 -12 C 38 -15 44 -13 47 -9 C 51 -13 58 -12 60 -7 C 66 -9 71 -6 74 -2 L 74 6 C 65 10 56 6 46 8 C 36 10 26 6 16 7 C 9 8 4 7 0 5 Z"
