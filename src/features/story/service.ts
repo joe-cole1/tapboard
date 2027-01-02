@@ -58,7 +58,7 @@ import type {
   MysteryVisibilityPolicy,
 } from "../../shared/story/types.ts";
 import { mysteryVisibilityPolicy } from "./visibility.ts";
-import { beverageDisplayColor, resolveVessel } from "./vessels.ts";
+import { beverageDisplayColor, drinkGlass, resolveVessel } from "./vessels.ts";
 
 const MAX_SOURCE_SNAPSHOTS = 5;
 const DEGRADED_WARNING_INTERVAL_MS = 15 * 60_000;
@@ -659,7 +659,7 @@ export class PublicStoryService {
         detail.effectivePresentation,
         mysteryVisibilityPolicy(DEFAULT_MYSTERY),
       );
-      return { beverageName, style, abv, ibu };
+      return { beverageName, style, abv, ibu, glass: drinkGlass(detail.effectivePresentation) };
     });
   }
 

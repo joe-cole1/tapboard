@@ -35,7 +35,7 @@ const stored = (page: Page) =>
 const draftKeys = async (page: Page) =>
   Object.keys(await stored(page)).filter((key) => key.startsWith(`${PREFIX}party:`));
 const aroma = (page: Page) => page.getByRole("slider", { name: "Aroma score" });
-const saved = (page: Page) => page.getByRole("heading", { name: "Your evaluation is saved" });
+const saved = (page: Page) => page.getByRole("heading", { name: "Your answers are saved" });
 
 /** What a guest's page sends, in order. */
 function submissions(page: Page): { submissionId: string; expectedRevision: string }[] {
@@ -282,7 +282,7 @@ test("switching the participant leaves nothing of them on a shared phone, and th
     await submitSheet(page);
     await expect(saved(page)).toBeVisible();
     const recovery = await page.getByLabel("Private recovery link").inputValue();
-    await page.getByRole("link", { name: "Return to my evaluation" }).click();
+    await page.getByRole("link", { name: "Back to my answers" }).click();
     await page.getByRole("link", { name: "Edit evaluation" }).click();
     await page.getByLabel("Overall feedback").fill("Something Ada did not send");
     expect(await draftKeys(page)).toHaveLength(1);
@@ -373,7 +373,7 @@ test("a newer revision or closed scoring keeps what a guest is typing", async ({
     await page.getByLabel("Display name").fill("Nell");
     await fillSheet(page, "2");
     await submitSheet(page);
-    await page.getByRole("link", { name: "Return to my evaluation" }).click();
+    await page.getByRole("link", { name: "Back to my answers" }).click();
     await page.getByRole("link", { name: "Edit evaluation" }).click();
     await page.getByLabel("Overall feedback").fill("Typed in the first tab");
 
@@ -518,7 +518,7 @@ test("a guest judges in Simulation too, and a page from there is not one of Live
     await submitSheet(guest);
     await expect(saved(guest)).toBeVisible();
     // Neither the page, its data, its title nor any answer names the drink or the email.
-    await guest.getByRole("link", { name: "Return to my evaluation" }).click();
+    await guest.getByRole("link", { name: "Back to my answers" }).click();
     await expect(guest.getByText("Scored 1 throughout")).toBeVisible();
     const seen = (await Promise.all(answers)).join() + (await guest.content());
     expect(seen).not.toMatch(/Simulated Stout|sam@example/u);

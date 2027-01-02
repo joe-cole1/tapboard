@@ -79,7 +79,6 @@ test("a new beer's tabs save live, and its colour follows SRM until picked", asy
 
   await tabs.getByRole("link", { name: "Flavor", exact: true }).click();
   await page.getByRole("link", { name: "Taste this beer" }).click();
-  await page.getByRole("button", { name: "Start tasting" }).click();
   await page.locator('input[name="body"][value="4"]').check();
   await page.getByRole("button", { name: "Save tasting" }).click();
   await expect(page.getByText("Full", { exact: true }).first()).toBeVisible();

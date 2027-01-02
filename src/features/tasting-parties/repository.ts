@@ -12,6 +12,11 @@ export interface Party {
   id: string;
   participantVersion: 1 | 2;
   code: string;
+  /** The guests' link. The beers of one tasting share it, in the order of `position`. */
+  linkCode: string;
+  position: number;
+  /** A tasting. False for a party that has BJCP judging, or is from before guests had recovery links. */
+  isTasting: boolean;
   fillId: string | null;
   startedOffTap: boolean;
   beverageId: string;
@@ -19,7 +24,10 @@ export interface Party {
   showPredictions: boolean;
   showBeer: boolean;
   showGroupImmediately: boolean;
-  styleCode: string | null;
+  showStyle: boolean;
+  /** Recipe hints were on at some time, so the result is not blind. */
+  hintsShown: boolean;
+  isPublic: boolean;
   hideGroupAfterFillDeletion: boolean;
   predictions: PartyPredictions;
   startedAt: string;
@@ -30,6 +38,12 @@ export interface Party {
   totals: PartyTotals | null;
   tastingId: string | null;
 }
+
+/** What the host can change until the tasting ends. */
+export type TastingSettings = Pick<
+  Party,
+  "showBeer" | "showPredictions" | "showStyle" | "showGroupImmediately" | "isPublic"
+>;
 
 export type Serving = {
   assignmentId: string;
@@ -46,6 +60,10 @@ export type Serving = {
 type Row = Omit<
   Party,
   | "beer"
+  | "isTasting"
+  | "showStyle"
+  | "hintsShown"
+  | "isPublic"
   | "startedOffTap"
   | "showPredictions"
   | "showBeer"
@@ -55,6 +73,10 @@ type Row = Omit<
   | "totals"
 > & {
   beer: number;
+  isTasting: number;
+  showStyle: number;
+  hintsShown: number;
+  isPublic: number;
   startedOffTap: number;
   showPredictions: number;
   showBeer: number;
@@ -64,9 +86,12 @@ type Row = Omit<
   totals: string | null;
 };
 
-const columns = `SELECT id, participant_version AS participantVersion, code, fill_id AS fillId, started_off_tap AS startedOffTap, beverage_id AS beverageId, beer,
+const columns = `SELECT id, participant_version AS participantVersion, code, link_code AS linkCode, position,
+  EXISTS (SELECT 1 FROM party_judging_sessions j WHERE j.party_id = tasting_parties.id
+    AND j.scoring = 'disabled') AS isTasting, fill_id AS fillId, started_off_tap AS startedOffTap, beverage_id AS beverageId, beer,
   show_predictions AS showPredictions, show_beer AS showBeer, predictions,
-  show_group_immediately AS showGroupImmediately, bjcp_style_code AS styleCode,
+  show_group_immediately AS showGroupImmediately, show_style AS showStyle,
+  hints_shown AS hintsShown, is_public AS isPublic,
   hide_group_after_fill_deletion AS hideGroupAfterFillDeletion,
   started_at AS startedAt, ended_at AS endedAt, end_reason AS endReason,
   decided_at AS decidedAt, decision, coalesce(totals,casual_frozen_totals) AS totals, tasting_id AS tastingId FROM tasting_parties`;
@@ -83,6 +108,10 @@ function decode(row: Row): Party {
   return {
     ...row,
     beer: row.beer === 1,
+    isTasting: row.isTasting === 1,
+    showStyle: row.showStyle === 1,
+    hintsShown: row.hintsShown === 1,
+    isPublic: row.isPublic === 1,
     startedOffTap: row.startedOffTap === 1,
     showPredictions: row.showPredictions === 1,
     showBeer: row.showBeer === 1,
@@ -144,11 +173,26 @@ export class PartyRepository {
        )`,
       )
       .run(fillId);
+    // The host can switch Mystery during a tasting, so what counts is how the keg ended.
+    this.#db
+      .prepare<[string, string]>(
+        `UPDATE party_judging_sessions SET snapshot = json_set(snapshot, '$.mystery',
+         json(CASE WHEN EXISTS (SELECT 1 FROM fill_mystery WHERE fill_id = ?) THEN 'true' ELSE 'false' END))
+       WHERE scoring = 'disabled' AND party_id IN (SELECT id FROM tasting_parties WHERE fill_id = ?)`,
+      )
+      .run(fillId, fillId);
   }
 
+  /** The first party of a guests' link. */
   byCode(code: string) {
-    const row = this.#db.prepare<[string], Row>(columns + " WHERE code = ?").get(code);
-    return row ? decode(row) : undefined;
+    return this.byLink(code)[0];
+  }
+
+  byLink(code: string) {
+    return this.#db
+      .prepare<[string], Row>(columns + " WHERE link_code = ? ORDER BY position")
+      .all(code)
+      .map(decode);
   }
 
   get(id: string) {
@@ -174,10 +218,13 @@ export class PartyRepository {
         [],
         {
           id: string;
+          linkCode: string;
           beverageId: string;
           startedAt: string;
           endedAt: string | null;
           decision: Decision | null;
+          /** Everybody who answered for any beer of the link. */
+          guests: number;
           casualCount: number;
           participants: number;
           sheets: number;
@@ -192,8 +239,9 @@ export class PartyRepository {
         }
       >(
         `
-        SELECT p.id, p.beverage_id AS beverageId, p.started_at AS startedAt, p.ended_at AS endedAt, p.decision,
+        SELECT p.id, p.link_code AS linkCode, p.beverage_id AS beverageId, p.started_at AS startedAt, p.ended_at AS endedAt, p.decision,
           coalesce(json_extract(coalesce(p.totals,p.casual_frozen_totals), '$.responses'), a.count, 0) AS casualCount,
+          coalesce(g.count, json_extract(coalesce(p.totals,p.casual_frozen_totals), '$.responses'), a.count, 0) AS guests,
           coalesce(u.count, json_extract(coalesce(p.totals,p.casual_frozen_totals), '$.responses'), a.count, 0) AS participants,
           coalesce(e.count, 0) AS sheets, j.scoring, j.decision AS judgingDecision,
           json_extract(j.snapshot,'$.name') AS historicalName,
@@ -213,22 +261,24 @@ export class PartyRepository {
           AND published.version = (SELECT max(version) FROM judging_party_publications WHERE party_id = p.id)
         LEFT JOIN (SELECT party_id, count(*) AS count FROM tasting_party_answers GROUP BY party_id) a ON a.party_id = p.id
         LEFT JOIN (SELECT party_id, count(*) AS count FROM tasting_party_participants GROUP BY party_id) u ON u.party_id = p.id
+        LEFT JOIN (SELECT q.link_code, count(DISTINCT t.guest_id) AS count FROM tasting_party_participants t
+          JOIN tasting_parties q ON q.id = t.party_id GROUP BY q.link_code) g ON g.link_code = p.link_code
         LEFT JOIN (SELECT party_id, count(*) AS count,
           sum(provenance IN ('host','host_override')) AS host_scored FROM judging_evaluations GROUP BY party_id) e ON e.party_id = p.id
-        ORDER BY p.started_at DESC, p.id DESC
+        ORDER BY p.started_at DESC, p.link_code, p.position
       `,
       )
       .all();
   }
 
-  insert(party: Omit<Party, "hideGroupAfterFillDeletion">) {
+  insert(party: Omit<Party, "hideGroupAfterFillDeletion" | "isTasting" | "hintsShown">) {
     this.#db
       .prepare(
         `INSERT INTO tasting_parties
        (id, code, fill_id, beverage_id, beer, show_predictions, show_beer, predictions, started_at,
-        show_group_immediately, bjcp_style_code, started_off_tap, participant_version,
-        ended_at, end_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        show_group_immediately, show_style, hints_shown, is_public, started_off_tap,
+        participant_version, ended_at, end_reason, link_code, position)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         party.id,
@@ -241,11 +291,35 @@ export class PartyRepository {
         JSON.stringify(party.predictions),
         party.startedAt,
         Number(party.showGroupImmediately),
-        party.styleCode,
+        Number(party.showStyle),
+        Number(party.showPredictions),
+        Number(party.isPublic),
         Number(party.startedOffTap),
         party.participantVersion,
         party.endedAt,
         party.endReason,
+        party.linkCode,
+        party.position,
+      );
+  }
+
+  /** Recipe hints and style ranges are for beer. Hints that were on once stay on record. */
+  change(id: string, settings: TastingSettings) {
+    this.#db
+      .prepare(
+        `UPDATE tasting_parties SET show_beer = ?, show_predictions = beer AND ?,
+           show_style = beer AND ?, show_group_immediately = ?, is_public = ?,
+           hints_shown = hints_shown OR (beer AND ?)
+         WHERE id = ? AND ended_at IS NULL`,
+      )
+      .run(
+        Number(settings.showBeer),
+        Number(settings.showPredictions),
+        Number(settings.showStyle),
+        Number(settings.showGroupImmediately),
+        Number(settings.isPublic),
+        Number(settings.showPredictions),
+        id,
       );
   }
 
@@ -276,12 +350,16 @@ export class PartyRepository {
       .run(at, id);
   }
 
+  /** A tasting goes on, and hides what Mystery hides. */
   endForMystery(assignmentId: string, at: string) {
     this.endOverdue(at);
     this.#db
       .prepare(
         `UPDATE tasting_parties SET ended_at = ?, end_reason = 'mystery'
-       WHERE ended_at IS NULL AND EXISTS (
+       WHERE ended_at IS NULL AND NOT EXISTS (
+         SELECT 1 FROM party_judging_sessions j
+         WHERE j.party_id = tasting_parties.id AND j.scoring = 'disabled'
+       ) AND EXISTS (
          SELECT 1 FROM tap_assignment_lifecycles a JOIN fill_mystery m ON m.fill_id = a.fill_id
          WHERE a.id = ? AND a.fill_id = tasting_parties.fill_id
            AND (show_beer = 1 OR (m.reveal_sensory = 0

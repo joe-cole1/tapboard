@@ -228,12 +228,6 @@
   :is(.admin-shell, .admin-console-main) :is(.header-row, .empty-state) h2 {
     font-size: var(--text-title);
   }
-  .text-link {
-    display: inline-flex;
-    align-items: center;
-    min-block-size: 1.5rem;
-    white-space: nowrap;
-  }
   .attention-list {
     display: grid;
     gap: var(--space-2-5);
@@ -1147,6 +1141,10 @@
     font-size: var(--text-small);
     font-weight: var(--weight-regular);
   }
+  /* A row with a long line under its name stays under 100px on a tablet. */
+  .table--library :is(th, td):has(> .connection-line) {
+    padding-block: var(--space-2);
+  }
   .outbound-subscription-groups {
     display: grid;
     gap: var(--space-4);
@@ -1273,6 +1271,336 @@
     }
     .outbound-secret-row .form input {
       width: 100%;
+    }
+  }
+}
+
+/* Tastings: the list, the steps before one starts, its host's page and the big screen. */
+@layer features {
+  .list-title {
+    margin-block: var(--space-6) var(--space-1);
+    font-size: var(--text-title);
+  }
+  .tasting-rows,
+  .beer-picks,
+  .beer-chips {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .tasting-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3) var(--space-4);
+  }
+  .tasting-rows > .tasting-row {
+    padding-block: var(--space-4);
+    border-block-start: 1px solid var(--border);
+  }
+  .tasting-row > div {
+    flex: 1 1 12rem;
+    min-inline-size: 0;
+  }
+  .tasting-row :is(h2, h3) {
+    margin: 0;
+    font-size: var(--text-title);
+    overflow-wrap: anywhere;
+  }
+  .tasting-row p {
+    margin: var(--space-1) 0 0;
+  }
+  .tasting-row:has(.tasting-row__count) {
+    flex-wrap: nowrap;
+  }
+  .tasting-row__count {
+    flex: none;
+    color: var(--accent-readable);
+    font-size: var(--text-title);
+    font-variant-numeric: tabular-nums;
+  }
+  .glass-stack {
+    display: flex;
+    flex: none;
+  }
+  .glass-stack > * + * {
+    margin-inline-start: calc(-1 * var(--space-4));
+  }
+  .setting-list,
+  .option-cards,
+  .wizard-steps {
+    max-inline-size: 44rem;
+  }
+  .setting-list {
+    display: grid;
+    margin-block: var(--space-5);
+  }
+  .setting-list > * {
+    margin: 0;
+    padding-block: var(--space-4);
+    border-block-start: 1px solid var(--border);
+  }
+  .setting-list > :last-child {
+    border-block-end: 1px solid var(--border);
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    min-block-size: 3rem;
+    cursor: pointer;
+  }
+  .setting-row:has(:disabled) {
+    cursor: not-allowed;
+  }
+  .setting-row > span {
+    display: grid;
+    gap: var(--space-1);
+    min-inline-size: 0;
+  }
+  .setting-row small {
+    color: var(--muted);
+    font-size: var(--text-compact);
+    font-weight: var(--weight-regular);
+  }
+  .option-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: var(--space-3);
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .option-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-content: start;
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-4);
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    cursor: pointer;
+  }
+  .option-card strong {
+    font-size: var(--text-title);
+    line-height: 1.2;
+  }
+  .option-card > span {
+    grid-column: 2;
+    color: var(--muted);
+  }
+  :is(.option-card, .beer-pick) input {
+    inline-size: 1.5rem;
+    block-size: 1.5rem;
+    margin: 0;
+    accent-color: var(--accent-strong);
+  }
+  .option-card:has(:checked) {
+    border-color: var(--accent-strong);
+    background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+    box-shadow: inset 0 0 0 1px var(--accent-strong);
+  }
+  :is(.option-card, .beer-pick):has(:focus-visible) {
+    outline: 3px solid var(--accent-strong);
+    outline-offset: 2px;
+  }
+  .wizard-steps {
+    display: grid;
+    gap: var(--space-2);
+    margin-block-end: var(--space-6);
+  }
+  .wizard-steps > p {
+    margin: 0;
+  }
+  .wizard-steps progress {
+    inline-size: 100%;
+    block-size: 0.3rem;
+    accent-color: var(--accent-strong);
+  }
+  .action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    max-inline-size: 44rem;
+    margin-block: var(--space-6) 0;
+    padding-block: var(--space-4);
+  }
+  .action-bar--wide {
+    max-inline-size: none;
+    border-block-start: 1px solid var(--border);
+  }
+  .action-bar > .error {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  .beer-pick {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-1) var(--space-4);
+    min-block-size: 5rem;
+    padding: var(--space-2) var(--space-3);
+    border-block-start: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .beer-pick > :is(input, .beer-glass) {
+    grid-row: 1 / span 2;
+  }
+  .beer-pick > strong {
+    align-self: end;
+    overflow-wrap: anywhere;
+  }
+  .beer-pick__facts {
+    display: flex;
+    flex-wrap: wrap;
+    grid-column: 3;
+    align-self: start;
+    gap: 0 var(--space-3);
+    color: var(--muted);
+    font-size: var(--text-compact);
+  }
+  .beer-pick:has(:checked) {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+  .beer-pick:has(:disabled) {
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+  .beer-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .beer-chips > li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-inline-size: 100%;
+    padding: var(--space-1-5) var(--space-3) var(--space-1-5) var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    overflow-wrap: anywhere;
+  }
+  .beer-chips .beer-glass {
+    inline-size: 1.75rem;
+  }
+  .tasting-checks {
+    margin-block-start: var(--space-5);
+  }
+  .tasting-check {
+    display: grid;
+    gap: var(--space-4);
+    padding-block: var(--space-4);
+    border-block-start: 1px solid var(--border);
+  }
+  .tasting-check__result {
+    display: grid;
+    gap: var(--space-5);
+  }
+  .tasting-tie {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .tasting-check__result :is(p, .setting-row),
+  .tasting-check .flavor-notes,
+  .beer-screen .flavor-notes {
+    margin: 0;
+  }
+  .beer-screen {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    gap: var(--space-5);
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .beer-screen p {
+    margin: 0;
+  }
+  .beer-screen__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4) var(--space-6);
+  }
+  .beer-screen__row > :is(.beer-head, nav) {
+    flex: 1 1 18rem;
+    min-inline-size: 0;
+  }
+  .beer-screen .beer-head .beer-glass {
+    inline-size: clamp(3rem, 7vw, 5rem);
+  }
+  .beer-screen__join {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    font-size: var(--text-title);
+  }
+  .beer-screen__join img {
+    inline-size: clamp(6rem, 12vw, 10rem);
+    block-size: auto;
+    border-radius: var(--radius-sm);
+    image-rendering: pixelated;
+  }
+  .beer-screen__result {
+    display: grid;
+    align-content: center;
+    gap: var(--space-6);
+  }
+  .beer-screen .taste-axis :is(strong, .taste-value) {
+    font-size: clamp(var(--text-title), 2.2vw, 1.75rem);
+  }
+  .beer-screen .taste-step {
+    block-size: clamp(1.1rem, 2.5vw, 1.9rem);
+  }
+  .beer-screen .taste-mark {
+    inline-size: clamp(1.35rem, 3vw, 2.4rem);
+    block-size: clamp(1.35rem, 3vw, 2.4rem);
+    background: var(--accent-strong);
+    box-shadow: 0 0 0 3px var(--accent-strong);
+  }
+  .beer-screen .flavor-notes li {
+    font-size: var(--text-title);
+  }
+  .beer-screen .beer-strip {
+    grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+  }
+  .party-presentation:has(.beer-screen) {
+    max-inline-size: 90rem;
+    align-content: stretch;
+    padding-block: var(--space-5);
+  }
+  /* The next step stays in reach at the bottom of a phone. */
+  @media (max-width: 48rem) {
+    .action-bar {
+      position: sticky;
+      inset-block-end: 0;
+      z-index: var(--z-raised-control);
+      padding-block: var(--space-3);
+      border-block-start: 1px solid var(--border);
+      background: var(--background);
+    }
+  }
+  @media (min-width: 64rem) {
+    .beer-pick {
+      grid-template-columns: auto auto minmax(0, 3fr) minmax(0, 4fr);
+    }
+    .beer-pick > strong,
+    .beer-pick__facts {
+      align-self: center;
+    }
+    .beer-pick > :is(input, .beer-glass) {
+      grid-row: auto;
+    }
+    .beer-pick__facts {
+      grid-column: auto;
+      font-size: var(--text-body);
     }
   }
 }

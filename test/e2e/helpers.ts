@@ -503,10 +503,10 @@ export async function resetSimulation(page: Page): Promise<void> {
   await expect(power).toHaveAttribute("aria-checked", "false");
 }
 
-/** Starts a tasting party, or a judging session with `structured`, and decides on it as its host. */
+/** Starts a tasting of some beverages, or a judging session with `structured`, as its host. */
 export async function startGuestParty(
   page: Page,
-  beverage: string,
+  beverage: string | readonly string[],
   fields: Readonly<Record<string, string>> = {},
 ) {
   const post = async (path: string, data: Readonly<Record<string, string>>) => {
@@ -519,8 +519,9 @@ export async function startGuestParty(
   };
   const started = await post("/actions/start", {
     id: crypto.randomUUID(),
-    beverage,
-    fill: "",
+    ...(typeof beverage === "string" && fields.structured
+      ? { beverage, fill: "" }
+      : { beers: [beverage].flat().join(",") }),
     ...fields,
   });
   await page.goto(started.path);

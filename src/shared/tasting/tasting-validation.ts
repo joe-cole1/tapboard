@@ -48,6 +48,7 @@ export function parseForm(vocabulary: readonly string[], f: Form, beer: boolean,
   if (f.hidden !== "1" && f.hidden !== "0") invalid();
   if (f.public !== undefined && f.public !== "0" && f.public !== "1") invalid();
   const hidden = f.hidden === "1";
+  if (f.hinted !== undefined && ((f.hinted !== "0" && f.hinted !== "1") || !hidden)) invalid();
   const styleCode = f.style || null;
   if (styleCode && (!beer || !/^[1-9][0-9]?[A-Z]$/.test(styleCode))) invalid();
   if (f.prefillId === undefined ? f.prefillRevision !== undefined : !!editId) invalid();
@@ -76,6 +77,7 @@ export function parseForm(vocabulary: readonly string[], f: Form, beer: boolean,
     "prefillId",
     "prefillRevision",
     "hidden",
+    "hinted",
     "public",
     "style",
     // Forms opened before the six-bar layout still post this field.
@@ -147,7 +149,11 @@ export function parseForm(vocabulary: readonly string[], f: Form, beer: boolean,
       top,
       selectedWords,
       ...(folded.length ? { folded } : {}),
-      ...(hidden && styleCode ? { styleGuided: true as const } : {}),
+      ...(f.hinted === "1"
+        ? { hinted: true as const }
+        : hidden && styleCode
+          ? { styleGuided: true as const }
+          : {}),
     },
     choices: { stops, words: words.length || none ? words : null, cleared },
   };

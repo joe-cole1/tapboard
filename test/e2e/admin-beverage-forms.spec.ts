@@ -225,6 +225,12 @@ async function tastedBeer(page: Page, name: string): Promise<string> {
 const answer = (page: Page, bar: string, value: number) =>
   page.locator(`input[name="${bar}"][value="${value}"]`);
 
+/** Sets the switches of a solo tasting, which the next one opens with. */
+async function guide(page: Page, { hints, range }: { hints: boolean; range: boolean }) {
+  await page.getByRole("switch", { name: "Recipe hints" }).setChecked(hints);
+  await page.getByRole("switch", { name: "BJCP style range" }).setChecked(range);
+}
+
 test("a tasting shows only the guidance that was asked for, and style guidance keeps the answers", async ({
   page,
 }) => {
@@ -233,53 +239,46 @@ test("a tasting shows only the guidance that was asked for, and style guidance k
   const id = await tastedBeer(page, name);
   const taste = `/admin/beverages/${id}/taste`;
   const main = page.locator("main");
-  const style = page.locator(".taste-chip__style, .taste-range");
+  const range = page.locator(".taste-range");
+  const hint = page.locator(".taste-step[data-hint=true]");
   try {
     await page.goto(taste);
-    await expect(page.getByRole("switch", { name: "Show BJCP style" })).toBeEnabled();
-    await expect(page.getByText("American Porter (BJCP 20A)")).toBeVisible();
-    await expect(page.locator(".taste-axis")).toHaveCount(0);
-
-    await page.goto(`${taste}?start=1`);
     await expect(page.locator(".taste-axis")).toHaveCount(6);
+    await guide(page, { hints: false, range: false });
     await expect(main).not.toContainText(
-      /\(recipe\)|Why the recipe|BJCP 20A|27 IBU|usual for the/iu,
+      /\(recipe hint\)|Why the recipe|American Porter|IBU|Usual for/u,
     );
-    await expect(style).toHaveCount(0);
+    await expect(range.or(hint)).toHaveCount(0);
 
-    await page.goto(`${taste}?start=1&recipe=1`);
+    await guide(page, { hints: true, range: false });
     await expect(main).toContainText(/Why the recipe/u);
-    await expect(main).toContainText("27 IBU");
-    await expect(main).not.toContainText("BJCP 20A");
-    await expect(style).toHaveCount(0);
+    await expect(hint.first()).toBeVisible();
+    await expect(range).toHaveCount(0);
 
-    await page.goto(`${taste}?start=1&style=1`);
-    await expect(main).toContainText("American Porter (BJCP 20A)");
-    await expect(page.locator(".taste-range").first()).toBeVisible();
-    // The style's own words come with the recipe's, so a taster without it isn't led to them.
-    await expect(page.locator(".taste-chip__style")).toHaveCount(0);
+    await guide(page, { hints: false, range: true });
+    await expect(main).toContainText("Usual for American Porter");
+    await expect(range.first()).toBeVisible();
+    await expect(hint).toHaveCount(0);
     await expect(main).not.toContainText(/Why the recipe|27 IBU/u);
 
-    await page.goto(`${taste}?start=1&recipe=1&style=1`);
-    await expect(page.getByText("Underlined words are usual for the style.")).toBeVisible();
-    await expect(page.locator(".taste-chip__style").first()).toBeVisible();
+    await guide(page, { hints: true, range: true });
+    await expect(range.first()).toBeVisible();
     await expect(main).toContainText(/Why the recipe/u);
+    await expect(main).toContainText("27 IBU");
     await answer(page, "body", 4).check({ force: true });
     await page.getByRole("button", { name: "Save tasting" }).click();
     await expect(page.getByText("Tasting saved.")).toBeVisible();
 
-    // Changing a saved tasting: guidance comes and goes without touching the draft.
+    // Changing a saved tasting: the range comes and goes without touching the draft.
     await page.getByRole("link", { name: "Change this tasting" }).click();
     await expect(answer(page, "body", 4)).toBeChecked();
     await answer(page, "body", 2).check({ force: true });
     await page.getByRole("textbox", { name: "Note" }).fill("Working note");
-    const toggle = page.getByRole("button", { name: /^(?:Hide|Show) BJCP style$/u });
-    await expect(style).toHaveCount(0);
-    await toggle.click();
-    await expect(toggle).toHaveText("Hide BJCP style");
-    await expect(style.first()).toBeVisible();
-    await toggle.click();
-    await expect(style).toHaveCount(0);
+    const toggle = page.getByRole("switch", { name: "BJCP style range" });
+    await toggle.uncheck();
+    await expect(range).toHaveCount(0);
+    await toggle.check();
+    await expect(range.first()).toBeVisible();
     await expect(answer(page, "body", 2)).toBeChecked();
     await expect(page.getByRole("textbox", { name: "Note" })).toHaveValue("Working note");
     await page.getByRole("button", { name: "Save tasting" }).click();
@@ -316,15 +315,14 @@ test("a beer without a style says how to get guidance, and one with none of the 
   const id = await createBeverageFixture(page, { name });
   try {
     await page.goto(`/admin/beverages/${id}/taste`);
-    await expect(page.getByRole("switch", { name: "Show BJCP style" })).toBeDisabled();
-    await expect(page.getByText("Set a BJCP style below to use style guidance.")).toBeVisible();
-    await expect(page.getByText("Set BJCP tasting style")).toBeVisible();
-    await page.getByRole("button", { name: "Start tasting" }).click();
+    await expect(page.getByRole("switch", { name: "BJCP style range" })).toBeDisabled();
+    await expect(page.getByText("This beverage has no BJCP style yet.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Set the style" })).toBeVisible();
     const save = page.getByRole("button", { name: "Save tasting" });
     await save.click();
     await expect(page.getByRole("alert")).toContainText("Nothing to save yet.");
 
-    // Words are numbered as they are picked, and stop at three.
+    // Words stop at three, until one is taken back.
     const words = page.locator('.taste-words input[name^="word_"]');
     await expect(words).toHaveCount(148);
     const chips = page.locator(".taste-words .taste-chip", {
@@ -332,14 +330,15 @@ test("a beer without a style says how to get guidance, and one with none of the 
     });
     await page.getByText("More words", { exact: true }).click();
     for (const index of [2, 0, 1]) await chips.nth(index).click();
-    await expect(chips.nth(2).locator("b")).toHaveText("1");
-    await expect(chips.nth(0).locator("b")).toHaveText("2");
+    for (const index of [2, 0, 1]) await expect(words.nth(index)).toBeChecked();
     await chips.nth(3).click();
     await expect(words.nth(3)).not.toBeChecked();
     await expect(page.getByText("That’s three. Tap one again to remove it.")).toBeVisible();
     await chips.nth(2).click();
-    await expect(chips.nth(0).locator("b")).toHaveText("1");
-    await page.getByText("None of these").click();
+    await expect(words.nth(2)).not.toBeChecked();
+    await chips.nth(3).click();
+    await expect(words.nth(3)).toBeChecked();
+    await page.getByRole("checkbox", { name: "None of these" }).check();
     await expect(page.locator('.taste-words input[name^="word_"]:checked')).toHaveCount(0);
 
     // A note the server refuses stays, and says why beside it.
@@ -370,9 +369,9 @@ test("an open tasting keeps its estimates while the beverage changes, and a newe
   const name = "Contested Porter";
   const id = await tastedBeer(page, name);
   const other = await secondDevice(browser);
-  const taste = `/admin/beverages/${id}/taste?start=1&recipe=1`;
+  const taste = `/admin/beverages/${id}/taste`;
   try {
-    // The form opens with the answers of an earlier tasting.
+    // The form opens with the answers of the tasting that it changes.
     await other.goto(taste);
     await answer(other, "body", 3).check({ force: true });
     await other.getByRole("button", { name: "Save tasting" }).click();
@@ -382,7 +381,9 @@ test("an open tasting keeps its estimates while the beverage changes, and a newe
     page.on("request", (request) => {
       if (request.url().includes("/view/taste")) reads.push(request.url());
     });
-    await page.goto(taste);
+    await page.goto(`/admin/beverages/${id}/flavor`);
+    await page.getByRole("link", { name: "Change this tasting" }).click();
+    await expect(answer(page, "body", 3)).toBeChecked();
     await answer(page, "body", 4).check({ force: true });
     await page.getByRole("textbox", { name: "Note" }).fill("Private draft");
     const before = await page.locator(".taste-form").ariaSnapshot();
@@ -437,7 +438,7 @@ test("a lock during a tasting brings back the answers, the words in their order 
   const name = "Locked Tasting Pale";
   const id = await createBeverageFixture(page, { name });
   try {
-    await page.goto(`/admin/beverages/${id}/taste?start=1`);
+    await page.goto(`/admin/beverages/${id}/taste`);
     await answer(page, "roast", 3).check({ force: true });
     const chips = page.locator(".taste-words .taste-chip", {
       has: page.locator('[name^="word_"]'),
@@ -448,11 +449,20 @@ test("a lock during a tasting brings back the answers, the words in their order 
     await logOut(page);
     await unlock(page);
     await expect(answer(page, "roast", 3)).toBeChecked();
-    await expect(chips.nth(1).locator("b")).toHaveText("1");
-    await expect(chips.nth(0).locator("b")).toHaveText("2");
+    const words = chips.locator("input");
+    await expect(words.nth(0)).toBeChecked();
+    await expect(words.nth(1)).toBeChecked();
     await expect(page.getByRole("textbox", { name: "Note" })).toHaveValue("Before the lock");
-    await expect(page.getByRole("button", { name: "Clear Roast" })).toBeVisible();
+    await expect(page.getByText("1 of 6 bars")).toBeVisible();
+    const picked = [
+      await words.nth(1).getAttribute("name"),
+      await words.nth(0).getAttribute("name"),
+    ];
+    const saving = page.waitForRequest("**/actions/tastings");
     await page.getByRole("button", { name: "Save tasting" }).click();
+    expect((await saving).postDataJSON()).toMatchObject({
+      order: picked.map((word) => word!.replace("word_", "")).join(","),
+    });
     await expect(page.getByText("Tasting saved.")).toBeVisible();
   } finally {
     await deleteBeverageFixture(page, id, name);

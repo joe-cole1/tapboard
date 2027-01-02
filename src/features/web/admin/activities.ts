@@ -1,18 +1,30 @@
 import type { IncomingMessage } from "node:http";
-import type { EventListView, PartySummary, SoloSummary } from "../../../shared/web/admin-events.ts";
+import type {
+  EventListView,
+  PartySummary,
+  SoloSummary,
+  TastingListView,
+} from "../../../shared/web/admin-events.ts";
 import { calendarDate } from "../../../shared/time-zone.ts";
 import { requireUuid } from "../../../shared/validation.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
 import { requestUrl } from "./context.ts";
 import { registerAdminGet } from "./http.ts";
 import { adminTabs } from "./layout.ts";
-import { isFinished, partySummaries, type PartyKind } from "./party-lists.ts";
+import {
+  isFinished,
+  partySummaries,
+  tastingGroups,
+  tastingSummaries,
+  type PartyKind,
+} from "./party-lists.ts";
 import { filterForm, timestampLabel } from "./presentation.ts";
 import { sendAdminShell } from "./shell.ts";
 import { registerView } from "./views.ts";
 
 const TASTINGS = "/admin/tastings";
 const JUDGING = "/admin/judging";
+const PAGE_SIZE = 25;
 
 export function registerActivities(d: WebRouteDependencies) {
   const timeZone = () => d.displayService.getSettings().timeZone;
@@ -43,7 +55,7 @@ export function registerActivities(d: WebRouteDependencies) {
       type,
       filter: filterForm({
         action: `${root}/history`,
-        label: kind === "tasting" ? "Find a tasting party" : "Find BJCP judging",
+        label: kind === "tasting" ? "Find a tasting" : "Find BJCP judging",
         selects: [
           {
             name: "beverage",
@@ -72,13 +84,13 @@ export function registerActivities(d: WebRouteDependencies) {
             : []),
           {
             name: "status",
-            label: "Decision",
+            label: kind === "tasting" ? "Result" : "Decision",
             value: status,
             defaultValue: "",
             options: [
-              { value: "", label: "All decisions" },
-              { value: "approved", label: kind === "tasting" ? "Approved" : "Published" },
-              { value: "rejected", label: "Rejected" },
+              { value: "", label: kind === "tasting" ? "All results" : "All decisions" },
+              { value: "approved", label: kind === "tasting" ? "Saved" : "Published" },
+              { value: "rejected", label: kind === "tasting" ? "Not saved" : "Rejected" },
             ],
           },
         ],
@@ -90,20 +102,59 @@ export function registerActivities(d: WebRouteDependencies) {
     };
   }
 
-  const parties = (
-    kind: PartyKind,
-    { finished, past }: { finished: boolean; past?: ReturnType<typeof history> },
-  ): PartySummary[] =>
-    partySummaries(d, kind, (party) => {
-      if (isFinished[kind](party) !== finished) return false;
+  const sessions = (isPast: boolean, past?: ReturnType<typeof history>): PartySummary[] =>
+    partySummaries(d, (party) => {
+      if (isFinished.judging(party) !== isPast) return false;
       if (!past) return true;
-      const decision = kind === "tasting" ? party.decision : party.judgingDecision;
       return (
         past.type !== "solo" &&
         past.includes(party.beverageId, party.startedAt) &&
-        (!past.status || decision === past.status)
+        (!past.status || party.judgingDecision === past.status)
       );
     });
+
+  /** What is open or waits for the host. */
+  const currentTastings = (): Omit<TastingListView, "documentTitle" | "tabs"> => ({
+    tastings: tastingSummaries(
+      d,
+      tastingGroups(d).filter(({ stage }) => stage !== "finished"),
+    ),
+    past: null,
+  });
+
+  function pastTastings(request: IncomingMessage): Omit<TastingListView, "documentTitle" | "tabs"> {
+    const { filter, status, ...past } = history("tasting", request);
+    const found = tastingGroups(d).filter(
+      ({ beers, stage }) =>
+        stage === "finished" &&
+        beers.some(
+          ({ beverageId, startedAt, decision }) =>
+            past.includes(beverageId, startedAt) && (!status || decision === status),
+        ),
+    );
+    const query = requestUrl(request).searchParams;
+    const pageCount = Math.max(1, Math.ceil(found.length / PAGE_SIZE));
+    const asked = Number(query.get("page") ?? 1);
+    const page = Number.isInteger(asked) ? Math.min(Math.max(asked, 1), pageCount) : 1;
+    const href = (number: number) => {
+      const next = new URLSearchParams(query);
+      next.set("page", String(number));
+      return `${TASTINGS}/history?${next.toString()}`;
+    };
+    return {
+      tastings: tastingSummaries(d, found.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)),
+      past: {
+        filter,
+        pages: {
+          total: found.length,
+          page,
+          pageCount,
+          previousHref: page > 1 ? href(page - 1) : null,
+          nextHref: page < pageCount ? href(page + 1) : null,
+        },
+      },
+    };
+  }
 
   function solo(past?: ReturnType<typeof history>): SoloSummary[] {
     // A sheet that one judge filled in alone has no decision.
@@ -127,32 +178,23 @@ export function registerActivities(d: WebRouteDependencies) {
     path: string;
     documentTitle: string;
     section: "tastings" | "judging";
-    list: (request: IncomingMessage) => Omit<EventListView, "documentTitle" | "tabs">;
+    list: (
+      request: IncomingMessage,
+    ) =>
+      | Omit<EventListView, "documentTitle" | "tabs">
+      | Omit<TastingListView, "documentTitle" | "tabs">;
   }[] = [
     {
       path: TASTINGS,
       documentTitle: "Tastings",
       section: "tastings",
-      list: () => ({
-        beverages: beverages(),
-        filter: null,
-        parties: parties("tasting", { finished: false }),
-        solo: null,
-      }),
+      list: currentTastings,
     },
     {
       path: `${TASTINGS}/history`,
       documentTitle: "History · Tastings",
       section: "tastings",
-      list: (request) => {
-        const past = history("tasting", request);
-        return {
-          beverages: null,
-          filter: past.filter,
-          parties: parties("tasting", { finished: true, past }),
-          solo: null,
-        };
-      },
+      list: pastTastings,
     },
     {
       path: JUDGING,
@@ -161,7 +203,7 @@ export function registerActivities(d: WebRouteDependencies) {
       list: () => ({
         beverages: beverages(),
         filter: null,
-        parties: parties("judging", { finished: false }),
+        parties: sessions(false),
         solo: null,
       }),
     },
@@ -180,7 +222,7 @@ export function registerActivities(d: WebRouteDependencies) {
         return {
           beverages: null,
           filter: past.filter,
-          parties: parties("judging", { finished: true, past }),
+          parties: sessions(true, past),
           solo: solo(past),
         };
       },

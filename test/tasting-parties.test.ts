@@ -14,6 +14,7 @@ import { createTapService } from "../src/features/taps/service.ts";
 import {
   readAnswer,
   medianChoices,
+  resultSteps,
   resultWords,
   tally,
   ANSWER_LIMIT,
@@ -29,7 +30,13 @@ import type { PublicStoryView } from "../src/shared/story/types.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import { filledKeg } from "./fixtures/keg-room-views.ts";
 import { beverageTab } from "./fixtures/beverage-views.ts";
-import { partyPage, partyPresentation, partyStart } from "./fixtures/events-views.ts";
+import {
+  guestPage,
+  partyPage,
+  partyPresentation,
+  tastingHost,
+  tastingStart,
+} from "./fixtures/events-views.ts";
 
 /** What the room sees of one bar of an approved party. */
 function resultBar({ comparison }: PartyPresentationView, label: string) {
@@ -81,8 +88,7 @@ async function fixture(
 
   const startFields = (predictions = "0", identity = "1", group = "0", bjcp = "0") => ({
     id: randomUUID(),
-    beverage: beverage.id,
-    fill: fill.id,
+    beers: `${beverage.id}:${fill.id}`,
     predictions,
     identity,
     group,
@@ -222,11 +228,13 @@ void test("guest pages independently gate identity and predictions, with no Admi
       if (identity === "0") assert.doesNotMatch(first.body, forbidden);
       else {
         assert.equal(page.title, "Fixture Oktoberfest");
-        if (predictions === "1")
-          assert.deepEqual(page.form?.facts, ["Private-test Märzen", "8.7% ABV", "83 IBU"]);
-        else assert.doesNotMatch(first.body, /Private-test Märzen|8\.7% ABV|83 IBU/u);
+        if (predictions === "0")
+          assert.doesNotMatch(first.body, /Private-test Märzen|8\.7% ABV|83 IBU/u);
       }
-      assert.equal(page.predictions, predictions === "1");
+      assert.equal(
+        page.facts,
+        identity === "1" && predictions === "1" ? "Private-test Märzen · 8.7% ABV · 83 IBU" : "",
+      );
       assert.equal(
         page.form?.bars.some((bar) => bar.shown !== undefined),
         predictions === "1",
@@ -263,7 +271,7 @@ void test("guest pages independently gate identity and predictions, with no Admi
   }
   const unknown = await admin.request("GET", "/party/" + randomPartyToken());
   assert.equal(unknown.status, 404);
-  assert.match(unknown.body, /Party link not found/u);
+  assert.match(unknown.body, /"title":"Link not found"/u);
 });
 
 void test("duplicate browser submissions edit one response; closure holds the median decision and saves one blind tasting", async (context) => {
@@ -285,15 +293,15 @@ void test("duplicate browser submissions edit one response; closure holds the me
   assert.equal(repository.count(party.id), 1);
   assert.match(
     (await guestPost(party.guest, { finish: "4" }, randomPartyToken(), origin, answerId)).body,
-    /Open the party link again to start an answer in this browser/u,
+    /Open the link again to start an answer in this browser/u,
   );
   const cookie = { cookie: "tapboard_party=" + token };
   const saved = await admin.request("GET", party.guest, { headers: cookie });
   const savedPage = casualPage(saved.body);
   assert.equal(savedPage.title, "Answer saved");
   assert.equal(savedPage.editHref, party.guest + "?edit=1");
-  assert.equal(savedPage.comparison?.bars[0]?.choice, 0);
-  assert.equal(savedPage.comparison?.bars[0]?.stops[0], "Bone dry");
+  const finishBar = savedPage.comparison?.bars.find(({ label }) => label === "Finish");
+  assert.deepEqual([finishBar?.choice, finishBar?.stops[0]], [0, "Bone dry"]);
   assert.deepEqual(savedPage.comparison?.words, ["toasty"]);
   const edit = await admin.request("GET", party.guest + "?edit=1", { headers: cookie });
   assert.equal(casualPage(edit.body).form?.bars.find(({ key }) => key === "finish")?.selected, 0);
@@ -317,10 +325,15 @@ void test("duplicate browser submissions edit one response; closure holds the me
   assert.equal((await admin.request("GET", storyPath)).body, before);
   const { review } = await partyPage(admin, party.path);
   assert.ok(review?.canApprove);
-  assert.ok(review.bars.some(({ choices }) => choices.length === 2));
+  const finish = review.bars.find(({ key }) => key === "finish");
+  assert.deepEqual(
+    [finish?.choices.map(({ stop }) => stop), finish?.suggested],
+    [[0, 1, 2, 3], 2],
+    "every step between the two middle answers, with the one closest to the average filled in",
+  );
   assert.match(
-    (await admin.refused(party.path + "/approve", { finish: "2" })).message,
-    /middle values/u,
+    (await admin.refused(party.path + "/approve", { finish: "4" })).message,
+    /between the two middle answers/u,
   );
   assert.equal(repository.count(party.id), 4);
   assert.equal(tastingRepo.count(), 0);
@@ -338,7 +351,7 @@ void test("duplicate browser submissions edit one response; closure holds the me
   assert.deepEqual(repository.get(party.id)?.totals?.bars.finish, [2, 0, 0, 1, 1]);
   assert.match(
     (await admin.request("GET", party.guest, { headers: cookie })).body,
-    /This tasting party has ended/u,
+    /This tasting has ended/u,
   );
   const comparison = await admin.request("GET", party.guest, {
     headers: withReceipt(token, updated),
@@ -357,14 +370,15 @@ void test("an off-tap party accepts votes and saves its approved tasting to the 
   const { admin, beverage, fill, tap, repository, tastingRepo, start, startFields, guestPost } =
     await fixture(context);
   await admin.post("/admin/taps/" + tap.id + "/unassign", {});
-  const { servings } = await partyStart(admin, beverage.id);
-  assert.deepEqual(servings, [
-    { fillId: "", label: "Off tap", openHref: null, isMystery: false, hidesFlavor: false },
-  ]);
+  const { choices } = await tastingStart(admin);
+  assert.deepEqual(
+    choices.map(({ key, where, tap: number, openHref }) => [key, where, number, openHref]),
+    [[beverage.id, "In a keg", null, null]],
+  );
   const legacy = start("0", "1", "0", "0", true);
-  const form = { ...startFields(), fill: "" };
+  const form = { ...startFields(), beers: beverage.id };
   const { path, guest } = legacy;
-  await admin.refused(START, form);
+  assert.match((await admin.refused(START, form)).message, /already in an open tasting/u);
   assert.match((await admin.request("GET", guest)).body, /Fixture Oktoberfest/u);
   for (let votes = 0; votes < 3; votes += 1) {
     await guestPost(guest, { body: "3" }, randomPartyToken());
@@ -382,24 +396,18 @@ void test("an off-tap party accepts votes and saves its approved tasting to the 
   assert.equal(flavorProfile?.axes.find(({ key }) => key === "body")?.stop, 3);
 });
 
-void test("Mystery allows only settings that respect its reveal rules, including when Mystery changes during voting", async (context) => {
-  const { admin, beverage, fill, tap, repository, tastingRepo, start, startFields, guestPost } =
+void test("an older party allows only settings that respect Mystery, including when Mystery changes during voting", async (context) => {
+  const { admin, beverage, tap, repository, tastingRepo, start, guestPost } =
     await fixture(context);
   const mystery = "/admin/taps/" + tap.id + "/mystery";
   const updateMystery = (enabled: boolean, revealSensory = false) =>
     admin.post(mystery, { enabled: String(enabled), revealSensory: String(revealSensory) });
 
   await updateMystery(true);
-  const serving = async () => (await partyStart(admin, beverage.id)).servings[0]!;
-  assert.deepEqual(await serving(), {
-    fillId: fill.id,
-    label: "Tap 1",
-    openHref: null,
-    isMystery: true,
-    hidesFlavor: true,
-  });
-  assert.match((await admin.refused(START, startFields("0", "1"))).message, /Mystery requires/u);
-  assert.match((await admin.refused(START, startFields("1", "0"))).message, /Mystery must reveal/u);
+  const isMystery = async () => (await tastingStart(admin)).choices[0]?.isMystery;
+  assert.equal(await isMystery(), true);
+  assert.throws(() => start("0", "1"), /Mystery requires/u);
+  assert.throws(() => start("1", "0"), /Mystery must reveal/u);
   const blind = start("0", "0");
   assert.equal(repository.get(blind.id)?.endedAt, null);
   assert.doesNotMatch(
@@ -411,7 +419,8 @@ void test("Mystery allows only settings that respect its reveal rules, including
   const revealed = start("1", "0");
   for (let index = 0; index < 3; index++)
     await guestPost(revealed.guest, { body: "1" }, randomPartyToken());
-  assert.equal(casualPage((await admin.request("GET", revealed.guest)).body).predictions, true);
+  const hints = casualPage((await admin.request("GET", revealed.guest)).body).form;
+  assert.ok(hints?.bars.some(({ shown }) => shown !== undefined));
   await updateMystery(false);
   await updateMystery(true, true);
   assert.equal(repository.get(revealed.id)?.endedAt, null);
@@ -422,7 +431,7 @@ void test("Mystery allows only settings that respect its reveal rules, including
   assert.equal(tastingRepo.latest(beverage.id)?.axes.body?.answer, "tapped");
 
   await updateMystery(false);
-  assert.equal((await serving()).isMystery, false);
+  assert.equal(await isMystery(), false);
   const stays = start("0", "0");
   await updateMystery(true);
   assert.equal(repository.get(stays.id)?.endedAt, null);
@@ -437,7 +446,7 @@ void test("a party follows the same Fill to another tap and closes only when it 
   const { admin, fill, tap, taps, repository, start, startFields, guestPost } =
     await fixture(context);
   const party = start();
-  assert.match((await admin.refused(START, startFields())).message, /already has/u);
+  assert.match((await admin.refused(START, startFields())).message, /already in an open tasting/u);
   const next = taps.createTap({ tapNumber: 2 });
   await admin.post("/admin/taps/" + tap.id + "/move", { targetTapId: next.id });
   assert.equal(taps.getTap(next.id).activeAssignment?.fillId, fill.id);
@@ -516,16 +525,17 @@ void test("a party from before schema 7 takes its answers as JSON", async (conte
   assert.equal(late.json.error!.current?.page, "party");
 });
 
-void test("a non-beer party has three bars, no prediction setting, and rejects other axes", async (context) => {
-  const { admin, beverage, start, startFields, repository, guestPost } = await fixture(
-    context,
-    "cider",
-  );
-  const setup = await partyStart(admin, beverage.id);
-  assert.equal(setup.isBeer, false);
-  assert.equal(setup.hasStyle, false);
-  assert.match((await admin.refused(START, startFields("1"))).message, /available for beer/u);
-  const party = start();
+void test("a drink that is not beer has three bars, no hints or style range, and rejects other axes", async (context) => {
+  const { admin, start, startFields, repository, guestPost } = await fixture(context, "cider");
+  const path = (await admin.post(START, startFields("1", "1", "0", "1"))).split("?")[0]!;
+  const tasting = await tastingHost(admin, path);
+  assert.equal(tasting.hasBeer, false);
+  const shown = await guestPage(admin, tasting.guest!.link);
+  assert.equal(shown.style, null);
+  assert.equal(shown.form?.bars.length, 3);
+  assert.ok(shown.form.bars.every((bar) => bar.shown === undefined && bar.style === undefined));
+  await admin.post(path + "/end", {});
+  const party = start("1");
   const page = await admin.request("GET", party.guest);
   const guest = casualPage(page.body);
   assert.equal(guest.form?.bars.length, 3);
@@ -533,7 +543,7 @@ void test("a non-beer party has three bars, no prediction setting, and rejects o
     guest.form?.bars.some(({ key }) => key === "roast"),
     false,
   );
-  assert.equal(guest.predictions, false);
+  assert.ok(guest.form?.bars.every(({ shown: hint }) => hint === undefined));
   await guestPost(party.guest, { roast: "1" }, randomPartyToken());
   assert.equal(repository.count(party.id), 0);
   await guestPost(party.guest, { tartness: "3" }, randomPartyToken());
@@ -561,7 +571,7 @@ void test("24-hour closure and 30-day answer expiry are applied when a party is 
   const id = parties.start(input);
   const code = repository.get(id)!.code;
   const DAY = 86_400_000;
-  assert.throws(() => parties.start({ ...input, id: randomUUID() }), /already has/u);
+  assert.throws(() => parties.start({ ...input, id: randomUUID() }), /already in an open tasting/u);
   now += DAY - 1;
   assert.equal(
     parties.submit(code, randomPartyToken(), randomUUID(), readAnswer(vocabulary, { roast: "1" }))
@@ -587,22 +597,56 @@ void test("24-hour closure and 30-day answer expiry are applied when a party is 
   assert.equal(repository.get(id)?.totals?.responses, 1);
 });
 
-void test("minimums skip sparse bars and single words; None of these wins only with more picks", () => {
+void test("one pick is enough for a word, three words win, and None of these only with more picks", () => {
   const answer = (form: Record<string, string>) => readAnswer(vocabulary, form);
   const none = answer({ none: "1" });
   const word = answer({ word_bready: "1" });
-  assert.deepEqual(resultWords(tally([none, word, word, answer({ word_pine: "1" })])), {
-    none: false,
-    words: [{ word: "bready", count: 2 }],
-  });
-  assert.deepEqual(resultWords(tally([none, none, word, word])), {
-    none: false,
-    words: [{ word: "bready", count: 2 }],
-  });
-  assert.deepEqual(resultWords(tally([none, none, none, word, word])), { none: true, words: [] });
+  const result = (answers: readonly ReturnType<typeof answer>[]) => {
+    const { words, none: isNone } = resultWords(tally(answers));
+    return [words.map(({ word: name, count }) => `${name} ${count}`), isNone];
+  };
+  assert.deepEqual(result([none, word, word, answer({ word_pine: "1" })]), [
+    ["bready 2", "pine 1"],
+    false,
+  ]);
+  const more = answer({ word_pine: "1", word_citrus: "1", word_roast: "1" });
+  assert.deepEqual(result([word, more, more]), [["citrus 2", "pine 2", "roast 2"], false]);
+  assert.deepEqual(result([none, none, word, word]), [["bready 2"], false]);
+  assert.deepEqual(result([none, none, none, word, word]), [[], true]);
 });
 
-void test("approval uses the end time, warns about newer tastings, skips sparse bars and excludes green results from Calibration", async (context) => {
+void test("a tie fills in the step closest to the average, and the lower one if both are as close", () => {
+  for (const [answers, steps, suggested] of [
+    [[], undefined, undefined],
+    [[2], [2], 2],
+    [[1, 2], [1, 2], 1],
+    [[0, 4], [0, 1, 2, 3, 4], 2],
+    [[0, 1, 2, 2], [1, 2], 1],
+    [[0, 0, 3, 4], [0, 1, 2, 3], 2],
+    [[0, 1, 4, 4], [1, 2, 3, 4], 2],
+    [[1, 1, 1, 4], [1], 1],
+  ] as const) {
+    const counts = [0, 0, 0, 0, 0];
+    for (const stop of answers) counts[stop]!++;
+    const result = resultSteps(counts);
+    assert.deepEqual([result?.steps, result?.suggested], [steps, suggested], answers.join());
+  }
+});
+
+void test("a result from before keeps the words it was approved with", () => {
+  const totals = tally([
+    readAnswer(vocabulary, { body: "1", word_bready: "1", word_pine: "1" }),
+    readAnswer(vocabulary, { body: "1", word_bready: "1" }),
+  ]);
+  const words = (saved: typeof totals) => resultWords(saved).words.map(({ word }) => word);
+  assert.deepEqual(words({ ...totals, approvedStops: { body: 1 } }), ["bready"]);
+  assert.deepEqual(
+    words({ ...totals, approvedStops: { body: 1 }, approvedWords: ["bready", "pine"] }),
+    ["bready", "pine"],
+  );
+});
+
+void test("approval uses the end time, warns about newer tastings, takes a single answer and excludes green results from Calibration", async (context) => {
   const { admin, db, beverage, fill, repository, tastingRepo, start, guestPost } =
     await fixture(context);
   const party = start();
@@ -641,7 +685,8 @@ void test("approval uses the end time, warns about newer tastings, skips sparse 
       label: "Roast",
       total: 1,
       counts: [{ label: "Moderate", count: 1 }],
-      choices: [],
+      choices: [{ stop: 2, label: "Moderate" }],
+      suggested: 2,
     },
   );
   assert.match(
@@ -652,8 +697,9 @@ void test("approval uses the end time, warns about newer tastings, skips sparse 
   const tasting = tastingRepo.get(repository.get(party.id)!.tastingId!)!;
   assert.equal(tasting.tastedAt, endedAt);
   assert.equal(tasting.stillGreen, true);
-  assert.equal(tasting.axes.roast, undefined);
-  assert.equal(tasting.wordsAnswer, null);
+  assert.equal(tasting.axes.roast?.stop, 2);
+  assert.equal(tasting.axes.tartness, undefined);
+  assert.deepEqual([tasting.words, tasting.wordsAnswer], [["bready"], "blind"]);
   assert.equal(tastingRepo.latest(beverage.id)?.id, newerId);
   assert.equal(tastingRepo.calibrationHistory().get(beverage.id)?.length, 1);
 });
@@ -661,19 +707,20 @@ void test("approval uses the end time, warns about newer tastings, skips sparse 
 void test("reject requires confirmation and deletion warnings count retained or removed parties", async (context) => {
   const { admin, beverage, beverages, fill, fills, repository, tastingRepo, start, guestPost } =
     await fixture(context);
+  const empty = start();
+  await admin.post(empty.path + "/end", {});
+  assert.match((await admin.refused(empty.path + "/approve", {})).message, /Nobody has answered/u);
+  repository.decide(empty.id, "rejected", tally([]), null, new Date().toISOString());
   const party = start();
   await guestPost(party.guest, { body: "2" }, randomPartyToken());
   await admin.post("/admin/fills/" + fill.id + "/kick", { confirmKick: "true" });
-  assert.match(
-    (await partyPage(admin, party.path)).review?.problem ?? "",
-    /At least three answers/u,
-  );
-  assert.match((await admin.refused(party.path + "/approve", {})).message, /too few/u);
+  const { review } = await partyPage(admin, party.path);
+  assert.deepEqual([review?.problem, review?.canApprove], [null, true]);
   await admin.refused(party.path + "/reject", {});
   assert.equal(repository.count(party.id), 1);
   assert.match(
     (await filledKeg(admin, fill.id)).deletion.impact ?? "",
-    /closed links and answers with the beverage \(1 tasting party\)/u,
+    /keeps the answers from this keg \(2 tastings or judging sessions\)/u,
   );
   fills.deleteFill(fill.id, {
     confirmation: fillDeletionConfirmationLabel(fills.getFill(fill.id)),
@@ -686,7 +733,7 @@ void test("reject requires confirmation and deletion warnings count retained or 
   assert.equal(tastingRepo.count(), 0);
   assert.match(
     (await beverageTab(admin, beverage.id, "delete")).impact,
-    /deletes 1 tasting party and their answers/u,
+    /deletes 2 tastings or judging sessions, with all answers/u,
   );
   beverages.deleteBeverage(beverage.id, { confirmationName: "Fixture Oktoberfest" });
   assert.equal(repository.get(party.id), undefined);
@@ -702,7 +749,7 @@ void test("live group results follow a saved vote, freeze on close, and reveal a
   const headers = withReceipt(token, first);
   const firstPage = casualPage((await admin.request("GET", party.guest, { headers })).body);
   assert.equal(firstPage.immediate, true);
-  assert.equal(firstPage.comparison?.group, null);
+  assert.deepEqual(firstPage.comparison?.group?.bars.finish, { count: 1, stops: [0], average: 0 });
   assert.equal((await admin.request("GET", presentation)).status, 303);
   const shown = () => partyPresentation(admin, party.path);
   const { join, facts } = await shown();
@@ -714,7 +761,7 @@ void test("live group results follow a saved vote, freeze on close, and reveal a
   }
   const provisional = (await admin.request("GET", party.guest, { headers })).body;
   assert.equal(casualPage(provisional).phase, "voting");
-  assert.deepEqual(groupBar(provisional, "finish"), { count: 4, stops: [0, 3] });
+  assert.deepEqual(groupBar(provisional, "finish"), { count: 4, stops: [0, 3], average: 1.75 });
   const polled = await admin.request("GET", party.guest + "?view=results", {
     headers: { ...headers, accept: "application/json" },
   });
@@ -729,14 +776,17 @@ void test("live group results follow a saved vote, freeze on close, and reveal a
 
   await admin.post(party.path + "/end", {});
   const frozen = (await admin.request("GET", party.guest, { headers })).body;
-  assert.deepEqual(groupBar(frozen, "finish"), { count: 4, stops: [0, 3] });
+  assert.deepEqual(groupBar(frozen, "finish"), { count: 4, stops: [0, 3], average: 1.75 });
   assert.equal(casualPage(frozen).editHref, null);
   assert.match((await shown()).message ?? "", /host is reviewing the result/u);
   await admin.post(party.path + "/approve", { finish: "3" });
   assert.equal(repository.count(party.id), 0);
   const final = (await admin.request("GET", party.guest, { headers })).body;
   assert.deepEqual(groupBar(final, "finish"), { count: 4, stops: [3], spread: [2, 0, 0, 1, 1] });
-  assert.deepEqual(casualPage(final).comparison?.group?.words, ["bready"]);
+  assert.deepEqual(
+    casualPage(final).comparison?.group?.words?.map(({ word }) => word),
+    ["bready"],
+  );
   const result = await shown();
   assert.deepEqual(resultBar(result, "Finish"), ["Off-dry"]);
   assert.ok(result.comparison?.bars.every(({ choice }) => choice === undefined));
@@ -748,7 +798,7 @@ void test("live group results follow a saved vote, freeze on close, and reveal a
   ];
   for (const cookie of badCookies) {
     const page = await admin.request("GET", party.guest, { headers: { cookie } });
-    assert.match(page.body, /This tasting party has ended/u);
+    assert.match(page.body, /This tasting has ended/u);
     assert.equal(casualPage(page.body).comparison, undefined);
   }
 
@@ -764,18 +814,15 @@ void test("live group results follow a saved vote, freeze on close, and reveal a
   );
   assert.match(
     (await admin.request("GET", party.guest, { headers })).body,
-    /This tasting party has ended/u,
+    /This tasting has ended/u,
   );
 });
 
 void test("Mystery can close a live comparison and keeps both guest and presentation charts private", async (context) => {
-  const { admin, tap, repository, start, startFields, guestPost } = await fixture(context);
+  const { admin, tap, repository, start, guestPost } = await fixture(context);
   const mystery = "/admin/taps/" + tap.id + "/mystery";
   await admin.post(mystery, { enabled: "true" });
-  assert.match(
-    (await admin.refused(START, startFields("0", "0", "1"))).message,
-    /show group results immediately/u,
-  );
+  assert.throws(() => start("0", "0", "1"), /show group results immediately/u);
   await admin.post(mystery, { enabled: "true", revealSensory: "true" });
   const party = start("0", "0", "1");
   const token = randomPartyToken();
@@ -786,6 +833,7 @@ void test("Mystery can close a live comparison and keeps both guest and presenta
   assert.deepEqual(groupBar((await admin.request("GET", party.guest, { headers })).body, "body"), {
     count: 3,
     stops: [1],
+    average: 1,
   });
 
   await admin.post(mystery, { enabled: "true", revealSensory: "false" });
@@ -821,7 +869,7 @@ void test("deleting a Fill preserves approved comparisons and the Fill’s Myste
         for (let index = 0; index < 2; index++)
           await guestPost(party.guest, { body: "1" }, randomPartyToken());
         await admin.post(party.path + "/end", {});
-        assert.match(await admin.post(party.path + "/approve", {}), /Tasting%20approved/u);
+        assert.match(await admin.post(party.path + "/approve", {}), /Result%20saved/u);
 
         assert.deepEqual(
           groupBar((await admin.request("GET", party.guest, { headers })).body, "body")?.stops,
@@ -861,17 +909,8 @@ void test("deleting a Fill preserves approved comparisons and the Fill’s Myste
   }
 });
 
-void test("BJCP bands use only a matching public style and need explicit opt-in", async (context) => {
-  const { admin, start, startFields, guestPost } = await fixture(context, "beer", "Märzen");
-  for (const [predictions, identity] of [
-    ["0", "1"],
-    ["1", "0"],
-  ] as const) {
-    assert.match(
-      (await admin.refused(START, startFields(predictions, identity, "0", "1"))).message,
-      /requires engine predictions/u,
-    );
-  }
+void test("the style range needs its own switch and a style that matches", async (context) => {
+  const { admin, start, guestPost } = await fixture(context, "beer", "Märzen");
   const plain = start("1");
   assert.equal(
     casualPage((await admin.request("GET", plain.guest)).body).form?.bars.some((bar) => bar.style),
@@ -895,7 +934,7 @@ void test("BJCP bands use only a matching public style and need explicit opt-in"
   await admin.post(guided.path + "/reject", { confirm: "1" });
   assert.match(
     (await admin.request("GET", guided.guest, { headers })).body,
-    /This tasting party has ended/u,
+    /This tasting has ended/u,
   );
   assert.doesNotMatch(
     (await admin.request("GET", guided.guest, { headers })).body,

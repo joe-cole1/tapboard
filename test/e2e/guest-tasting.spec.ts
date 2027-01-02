@@ -12,7 +12,7 @@ import {
   startGuestParty,
 } from "./helpers.ts";
 
-// Guests' tasting votes: the words, the drafts, and what a lost connection or the host does to one.
+// Guests' answers: the words, the drafts, and what a lost connection or the host does to one.
 
 const word = (page: Page, name: string) =>
   page.getByRole("checkbox", { name: new RegExp(`^${name}`, "iu") });
@@ -24,7 +24,7 @@ const draft = (page: Page) =>
       .map(([key, value]) => ({ key, values: JSON.parse(value as string) as object })),
   );
 
-test("a vote takes three words at most, keeps its draft from before the update and is sent once", async ({
+test("an answer takes three words at most, keeps a v3.0.0 draft and is sent once", async ({
   page,
   browser,
   context,
@@ -67,16 +67,24 @@ test("a vote takes three words at most, keeps its draft from before the update a
     await expect(none).not.toBeChecked();
 
     const body = bar(page, "Body");
-    const clear = body.getByRole("button", { name: "Clear Body" });
-    await expect(clear).toBeHidden();
-    await body.getByRole("radio").nth(3).check();
-    await clear.click();
+    const fourth = body.getByRole("radio").nth(3);
+    await fourth.check();
+    await expect(page.getByText("1 of 6 bars")).toBeVisible();
+    // Choosing it again clears the bar, by touch and by keyboard.
+    await fourth.click({ force: true });
     await expect(body.getByRole("radio", { checked: true })).toHaveCount(0);
-    await expect(body.getByRole("radio").nth(3)).toBeFocused();
-    await expect(clear).toBeHidden();
+    await expect(fourth).toBeFocused();
+    await expect(body.getByText("Tap a step")).toBeVisible();
+    await page.keyboard.press("Space");
+    await expect(fourth).toBeChecked();
+    await page.keyboard.press("Space");
+    await expect(fourth).not.toBeChecked();
 
-    // As `judging.js` stored it: a list of the checked values under each name.
+    // As v3.0.0 stored it: a list of the checked values under each name, at the same key.
     const [now] = await draft(page);
+    expect(now!.key).toMatch(
+      new RegExp(`:party:${new URL(party.link).pathname.split("/")[2]!}:.*:casual$`, "u"),
+    );
     const submissionId = "0f8a3a52-58a5-4a0e-8a29-51c0a4f3d001";
     const older = { ...now!.values, id: submissionId, body: ["2"], roast: ["clear"] };
     await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
@@ -88,7 +96,8 @@ test("a vote takes three words at most, keeps its draft from before the update a
     await expect(suggested.nth(0)).toBeChecked();
 
     await context.setOffline(true);
-    await page.getByRole("button", { name: "Submit answer" }).click();
+    const submit = page.getByRole("button", { name: "Submit", exact: true });
+    await submit.click();
     await expect(page.getByRole("alert")).toHaveText(
       "Connection lost. Your draft is saved on this device.",
     );
@@ -96,27 +105,30 @@ test("a vote takes three words at most, keeps its draft from before the update a
     await expect(page.getByRole("status")).toHaveText(
       "Connection restored. Submit again when ready.",
     );
-    await page.getByRole("button", { name: "Submit answer" }).dblclick();
-    await expect(page.getByText("Receipt #001")).toBeVisible();
+    await submit.dblclick();
+    await expect(page.getByText("Your answer is in.")).toBeVisible();
     expect(sent).toHaveLength(2);
     expect(sent.map((form) => form.id)).toEqual([submissionId, submissionId]);
     expect(await draft(page)).toEqual([]);
 
-    await page.getByRole("link", { name: "Return to my evaluation" }).click();
-    await page.getByRole("link", { name: "Edit my answer" }).click();
+    const change = page.getByRole("link", { name: "Change my answer" });
+    await change.click();
     await expect(body.getByRole("radio").nth(2)).toBeChecked();
     await body.getByRole("radio").nth(4).check();
-    await page.getByRole("button", { name: "Update answer" }).click();
-    await expect(page.getByText("Your tasting is saved.")).toBeVisible();
-    await expect(page).toHaveURL(`${party.link}?section=casual`);
-    await page.getByRole("link", { name: "Edit my answer" }).click();
+    const save = page.getByRole("button", { name: "Save changes" });
+    await save.click();
+    await expect(page.getByText("You: Full")).toBeVisible();
+    await expect(page).toHaveURL(`${party.link}?beer=1`);
+    await change.click();
     await body.getByRole("radio").nth(0).check();
     await party.end();
-    await page.getByRole("button", { name: "Update answer" }).click();
+    await save.click();
     await expect(page.getByRole("alert")).toHaveText(
-      "Casual voting has closed. Your draft was kept.",
+      "The host has closed voting. Your draft was kept.",
     );
-    await expect(page.getByRole("button", { name: "Update answer" })).toHaveCount(0);
+    await expect(save).toHaveCount(0);
+    // What was saved stays, and so does the text that came too late.
+    await expect(page.getByText("You: Full")).toBeVisible();
     expect(await draft(page)).toMatchObject([{ values: { body: ["0"] } }]);
   } finally {
     await deleteBeverageFixture(host, id, name);
@@ -183,16 +195,16 @@ test("a party from before tasting links had participants takes its answer on the
       /^Used with permission\. Copyright 2021, Beer Judge Certification Program, Inc\./u,
     ),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Submit answer" }).click();
+  await page.getByRole("button", { name: "Submit", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("Answer at least one question.");
   await bar(page, "Body").getByRole("radio").nth(1).check();
   await page.context().setOffline(true);
   await expect(page.getByText("Connection lost. Try again.")).toBeVisible();
   await page.context().setOffline(false);
-  await page.getByRole("button", { name: "Submit answer" }).click();
+  await page.getByRole("button", { name: "Submit", exact: true }).click();
   await expect(page.getByText("Your answer is in.")).toBeVisible();
-  await expect(page.getByText("You can edit your answer")).toBeVisible();
-  await expect(page.getByText("The host approved the party result.")).toBeVisible();
+  await expect(page.getByText("You can change it until the host ends the tasting.")).toBeVisible();
+  await expect(page.getByText("The result is in.")).toBeVisible();
   expect(posted).toEqual([
     { id: answerId, body: "clear" },
     { id: answerId, body: "1" },
@@ -201,12 +213,9 @@ test("a party from before tasting links had participants takes its answer on the
   expect(await draft(page)).toEqual([]);
 });
 
-test("a bar that is cleared says it has no answer, beside the recipe's guess", async ({
-  page,
-  browser,
-}) => {
+test("a recipe hint is named, and stays when the bar is cleared", async ({ page, browser }) => {
   const host = await secondDevice(browser);
-  const name = "Cleared Bar Bitter";
+  const name = "Hinted Bar Bitter";
   const id = await createBeverageFixture(host, { name });
   try {
     const { link } = await startGuestParty(host, id);
@@ -214,17 +223,17 @@ test("a bar that is cleared says it has no answer, beside the recipe's guess", a
     const html = await response.text();
     const initial = publicBootstrap(html);
     const { data } = initial;
-    if (data.page !== "judging" || !data.party.casual) throw new Error("Expected a tasting.");
-    // As it opens to change a saved answer, with the recipe's estimates on.
-    const casual = {
-      ...data.party.casual,
-      bars: data.party.casual.bars.map((one) => ({
+    if (data.page !== "tasting" || !data.party.form) throw new Error("Expected a tasting.");
+    // As it opens to change a saved answer, with the recipe's hints on.
+    const form = {
+      ...data.party.form,
+      bars: data.party.form.bars.map((one) => ({
         ...one,
         selected: 3 as const,
         shown: 1 as const,
       })),
     };
-    const changed = { ...initial, data: { ...data, party: { ...data.party, casual } } };
+    const changed = { ...initial, data: { ...data, party: { ...data.party, form } } };
     await page.route(link, (route) =>
       route.fulfill({
         response,
@@ -233,39 +242,192 @@ test("a bar that is cleared says it has no answer, beside the recipe's guess", a
     );
     await page.goto(link);
     const body = bar(page, "Body");
-    await expect(body.getByRole("radio").nth(3)).toBeChecked();
-    await expect(body.getByText("Not answered")).toBeHidden();
-    await body.getByRole("button", { name: "Clear Body" }).click();
-    await expect(body.getByText(/^Not answered · .+ \(recipe\)$/u)).toBeVisible();
+    await expect(page.getByText("Recipe hint", { exact: true })).toBeVisible();
+    await expect(body.getByRole("radio", { name: "Medium-full" })).toBeChecked();
+    await body.getByRole("radio", { name: "Medium-full" }).click({ force: true });
+    await expect(body.getByRole("radio", { checked: true })).toHaveCount(0);
+    await expect(body.getByRole("radio", { name: "Light (recipe hint)" })).toBeVisible();
   } finally {
     await deleteBeverageFixture(host, id, name);
     await host.context().close();
   }
 });
 
-test("a guest votes in Simulation too", async ({ page, browser }) => {
+test("one link leads through four beers, each with its own answer, up to one saved result", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const host = await secondDevice(browser);
+  const names = [
+    "First Festbier",
+    "Second Stout with a Name That Is Long",
+    "Third Tripel",
+    "Fourth",
+  ];
+  const ids: string[] = [];
+  for (const name of names) ids.push(await createBeverageFixture(host, { name }));
+  try {
+    const { link } = await startGuestParty(host, ids, { identity: "1", group: "1" });
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.goto(link);
+    const heading = page.getByRole("heading", { level: 1 });
+    const beers = page.getByRole("navigation", { name: "Beers of this tasting" });
+    const submit = page.getByRole("button", { name: "Submit", exact: true });
+    const fits = async () =>
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+    await expect(beers.getByRole("link")).toHaveCount(4);
+    for (const [index, name] of names.slice(0, 3).entries()) {
+      await expect(heading).toHaveText(name);
+      await fits();
+      await bar(page, "Body").getByRole("radio").nth(index).check();
+      await submit.click();
+      await expect(page.getByText("Your answer is in.")).toBeVisible();
+      await expect(page.getByText("1 guest has answered.")).toBeVisible();
+      await fits();
+      await page.getByRole("link", { name: `Next beer: ${names[index + 1]!}` }).click();
+    }
+    await expect(heading).toHaveText(names[3]!);
+    await expect(beers.getByText("✓ Done")).toHaveCount(3);
+
+    // Each beer keeps a draft of its own, also while the guest looks at another one.
+    await bar(page, "Body").getByRole("radio").nth(4).check();
+    await beers.getByRole("link").first().click();
+    await expect(heading).toHaveText(names[0]!);
+    await beers.getByRole("link").last().click();
+    await expect(bar(page, "Body").getByRole("radio").nth(4)).toBeChecked();
+
+    // Passing the phone on starts fresh.
+    await beers.getByRole("link").first().click();
+    await page.getByRole("button", { name: "New participant" }).click();
+    await expect(heading).toHaveText(names[0]!);
+    await expect(beers.getByText("✓ Done")).toHaveCount(0);
+    await bar(page, "Body").getByRole("radio").nth(2).check();
+    await submit.click();
+    await expect(page.getByText("2 guests have answered.")).toBeVisible();
+
+    // The host keeps three of them.
+    await host.reload();
+    await host.getByRole("button", { name: "End tasting" }).click();
+    await expect(host.getByText("Nobody answered, so there is nothing to save.")).toBeVisible();
+    await host.getByRole("button", { name: `Leave out ${names[1]!}` }).click();
+    await expect(host.getByText("Saves 2 beers")).toBeVisible();
+    await host.getByRole("button", { name: "Save result" }).click();
+    await expect(host.getByRole("link", { name: /^Open tasting of/u })).toHaveCount(2);
+    await expect(page.getByText("The result is in.")).toBeVisible({ timeout: 15_000 });
+    await page.getByText("All answers of the group", { exact: true }).click();
+    await expect(page.getByText("Body: 1 Very light, 1 Medium")).toBeVisible();
+    await fits();
+  } finally {
+    for (const [index, id] of ids.entries()) await deleteBeverageFixture(host, id, names[index]!);
+    await host.context().close();
+  }
+});
+
+test("eight beers never scroll sideways, on a phone or on the big screen", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const host = await secondDevice(browser);
+  const names = Array.from({ length: 8 }, (_, index) => `Unusually_Long_Name_${index}_of_a_Beer`);
+  const ids: string[] = [];
+  for (const name of names) ids.push(await createBeverageFixture(host, { name }));
+  try {
+    const { link } = await startGuestParty(host, ids, { identity: "1" });
+    const check = async (on: Page, widths: readonly number[], where: string) => {
+      for (const width of widths) {
+        await on.setViewportSize({ width, height: 800 });
+        const overflow = await on.evaluate(() => {
+          const wide = [...document.querySelectorAll("nav, ul, .taste-bars, .tasting-rows")].filter(
+            (node) => node.scrollWidth > node.clientWidth + 1,
+          );
+          return [
+            document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            ...wide.map((node) => node.className),
+          ];
+        });
+        expect(overflow, `${where} at ${width}px`).toEqual([0]);
+      }
+    };
+    await page.goto(link);
+    const beers = page.getByRole("navigation", { name: "Beers of this tasting" });
+    await expect(beers.getByRole("link")).toHaveCount(8);
+    // Five to a row, and nothing to scroll to.
+    await page.setViewportSize({ width: 360, height: 800 });
+    const tops = await beers
+      .getByRole("link")
+      .evaluateAll((links) => links.map((one) => Math.round(one.getBoundingClientRect().top)));
+    expect(tops.filter((top) => top === tops[0])).toHaveLength(5);
+    await check(page, [360, 768, 1280], "the guest's page");
+    await expect(host.getByRole("heading", { name: "Answers so far" })).toBeVisible();
+    await check(host, [360, 768, 1280], "the host's page");
+    await host.getByRole("link", { name: "Open big screen" }).click();
+    await expect(
+      host.getByRole("navigation", { name: "Beers of this tasting" }).getByRole("link"),
+    ).toHaveCount(8);
+    await check(host, [360, 768, 1280, 1920], "the big screen");
+    await host.goto("/admin/tastings");
+    await expect(host.getByRole("link", { name: /^Open Unusually/u })).toBeVisible();
+    await check(host, [360, 768, 1280], "the list");
+  } finally {
+    for (const [index, id] of ids.entries()) await deleteBeverageFixture(host, id, names[index]!);
+    await host.context().close();
+  }
+});
+
+test("a guest answers in Simulation too", async ({ page, browser }) => {
   await signIn(page);
   await enterSimulation(page);
   const phone = await browser.newContext();
   try {
     const id = await createBeverageFixture(page, { name: "Simulated Saison" });
-    const { link } = await startGuestParty(page, id);
+    const { link } = await startGuestParty(page, id, { identity: "0" });
     const guest = await phone.newPage();
     const errors: string[] = [];
     guest.on("console", (message) => {
       if (message.type() === "error") errors.push(message.text());
     });
     await guest.goto(link);
-    await expect(guest.getByRole("heading", { level: 1 })).toHaveText("Tasting party");
+    await expect(guest.getByRole("heading", { level: 1 })).toHaveText("Beer 1");
     await bar(guest, "Body").getByRole("radio").nth(1).check();
-    await guest.getByRole("button", { name: "Submit answer" }).click();
-    await expect(guest.getByText("Receipt #001")).toBeVisible();
-    await guest.getByRole("link", { name: "Return to my evaluation" }).click();
-    await expect(guest.getByText("Your tasting is saved.")).toBeVisible();
+    await guest.getByRole("button", { name: "Submit", exact: true }).click();
+    await expect(guest.getByText("Your answer is in.")).toBeVisible();
     expect(await guest.content()).not.toContain("Simulated Saison");
     expect(errors).toEqual([]);
   } finally {
     await phone.close();
     await resetSimulation(page);
+  }
+});
+
+test("a guest whose browser keeps no cookies keeps what they chose", async ({ browser }) => {
+  const host = await secondDevice(browser);
+  const name = "Cookieless Kölsch";
+  const id = await createBeverageFixture(host, { name });
+  const guest = await browser.newContext();
+  try {
+    const party = await startGuestParty(host, id);
+    const page = await guest.newPage();
+    await page.clock.install();
+    await page.goto(party.link);
+    const third = bar(page, "Body").getByRole("radio").nth(2);
+    await third.check();
+    const keyOf = async () => (await draft(page)).map(({ key }) => key);
+    const before = await keyOf();
+    for (let update = 0; update < 2; update += 1) {
+      await guest.clearCookies();
+      const answered = page.waitForResponse(`${party.link}?*`);
+      await page.clock.runFor(5_000);
+      expect((await answered).status()).toBe(200);
+      await page.clock.runFor(100);
+    }
+    await expect(third).toBeChecked();
+    // Each update named another draft, or this test wouldn't show anything.
+    await bar(page, "Body").getByRole("radio").nth(3).check();
+    expect(await keyOf()).not.toEqual(before);
+  } finally {
+    await guest.close();
+    await deleteBeverageFixture(host, id, name);
   }
 });

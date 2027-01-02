@@ -46,33 +46,21 @@ function equal(a: string[] | null, b: string[] | null) {
     a === b || (a !== null && b !== null && a.length === b.length && a.every((v, i) => b[i] === v))
   );
 }
-export function opening(
-  r: RecipeFlavor,
-  beer: boolean,
-  hidden: boolean,
-  edit: boolean,
-  previous?: Answers,
-  typed?: BeverageSensoryOverrides,
-): Opening {
+/** What a form opens with: nothing for a new tasting, and the saved one beside today's estimates. */
+export function opening(r: RecipeFlavor, beer: boolean, previous?: Answers): Opening {
   const shown: Opening["shown"] = {},
     selected: Opening["selected"] = {};
-  const top = hidden ? [] : r.words.slice(0, 3).map((w) => w.word);
-  const legacy = typedStops(typed);
+  if (!previous) return { shown, selected, top: [], selectedWords: null, hidden: true };
+  const top = r.words.slice(0, 3).map((w) => w.word);
   for (const a of beer ? axes : otherAxes) {
-    if (hidden) continue;
     const s = r.axes[a].stop;
     if (s !== null) shown[a] = s;
-    const row = previous?.axes[a];
-    const stop = previous ? row?.stop : legacy[a];
-    if (stop !== undefined && (!edit || row?.answer !== "left" || stop !== s)) selected[a] = stop;
+    const row = previous.axes[a];
+    if (row && (row.answer !== "left" || row.stop !== s)) selected[a] = row.stop;
   }
-  const selectedWords =
-    hidden ||
-    !previous?.wordsAnswer ||
-    (edit && previous.wordsAnswer === "left" && equal(top, previous.words))
-      ? null
-      : previous.words;
-  return { shown, selected, top, selectedWords, hidden };
+  const isLeft = previous.wordsAnswer === "left" && equal(top, previous.words);
+  const selectedWords = !previous.wordsAnswer || isLeft ? null : previous.words;
+  return { shown, selected, top, selectedWords, hidden: false };
 }
 /** Check the opening selections against the unchanged revision and the estimates on the form.
  * A sync can have changed every estimate in the current recipe. */
@@ -95,6 +83,7 @@ export function decide(
   currentEstimates?: RecipeFlavor["axes"],
 ): Answers {
   const rows: Answers["axes"] = {};
+  const isBlind = o.hidden && !o.hinted && !o.styleGuided;
   for (const a of axes) {
     const v = c.stops[a],
       recipeStop = (o.hidden ? currentEstimates?.[a].stop : o.shown[a]) ?? null;
@@ -105,8 +94,7 @@ export function decide(
       rows[a] = {
         stop: v,
         recipeStop,
-        answer:
-          o.hidden && !o.styleGuided ? "blind" : !edit && v === o.selected[a] ? "kept" : "tapped",
+        answer: isBlind ? "blind" : !edit && v === o.selected[a] ? "kept" : "tapped",
         ...(o.styleGuided ? { styleGuided: true } : {}),
       };
     } else if (
@@ -123,7 +111,7 @@ export function decide(
     return {
       axes: rows,
       words: c.words,
-      wordsAnswer: o.hidden && !o.styleGuided ? "blind" : !edit && same ? "kept" : "tapped",
+      wordsAnswer: isBlind ? "blind" : !edit && same ? "kept" : "tapped",
     };
   return {
     axes: rows,

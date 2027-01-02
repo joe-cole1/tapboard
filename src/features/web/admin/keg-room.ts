@@ -469,7 +469,7 @@ function fillDeletionImpact(
     const sentence = deletionImpactSentence(impact.impacts, "fills");
     const partyCount = impact.tastingPartyCount ?? 0;
     const parties = partyCount
-      ? `${partyCount} tasting ${partyCount === 1 ? "party" : "parties"}`
+      ? `${partyCount} ${partyCount === 1 ? "tasting or judging session" : "tastings or judging sessions"}`
       : null;
     if (impact.beverageAutoDeleted) {
       return [
@@ -481,7 +481,7 @@ function fillDeletionImpact(
         .join(" ");
     }
     return parties
-      ? `${sentence} Parties for this keg keep their closed links and answers with the beverage (${parties}).`
+      ? `${sentence} The beverage keeps the answers from this keg (${parties}), and their links stay closed.`
       : sentence;
   } catch (error) {
     reportFailure(error, {

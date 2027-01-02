@@ -250,6 +250,11 @@ function headerValuesBySlot(
   return result;
 }
 
+/** Who changes a destination in Admin. */
+interface Operator {
+  readonly sessionId?: string;
+}
+
 /** Configuration changes only ever come from an operator in Admin; the rest is Tapboard's own. */
 function appendOutboundActivity(
   database: DatabaseExecutor,
@@ -257,12 +262,14 @@ function appendOutboundActivity(
   destinationId: string,
   occurredAt: string,
   details: Record<string, string | number | boolean | null> = {},
+  { sessionId }: Operator = {},
 ): void {
   const byOperator = action === "configuration_changed";
   appendActivity(database, {
     category: byOperator ? "admin" : "integration",
     action,
     actorType: byOperator ? "admin" : "system",
+    ...(sessionId === undefined ? {} : { sessionId }),
     entityType: "outbound_destination",
     entityId: destinationId,
     details,
@@ -374,7 +381,7 @@ export class OutboundService implements OutboundAdmissionPort {
   }
 
   /** Create a destination, with its token and secret header values, in one step. */
-  create(input: CreateOutboundDestinationInput): OutboundDestination {
+  create(input: CreateOutboundDestinationInput, operator: Operator = {}): OutboundDestination {
     const normalized = normalizeCreateInput(input);
     const headerValues = headerValuesBySlot(normalized.config.secretHeaders, input.secretHeaders);
     this.#assertHeaderTotal(
@@ -439,12 +446,19 @@ export class OutboundService implements OutboundAdmissionPort {
         setEnabledState(this.#database, destinationId, false, now, reason);
         if (blocker === "token_missing") markTokenMissing(this.#database, destinationId, now);
       }
-      appendOutboundActivity(this.#database, "configuration_changed", destinationId, now, {
-        change: "created",
-        transport: normalized.config.transportKind,
-        required: normalized.required,
-        enabled,
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        destinationId,
+        now,
+        {
+          change: "created",
+          transport: normalized.config.transportKind,
+          required: normalized.required,
+          enabled,
+        },
+        operator,
+      );
       return this.#requireDestination(destinationId);
     });
     if (result.enabled && result.transport !== "webhook") {
@@ -454,15 +468,23 @@ export class OutboundService implements OutboundAdmissionPort {
   }
 
   /** Change what a destination sends: its name, events, filter, message format and live state. */
-  updateSettings(destinationId: string, input: OutboundSettingsInput): OutboundDestination {
-    return this.#reconfigure(destinationId, input);
+  updateSettings(
+    destinationId: string,
+    input: OutboundSettingsInput,
+    operator: Operator = {},
+  ): OutboundDestination {
+    return this.#reconfigure(destinationId, input, operator);
   }
 
   /**
    * Change where a destination sends. A new origin discards its stored token and secret
    * header values and its queued deliveries, so a Home Assistant token can come along.
    */
-  changeEndpoint(destinationId: string, input: OutboundEndpointInput): OutboundDestination {
+  changeEndpoint(
+    destinationId: string,
+    input: OutboundEndpointInput,
+    operator: Operator = {},
+  ): OutboundDestination {
     const destination = this.#requireMutableDestination(
       validateOutboundId(destinationId, "destinationId"),
     );
@@ -473,6 +495,7 @@ export class OutboundService implements OutboundAdmissionPort {
       return this.#reconfigure(
         destination.id,
         { brokerUrl: input.url, username: input.username ?? null },
+        operator,
         input.password === undefined ? {} : { password: validateBrokerPassword(input.password) },
       );
     return this.#reconfigure(
@@ -480,20 +503,30 @@ export class OutboundService implements OutboundAdmissionPort {
       destination.transport === "home_assistant"
         ? { baseUrl: input.url }
         : { webhookUrl: input.url },
+      operator,
       input.token === undefined ? {} : { token: validateHomeAssistantToken(input.token) },
     );
   }
 
   /** Replace the static and secret header lists, storing any submitted secret values. */
-  replaceHeaders(destinationId: string, input: OutboundHeadersInput): OutboundDestination {
+  replaceHeaders(
+    destinationId: string,
+    input: OutboundHeadersInput,
+    operator: Operator = {},
+  ): OutboundDestination {
     return this.#reconfigure(
       destinationId,
       { staticHeaders: input.staticHeaders, secretHeaders: input.secretHeaders },
+      operator,
       { headerValues: input.secretHeaders },
     );
   }
 
-  setRequired(destinationId: string, required: boolean): OutboundDestination {
+  setRequired(
+    destinationId: string,
+    required: boolean,
+    operator: Operator = {},
+  ): OutboundDestination {
     if (typeof required !== "boolean") throw new TypeError("required must be boolean");
     const id = validateOutboundId(destinationId, "destinationId");
     const now = iso(this.#now);
@@ -506,25 +539,34 @@ export class OutboundService implements OutboundAdmissionPort {
         required,
         now,
       );
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "required",
-        required,
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "required",
+          required,
+        },
+        operator,
+      );
       return this.#requireDestination(id);
     });
   }
 
-  setEnabled(destinationId: string, enabled: boolean): OutboundDestination {
+  setEnabled(
+    destinationId: string,
+    enabled: boolean,
+    operator: Operator = {},
+  ): OutboundDestination {
     if (typeof enabled !== "boolean") throw new TypeError("enabled must be boolean");
     const id = validateOutboundId(destinationId, "destinationId");
-    const result = this.#database.withTransaction(() =>
-      this.#writeEnabled(id, enabled, "operator_disabled"),
-    );
+    const result = this.#database.withTransaction(() => this.#writeEnabled(id, enabled, operator));
     this.#emitLifecycle(enabled ? "enabled" : "disabled", id);
     return result;
   }
 
-  retire(destinationId: string): OutboundDestination {
+  retire(destinationId: string, operator: Operator = {}): OutboundDestination {
     const id = validateOutboundId(destinationId, "destinationId");
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
@@ -532,9 +574,16 @@ export class OutboundService implements OutboundAdmissionPort {
       this.#options.readings?.removed(id);
       setRetired(this.#database, id, now);
       this.#revokeSecrets(id);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "retired",
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "retired",
+        },
+        operator,
+      );
       const after = this.#requireDestination(id);
       this.integrationStatusChanged(this.#database, {
         destinationId: id,
@@ -550,15 +599,21 @@ export class OutboundService implements OutboundAdmissionPort {
     return result;
   }
 
-  setToken(destinationId: string, plaintext: string): OutboundDestination {
+  setToken(destinationId: string, plaintext: string, operator: Operator = {}): OutboundDestination {
     const id = validateOutboundId(destinationId, "destinationId");
     const token = validateHomeAssistantToken(plaintext);
     if (this.#requireMutableDestination(id).transport !== "home_assistant")
       throw tokenNotSupported();
-    return this.#storeSignIn(id, HA_TOKEN_SLOT, token, "token_configured");
+    return this.#storeSignIn(id, HA_TOKEN_SLOT, token, "token_configured", operator);
   }
 
-  #storeSignIn(id: string, slot: string, value: string, change: string): OutboundDestination {
+  #storeSignIn(
+    id: string,
+    slot: string,
+    value: string,
+    change: string,
+    operator: Operator,
+  ): OutboundDestination {
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
       this.#requireMutableDestination(id);
@@ -566,14 +621,21 @@ export class OutboundService implements OutboundAdmissionPort {
         now: this.#now,
       });
       resetConnectivityState(this.#database, id, now);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, { change });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        { change },
+        operator,
+      );
       return this.#requireDestination(id);
     });
     this.#emitLifecycle("credentials_changed", id);
     return result;
   }
 
-  removeToken(destinationId: string): OutboundDestination {
+  removeToken(destinationId: string, operator: Operator = {}): OutboundDestination {
     const id = validateOutboundId(destinationId, "destinationId");
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
@@ -584,9 +646,16 @@ export class OutboundService implements OutboundAdmissionPort {
       });
       setEnabledState(this.#database, id, false, now, "token_missing");
       markTokenMissing(this.#database, id, now);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "token_removed",
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "token_removed",
+        },
+        operator,
+      );
       const after = this.#requireDestination(id);
       this.integrationStatusChanged(this.#database, {
         destinationId: id,
@@ -602,7 +671,12 @@ export class OutboundService implements OutboundAdmissionPort {
     return result;
   }
 
-  setHeaderSecret(destinationId: string, slot: string, plaintext: string): OutboundDestination {
+  setHeaderSecret(
+    destinationId: string,
+    slot: string,
+    plaintext: string,
+    operator: Operator = {},
+  ): OutboundDestination {
     const id = validateOutboundId(destinationId, "destinationId");
     const secretValue = validateHeaderSecretValue(plaintext);
     const now = iso(this.#now);
@@ -638,16 +712,27 @@ export class OutboundService implements OutboundAdmissionPort {
         now: this.#now,
       });
       resetConnectivityState(this.#database, id, now);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "header_secret_configured",
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "header_secret_configured",
+        },
+        operator,
+      );
       return this.#requireDestination(id);
     });
     if (result.transport === "home_assistant") this.#emitLifecycle("credentials_changed", id);
     return result;
   }
 
-  removeHeaderSecret(destinationId: string, slot: string): OutboundDestination {
+  removeHeaderSecret(
+    destinationId: string,
+    slot: string,
+    operator: Operator = {},
+  ): OutboundDestination {
     const id = validateOutboundId(destinationId, "destinationId");
     const now = iso(this.#now);
     const result = this.#database.withTransaction(() => {
@@ -662,9 +747,16 @@ export class OutboundService implements OutboundAdmissionPort {
         throw headerSlotNotConfigured();
       requireSecretStore(this.#options.secrets).remove("outbound", id, slot, { now: this.#now });
       setEnabledState(this.#database, id, false, now, "secret_missing");
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "header_secret_removed",
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "header_secret_removed",
+        },
+        operator,
+      );
       const after = this.#requireDestination(id);
       this.integrationStatusChanged(this.#database, {
         destinationId: id,
@@ -963,6 +1055,7 @@ export class OutboundService implements OutboundAdmissionPort {
   #reconfigure(
     destinationId: string,
     change: ConfigChange,
+    operator: Operator,
     secrets: {
       readonly token?: string;
       readonly password?: string;
@@ -976,9 +1069,9 @@ export class OutboundService implements OutboundAdmissionPort {
         this.#database.withTransaction(() => {
           const before = this.#requireMutableDestination(id);
           // A label is metadata: it never touches the connection.
-          changed = this.#writeVersion(id, change) === "version";
+          changed = this.#writeVersion(id, change, operator) === "version";
           if (secrets.token !== undefined) {
-            this.setToken(id, secrets.token);
+            this.setToken(id, secrets.token, operator);
             changed = true;
           }
           const config = this.#requireDestination(id).currentVersion?.config;
@@ -990,7 +1083,13 @@ export class OutboundService implements OutboundAdmissionPort {
             // A password without its user name can't be sent, so it isn't kept either.
             if (config.username === null) this.#removeDestinationSecrets(id);
             else if (secrets.password !== undefined) {
-              this.#storeSignIn(id, MQTT_PASSWORD_SLOT, secrets.password, "password_configured");
+              this.#storeSignIn(
+                id,
+                MQTT_PASSWORD_SLOT,
+                secrets.password,
+                "password_configured",
+                operator,
+              );
               changed = true;
             }
           }
@@ -998,7 +1097,7 @@ export class OutboundService implements OutboundAdmissionPort {
             config.secretHeaders,
             secrets.headerValues,
           )) {
-            this.setHeaderSecret(id, slot, value);
+            this.setHeaderSecret(id, slot, value, operator);
             changed = true;
           }
           // Only a change to where it sends or what it sends with can stop or restore delivery;
@@ -1016,10 +1115,10 @@ export class OutboundService implements OutboundAdmissionPort {
           const current = this.#requireDestination(id);
           const blocker = this.#enableBlocker(current);
           if (current.enabled && blocker !== undefined) {
-            this.#writeEnabled(id, false, ENABLE_BLOCKERS[blocker].reason);
+            this.#writeEnabled(id, false, operator, ENABLE_BLOCKERS[blocker].reason);
             changed = true;
           } else if (before.enabled && !current.enabled && blocker === undefined) {
-            this.#writeEnabled(id, true);
+            this.#writeEnabled(id, true, operator);
             changed = true;
           }
           return this.#requireDestination(id);
@@ -1039,7 +1138,11 @@ export class OutboundService implements OutboundAdmissionPort {
    * Record a change as a new configuration version, or as metadata when only the label changed.
    * Secrets never follow a destination to a new origin. Returns what it wrote.
    */
-  #writeVersion(id: string, change: ConfigChange): "nothing" | "label" | "version" {
+  #writeVersion(
+    id: string,
+    change: ConfigChange,
+    operator: Operator,
+  ): "nothing" | "label" | "version" {
     const now = iso(this.#now);
     const current = this.#requireMutableDestination(id);
     const currentVersion = current.currentVersion;
@@ -1051,10 +1154,17 @@ export class OutboundService implements OutboundAdmissionPort {
       if (label === current.label) return "nothing";
       this.#options.readings?.renamed(id, label);
       updateDestinationLabelRequired(this.#database, id, label, current.required, now);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "metadata",
-        required: current.required,
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "metadata",
+          required: current.required,
+        },
+        operator,
+      );
       return "label";
     };
     const subscriptions =
@@ -1213,14 +1323,21 @@ export class OutboundService implements OutboundAdmissionPort {
       dismissFailedDestinationDeliveries(this.#database, id, now);
       if (config.transport === "home_assistant") markTokenMissing(this.#database, id, now);
     }
-    appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-      change: "versioned",
-      version: nextVersionNumber(this.#database, id) - 1,
-      subscriptions_changed: subscriptionsChanged,
-      ...(credentialsMoved
-        ? { origin_changed: true, deliveries_dismissed: dismissedDeliveries }
-        : {}),
-    });
+    appendOutboundActivity(
+      this.#database,
+      "configuration_changed",
+      id,
+      now,
+      {
+        change: "versioned",
+        version: nextVersionNumber(this.#database, id) - 1,
+        subscriptions_changed: subscriptionsChanged,
+        ...(credentialsMoved
+          ? { origin_changed: true, deliveries_dismissed: dismissedDeliveries }
+          : {}),
+      },
+      operator,
+    );
     return "version";
   }
 
@@ -1256,6 +1373,7 @@ export class OutboundService implements OutboundAdmissionPort {
   #writeEnabled(
     id: string,
     enabled: boolean,
+    operator: Operator,
     disabledReason = "operator_disabled",
   ): OutboundDestination {
     const now = iso(this.#now);
@@ -1272,16 +1390,30 @@ export class OutboundService implements OutboundAdmissionPort {
       const disabledAt = current.disabledAt;
       setEnabledState(this.#database, id, true, now);
       if (disabledAt !== null) shiftDestinationDeliveries(this.#database, id, disabledAt, now);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "enabled",
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "enabled",
+        },
+        operator,
+      );
     } else {
       setEnabledState(this.#database, id, false, now, disabledReason);
       if (disabledReason === "token_missing") markTokenMissing(this.#database, id, now);
-      appendOutboundActivity(this.#database, "configuration_changed", id, now, {
-        change: "disabled",
-        ...(disabledReason === "operator_disabled" ? {} : { reason: disabledReason }),
-      });
+      appendOutboundActivity(
+        this.#database,
+        "configuration_changed",
+        id,
+        now,
+        {
+          change: "disabled",
+          ...(disabledReason === "operator_disabled" ? {} : { reason: disabledReason }),
+        },
+        operator,
+      );
     }
     const after = this.#requireDestination(id);
     this.integrationStatusChanged(this.#database, {

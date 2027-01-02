@@ -412,12 +412,7 @@ export class WorkspaceApplication implements Application, SimulationController {
         onTapChanged: (tapId) => this.#liveState?.tapChanged(tapId),
         onComposed: (services) => {
           this.#simulation = services;
-          seedSimulation(
-            services,
-            undefined,
-            services.tastingPartyService,
-            services.partyJudgingService,
-          );
+          seedSimulation(services, undefined, services.partyJudgingService);
           const liveState = new SimulationLiveState(
             services.liveState,
             services.equipmentService.list().map(({ id }) => id),

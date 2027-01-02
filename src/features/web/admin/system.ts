@@ -84,13 +84,6 @@ function calculationView(
   };
 }
 
-function tastingView({
-  tastingService,
-}: Pick<RegisterSystemPagesDependencies, "tastingService">): SystemView["tasting"] {
-  const { showRecipe: recipe, showStyle: style } = tastingService.guidanceDefaults();
-  return { revision: revisionOfValues({ recipe, style }), recipe, style };
-}
-
 function guestRetentionView({
   partyJudgingService,
 }: Pick<RegisterSystemPagesDependencies, "partyJudgingService">): SystemView["guestRetention"] {
@@ -161,7 +154,7 @@ function systemView(
       servingUnit: unitLabel("pourVolume", unitSystem),
       units: unitSystem,
     },
-    tasting: tastingView(dependencies),
+    isInsecure: !!dependencies.canonicalOrigin?.startsWith("http://"),
     guestRetention: guestRetentionView(dependencies),
     units: {
       revision: display.revision,
@@ -223,37 +216,6 @@ export function registerSystemMutations(dependencies: RegisterSystemMutationsDep
       revision: calculationRevision(),
     }),
     validationFields: validationFieldsFor(calculationFields),
-  });
-  const tastingFields = ["recipe", "style"] as const;
-  const saveTastingDefaults = (form: Readonly<Record<string, string>>) => {
-    systemFormFields(
-      form,
-      tastingFields.filter((field) => form[field] !== undefined),
-    );
-    for (const field of tastingFields) {
-      if (form[field] !== undefined && form[field] !== "true" && form[field] !== "false") {
-        invalidForm("Invalid default.", field);
-      }
-    }
-    dependencies.tastingService.updateGuidanceDefaults({
-      showRecipe: form.recipe === "true",
-      showStyle: form.style === "true",
-    });
-  };
-  registerAutosave(dependencies, "/admin/system/tasting", SYSTEM, {
-    validate: (form) => requireRevision(form, tastingView(dependencies).revision),
-    handle: (form) => {
-      saveTastingDefaults(autosaveFieldStrings(form, tastingFields));
-      return {
-        revision: tastingView(dependencies).revision,
-        message: "Tasting defaults saved.",
-      };
-    },
-    current: () => {
-      const { revision, ...current } = tastingView(dependencies);
-      return { current, revision };
-    },
-    validationFields: validationFieldsFor(tastingFields),
   });
   registerAutosave(dependencies, "/admin/system/guest-retention", SYSTEM, {
     validate: (form) => requireRevision(form, guestRetentionView(dependencies).revision),

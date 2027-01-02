@@ -12,6 +12,11 @@ export function tokenDigest(kind: string, token: string) {
     .digest("hex");
 }
 
+/** One credential opens every beer of a tasting, and each stored digest is unique. */
+export function sessionDigest({ id, position }: Pick<Party, "id" | "position">, token: string) {
+  return tokenDigest("session", position === 1 ? token : token + ":" + id);
+}
+
 function sameDigest(left: string | null, right: string) {
   return left !== null && timingSafeEqual(Buffer.from(left, "hex"), Buffer.from(right, "hex"));
 }
@@ -48,7 +53,7 @@ export function findParticipant(
   at: string,
 ) {
   const p = validPartyToken(credential)
-    ? repo.sessionParticipant(party.id, tokenDigest("session", credential))
+    ? repo.sessionParticipant(party.id, sessionDigest(party, credential))
     : undefined;
   return participantAccess(p, session, at, accessExpiry(party, session)) && !p.isHost
     ? p
@@ -76,6 +81,8 @@ export function allocateParticipant(
   digest: string,
   at: string,
   verifyNew: () => void,
+  /** The same guest at another beer of this tasting. */
+  known?: Participant,
 ): Allocation {
   if (session.revokedAt && !input.host) judgingConflict("Guest access has been revoked.");
   const existing = input.host
@@ -99,7 +106,7 @@ export function allocateParticipant(
     )
       judgingConflict("This submission cannot be replayed. Use your private recovery link.");
     const sessionToken = initialCredential("session", input.browser, input.submissionId);
-    if (!sameDigest(first.sessionDigest, tokenDigest("session", sessionToken)))
+    if (!sameDigest(first.sessionDigest, sessionDigest(party, sessionToken)))
       judgingConflict("This submission cannot be replayed. Use your private recovery link.");
     // All eligible retries return the same replacement. A slower HTTP response
     // cannot show a recovery link invalidated by another retry of the same save.
@@ -110,36 +117,44 @@ export function allocateParticipant(
     return { participant: first, sessionToken, recovery, replayed: true };
   }
   if (existing) return { participant: existing, replayed: false };
-  if (input.credential)
+  if (input.credential && !known)
     judgingConflict(
       "This participant session has ended. Switch participants or use your recovery link.",
     );
-  if (!input.host && !validPartyToken(input.browser))
+  if (!input.host && !known && !validPartyToken(input.browser))
     judgingConflict("Allow cookies for this page and reload before submitting.");
   if (accessExpiry(party, session) && at >= accessExpiry(party, session)!)
     judgingConflict("Guest access has expired.");
-  if (!input.host && repo.browserParticipant(party.id, tokenDigest("browser", input.browser!)))
+  if (
+    !input.host &&
+    !known &&
+    repo.browserParticipant(party.linkCode, tokenDigest("browser", input.browser!))
+  )
     judgingConflict(
       "This browser already submitted. Retry that submission or open your recovery link.",
     );
   verifyNew();
   const receipt = repo.nextReceipt(party.id);
   if (receipt > 100) judgingConflict("This link has reached its 100-participant limit.");
-  const sessionToken = input.host
-    ? undefined
-    : initialCredential("session", input.browser!, input.submissionId);
-  const recovery = input.host ? undefined : randomPartyToken();
+  const isNew = !input.host && !known;
+  const sessionToken = isNew
+    ? initialCredential("session", input.browser!, input.submissionId)
+    : undefined;
+  const recovery = isNew ? randomPartyToken() : undefined;
+  const credential = sessionToken ?? (known && input.credential);
+  const id = randomUUID();
   const participant: Participant = {
-    id: randomUUID(),
+    id,
     partyId: party.id,
+    guestId: known?.guestId ?? id,
     receipt,
     isHost: Number(input.host === true),
     firstSubmissionId: input.submissionId,
     firstSubmissionDigest: digest,
     createdAt: at,
-    sessionDigest: sessionToken ? tokenDigest("session", sessionToken) : null,
+    sessionDigest: credential ? sessionDigest(party, credential) : null,
     recoveryDigest: recovery ? tokenDigest("recovery", recovery) : null,
-    initialBrowserDigest: input.host ? null : tokenDigest("browser", input.browser!),
+    initialBrowserDigest: isNew ? tokenDigest("browser", input.browser!) : null,
     expiresAt: accessExpiry(party, session),
     revokedAt: null,
   };
@@ -149,26 +164,6 @@ export function allocateParticipant(
     ...(sessionToken && recovery ? { sessionToken, recovery } : {}),
     replayed: false,
   };
-}
-
-export function redeemParticipant(repo: JudgingRepository, p: Participant) {
-  const token = randomPartyToken();
-  repo.credentials({
-    ...p,
-    sessionDigest: tokenDigest("session", token),
-    initialBrowserDigest: null,
-  });
-  return token;
-}
-
-export function replaceRecovery(repo: JudgingRepository, p: Participant) {
-  const recovery = randomPartyToken();
-  repo.credentials({
-    ...p,
-    recoveryDigest: tokenDigest("recovery", recovery),
-    initialBrowserDigest: null,
-  });
-  return recovery;
 }
 
 export function revokeParticipant(repo: JudgingRepository, p: Participant, at: string) {

@@ -2,7 +2,7 @@ const ADMIN_TABS = {
   tastings: {
     label: "Tastings",
     items: [
-      { label: "Parties", href: "/admin/tastings" },
+      { label: "Tastings", href: "/admin/tastings" },
       { label: "History", href: "/admin/tastings/history" },
     ],
   },

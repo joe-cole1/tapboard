@@ -142,7 +142,7 @@ export function beverageDetailView(
         impact: [
           deletionImpactSentence(impacts, "beverages"),
           parties > 0
-            ? `This also deletes ${parties} tasting ${parties === 1 ? "party" : "parties"} and their answers, judge sheets, revisions, recovery links and published scores.`
+            ? `This also deletes ${parties} ${parties === 1 ? "tasting or judging session" : "tastings or judging sessions"}, with all answers, judge sheets, revisions, recovery links and published scores.`
             : "",
           "Private evaluations for this beverage are also deleted.",
         ]

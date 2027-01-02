@@ -913,3 +913,17 @@ export function beverageDisplayColor(presentation: {
 }
 
 export { VESSEL_IDS };
+
+/** The glass a drink is shown in, filled in its own color. */
+export function drinkGlass(
+  presentation: Parameters<typeof beverageDisplayColor>[0] & {
+    readonly fillGlass: unknown;
+    readonly style: unknown;
+  },
+) {
+  const { fillGlass, style } = presentation;
+  return {
+    graphic: resolveVessel({ fillGlass, style }).geometry,
+    color: beverageDisplayColor(presentation),
+  };
+}

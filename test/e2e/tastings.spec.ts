@@ -46,28 +46,33 @@ test("blind tasting conceals the recipes and keeps a full form through a refusal
     let contents: string | undefined;
     for (const tap of [1, 3, 7]) {
       await page.goto(await tapTastingLink(page, tap));
-      await page.getByRole("switch", { name: "Show engine predictions" }).uncheck();
-      await page.getByRole("button", { name: "Start tasting" }).click();
       await expect(page.locator(".taste-axis")).toHaveCount(6);
+      await page.getByRole("switch", { name: "Recipe hints" }).uncheck();
+      await expect(page.locator(".taste-step[data-hint=true]")).toHaveCount(0);
+      await page.getByRole("switch", { name: "BJCP style range" }).uncheck();
+      await expect(page.locator(".taste-range")).toHaveCount(0);
       await expect(
         page
           .locator(".taste-form")
-          .locator(".taste-dot,.taste-range,.taste-chip--recipe,input:checked"),
+          .locator(".taste-dot,.taste-range,.taste-chip--recipe,[data-hint=true],input:checked"),
       ).toHaveCount(0);
       const snapshot = await page.locator(".taste-form").ariaSnapshot();
-      expect(snapshot).not.toContain("(recipe)");
+      expect(snapshot).not.toContain("(recipe hint)");
       expect(snapshot).not.toContain("Usual for the style");
       if (contents) expect(snapshot).toEqual(contents);
       contents = snapshot;
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
       for (const bar of await page.locator(".taste-axis").all()) {
-        expect(
-          await bar
-            .locator(".taste-brick")
-            .evaluateAll(
-              (nodes) => new Set(nodes.map((n) => getComputedStyle(n).backgroundColor)).size,
-            ),
-        ).toBe(1);
+        // A color that changes glides there.
+        await expect
+          .poll(() =>
+            bar
+              .locator(".taste-step")
+              .evaluateAll(
+                (nodes) => new Set(nodes.map((n) => getComputedStyle(n).backgroundColor)).size,
+              ),
+          )
+          .toBe(1);
       }
     }
     const body = page.locator('input[name=body][value="0"]');
@@ -87,52 +92,67 @@ test("blind tasting conceals the recipes and keeps a full form through a refusal
     });
     await expect(page.locator('input[name^="word_"]:checked')).toHaveCount(3);
     const note = "é".repeat(1000);
-    await page.getByRole("textbox", { name: "Note" }).fill(note + "é");
+    await page.getByRole("textbox", { name: "Private note" }).fill(note + "é");
     await page.locator("input[name=green]").check();
     const keptForm = async (text: string) => {
       await expect(page.locator('input[name^="word_"]:checked')).toHaveCount(3);
-      await expect(page.getByRole("textbox", { name: "Note" })).toHaveValue(text);
+      await expect(page.getByRole("textbox", { name: "Private note" })).toHaveValue(text);
       await expect(page.locator('input[name=body][value="1"]')).toBeChecked();
       await expect(page.locator("input[name=green]")).toBeChecked();
     };
     await page.getByRole("button", { name: "Save tasting" }).click();
-    await expect(page.getByRole("textbox", { name: "Note" })).toHaveAttribute(
+    await expect(page.getByRole("textbox", { name: "Private note" })).toHaveAttribute(
       "aria-invalid",
       "true",
     );
     await keptForm(note + "é");
-    await page.getByRole("textbox", { name: "Note" }).fill(note);
+    await page.getByRole("textbox", { name: "Private note" }).fill(note);
     await logOut(page);
     await unlock(page);
     await keptForm(note);
   });
 });
 
-test("saving a setup style preserves the switch choices", async ({ page }) => {
+test("switches keep what is answered, and a tasting that showed hints stays hinted", async ({
+  page,
+}) => {
   await inSimulation(page, async () => {
-    await page.goto((await tapTastingLink(page, 3)) + "&recipe=0&style=1");
-    const recipe = page.getByRole("switch", { name: "Show engine predictions" });
-    const style = page.getByRole("switch", { name: "Show BJCP style" });
-    const visibility = page.getByRole("switch", { name: "Public tasting" });
-    await expect(recipe).not.toBeChecked();
-    await expect(style).toBeChecked();
-    await expect(visibility).toBeChecked();
-    await expect(visibility).toHaveAccessibleDescription(
-      "Updates the guest Story when this drink is on tap.",
-    );
-    await recipe.press("Space");
-    await style.press("Space");
-    await visibility.press("Space");
-    await page.getByText("Change BJCP tasting style", { exact: true }).press("Enter");
-    await page.getByRole("button", { name: "Save BJCP style" }).press("Enter");
-    await expect(page).toHaveURL(/[?&]recipe=1&style=0/u);
-    expect(new URL(page.url()).searchParams.has("_csrf")).toBe(false);
-    await expect(recipe).toBeChecked();
-    await expect(style).not.toBeChecked();
+    await page.goto(await tapTastingLink(page, 3));
+    const hints = page.getByRole("switch", { name: "Recipe hints" });
+    const range = page.getByRole("switch", { name: "BJCP style range" });
+    const visibility = page.getByRole("switch", { name: "Public result" });
+    await expect(visibility).toHaveAccessibleDescription("Shows on the beverage’s public Story.");
+    const third = page.getByRole("group", { name: "Body", exact: true }).getByRole("radio").nth(2);
+    await third.check();
+    const words = page.locator("fieldset.taste-words > .cluster");
+    for (const word of ["Roast", "Citrus"])
+      await words.getByRole("checkbox", { name: word, exact: true }).check();
+    await hints.press("Space");
+    await expect(page.locator(".taste-step[data-hint=true]").first()).toBeVisible();
+    await range.uncheck();
+    await expect(page.locator(".taste-range")).toHaveCount(0);
+    await range.check();
+    await expect(page.locator(".taste-range").first()).toBeVisible();
+    await visibility.uncheck();
+    await hints.press("Space");
+    await expect(page.locator(".taste-step[data-hint=true]")).toHaveCount(0);
+    await expect(third).toBeChecked();
+    // The next tasting starts with the switches as they were left, and a lock keeps them too.
+    await logOut(page);
+    await unlock(page);
+    await expect(third).toBeChecked();
     await expect(visibility).not.toBeChecked();
-    await page.getByRole("button", { name: "Start tasting" }).press("Enter");
-    await expect(page.getByText("This tasting is private to Admin.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Save tasting" })).toBeVisible();
-    expect(new URL(page.url()).searchParams.has("_csrf")).toBe(false);
+    const saving = page.waitForRequest("**/actions/tastings");
+    await page.getByRole("button", { name: "Save tasting" }).click();
+    expect((await saving).postDataJSON()).toMatchObject({
+      hinted: "1",
+      public: "0",
+      body: "2",
+      order: "roast,citrus",
+    });
+    await expect(page.getByText("Saved to Admin as a private tasting.")).toBeVisible();
+    await page.goto(await tapTastingLink(page, 1));
+    await expect(visibility).not.toBeChecked();
+    await visibility.check();
   });
 });

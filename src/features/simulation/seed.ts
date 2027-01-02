@@ -16,7 +16,7 @@ import { DAY_MS } from "../../shared/forecasting/forecast.ts";
 import { createHealthService } from "../health/service.ts";
 import { createMachineKeyService } from "../machine-keys/service.ts";
 import { RatingsService } from "../ratings/service.ts";
-import { randomPartyToken, type TastingPartyService } from "../tasting-parties/service.ts";
+import { randomPartyToken } from "../tasting-parties/service.ts";
 import type { Rating } from "../ratings/types.ts";
 import { createTapService } from "../taps/service.ts";
 import { DetectorService } from "../telemetry/detector-service.ts";
@@ -264,36 +264,121 @@ function seedRatings({ database, tapService }: SimulationDependencies): void {
   rate(3, { not_for_me: 2, good: 3, love_it: 1 });
 }
 
-function seedTastingParty(
-  tapService: SimulationDependencies["tapService"],
-  parties: TastingPartyService,
-) {
-  const assignment = tapService.listTaps().find((tap) => tap.tapNumber === 1)?.activeAssignment;
-  if (!assignment) throw new Error("The sample tasting party needs a keg on Tap 1.");
-  const id = parties.start({
-    id: randomUUID(),
-    beverageId: assignment.beverageId,
-    fillId: assignment.fillId,
-    showBeer: true,
-    showPredictions: true,
-    showStyle: true,
-    showGroupImmediately: true,
-  });
-  const { code } = parties.admin(id).party;
-  for (const [finish, body, word] of [
-    [0, 2, "bready"],
-    [0, 2, "toasty"],
-    [3, 2, "bready"],
-    [4, 2, "caramel"],
-  ] as const) {
-    if (
-      parties.submit(code, randomPartyToken(), randomUUID(), {
-        stops: { finish, body, bitterness: 1 },
-        words: [word],
-      }).state !== "saved"
-    )
-      throw new Error("The sample tasting party could not save its sample answers.");
-  }
+/** What the sample guests pick: bitterness, body, finish, and a word. */
+type SampleAnswer = readonly [number, number, number, string];
+
+/**
+ * Three group tastings: one is open with four beverages, one of them a mystery and one with a long
+ * name; one waits for its host, with a tie; and one is finished.
+ */
+function seedGroupTastings(
+  { tapService, beverageService }: SimulationDependencies,
+  judging: PartyJudgingService,
+): void {
+  const taps = tapService.listTaps();
+  const onTap = (tapNumber: number) => {
+    const tap = taps.find((candidate) => candidate.tapNumber === tapNumber)!;
+    const { beverageId, fillId } = tap.activeAssignment!;
+    return { beverageId, fillId, tapNumber };
+  };
+  const nameOf = (beverageId: string) =>
+    beverageService.getBeverage(beverageId).effectivePresentation.name;
+  const start = (
+    beers: readonly { beverageId: string; fillId: string | null; tapNumber: number | null }[],
+  ) =>
+    judging.startTasting(
+      randomUUID(),
+      beers.map(({ beverageId, fillId, tapNumber }) => ({
+        beverageId,
+        fillId,
+        snapshot: {
+          name: nameOf(beverageId),
+          evaluatedAt: "",
+          fillId,
+          kegNumber: null,
+          tapNumber,
+          daysSinceBrew: null,
+          daysSinceFill: null,
+          daysSinceTap: null,
+          entry: null,
+          blind: false,
+          mystery: false,
+        },
+      })),
+      {
+        showBeer: true,
+        showGroupImmediately: true,
+        showStyle: true,
+        showPredictions: false,
+        isPublic: true,
+      },
+      judging.defaults(),
+    );
+  /** One guest, with an answer for each beer from the first one on. */
+  const taste = (id: string, answers: readonly SampleAnswer[]) => {
+    const { linkCode, beers } = judging.tasting(id);
+    const browser = randomPartyToken();
+    let credential: string | undefined;
+    for (const [index, [bitterness, body, finish, word]] of answers.entries()) {
+      const saved = judging.submitCasual(
+        linkCode,
+        { browser, credential, submissionId: randomUUID() },
+        {
+          body: String(body),
+          finish: String(finish),
+          ...(beers[index]!.party.beer ? { bitterness: String(bitterness) } : {}),
+          [`word_${word}`]: "1",
+        },
+        index + 1,
+      );
+      credential = saved.sessionToken ?? credential;
+    }
+  };
+
+  const mystery = onTap(CIDER_TAP);
+  tapService.setFillMystery(mystery.fillId, { mystery: true }, { actorType: "system" });
+  const open = start([onTap(1), onTap(2), mystery, onTap(7)]);
+  taste(open, [
+    [1, 2, 2, "bready"],
+    [2, 1, 0, "spicy"],
+    [0, 1, 1, "apple"],
+  ]);
+  taste(open, [
+    [1, 2, 1, "toasty"],
+    [1, 1, 0, "citrus"],
+  ]);
+  taste(open, [[2, 3, 2, "bready"]]);
+
+  const ended = start([onTap(3), onTap(5)]);
+  taste(ended, [
+    [2, 3, 1, "chocolate"],
+    [2, 4, 3, "roast"],
+  ]);
+  taste(ended, [
+    [2, 2, 2, "coffee"],
+    [3, 4, 3, "chocolate"],
+  ]);
+  judging.endTasting(ended);
+
+  const wheat = beverageService
+    .listBeverages()
+    .find(({ effectivePresentation }) => effectivePresentation.name === "Hefeweizen")!;
+  const finished = start([{ beverageId: wheat.beverage.id, fillId: null, tapNumber: null }]);
+  taste(finished, [[0, 2, 2, "banana"]]);
+  taste(finished, [[1, 2, 1, "clove"]]);
+  taste(finished, [[0, 1, 2, "banana"]]);
+  judging.endTasting(finished);
+  const { beers, version } = judging.tasting(finished);
+  judging.saveTasting(
+    finished,
+    new Map(
+      beers.map(({ party }) => [
+        party.id,
+        { isLeftOut: false, ties: {}, stillGreen: false, newer: undefined },
+      ]),
+    ),
+    version!,
+  );
 }
 
 function seedJudgingParty(
@@ -465,7 +550,6 @@ function seedBrewing(dependencies: SimulationDependencies, now: Date): void {
 export function seedSimulation(
   dependencies: SimulationDependencies,
   now: () => Date = () => new Date(),
-  tastingParties?: TastingPartyService,
   judgingParties?: PartyJudgingService,
 ): readonly SimulationSensor[] {
   const {
@@ -743,8 +827,10 @@ export function seedSimulation(
     }
     seedQuietSensors(dependencies, now());
     seedRatings(dependencies);
-    if (tastingParties) seedTastingParty(tapService, tastingParties);
-    if (judgingParties) seedJudgingParty(dependencies, judgingParties, now());
+    if (judgingParties) {
+      seedGroupTastings(dependencies, judgingParties);
+      seedJudgingParty(dependencies, judgingParties, now());
+    }
     seedTank(dependencies);
     seedLineCleanings(dependencies, now());
     seedBrewing(dependencies, now());

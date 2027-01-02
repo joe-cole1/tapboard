@@ -69,6 +69,12 @@ Routes below use literal prefixes and colon-prefixed parameters. A list of suffi
   - The list of beverages at `/admin/tasting-parties` without a beverage. It leads to Tastings.
   - Presentation no longer extends the host's session. It shows the PIN pad when the session ends.
 - Corrected here: Tap Wars never had active or history filters, so none were moved. History dates now use the household's time zone, and a solo scoresheet records its keg, tap and age at its first save.
+- Changed in `v3.1.0`, on the operator's request:
+  - One group tasting holds up to 12 beverages behind one guest link. Starting one takes four steps, and its settings can change until it ends.
+  - **End tasting**, **Leave out** and one **Save result** for all beverages replace closing, approving and rejecting each party. Parties from before schema 7 keep their own pages.
+  - Tasting alone has no setup page. It opens on the bars, empty, and saves only what was tapped. The style is chosen on the beverage.
+  - **Tastings** has the tabs Tastings and History. The list of parties per beverage is a filter in History.
+  - **Tasting defaults** left System. The form remembers its switches.
 - Coverage lives in [Events](../test/e2e/admin-events.spec.ts), [tasting party](../test/e2e/admin-parties.spec.ts), [judging session](../test/e2e/admin-judging.spec.ts), [guest judging](../test/e2e/judging.spec.ts) and [Tap Wars and Mystery](../test/e2e/tap-wars-mystery.spec.ts) browser tests, with [Events](../test/admin-events-web.test.ts) and [judging session](../test/admin-judging-web.test.ts) server tests.
 
 - `GET /admin/tastings`, `/admin/tastings/{solo,history,solo/start,solo/:id,solo/:id/print}`. `POST /admin/tastings/solo/{start/sheet,:id}`. Preserve activity start, beverage/keg/evaluation/date/status filters, active/completed lists, host sample, solo style/edition/entry setup, scoring and print. Cover no beverages, no active or decided parties/evaluations, invalid style or sheet, draft/stale revision, and safe return links.

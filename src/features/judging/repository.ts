@@ -21,7 +21,7 @@ const evaluations = `SELECT e.id, e.beverage_id AS beverageId, e.party_id AS par
 const revisionFields = `r.evaluation_id AS evaluationId,r.revision,r.submission_id AS submissionId,
   r.submission_digest AS submissionDigest,r.created_at AS createdAt,r.kind,r.total,r.sheet`;
 const revisions = `SELECT ${revisionFields} FROM judging_evaluation_revisions r`;
-const participants = `SELECT p.id, p.party_id AS partyId,p.receipt,p.is_host AS isHost,
+const participants = `SELECT p.id, p.party_id AS partyId,p.guest_id AS guestId,p.receipt,p.is_host AS isHost,
   p.first_submission_id AS firstSubmissionId,p.first_submission_digest AS firstSubmissionDigest,
   p.created_at AS createdAt,c.session_digest AS sessionDigest,c.recovery_digest AS recoveryDigest,
   c.initial_browser_digest AS initialBrowserDigest,c.expires_at AS expiresAt,c.revoked_at AS revokedAt
@@ -346,12 +346,21 @@ export class JudgingRepository {
       .get(partyId, digest);
   }
 
-  browserParticipant(partyId: string, digest: string) {
+  /** A browser that answered any beer of the link. */
+  browserParticipant(linkCode: string, digest: string) {
     return this.#db
       .prepare<[string, string], Participant>(
-        participants + " WHERE p.party_id=? AND c.initial_browser_digest=?",
+        participants +
+          ` WHERE p.party_id IN (SELECT id FROM tasting_parties WHERE link_code=?)
+            AND c.initial_browser_digest=?`,
       )
-      .get(partyId, digest);
+      .get(linkCode, digest);
+  }
+
+  guestParticipants(guestId: string) {
+    return this.#db
+      .prepare<[string], Participant>(participants + " WHERE p.guest_id=? ORDER BY p.created_at")
+      .all(guestId);
   }
 
   recoveryParticipant(digest: string) {
@@ -386,12 +395,13 @@ export class JudgingRepository {
     this.#db
       .prepare(
         `INSERT INTO tasting_party_participants
-      (id,party_id,receipt,is_host,first_submission_id,first_submission_digest,created_at)
-      VALUES (?,?,?,?,?,?,?)`,
+      (id,party_id,guest_id,receipt,is_host,first_submission_id,first_submission_digest,created_at)
+      VALUES (?,?,?,?,?,?,?,?)`,
       )
       .run(
         p.id,
         p.partyId,
+        p.guestId,
         p.receipt,
         p.isHost,
         p.firstSubmissionId,

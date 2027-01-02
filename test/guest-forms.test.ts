@@ -166,8 +166,12 @@ void test("the tasting of a party with both sections is saved, clears its draft 
   assert.ok("page" in changed.json && changed.json.page === "judging");
   const { party } = changed.json;
   assert.deepEqual(
-    [party.section, party.editingCasual, party.comparison?.bars[0]?.choice === undefined],
-    ["casual", false, false],
+    [
+      party.section,
+      party.editingCasual,
+      party.comparison?.bars.find(({ label }) => label === "Body")?.choice,
+    ],
+    ["casual", false, 0],
   );
   assert.match(party.clearDraft ?? "", /:1:casual$/u);
   assert.equal(new PartyRepository(database).count(id), 1);

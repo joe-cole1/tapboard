@@ -15,13 +15,15 @@ import { combineWithCasual } from "./fixtures/combined-party.ts";
 import {
   eventList,
   eventsViewPath,
+  judgingStart,
   mysteryTaps,
-  partyPage,
-  partyPresentation,
-  partyStart,
   soloSheet,
   soloStart,
   tapWars,
+  tastingHost,
+  tastingList,
+  tastingScreen,
+  tastingStart,
 } from "./fixtures/events-views.ts";
 
 function services() {
@@ -164,23 +166,25 @@ void test("Tastings and BJCP Judging list their own parties, and an older party 
   const { revision, updatedAt: _, ...settings } = display.getSettings();
   display.updateSettings({ ...settings, expectedRevision: revision, timeZone: "Pacific/Auckland" });
   const admin = await adminApp(context, database);
-  const start = async (beer: typeof porter, fields: Record<string, string>) => {
+  const start = async ({ beer }: typeof porter, fields?: Record<string, string>) => {
     const location = await admin.post("/api/admin/tasting-parties/actions/start", {
       id: randomUUID(),
-      beverage: beer.beer.beverageId,
-      fill: beer.beer.id,
-      ...fields,
+      ...(fields
+        ? { beverage: beer.beverageId, fill: beer.id, ...fields }
+        : { beers: `${beer.beverageId}:${beer.id}`, identity: "1" }),
     });
     return /tasting-parties\/([^/?]+)/u.exec(location)![1]!;
   };
   const judged = { structured: "1", format: "beer", styleId: "18B", serving: "Draft" };
-  const tasting = await start(porter, { identity: "1" });
+  const tasting = await start(porter);
   // The same keg can be judged while guests taste it.
   const session = await start(porter, judged);
   const older = await start(lager, judged);
   combineWithCasual(database, older);
 
   const ids = async (path: string) => {
+    if (path.startsWith("/admin/tastings"))
+      return (await tastingList(admin, path)).tastings.map(({ id }) => id).sort();
     const { parties, solo } = await eventList(admin, path);
     return [...(parties ?? []), ...(solo ?? [])].map(({ id }) => id).sort();
   };
@@ -238,7 +242,6 @@ void test("Tastings and BJCP Judging list their own parties, and an older party 
       `/admin/tastings?beverage=${beverage}&start=party`,
       `/admin/tasting-parties?beverage=${beverage}`,
     ],
-    ["/admin/tasting-parties", "/admin/tastings"],
     ["/admin/tasting-parties?structured=1", "/admin/judging"],
     [`/admin/tastings/solo?beverage=${beverage}&start=solo`, `/admin/beverages/${beverage}/taste`],
   ] as const)
@@ -413,7 +416,7 @@ void test("a solo scoresheet asks which Tap poured it, and outlives its Filled K
   assert.equal((await save(other.id)).status, 400);
 });
 
-void test("a party starts, closes and is approved once, however often it is asked", async (context) => {
+void test("a tasting starts, closes and is saved once, however often it is asked", async (context) => {
   const { database, onTap } = services();
   const porter = onTap(1, "Party Porter");
   const admin = await adminApp(context, database);
@@ -429,7 +432,8 @@ void test("a party starts, closes and is approved once, however often it is aske
   };
 
   // The switches of the Preact form send "true", or nothing.
-  const fields = { beverage, fill: porter.beer.id, retention: "timed" };
+  const beers = `${beverage}:${porter.beer.id}`;
+  const fields = { beers, retention: "timed" };
   const refused = await act("/actions/start", {
     ...fields,
     id: randomUUID(),
@@ -445,28 +449,29 @@ void test("a party starts, closes and is approved once, however often it is aske
     retentionDays: "30",
   });
   const path = started.path;
-  assert.equal(started.notice, "Tasting party started.");
-  const party = await partyPage(admin, path);
-  assert.deepEqual(party.settings, [
-    "Engine predictions hidden",
-    "Name shown",
-    "Group comparison shown after submission",
-  ]);
-  assert.equal(party.review, null);
-  assert.equal(party.badge.label, "Voting open");
-  const setup = await partyStart(admin, beverage);
-  assert.equal(setup.servings[0]?.openHref, path);
+  assert.equal(started.notice, "The tasting is open.");
+  const tasting = await tastingHost(admin, path);
+  assert.deepEqual(tasting.settings, {
+    identity: true,
+    group: true,
+    bjcp: false,
+    predictions: false,
+    public: false,
+  });
+  assert.equal(tasting.check, null);
+  assert.equal(tasting.badge.label, "Open");
+  const setup = await tastingStart(admin);
   assert.deepEqual(
-    setup.parties.map(({ href }) => href),
-    [path],
+    setup.choices.map(({ key, openHref }) => [key, openHref]),
+    [[beers, path]],
   );
-  assert.equal((await partyStart(admin, `${beverage}&structured=1`)).servings[0]?.openHref, null);
+  assert.equal((await judgingStart(admin, beverage)).servings[0]?.openHref, null);
   const second = await act("/actions/start", { ...fields, id: randomUUID(), retentionDays: "30" });
   assert.equal(second.status, 409);
-  assert.match(second.body, /already has/u);
+  assert.match(second.body, /Party Porter is already in an open tasting/u);
 
   const id = path.split("/").at(-1)!;
-  const { code } = new PartyRepository(database).get(id)!;
+  const { linkCode: code } = new PartyRepository(database).get(id)!;
   for (let index = 0; index < 3; index++) {
     const page = await admin.request("GET", `/party/${code}`);
     const cookies = [page.headers["set-cookie"]].flat() as string[];
@@ -483,44 +488,43 @@ void test("a party starts, closes and is approved once, however often it is aske
     assert.equal(sent.status, 200, sent.body.slice(0, 200));
   }
   await twice(`/${id}/actions/end`, {});
-  const { review, status, guest } = await partyPage(admin, path);
+  const { check, status, guest } = await tastingHost(admin, path);
   assert.equal(guest, null);
-  assert.ok(review?.canApprove);
+  assert.ok(check?.canSave);
   // Someone else's decision is refused with what the page shows, and nothing about the guests.
-  const stale = await act(`/${id}/actions/approve`, { expectedVersion: "0" });
+  const stale = await act(`/${id}/actions/save`, { expectedVersion: "0" });
   assert.equal(stale.status, 409);
   const conflict = (JSON.parse(stale.body) as { error: Record<string, unknown> }).error;
   assert.deepEqual(conflict.current, { open: false, count: 3 });
   assert.equal(conflict.revision, status.version);
   const expectedVersion = String(status.version);
-  assert.equal((await act(`/${id}/actions/reject`, { expectedVersion })).status, 400);
-  await twice(`/${id}/actions/approve`, { expectedVersion, green: "true" });
-  const tastings = database.prepare("SELECT still_green AS green FROM beverage_tastings").all();
-  assert.deepEqual(tastings, [{ green: 1 }]);
-  const approved = await partyPage(admin, path);
-  assert.equal(approved.badge.label, "Approved");
-  assert.match(approved.review?.outcome?.href ?? "", /\/tastings\//u);
-  assert.equal(approved.review?.canReject, false);
+  await twice(`/${id}/actions/save`, { expectedVersion, "1.green": "true" });
+  const tastings = database
+    .prepare("SELECT still_green AS green, is_public AS shown FROM beverage_tastings")
+    .all();
+  assert.deepEqual(tastings, [{ green: 1, shown: 0 }]);
+  const saved = await tastingHost(admin, path);
+  assert.equal(saved.check?.canSave, false);
+  assert.match(saved.check.beers[0]?.outcome?.href ?? "", /\/tastings\//u);
 
-  // One that ends without an answer is still a tasting party, on its screen and for guests.
+  // One that ends without an answer is still a tasting, on its screen and for guests.
   const lager = onTap(2, "Lonely Lager").beer;
   const lonely = await twice("/actions/start", {
-    beverage: lager.beverageId,
-    fill: lager.id,
+    beers: `${lager.beverageId}:${lager.id}`,
     retention: "timed",
     retentionDays: "30",
     id: randomUUID(),
   });
   const lonelyId = lonely.path.split("/").at(-1)!;
   await twice(`/${lonelyId}/actions/end`, {});
-  const screen = await partyPresentation(admin, lonely.path);
+  const screen = await tastingScreen(admin, lonely.path);
   assert.equal(screen.backHref, lonely.path);
   assert.doesNotMatch(JSON.stringify(screen), /judging/iu);
   const guests = await admin.request(
     "GET",
-    `/party/${new PartyRepository(database).get(lonelyId)!.code}`,
+    `/party/${new PartyRepository(database).get(lonelyId)!.linkCode}`,
   );
-  assert.match(guests.body, /"title":"Tasting party"/u);
+  assert.match(guests.body, /"title":"Beer 1"/u);
 });
 
 void test("watching a party never extends the Admin session", async (context) => {
@@ -529,8 +533,7 @@ void test("watching a party never extends the Admin session", async (context) =>
   const admin = await adminApp(context, database);
   const started = await admin.post("/api/admin/tasting-parties/actions/start", {
     id: randomUUID(),
-    beverage: porter.beer.beverageId,
-    fill: porter.beer.id,
+    beers: `${porter.beer.beverageId}:${porter.beer.id}`,
   });
   const path = started.split("?")[0]!;
   const sessions = () => database.prepare("SELECT * FROM admin_sessions").all();

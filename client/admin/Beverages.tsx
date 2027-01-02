@@ -571,7 +571,7 @@ function Calibration({ view }: { view: CalibrationView }) {
             {
               id: "calibration-blind",
               title: "Blind answers",
-              intro: "Answers given with both engine predictions and BJCP style guidance off.",
+              intro: "Answers given with both recipe hints and the BJCP style range off.",
               isAll: false,
             },
           ].map(({ isAll, ...group }) => (

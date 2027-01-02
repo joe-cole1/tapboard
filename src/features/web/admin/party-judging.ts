@@ -20,6 +20,7 @@ import type { WebRouteDependencies } from "../contracts.ts";
 import { printJudging } from "../judging-print.ts";
 import { guestResult, judgeEditor } from "../judging-view.ts";
 import { requestUrl } from "./context.ts";
+import { groupName } from "./group-tastings.ts";
 import { registerAdminGet } from "./http.ts";
 import { contextFacts, judgingFormLimits, revisionRequest, soloPath } from "./judging.ts";
 import { guestLink, isOn, judgingBadge, partyPath, partyRoot } from "./party-lists.ts";
@@ -55,9 +56,10 @@ const EVENTS: Readonly<Record<string, string>> = {
   edit: "Scoresheet edited",
   override: "Host viewed the scores before submitting",
   scoring_closed: "Scoring closed",
-  voting_closed: "Casual voting closed",
-  casual_approved: "Tasting approved",
-  casual_rejected: "Tasting result rejected",
+  voting_closed: "Tasting ended",
+  casual_approved: "Tasting result saved",
+  casual_rejected: "Tasting result not saved",
+  style_shown: "Style range switched off",
   approve_sheet: "Scoresheet approved",
   unapprove_sheet: "Scoresheet moved back to review",
   exclude: "Scoresheet excluded",
@@ -155,16 +157,19 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
     const host = party.host(id);
     const { session, guarded } = host;
     const { entry } = session.snapshot;
-    const beverage = beverageOf(host);
+    const isGroup = host.beers > 1;
+    const beverage = isGroup
+      ? { ...beverageOf(host), name: groupName(host.beers) }
+      : beverageOf(host);
     const isOpen = session.scoring === "open";
     const zone = timeZone();
     return {
-      documentTitle: `${beverage.name} · ${entry ? "Judging session" : "Participants"}`,
+      documentTitle: `${beverage.name} · ${entry ? "Judging session" : "Guests and access"}`,
       beverage,
       status: party.status(id),
       partyHref: !entry || host.hasCasual ? partyPath(id) : null,
       guest: guestLink(d, entry && (isOpen || !host.party.endedAt) ? host.party.code : null),
-      context: contextFacts(session.snapshot, zone),
+      context: isGroup ? [] : contextFacts(session.snapshot, zone),
       judging: entry && {
         badge: judgingBadge({ scoring: session.scoring, judgingDecision: session.decision }),
         entry: entryView(entry),
@@ -198,6 +203,11 @@ export function registerPartyJudgingAdmin(d: WebRouteDependencies) {
       },
       activity: host.events
         .filter(({ kind }) => !guarded || GUARDED_EVENTS.includes(kind))
+        // What happened to every beer of a tasting at once is one event.
+        .filter(
+          ({ kind, occurredAt }, index, all) =>
+            all[index - 1]?.kind !== kind || all[index - 1]?.occurredAt !== occurredAt,
+        )
         .map(({ kind, occurredAt, reason }) => ({
           at: timestampLabel(occurredAt, zone),
           text: (EVENTS[kind] ?? kind.replaceAll("_", " ")) + (reason ? ` · ${reason}` : ""),

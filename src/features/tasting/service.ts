@@ -54,8 +54,11 @@ export class TastingService {
   guidanceDefaults() {
     return this.#repo.guidanceDefaults();
   }
-  updateGuidanceDefaults(defaults: TastingGuidance) {
-    this.#repo.updateGuidanceDefaults(defaults);
+  /** Remembers the switches of a solo tasting for the next one. */
+  changeGuidanceDefaults(change: Partial<TastingGuidance>) {
+    this.#db.withTransaction(() =>
+      this.#repo.updateGuidanceDefaults({ ...this.#repo.guidanceDefaults(), ...change }),
+    );
   }
   styleOverride(id: string) {
     return this.#repo.styleOverride(id);
@@ -131,10 +134,7 @@ export class TastingService {
           conflict("The previous tasting has changed. Open a new tasting to reload the choices.");
       }
       if (!Object.keys(answers.axes).length && !answers.wordsAnswer) {
-        const message =
-          beer && p.opening.hidden
-            ? "Nothing to save yet. Answer at least one, or start over with engine predictions on."
-            : "Nothing to save yet. Answer at least one.";
+        const message = "Nothing to save yet. Answer at least one.";
         const error: TastingError = { field: "answers", message };
         return { id: p.id, publish: false, error };
       }
