@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { SimulationStatus } from "../../src/features/simulation/ui-types.ts";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
 import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
-import { signIn, waitForAdminView } from "./helpers.ts";
+import { enterSimulation, resetSimulation, signIn, waitForAdminView } from "./helpers.ts";
 
 test("simulation workspace: actual live pour, pause, persistent exit/reentry, reset and mobile layout", async ({
   page,
@@ -185,6 +185,64 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
   await display.close();
+});
+
+test("Reset simulation never locks Admin while it replaces the session", async ({ page }) => {
+  // Record the page's streams, so the test can drop one as the reset does.
+  await page.addInitScript(() => {
+    const sources: EventSource[] = [];
+    const Native = window.EventSource;
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        sources.push(this);
+      }
+    };
+    (window as unknown as { recordedSources: EventSource[] }).recordedSources = sources;
+  });
+  await signIn(page);
+  await enterSimulation(page);
+  try {
+    // Until the reset's answer brings the new session, the old one is refused everywhere.
+    let isReplacing = false;
+    const refused = new Set<string>();
+    for (const path of ["**/api/admin/session", "**/api/admin/simulation"])
+      await page.route(path, async (route) => {
+        if (!isReplacing || route.request().method() !== "GET") return route.fallback();
+        refused.add(new URL(route.request().url()).pathname);
+        await route.fulfill({
+          status: 401,
+          json: { error: { code: "auth.unauthorized", message: "Sign in to continue." } },
+        });
+      });
+    await page.route("**/simulation/actions/reset", async (route) => {
+      isReplacing = true;
+      await page.evaluate(() =>
+        (window as unknown as { recordedSources: EventSource[] }).recordedSources
+          .at(-1)!
+          .dispatchEvent(new Event("error")),
+      );
+      await expect.poll(() => refused.size).toBe(2);
+      // The page hears the refusals before the answer.
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const response = await route.fetch();
+      isReplacing = false;
+      await route.fulfill({ response });
+    });
+    await page
+      .getByRole("switch", { name: "I want to replace my simulation and its history." })
+      .check();
+    await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
+    await expect(page.getByText("Simulation reset.")).toBeVisible();
+    await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
+    // A session that really ended still locks the page.
+    isReplacing = true;
+    await expect(page.getByRole("dialog", { name: "Admin session locked" })).toBeVisible();
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.reload();
+    await resetSimulation(page);
+  }
 });
 
 async function simulationEnabled(page: Page): Promise<boolean> {
