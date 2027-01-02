@@ -57,15 +57,22 @@ interface ActionReply {
       };
 }
 
-/** Everything the database holds, as one text, except the tables named. */
+/** Everything the database holds, as one text, bytes included, except the tables named. */
 export function storedRows(database: DatabaseConnection, except: readonly string[] = []): string {
   const tables = database
     .prepare<[], { name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
     .all();
+  const readable = (value: unknown) => (Buffer.isBuffer(value) ? value.toString("latin1") : value);
   return JSON.stringify(
     tables
       .filter(({ name }) => !except.includes(name))
-      .map(({ name }) => [name, database.prepare(`SELECT * FROM "${name}"`).all()]),
+      .map(({ name }) => [
+        name,
+        database
+          .prepare<[], Record<string, unknown>>(`SELECT * FROM "${name}"`)
+          .all()
+          .map((row) => Object.values(row).map(readable)),
+      ]),
   );
 }
 
