@@ -251,7 +251,7 @@ export function readTapCardDisplayOverride(
   return row === undefined ? undefined : mapTapCardOverride(row);
 }
 
-export interface TapCardDisplayOverrideUpdateResult {
+interface TapCardDisplayOverrideUpdateResult {
   readonly previous: TapCardDisplayOverride | undefined;
   readonly current: TapCardDisplayOverride | undefined;
   readonly changed: boolean;
@@ -302,13 +302,6 @@ export function upsertTapCardDisplayOverride(
       .run(...values, updatedAt, tapId);
   }
   return { previous, current: readTapCardDisplayOverride(database, tapId), changed: true };
-}
-
-export function deleteTapCardDisplayOverride(database: DatabaseExecutor, tapId: string): boolean {
-  return (
-    database.prepare<[string]>("DELETE FROM tap_card_display_overrides WHERE tap_id = ?").run(tapId)
-      .changes > 0
-  );
 }
 
 export function resolveTapCardDisplaySettings(

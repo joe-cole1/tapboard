@@ -132,14 +132,20 @@ void test("Tap card display settings support shared defaults and tri-state Tap o
       /concurrently/,
     );
     assert.equal(service.getEffectiveTapCardSettings(tapId).settings.showIbu, false);
-    assert.equal(
-      service.setTapCardOverride(tapId, { showIbu: true, showSrm: null })?.showIbu,
-      true,
-    );
+    const save = (input: unknown) => {
+      const { updatedAt } = database
+        .prepare<[string], { readonly updatedAt: string }>(
+          "SELECT updated_at AS updatedAt FROM taps WHERE id = ?",
+        )
+        .get(tapId)!;
+      return service.autosaveTapCardOverride(tapId, updatedAt, input).changed;
+    };
+    assert.equal(save({ showIbu: true, showSrm: null }), true);
     assert.equal(service.getEffectiveTapCardSettings(tapId).settings.showIbu, true);
     assert.equal(service.getEffectiveTapCardSettings(tapId).settings.showSrm, true);
-    assert.equal(service.setTapCardOverride(tapId, { showIbu: true })?.showIbu, true);
-    assert.equal(service.clearTapCardOverride(tapId), true);
+    assert.equal(save({ showIbu: true }), false);
+    assert.equal(service.getTapCardOverride(tapId)?.showIbu, true);
+    assert.equal(save({ showIbu: null }), true);
     assert.equal(service.getTapCardOverride(tapId), undefined);
     assert.equal(service.getEffectiveTapCardSettings(tapId).settings.showIbu, false);
     database.prepare<[string]>("DELETE FROM taps WHERE id = ?").run(tapId);

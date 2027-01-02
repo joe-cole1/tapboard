@@ -1111,12 +1111,9 @@ class FoundationApplication implements Application {
           liveUpdates.publish({ name: "display.updated", target: "cards" }),
         updateBottomLineSettings: () =>
           liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" }),
-        setTapCardOverride: (_result, args) => {
-          if (typeof args[0] === "string")
-            liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
-        },
-        clearTapCardOverride: (result, args) => {
-          if (result === true && typeof args[0] === "string")
+        autosaveTapCardOverride: (result, args) => {
+          const { changed } = result as { readonly changed: boolean };
+          if (changed && typeof args[0] === "string")
             liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
         },
       });

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createBeverageService } from "../src/features/beverages/service.ts";
-import { createDisplaySettingsService } from "../src/features/display/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
@@ -257,10 +256,9 @@ void test("putting a keg on, taking it off, moving it and resetting its level mo
   );
   assert.equal(onTap(), undefined);
 
-  const display = createDisplaySettingsService(database);
-  await moves("its own card", () => display.setTapCardOverride(tap.id, { showAbv: false }));
+  await moves("its own card", () => act("display", { showAbv: "hide" }));
   const same = revision();
-  display.setTapCardOverride(tap.id, { showAbv: false });
+  assert.equal(await act("display", { showAbv: "hide" }), 200);
   assert.equal(revision(), same, "a save that changes nothing");
-  await moves("the shared card", () => display.clearTapCardOverride(tap.id));
+  await moves("the shared card", () => act("display", { showAbv: "inherit" }));
 });

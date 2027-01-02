@@ -221,6 +221,20 @@ test("all 17 vessels keep their artwork, local paint, and bowl-only clipping", a
   }
 });
 
+test("an empty glass is first drawn without foam or bubbles, and gets them when it fills", async ({
+  page,
+}) => {
+  await openArtwork(page, 0);
+  const empty = await surfaces(page);
+  expectSynchronized(empty, 0);
+  expect(empty.filter((frame) => !frame.foamHidden || !frame.bubblesHidden)).toEqual([]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => window.vesselHarness.draw(40));
+  const filled = await surfaces(page);
+  expectSynchronized(filled, 40);
+  expect(filled.filter((frame) => frame.foamHidden || frame.bubblesHidden)).toEqual([]);
+});
+
 test("moving liquid, foam, clipping, and stream stay synchronized through fill and preview updates", async ({
   page,
 }) => {

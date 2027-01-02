@@ -54,7 +54,11 @@ void test("Featured publishes only the assigned Tap after commit and Kick requir
   const tap = taps.createTap({ tapNumber: 1 });
   taps.assignFill(tap.id, { fillId: fill.id });
   taps.createTap({ tapNumber: 2 });
-  createDisplaySettingsService(database).setTapCardOverride(tap.id, { showIbu: false });
+  createDisplaySettingsService(database).autosaveTapCardOverride(
+    tap.id,
+    taps.getTap(tap.id).updatedAt,
+    { showIbu: false },
+  );
   let router: Pick<Router, "handle"> | undefined;
   const application = createApplication({
     config: {
