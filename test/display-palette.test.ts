@@ -258,6 +258,10 @@ void test("Admin gets its own generated light and dark palettes, independent of 
     assert.match(block, /--font-family:system-ui,-apple-system,"Segoe UI",sans-serif;/u);
     assert.match(block, /--radius-md:\.75rem;/u);
   }
+  // They differ in color only, so the browser tests measure the layout in one of them.
+  const withoutColors = (block: string): string =>
+    block.replaceAll(/#[0-9a-f]+|rgba\([^)]*\)|color-scheme:\w+/gu, "color");
+  assert.equal(withoutColors(light), withoutColors(dark));
   // Regression: amber derived for a dark public theme used to land on Admin's white surface.
   const readable = light.match(/--accent-readable:(#[0-9a-f]{6})/u)?.[1];
   assert.ok(readable);

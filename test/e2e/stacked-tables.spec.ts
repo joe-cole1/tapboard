@@ -198,59 +198,55 @@ async function detailPages(page: Page): Promise<string[]> {
   return found;
 }
 
-for (const colorScheme of ["dark", "light"] as const) {
-  test(`Admin tables stack instead of scrolling and keep their headers (${colorScheme})`, async ({
-    browser,
-  }) => {
-    test.setTimeout(240_000);
-    const context = await browser.newContext({ colorScheme });
-    const page = await context.newPage();
-    const cdp = await context.newCDPSession(page);
-    try {
-      await signIn(page);
-      const pages = [...PAGES, ...(await detailPages(page))];
-      let tablesChecked = 0;
-      let stackedChecked = 0;
-      const openLinkPages = new Set<string>();
-      for (const path of pages) {
-        await page.goto(path);
-        await waitForAdminView(page);
-        if (path === "/admin/overview")
-          await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
-        for (const width of WIDTHS) {
-          await page.setViewportSize({ width, height: 900 });
-          const where = `${path} at ${width}px`;
-          const layout = await layoutReport(page);
-          expect(layout.pageOverflow, `${where}: horizontal page scroll`).toBeLessThanOrEqual(0);
-          expect(layout.scrollers, `${where}: elements that scroll sideways`).toEqual([]);
-          expect(layout.wideTables, `${where}: tables wider than their container`).toEqual([]);
-          expect(await smallRowActions(page), `${where}: row actions under 24px`).toEqual([]);
-          for (const table of await tableReports(page, cdp, where)) {
-            tablesChecked += 1;
-            if (table.stacked) stackedChecked += 1;
-            expect(table.problems, `${where}: ${table.name}`).toEqual([]);
-            if (width === 375)
-              expect(table.stacked, `${where}: ${table.name} stacks on a phone`).toBe(true);
-            for (const link of table.openLinks) {
-              openLinkPages.add(path);
-              expect(link.rowName, `${where}: ${link.name} has a row name`).not.toBe("");
-              expect(link.name, `${where}: Open names its row`).toContain(link.rowName);
-            }
+test("Admin tables stack instead of scrolling and keep their headers", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const context = await browser.newContext({ colorScheme: "dark" });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  try {
+    await signIn(page);
+    const pages = [...PAGES, ...(await detailPages(page))];
+    let tablesChecked = 0;
+    let stackedChecked = 0;
+    const openLinkPages = new Set<string>();
+    for (const path of pages) {
+      await page.goto(path);
+      await waitForAdminView(page);
+      if (path === "/admin/overview")
+        await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+      for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        const where = `${path} at ${width}px`;
+        const layout = await layoutReport(page);
+        expect(layout.pageOverflow, `${where}: horizontal page scroll`).toBeLessThanOrEqual(0);
+        expect(layout.scrollers, `${where}: elements that scroll sideways`).toEqual([]);
+        expect(layout.wideTables, `${where}: tables wider than their container`).toEqual([]);
+        expect(await smallRowActions(page), `${where}: row actions under 24px`).toEqual([]);
+        for (const table of await tableReports(page, cdp, where)) {
+          tablesChecked += 1;
+          if (table.stacked) stackedChecked += 1;
+          expect(table.problems, `${where}: ${table.name}`).toEqual([]);
+          if (width === 375)
+            expect(table.stacked, `${where}: ${table.name} stacks on a phone`).toBe(true);
+          for (const link of table.openLinks) {
+            openLinkPages.add(path);
+            expect(link.rowName, `${where}: ${link.name} has a row name`).not.toBe("");
+            expect(link.name, `${where}: Open names its row`).toContain(link.rowName);
           }
         }
       }
-      expect(stackedChecked, "stacked tables checked").toBeGreaterThan(20);
-      expect(tablesChecked - stackedChecked, "unstacked tables checked").toBeGreaterThan(20);
-      expect([...openLinkPages].sort()).toEqual([
-        "/admin/keg-room",
-        "/admin/keg-room/kegs",
-        "/admin/taps",
-      ]);
-    } finally {
-      await context.close();
     }
-  });
-}
+    expect(stackedChecked, "stacked tables checked").toBeGreaterThan(20);
+    expect(tablesChecked - stackedChecked, "unstacked tables checked").toBeGreaterThan(20);
+    expect([...openLinkPages].sort()).toEqual([
+      "/admin/keg-room",
+      "/admin/keg-room/kegs",
+      "/admin/taps",
+    ]);
+  } finally {
+    await context.close();
+  }
+});
 
 test("Taps, Kegs and Keg Room stack below 60rem, and also beside the menu on a narrow screen", async ({
   page,
