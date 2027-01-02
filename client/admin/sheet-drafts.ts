@@ -10,7 +10,7 @@ export interface SheetDraft {
   at: number;
   values: Fields;
   submissionId: string;
-  /** What was last sent as `submissionId`, in case the answer never came. */
+  /** What was last sent as `submissionId`, in case the answer never came. Empty once changed. */
   sent?: string;
 }
 
@@ -39,14 +39,14 @@ export function removeDraft(sheet: string, revision: number): void {
 }
 
 /** The save arrived after all, although its answer did not. `saves` has the stored submissions. */
-const hasArrived = (draft: SheetDraft, over: number, saves: readonly string[]): boolean =>
-  saves.includes(draft.submissionId) && draft.sent === sentAs(over, draft.values);
+const hasArrived = (draft: SheetDraft, saves: readonly string[]): boolean =>
+  saves.includes(draft.submissionId) && isSent(draft.sent, draft.values);
 
 /** What was typed over the latest revision, or else over the one nearest to it. */
 function nearestDraft(sheet: string, revision: number, saves: readonly string[]) {
   for (let over = revision; over >= 0; over -= 1) {
     const draft = readDraft(`${sheet}:${over}`);
-    if (draft) return { over, draft, isSaved: hasArrived(draft, over, saves) };
+    if (draft) return { over, draft, isSaved: hasArrived(draft, saves) };
   }
   return undefined;
 }
@@ -76,7 +76,11 @@ export function openDraft(
 }
 
 export const sentAs = (revision: number, values: Fields): string =>
-  JSON.stringify([revision, values]);
+  `${revision}:${JSON.stringify(values)}`;
+
+/** Whether these are the values that were sent, over whichever revision. */
+export const isSent = (sent: string | undefined, values: Fields): boolean =>
+  sent?.slice(sent.indexOf(":") + 1) === JSON.stringify(values);
 
 const sheetKeys = (): string[] => keys().filter((key) => SHEETS.test(key));
 
