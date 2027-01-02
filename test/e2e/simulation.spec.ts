@@ -68,7 +68,8 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     "Oktoberfest",
     "Saison",
     "Porter",
-    "Sample Orchard Cider",
+    // A Mystery Tap.
+    null,
     "Bourbon Barrel Stout",
     "Grandpa Ferdinand's Bourbon Barrel-Aged Russian Imperial Stout",
   ]);
@@ -425,4 +426,23 @@ test("Calibration has its own Simulation results and fits a phone", async ({ pag
     await expect(toggle).toHaveAttribute("aria-checked", "false");
   }
   expect(await report()).toBe(liveReport);
+});
+
+test("a connection with a long line under its name stays a low row on a tablet", async ({
+  page,
+}) => {
+  await signIn(page);
+  await enterSimulation(page);
+  try {
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.goto("/admin/connections");
+    const rows = page.locator("tbody").getByRole("row");
+    await expect(rows.filter({ hasText: "second choice, waiting" })).toBeVisible();
+    const heights = await rows.evaluateAll((all) =>
+      all.map((row) => row.getBoundingClientRect().height),
+    );
+    expect(Math.max(...heights)).toBeLessThan(100);
+  } finally {
+    await resetSimulation(page);
+  }
 });

@@ -22,7 +22,7 @@ export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDepende
       return;
     }
     if (pathname.startsWith("/party/")) {
-      showPartyPage(dependencies, response, 404, "Party link not found");
+      showPartyPage(dependencies, response, 404, "Link not found");
       return;
     }
     // Only a page leads to the sign-in page. A save that did would look accepted to its sender.

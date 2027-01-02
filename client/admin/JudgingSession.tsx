@@ -32,7 +32,7 @@ import {
   ShareWithGuests,
   TASTINGS,
   useNewerParty,
-} from "./TastingParties.tsx";
+} from "./party-parts.tsx";
 import { AdminView, useOpen, type PageProps } from "./view.tsx";
 
 /** A judging session, one judge's scoresheet in it, and leaving that sheet out or taking it back. */
@@ -107,7 +107,7 @@ function Session({
       <Breadcrumb parents={judging ? JUDGING : TASTINGS} title={beverage.name} />
       <header class="page-header">
         <h1>{beverage.name}</h1>
-        <p>{judging ? "BJCP judging session" : "Tasting party participants"}</p>
+        <p>{judging ? "BJCP judging session" : "Guests and access"}</p>
       </header>
     </>
   );
@@ -130,19 +130,18 @@ function Session({
       <div class="cluster">
         {judging && <Badge badge={judging.badge} />}
         <AdminLink class={secondary} href={`${party}/presentation`}>
-          Open presentation
+          Open big screen
         </AdminLink>
         {view.partyHref && (
           <AdminLink class={secondary} href={view.partyHref}>
-            Tasting party
+            {judging ? "Tasting" : "Back to the tasting"}
           </AdminLink>
         )}
-        <AdminLink
-          class={secondary}
-          href={`${PARTIES}?beverage=${beverage.id}${judging ? "&structured=1" : ""}`}
-        >
-          {judging ? "All sessions with this beverage" : "All parties with this beverage"}
-        </AdminLink>
+        {judging && (
+          <AdminLink class={secondary} href={`${PARTIES}?beverage=${beverage.id}&structured=1`}>
+            All sessions with this beverage
+          </AdminLink>
+        )}
       </div>
       {judging && (
         <p class="muted">
@@ -152,17 +151,19 @@ function Session({
       )}
       {newer}
       {judging && <Entry entry={judging.entry} />}
-      <details class="party-section">
-        <summary>Evaluation context</summary>
-        <dl class="key-value-list">
-          {view.context.map(([label, value]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </details>
+      {view.context.length > 0 && (
+        <details class="party-section">
+          <summary>Evaluation context</summary>
+          <dl class="key-value-list">
+            {view.context.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
       {guest && <ShareWithGuests guest={guest} />}
       {judging && <Scoring {...bindings} view={view} judging={judging} path={path} />}
       {review && judging && (

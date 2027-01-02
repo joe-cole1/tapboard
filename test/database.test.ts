@@ -255,9 +255,11 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "index", name: "idx_taps_tap_number" },
         { type: "index", name: "idx_tasting_answers_participant" },
         { type: "index", name: "idx_tasting_credentials_expiry" },
+        { type: "index", name: "idx_tasting_participants_guest" },
         { type: "index", name: "idx_tasting_participants_host" },
         { type: "index", name: "idx_tasting_parties_beverage" },
         { type: "index", name: "idx_tasting_parties_fill" },
+        { type: "index", name: "idx_tasting_parties_link" },
         { type: "index", name: "idx_tasting_parties_one_open" },
         { type: "index", name: "idx_tasting_parties_one_open_off_tap" },
         { type: "index", name: "idx_tasting_parties_pending_review" },
@@ -456,6 +458,7 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 9, name: "open-connector-signal-bindings" },
         { version: 10, name: "admin-idempotency" },
         { version: 11, name: "tap-display-order" },
+        { version: 12, name: "tastings-with-several-beers" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -480,7 +483,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      235,
+      237,
     );
     assert.equal(
       database
@@ -2686,6 +2689,76 @@ void test("migration 5 preserves schema 4 parties and answers with the new optio
       { participant_id: null },
     ]);
     assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
+  } finally {
+    upgraded.close();
+  }
+});
+
+void test("migration 12 keeps each party's link, guests and settings, and adds room for more beers", (context) => {
+  const path = makeDatabasePath(context);
+  const old = openDatabase(path, { migrations: MIGRATIONS.slice(0, 11) });
+  seedFill(old);
+  const id = (last: number) => `e0000000-0000-4000-8000-00000000000${last}`;
+  const insertParty = old.prepare(
+    `INSERT INTO tasting_parties (id, code, fill_id, beverage_id, beer, show_predictions, show_beer,
+     bjcp_style_code, predictions, started_at, ended_at, end_reason, participant_version)
+     VALUES (?, ?, ?, ?, 1, ?, 1, ?, '{}', ?, ?, ?, ?)`,
+  );
+  insertParty.run(id(1), "A".repeat(43), ids.fill, ids.beverage, 1, "6A", timestamp, null, null, 2);
+  insertParty.run(
+    ...[id(2), "B".repeat(43), ids.fill, ids.beverage, 0, null, timestamp, timestamp, "host", 1],
+  );
+  old
+    .prepare(
+      `INSERT INTO tasting_party_participants (id, party_id, receipt, is_host, first_submission_id,
+       first_submission_digest, created_at) VALUES (?, ?, 1, 0, ?, ?, ?)`,
+    )
+    .run(id(3), id(1), id(4), "0".repeat(64), timestamp);
+  old
+    .prepare(
+      `INSERT INTO tasting_participant_credentials (participant_id, session_digest, recovery_digest)
+       VALUES (?, ?, ?)`,
+    )
+    .run(id(3), "1".repeat(64), "2".repeat(64));
+  old.prepare("UPDATE tasting_settings SET show_recipe = 0, show_style = 1").run();
+  const rows = (database: DatabaseConnection, table: string) =>
+    database.prepare<[], Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY 1`).all();
+  const tables = [
+    "tasting_parties",
+    "tasting_party_participants",
+    "tasting_settings",
+    "tasting_participant_credentials",
+  ];
+  const before = tables.map((table) => rows(old, table));
+  old.close();
+
+  const upgraded = openDatabase(path);
+  try {
+    assert.equal(upgraded.pragma("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
+    const added = [
+      [
+        { link_code: "A".repeat(43), position: 1, show_style: 1, hints_shown: 1, is_public: 1 },
+        { link_code: "B".repeat(43), position: 1, show_style: 0, hints_shown: 0, is_public: 1 },
+      ],
+      [{ guest_id: id(3) }],
+      [{ is_public: 1 }],
+      [{}],
+    ];
+    assert.deepEqual(
+      tables.map((table) => rows(upgraded, table)),
+      before.map((found, table) =>
+        found.map((row, index) => ({ ...row, ...added[table]![index] })),
+      ),
+    );
+    // The digests are all there, so a guest's session and recovery link open what they did.
+    const second = upgraded.prepare(
+      "UPDATE tasting_parties SET link_code = ?, position = ? WHERE id = ?",
+    );
+    assert.throws(() => second.run("A".repeat(43), 1, id(2)), /UNIQUE/u);
+    second.run("A".repeat(43), 2, id(2));
+    assert.throws(() => second.run("A".repeat(43), 13, id(2)), /CHECK/u);
+    assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
+    assert.equal(upgraded.pragma("integrity_check", { simple: true }), "ok");
   } finally {
     upgraded.close();
   }

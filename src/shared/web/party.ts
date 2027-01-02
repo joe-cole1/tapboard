@@ -3,6 +3,7 @@ import type { JudgeProfile, SCORESHEETS, Sheet } from "../judging/scoring.ts";
 import type { Statistics } from "../judging/types.ts";
 import type { PartyGroup } from "../tasting-parties/comparison.ts";
 import type { Stop } from "../story/flavor/recipe-flavor.ts";
+import type { VesselGeometryDescriptor } from "../story/types.ts";
 
 interface StyleRange {
   readonly first: number;
@@ -16,12 +17,17 @@ interface Bar {
   readonly style?: StyleRange | undefined;
 }
 
+/** A drink's glass, filled in its own color. */
+export interface Glass {
+  readonly graphic: VesselGeometryDescriptor;
+  readonly color: string;
+}
+
 export interface CasualForm {
   readonly path: string;
   readonly draftKey?: string;
   readonly answerId: string;
   readonly answered: boolean;
-  readonly facts: readonly (string | null)[];
   readonly bars: readonly (Bar & {
     readonly key: string;
     readonly selected: Stop | undefined;
@@ -41,6 +47,7 @@ export interface PartyComparison {
       | {
           readonly count: number;
           readonly stops: readonly Stop[];
+          readonly average?: number;
           readonly spread?: readonly number[];
         }
       | undefined;
@@ -50,11 +57,52 @@ export interface PartyComparison {
   readonly approved: boolean;
 }
 
+export interface StyleCredit {
+  readonly name: string;
+  readonly source: string;
+}
+
+/** A beer that a guest can go to. Without a name, it is known by its number. */
+export interface TastingBeer {
+  readonly position: number;
+  readonly name: string | null;
+  readonly glass: Glass | null;
+  readonly isAnswered: boolean;
+  readonly isOpen: boolean;
+}
+
+/** One beer of a tasting, on a guest's phone. */
+export interface TastingPage {
+  readonly title: string;
+  /** The guest's access has ended, so nothing else is here. */
+  readonly blocked?: boolean;
+  readonly path?: string;
+  /** Where the page opens again as it is now. */
+  readonly address?: string;
+  /** Names what the page shows, so that a phone asks for changes only. */
+  readonly version?: string;
+  readonly partyScope?: string;
+  readonly clearDraft?: string | undefined;
+  readonly moveDrafts?: { readonly from: string; readonly to: string } | undefined;
+  readonly beers?: readonly TastingBeer[];
+  readonly position?: number;
+  readonly facts?: string | null;
+  readonly style?: StyleCredit | null;
+  readonly form?: CasualForm | null;
+  readonly comparison?: PartyComparison | null;
+  readonly count?: number;
+  /** "dropped" once it is decided that there will be no result. */
+  readonly phase?: "voting" | "review" | "approved" | "dropped";
+  readonly isLive?: boolean;
+  /** The guest has answered a beer, so there is something to take to another device. */
+  readonly isKnown?: boolean;
+}
+
 export interface CasualPage {
   readonly title: string;
   readonly form?: CasualForm;
-  readonly predictions?: boolean;
-  readonly style?: { readonly name: string; readonly source: string } | undefined;
+  readonly facts?: string;
+  readonly style?: StyleCredit | undefined;
   readonly editHref?: string | null;
   readonly refreshHref?: string;
   readonly comparison?: PartyComparison;
@@ -115,7 +163,9 @@ export interface JudgingPage {
   readonly scoreDraftKey?: string;
   readonly allowGuess?: boolean;
   readonly setupFields?: readonly { readonly key: string; readonly value: string }[];
+  readonly facts?: string | null;
   readonly casual?: CasualForm | null;
+  readonly style?: StyleCredit | null;
   readonly comparison?: PartyComparison | null;
   readonly result?: GuestJudgingResult | null;
   readonly publicationVersion?: number | null;
@@ -156,6 +206,7 @@ export type GuestReply = GuestPage | { readonly redirect: string };
 
 export type GuestPage =
   | { readonly page: "party"; readonly party: CasualPage }
+  | { readonly page: "tasting"; readonly party: TastingPage }
   | { readonly page: "judging"; readonly party: JudgingPage }
   | { readonly page: "recovery"; readonly party: RecoveryPage };
 

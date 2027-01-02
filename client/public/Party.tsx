@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
-  CasualForm,
   CasualPage,
   GuestPage,
   GuestRefusal,
@@ -22,14 +21,10 @@ import {
 } from "../shared/drafts.ts";
 import { useSheet } from "../shared/judging-sheet.ts";
 import { Entry, JudgingForm, JudgingReadout } from "../shared/JudgingForm.tsx";
-import {
-  capitalize,
-  Comparison,
-  Credit,
-  JudgingResult,
-  StyleRange,
-} from "../shared/PartyResult.tsx";
+import { Credit, JudgingResult } from "../shared/PartyResult.tsx";
 import { usePrivatePage } from "./private-page.ts";
+import { TasteResult } from "../shared/TasteResult.tsx";
+import { TasteForm, Tasting, useUpdates } from "./Tasting.tsx";
 
 type Section = "casual" | "scoring";
 
@@ -71,7 +66,8 @@ async function post(path: string, fields: Fields): Promise<GuestReply | GuestRef
 }
 
 /** Whether an open form keeps what is typed in it as a draft. */
-const hasDraft = (page: GuestPage): boolean => page.page === "judging" && isFormOpen(page.party);
+const hasDraft = (page: GuestPage): boolean =>
+  page.page === "tasting" ? !!page.party.form : page.page === "judging" && isFormOpen(page.party);
 
 const isFormOpen = (party: JudgingPage): boolean =>
   party.section === "casual"
@@ -85,7 +81,7 @@ const draftKey = (party: JudgingPage, section: Section): string | undefined =>
 function settle(page: GuestPage): void {
   if (page.page === "party") return;
   if (page.party.clearDraft) remove(page.party.clearDraft);
-  const moved = page.page === "recovery" && page.party.moveDrafts;
+  const moved = page.page !== "judging" && page.party.moveDrafts;
   if (!moved) return;
   for (const key of keys()) {
     if (!key.startsWith(moved.from)) continue;
@@ -151,14 +147,16 @@ export function Guest({
   useLayoutEffect(() => {
     if (view.count === 0) return;
     const title =
-      page.page === "recovery" ? "Private recovery link" : (page.party.title ?? "Tasting party");
+      page.page === "recovery" ? "Private recovery link" : (page.party.title ?? "Judging");
     document.title = title + " · Tapboard";
     const address =
       page.page === "party"
         ? page.party.refreshHref
-        : page.page === "judging" && page.party.path
-          ? page.party.path + "?section=" + page.party.section
-          : page.party.path;
+        : page.page === "tasting"
+          ? page.party.address
+          : page.page === "judging" && page.party.path
+            ? page.party.path + "?section=" + page.party.section
+            : page.party.path;
     if (address) history.replaceState(null, "", address);
     window.scrollTo(0, 0);
     main.current!.focus();
@@ -193,6 +191,15 @@ export function Guest({
         setView((shown) => ({ ...shown, failure: why }));
         return true;
       }
+    } else if (current?.page === "tasting" && page.page === "tasting" && section) {
+      const from = page.party.form?.draftKey;
+      const to = current.party.form?.draftKey;
+      if (from && from === to) {
+        setView((shown) => ({ ...shown, failure: why }));
+        return true;
+      }
+      if (from && to) moveDraft(from, to);
+      show(current, why);
     } else setView((shown) => ({ ...shown, failure: why }));
     return false;
   }
@@ -233,6 +240,16 @@ export function Guest({
         <Party key={view.count} initial={page.party} sender={sender} />
       ) : page.page === "judging" ? (
         <Judging key={view.count} party={page.party} sender={sender} />
+      ) : page.page === "tasting" ? (
+        <Tasting
+          key={view.count}
+          initial={page.party}
+          pending={pending}
+          alert={<Alert failure={failure} />}
+          status={<FormStatus sender={sender} />}
+          send={(path, fields, isForm) => send(path, fields, isForm ? "casual" : undefined)}
+          onSwitch={forget}
+        />
       ) : (
         <Recovery party={page.party} token={recovery} sender={sender} />
       )}
@@ -261,226 +278,6 @@ function FormStatus({ sender }: { readonly sender: Sender }) {
         </p>
       )}
       <Alert failure={sender.failure} />
-    </>
-  );
-}
-
-interface Taste {
-  readonly id: string;
-  /** Each bar's stop, or "clear". */
-  readonly stops: Readonly<Record<string, string>>;
-  readonly words: readonly string[];
-  readonly none: boolean;
-}
-
-function openTaste(form: CasualForm): Taste {
-  // A draft has a list of the checked values under each name.
-  const draft = (form.draftKey && read(form.draftKey)) as Record<string, string[]> | "" | null;
-  const checked = (name: string, saved: string | undefined) =>
-    draft && Array.isArray(draft[name]) ? draft[name][0] : saved;
-  return {
-    // An older party names the answer itself. Otherwise the ID names one submission.
-    id: (draft && draft.id?.toString()) || (form.draftKey ? actionKey() : form.answerId),
-    stops: Object.fromEntries(
-      form.bars.map(({ key, selected }) => [key, checked(key, selected?.toString()) ?? "clear"]),
-    ),
-    words: [...form.suggestions, ...form.extra].filter((word) =>
-      checked("word_" + word, form.picks.includes(word) ? "1" : undefined),
-    ),
-    none: !!checked("none", form.none ? "1" : undefined),
-  };
-}
-
-function keepTaste(form: CasualForm, taste: Taste): void {
-  if (!form.draftKey) return;
-  write(form.draftKey, {
-    id: taste.id,
-    ...Object.fromEntries(Object.entries(taste.stops).map(([key, stop]) => [key, [stop]])),
-    ...Object.fromEntries(
-      [...form.suggestions, ...form.extra].map((word) => [
-        "word_" + word,
-        taste.words.includes(word) ? ["1"] : [],
-      ]),
-    ),
-    none: taste.none ? ["1"] : [],
-  });
-}
-
-function Casual({
-  form,
-  sender,
-  hasReceipt,
-}: {
-  readonly form: CasualForm;
-  readonly sender: Sender;
-  readonly hasReceipt?: boolean;
-}) {
-  const [taste, setTaste] = useState(() => openTaste(form));
-  const [isExtraOpen] = useState(() => form.extra.some((word) => taste.words.includes(word)));
-  const [filter, setFilter] = useState("");
-  const change = (next: Partial<Taste>) => {
-    const changed = { ...taste, ...next };
-    setTaste(changed);
-    keepTaste(form, changed);
-  };
-  const submit = async () => {
-    keepTaste(form, taste);
-    const fields: Fields = { id: taste.id, ...taste.stops };
-    for (const word of taste.words) fields["word_" + word] = "1";
-    if (taste.none) fields.none = "1";
-    const isOpen = await sender.send(form.path, fields, form.draftKey ? "casual" : undefined);
-    if (isOpen && hasReceipt) change({ id: actionKey() });
-  };
-  const chip = (word: string) => {
-    const recipe = form.tinted.includes(word);
-    const isPicked = taste.words.includes(word);
-    return (
-      <label
-        class={recipe ? "taste-chip taste-chip--recipe" : "taste-chip"}
-        key={word}
-        hidden={form.extra.includes(word) && !isPicked && !word.includes(filter)}
-      >
-        <input
-          type="checkbox"
-          name={"word_" + word}
-          checked={isPicked}
-          onChange={(event) => {
-            if (isPicked) change({ words: taste.words.filter((other) => other !== word) });
-            else if (taste.words.length < 3) change({ words: [...taste.words, word], none: false });
-            else event.currentTarget.checked = false;
-          }}
-        />
-        <span class="taste-chip__check" aria-hidden="true">
-          ✓
-        </span>
-        <span>{capitalize(word)}</span>
-        {recipe && (
-          <>
-            <span class="taste-dot" aria-hidden="true" />
-            <span class="sr-only"> (recipe suggestion)</span>
-          </>
-        )}
-      </label>
-    );
-  };
-  return (
-    <>
-      {form.facts.length > 0 && <p class="party-facts muted">{form.facts.join(" · ")}</p>}
-      <p>Choose the flavors you taste. Unanswered bars are skipped.</p>
-      <form
-        class="form taste-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void submit();
-        }}
-      >
-        {form.bars.map((bar) => {
-          const stop = taste.stops[bar.key]!;
-          return (
-            <fieldset class="taste-axis" key={bar.key}>
-              <legend class="sr-only">{bar.label}</legend>
-              <div class="taste-line">
-                <strong aria-hidden="true">{bar.label}</strong>
-                <span class="taste-default muted">
-                  Not answered
-                  {bar.shown != null && ` · ${bar.stops[bar.shown]} (recipe)`}
-                </span>
-                {bar.stops.map((label) => (
-                  <b class="taste-value" key={label}>
-                    {label}
-                  </b>
-                ))}
-                <button
-                  type="button"
-                  class="button button--secondary button--small button--touch"
-                  hidden={stop === "clear"}
-                  onClick={(event) => {
-                    event.currentTarget.form
-                      ?.querySelector<HTMLInputElement>(`[name="${bar.key}"]:checked`)
-                      ?.focus();
-                    change({ stops: { ...taste.stops, [bar.key]: "clear" } });
-                  }}
-                >
-                  Clear<span class="sr-only"> {bar.label}</span>
-                </button>
-              </div>
-              <div class="taste-steps">
-                {bar.stops.map((label, index) => (
-                  <label class="taste-choice" key={label}>
-                    <input
-                      type="radio"
-                      name={bar.key}
-                      checked={stop === String(index)}
-                      onChange={() =>
-                        change({ stops: { ...taste.stops, [bar.key]: String(index) } })
-                      }
-                    />
-                    <span class="sr-only">
-                      {label}
-                      {bar.shown === index ? " (recipe)" : ""}
-                    </span>
-                    <span class="taste-brick">
-                      {bar.shown === index && <span class="taste-dot" />}
-                    </span>
-                  </label>
-                ))}
-              </div>
-              <StyleRange bar={bar} />
-              <div class="taste-line muted">
-                <small>{bar.stops[0]}</small>
-                <small>{bar.stops[4]}</small>
-              </div>
-              {bar.style && (
-                <p class="muted taste-range__text">Usual for the style: {bar.style.label}</p>
-              )}
-            </fieldset>
-          );
-        })}
-        <fieldset class="fieldset taste-words" aria-describedby="party-words-hint">
-          <legend>Flavor words</legend>
-          <p class="muted" id="party-words-hint" aria-live="polite">
-            {taste.words.length < 3
-              ? "Choose up to three."
-              : "That’s three. Tap one again to remove it."}
-          </p>
-          <div class="cluster">
-            {form.suggestions.map(chip)}
-            <label class="taste-chip">
-              <input
-                type="checkbox"
-                name="none"
-                checked={taste.none}
-                onChange={() => change(taste.none ? { none: false } : { none: true, words: [] })}
-              />
-              <span class="taste-chip__check" aria-hidden="true">
-                ✓
-              </span>
-              None of these
-            </label>
-          </div>
-          <details class="taste-more" open={isExtraOpen}>
-            <summary class="button button--secondary button--small button--touch">
-              More words
-            </summary>
-            <label class="field">
-              Filter words
-              <input
-                type="search"
-                onInput={(event) => setFilter(event.currentTarget.value.toLowerCase().trim())}
-              />
-            </label>
-            <div class="cluster">{form.extra.map(chip)}</div>
-          </details>
-        </fieldset>
-        <FormStatus sender={sender} />
-        <button
-          class="button button--primary button--touch"
-          type="submit"
-          disabled={sender.pending}
-        >
-          {form.answered ? "Update answer" : "Submit answer"}
-        </button>
-      </form>
     </>
   );
 }
@@ -542,112 +339,61 @@ function Scoring({
 
 function Party({ initial, sender }: { readonly initial: CasualPage; readonly sender: Sender }) {
   const [party, setParty] = useState(initial);
-  const refresh = party.refreshHref;
-  useEffect(() => {
-    if (!refresh) return;
-    let active = true;
-    let pending = false;
-    const controller = new AbortController();
-    const update = async () => {
-      if (!active || document.hidden || pending) return;
-      pending = true;
-      try {
-        const response = await fetch(refresh + "?view=results", {
-          headers: { accept: "application/json" },
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (response.ok || response.status === 404) {
-          const next = (await response.json()) as CasualPage;
-          if (active) setParty(next);
-        }
-      } catch {
-        // The current result and the refresh link remain available.
-      } finally {
-        pending = false;
-      }
-    };
-    const interval = window.setInterval(() => void update(), 5000);
-    const visible = () => void update();
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      active = false;
-      controller.abort();
-      window.clearInterval(interval);
-      document.removeEventListener("visibilitychange", visible);
-    };
-  }, [refresh]);
+  useUpdates(party.refreshHref && party.refreshHref + "?view=results", (reply) =>
+    setParty(reply as CasualPage),
+  );
   return (
     <>
-      {party.title !== "Tasting party" && <p class="party-kicker muted">Tasting party</p>}
       <h1>{party.title}</h1>
       {party.form ? (
         <>
-          {party.predictions && (
-            <ul class="taste-legend" aria-label="What the bars show">
-              <li class="taste-legend__item">
-                <span class="taste-key taste-brick--chosen" aria-hidden="true" /> You
-              </li>
-              <li class="taste-legend__item">
-                <span class="taste-key taste-chip--recipe" aria-hidden="true">
-                  <span class="taste-dot" />
-                </span>{" "}
-                Marks an engine prediction
-              </li>
-              {party.style && (
-                <li class="taste-legend__item">
-                  <span class="taste-range-key" aria-hidden="true" /> Usual for {party.style.name}
-                </li>
-              )}
-            </ul>
-          )}
-          <Casual form={party.form} sender={sender} />
+          {party.facts && <p class="muted">{party.facts}</p>}
+          <TasteForm
+            form={party.form}
+            usual={party.style}
+            pending={sender.pending}
+            status={<FormStatus sender={sender} />}
+            send={(fields) => sender.send(party.form!.path, fields)}
+          />
         </>
       ) : party.comparison ? (
         <>
           <Alert failure={sender.failure} />
           <p class="notice" role="status">
-            Your answer is in.
+            {party.phase === "voting"
+              ? "Your answer is in. You can change it until the host ends the tasting."
+              : party.phase === "review"
+                ? "Voting has closed. The host is checking the result."
+                : "The result is in."}
           </p>
-          <div class="card party-card">
-            <p>
-              {party.phase === "voting"
-                ? "You can edit your answer on this browser until the host ends the party."
-                : party.phase === "review"
-                  ? "Voting is closed. The host is reviewing the result."
-                  : "The host approved the party result."}
-            </p>
+          <TasteResult comparison={party.comparison} usual={party.style}>
             {!party.comparison.group && party.phase !== "approved" && (
               <p class="muted">
                 {party.immediate
-                  ? "Group results need three answers per bar."
-                  : "Group results are available after approval."}
+                  ? "You see the group here once it has answered."
+                  : "You see the group here once the host has saved the result."}
               </p>
             )}
-            <div class="cluster">
-              {party.editHref && (
-                <a class="button button--secondary button--touch" href={party.editHref}>
-                  Edit my answer
-                </a>
-              )}
-              <a class="button button--touch" href={party.refreshHref ?? location.pathname}>
-                Refresh results
+          </TasteResult>
+          {party.editHref && (
+            <p>
+              <a class="button button--secondary button--touch" href={party.editHref}>
+                Change my answer
               </a>
-            </div>
-          </div>
-          <Comparison title="Your tasting" {...party.comparison} />
+            </p>
+          )}
         </>
       ) : (
-        <div class="card party-card">
+        <>
           <Alert failure={sender.failure} />
           <p>
-            {party.title === "Party link not found"
+            {party.title === "Link not found"
               ? "Check the link or ask your host for it again."
-              : party.title === "This tasting party has ended"
+              : party.title === "This tasting has ended"
                 ? "The host has closed voting."
                 : "Try the link again in a moment."}
           </p>
-        </div>
+        </>
       )}
       <Credit source={party.style?.source} />
     </>
@@ -659,7 +405,7 @@ function Judging({ party, sender }: { readonly party: JudgingPage; readonly send
   const [isForgotten, setIsForgotten] = useState(false);
   return (
     <>
-      <h1>{party.title ?? "Tasting party"}</h1>
+      <h1>{party.title ?? "Judging"}</h1>
       {!isFormOpen(party) && <Alert failure={sender.failure} />}
       {party.blocked ? (
         <p>
@@ -708,7 +454,17 @@ function Judging({ party, sender }: { readonly party: JudgingPage; readonly send
             )}
             {party.section === "casual" ? (
               party.editingCasual && party.casual ? (
-                <Casual form={party.casual} sender={sender} hasReceipt={!!party.receipt} />
+                <>
+                  {party.facts && <p class="muted">{party.facts}</p>}
+                  <TasteForm
+                    form={party.casual}
+                    usual={party.style}
+                    hasReceipt={!!party.receipt}
+                    pending={sender.pending}
+                    status={<FormStatus sender={sender} />}
+                    send={(fields) => sender.send(party.casual!.path, fields, "casual")}
+                  />
+                </>
               ) : party.comparison ? (
                 <>
                   <p class="notice" role="status">
@@ -720,14 +476,14 @@ function Judging({ party, sender }: { readonly party: JudgingPage; readonly send
                         class="button button--secondary button--touch"
                         href={path + "?section=casual&edit=1"}
                       >
-                        Edit my answer
+                        Change my answer
                       </a>
                     </p>
                   )}
-                  <Comparison title="Your tasting" {...party.comparison} />
+                  <TasteResult comparison={party.comparison} usual={party.style} />
                 </>
               ) : (
-                <p>Casual voting is closed.</p>
+                <p>Voting has closed.</p>
               )
             ) : (
               editor &&
@@ -854,7 +610,7 @@ function Recovery({
   if (party.landing)
     return (
       <>
-        <h1>Return to your evaluation</h1>
+        <h1>Return to your answers</h1>
         <Alert failure={sender.failure} />
         {sender.failure ? (
           <button type="button" class="button button--primary button--touch" onClick={redeem}>
@@ -878,9 +634,12 @@ function Recovery({
     );
   return (
     <>
-      <h1>Your evaluation is saved</h1>
-      <p>Receipt #{party.receipt}</p>
-      <p>Save this private link to come back later or to continue on another device.</p>
+      <h1>Your answers are saved</h1>
+      {party.receipt && <p>Receipt #{party.receipt}</p>}
+      <p>
+        Open this private link on another device to go on there, or keep it to come back later.
+        Don’t share it: whoever opens it goes on as you, and this device is signed out.
+      </p>
       <label class="field">
         Private recovery link
         <input ref={link} type="text" readOnly value={party.recoveryLink} />
@@ -895,7 +654,7 @@ function Recovery({
         </button>
         {party.path && (
           <a class="button button--primary button--touch" href={party.path}>
-            Return to my evaluation
+            Back to my answers
           </a>
         )}
       </div>

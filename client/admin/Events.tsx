@@ -1,69 +1,133 @@
 import { useState } from "preact/hooks";
-import type { EventListView, SoloSummary } from "../../src/shared/web/admin-events.ts";
-import { AdminLink, Breadcrumb, danger, Field, primary, secondary } from "./forms.tsx";
+import type {
+  EventListView,
+  SoloSummary,
+  TastingListView,
+  TastingSummary,
+} from "../../src/shared/web/admin-events.ts";
+import { Glass } from "../shared/TasteBars.tsx";
+import { AdminLink, Badge, Breadcrumb, danger, Field, primary, secondary } from "./forms.tsx";
 import { JudgingSession } from "./JudgingSession.tsx";
-import { FilterForm, Section, Tabs } from "./parts.tsx";
+import { FilterForm, Pagination, Section, Tabs } from "./parts.tsx";
 import { PartyTable } from "./PartyTable.tsx";
 import { SoloJudging } from "./SoloJudging.tsx";
 import { removeDraft, unfinishedSheets } from "./sheet-drafts.ts";
-import { PARTIES, TastingParties } from "./TastingParties.tsx";
+import { PARTIES } from "./party-parts.tsx";
+import { TastingParties } from "./TastingParties.tsx";
 import { AdminView, EVENTS, useOpen, type PageProps } from "./view.tsx";
-
-interface Start {
-  label: string;
-  href: (beverage: string) => string;
-}
 
 interface ListText {
   title: string;
   intro: string;
-  starts: readonly Start[];
-  /** The parties of this section: what the list is called, and what it says when it is empty. */
-  parties: { active: string; none: string; past: string; answers: string };
+  start: { label: string; href: (beverage: string) => string };
 }
-
-const TASTINGS: ListText = {
-  title: "Tastings",
-  intro: "Taste a beverage yourself, or let guests say what they taste.",
-  starts: [
-    { label: "Start party", href: (id) => `/admin/tasting-parties?beverage=${id}` },
-    { label: "Taste it yourself", href: (id) => `/admin/beverages/${id}/taste` },
-  ],
-  parties: {
-    active: "Open parties and reviews",
-    none: "No tasting party is open or waiting for review.",
-    past: "Finished parties",
-    answers: "Answers",
-  },
-};
 
 const JUDGING: ListText = {
   title: "BJCP Judging",
   intro: "Score a beverage on a BJCP scoresheet, with other judges or alone.",
-  starts: [
-    {
-      label: "Start judging session",
-      href: (id) => `/admin/tasting-parties?beverage=${id}&structured=1`,
-    },
-  ],
-  parties: {
-    active: "Open sessions and reviews",
-    none: "No judging session is open or waiting for review.",
-    past: "Finished sessions",
-    answers: "Scoresheets",
+  start: {
+    label: "Start judging session",
+    href: (id) => `/admin/tasting-parties?beverage=${id}&structured=1`,
   },
 };
 
 const SOLO: ListText = {
   ...JUDGING,
-  starts: [
-    { label: "Start scoresheet", href: (id) => `/admin/tastings/solo/start?beverage=${id}` },
-  ],
+  start: { label: "Start scoresheet", href: (id) => `/admin/tastings/solo/start?beverage=${id}` },
 };
 
 export function Tastings(page: PageProps) {
   if (page.path.startsWith(PARTIES)) return <TastingParties {...page} />;
-  return <EventList page={page} text={TASTINGS} />;
+  return (
+    <AdminView<TastingListView>
+      {...page}
+      resource={`${page.path.replace("/admin", "/api/admin")}/view`}
+      heading="Tastings"
+    >
+      {(view) => <TastingList view={view} />}
+    </AdminView>
+  );
+}
+
+function TastingList({ view: { tabs, tastings, past } }: { view: TastingListView }) {
+  const groups = [
+    { title: "Open now", items: tastings.filter(({ stage }) => stage === "open") },
+    { title: "Ready to check", items: tastings.filter(({ stage }) => stage === "ready") },
+  ].filter(({ items }) => items.length > 0);
+  return (
+    <>
+      <Breadcrumb parents={[EVENTS]} title="Tastings" />
+      <div class="header-row">
+        <div>
+          <h1>Tastings</h1>
+          <p class="muted">Taste a beverage yourself, or with a group.</p>
+        </div>
+        <AdminLink class={primary} href={PARTIES}>
+          Start tasting
+        </AdminLink>
+      </div>
+      <Tabs tabs={tabs} />
+      {past ? (
+        <>
+          <FilterForm filter={past.filter} />
+          {tastings.length === 0 ? (
+            <p class="muted">{past.filter.clearHref ? "None match these filters." : "None yet."}</p>
+          ) : (
+            <section aria-label="Finished tastings">
+              <TastingRows tastings={tastings} />
+            </section>
+          )}
+          <Pagination label="Pages of finished tastings" pages={past.pages} />
+        </>
+      ) : groups.length === 0 ? (
+        <p class="muted">No tasting is open or waits for you.</p>
+      ) : (
+        groups.map(({ title, items }) => (
+          <section key={title} aria-label={title}>
+            <h2 class="list-title">{title}</h2>
+            <TastingRows tastings={items} />
+          </section>
+        ))
+      )}
+    </>
+  );
+}
+
+function TastingRows({ tastings }: { tastings: readonly TastingSummary[] }) {
+  return (
+    <ul class="tasting-rows">
+      {tastings.map(({ id, title, href, glasses, facts, badge, stage, screenHref }) => (
+        <li class="tasting-row" key={id} data-party-id={id}>
+          <span class="glass-stack">
+            {glasses.map((glass, index) => (
+              <Glass key={index} glass={glass} />
+            ))}
+          </span>
+          <div>
+            <h3>{stage === "finished" ? <AdminLink href={href}>{title}</AdminLink> : title}</h3>
+            <p class="muted">{facts}</p>
+          </div>
+          <span class="cluster">
+            {stage === "finished" ? (
+              <Badge badge={badge} />
+            ) : (
+              <>
+                {screenHref && (
+                  <AdminLink class={secondary} href={screenHref}>
+                    Big screen<span class="sr-only"> of {title}</span>
+                  </AdminLink>
+                )}
+                <AdminLink class={secondary} href={href}>
+                  {stage === "open" ? "Open" : "Check result"}
+                  <span class="sr-only">{stage === "open" ? ` ${title}` : ` of ${title}`}</span>
+                </AdminLink>
+              </>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function Judging(page: PageProps) {
@@ -88,13 +152,13 @@ function EventList({ page, text }: { page: PageProps; text: ListText }) {
             <p>{text.intro}</p>
           </header>
           <Tabs tabs={tabs} />
-          {beverages && <StartForm beverages={beverages} starts={text.starts} />}
+          {beverages && <StartForm beverages={beverages} start={text.start} />}
           {filter && <FilterForm filter={filter} />}
           {solo && beverages && <Unfinished beverages={beverages} />}
           {parties && (
             <Section
               id="event-parties"
-              title={filter ? text.parties.past : text.parties.active}
+              title={filter ? "Finished sessions" : "Open sessions and reviews"}
               badge={{ label: String(parties.length) }}
             >
               {parties.length === 0 ? (
@@ -103,10 +167,10 @@ function EventList({ page, text }: { page: PageProps; text: ListText }) {
                     ? filter.clearHref
                       ? "None match these filters."
                       : "None yet."
-                    : text.parties.none}
+                    : "No judging session is open or waiting for review."}
                 </p>
               ) : (
-                <PartyTable parties={parties} caption={text.title} answers={text.parties.answers} />
+                <PartyTable parties={parties} caption={text.title} />
               )}
             </Section>
           )}
@@ -131,10 +195,10 @@ function EventList({ page, text }: { page: PageProps; text: ListText }) {
 
 function StartForm({
   beverages,
-  starts,
+  start,
 }: {
   beverages: NonNullable<EventListView["beverages"]>;
-  starts: readonly Start[];
+  start: ListText["start"];
 }) {
   const open = useOpen();
   const [beverage, setBeverage] = useState("");
@@ -153,8 +217,6 @@ function StartForm({
       aria-label="Start"
       onSubmit={(event) => {
         event.preventDefault();
-        const { submitter } = event as SubmitEvent;
-        const start = starts.find(({ label }) => label === submitter?.textContent) ?? starts[0]!;
         open(start.href(beverage));
       }}
     >
@@ -174,11 +236,9 @@ function StartForm({
         </select>
       </Field>
       <div class="form-actions">
-        {starts.map(({ label }, index) => (
-          <button key={label} class={index === 0 ? primary : secondary} type="submit">
-            {label}
-          </button>
-        ))}
+        <button class={primary} type="submit">
+          {start.label}
+        </button>
       </div>
     </form>
   );

@@ -754,12 +754,15 @@ export function Field({
 
 export function Toggle({
   name,
+  value = "true",
   children,
   checked,
   required,
   disabled,
 }: {
   name: string;
+  /** What is sent while it is on. */
+  value?: string;
   children: ComponentChildren;
   checked?: boolean | undefined;
   required?: boolean | undefined;
@@ -774,7 +777,7 @@ export function Toggle({
         role="switch"
         type="checkbox"
         name={name}
-        value="true"
+        value={value}
         defaultChecked={checked}
         required={required}
         disabled={disabled}

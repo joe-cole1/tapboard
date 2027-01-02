@@ -82,14 +82,18 @@ function fixture(
     blind: options.blind ?? true,
     mystery: false,
   };
-  judging.start(
-    { id, beverageId: beverage.id, fillId: null, showBeer: true, showPredictions: false },
-    snapshot,
-    options.host ?? false,
-    options.days ?? null,
-  );
+  const days = options.days ?? null;
+  if (options.casualOnly)
+    judging.startTasting(id, [{ beverageId: beverage.id, fillId: null, snapshot }], TASTING, days);
+  else
+    judging.start(
+      { id, beverageId: beverage.id, fillId: null, showBeer: true, showPredictions: false },
+      snapshot,
+      options.host ?? false,
+      days,
+    );
   if (!options.judgedOnly && !options.casualOnly) combineWithCasual(db, id);
-  const code = parties.get(id)!.code;
+  const code = parties.get(id)!.linkCode;
   return {
     db,
     beverage,
@@ -111,6 +115,13 @@ function fixture(
 }
 
 const DAY = 86_400_000;
+const TASTING = {
+  showBeer: true,
+  showGroupImmediately: false,
+  showStyle: false,
+  showPredictions: false,
+  isPublic: true,
+};
 
 function sheetFields(displayName = "Judge", flavor = 16) {
   return {
@@ -338,13 +349,10 @@ void test("casual cleanup keeps revoked contributions through decision then eras
   assert.equal(f.parties.count(f.id), 3);
   assert.equal(f.judging.guest(f.code, people[0]!.sessionToken).answer, undefined);
   f.judging.closeAll(f.id);
-  f.judging.decideCasual(
+  f.judging.saveTasting(
     f.id,
-    "approved",
-    {},
-    false,
-    undefined,
-    f.judging.host(f.id).session.version,
+    new Map([[f.id, { isLeftOut: false, ties: {}, stillGreen: false, newer: undefined }]]),
+    f.judging.status(f.id).version!,
   );
   assert.equal(f.parties.get(f.id)?.totals?.responses, 3);
   assert.equal(f.parties.count(f.id), 2);
@@ -624,7 +632,6 @@ void test("schema 8 migrates a schema 7 Story publication and closes an old acti
   const id = randomUUID(),
     round = randomUUID();
   const repo = new JudgingRepository(old);
-  const parties = new PartyRepository(old);
   const casOptions = {
     now: () => new Date(date),
     readDrink: () => ({ beer: true, flavor: null }),
@@ -632,16 +639,13 @@ void test("schema 8 migrates a schema 7 Story publication and closes an old acti
     writeTasting: () => undefined,
     publishTasting: () => undefined,
   };
-  const casual = new TastingPartyService(old, parties, casOptions);
-  casual.start({
-    id,
-    beverageId: beverage.id,
-    fillId: null,
-    showBeer: false,
-    showPredictions: false,
-    participantVersion: 2,
-  });
-  casual.end(id);
+  old
+    .prepare(
+      `INSERT INTO tasting_parties (id,code,beverage_id,beer,show_predictions,show_beer,predictions,
+       started_at,ended_at,end_reason,started_off_tap,participant_version)
+       VALUES (?,?,?,1,0,0,'{"stops":{},"words":[]}',?,?,'host',1,2)`,
+    )
+    .run(id, "A".repeat(43), beverage.id, date, date);
   const entry = readEntry({ format: "beer", styleId: "21A", serving: "Draft", entryNumber: "005" });
   repo.insertSession({
     partyId: id,
@@ -895,22 +899,38 @@ void test("a new session is only for judging, and runs beside a casual party on 
         { credential: judge.sessionToken, submissionId: randomUUID() },
         { body: "2" },
       ),
-    /Casual voting has closed/u,
+    /The host has closed voting/u,
   );
-  const start = (entry: JudgingSnapshot["entry"]) => {
-    const id = randomUUID();
+  const start = () =>
     f.judging.start(
-      { id, beverageId: f.beverage.id, fillId: null, showBeer: true, showPredictions: false },
-      { ...f.snapshot, entry },
+      {
+        id: randomUUID(),
+        beverageId: f.beverage.id,
+        fillId: null,
+        showBeer: true,
+        showPredictions: false,
+      },
+      f.snapshot,
       false,
       null,
     );
-    return id;
-  };
-  assert.throws(() => start(f.snapshot.entry), /already has BJCP judging open/u);
-  const casual = start(null);
-  assert.throws(() => start(null), /already has an off-tap tasting party open/u);
-  const tasting = f.judging.guest(f.parties.get(casual)!.code, undefined);
+  const taste = () =>
+    f.judging.startTasting(
+      randomUUID(),
+      [
+        {
+          beverageId: f.beverage.id,
+          fillId: null,
+          snapshot: { ...f.snapshot, entry: null, blind: false },
+        },
+      ],
+      TASTING,
+      null,
+    );
+  assert.throws(start, /already has BJCP judging open/u);
+  const casual = taste();
+  assert.throws(taste, /Secret American IPA is already in an open tasting/u);
+  const tasting = f.judging.guest(f.parties.get(casual)!.linkCode, undefined);
   assert.equal(tasting.hasCasual, true);
   assert.equal(tasting.scoring, "disabled");
   assert.equal(tasting.entry, null);
@@ -919,7 +939,7 @@ void test("a new session is only for judging, and runs beside a casual party on 
   f.judging.closeAll(casual);
   assert.equal(f.judging.host(f.id).session.scoring, "open");
   f.update({ act: "close" });
-  start(f.snapshot.entry);
+  start();
 });
 
 void test("a blind session shows the drink once scoring is closed and its results are published", (t) => {

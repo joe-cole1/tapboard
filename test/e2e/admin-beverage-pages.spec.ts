@@ -33,8 +33,7 @@ test("each Beverage page names itself, keeps to plain words and has at most one 
       [`${beverage}/recipe`, `${name} · Recipe`, name],
       [`${beverage}/flavor`, `${name} · Flavor`, name],
       [`${beverage}/delete`, `${name} · Delete`, name],
-      [`${beverage}/taste`, "Tasting", `Taste ${name}`],
-      [`${beverage}/taste?start=1&style=1`, "Tasting", `Taste ${name}`],
+      [`${beverage}/taste`, "Tasting", name],
     ];
     const found: string[] = [];
     for (const [path, title, heading] of pages) {
@@ -134,7 +133,7 @@ test("each tab holds its own settings, and the breadcrumb leads back to the beve
     await expect(page.getByText("Not tasted yet")).toBeVisible();
     expect(await fields()).toEqual([]);
     await expect(page.getByRole("link", { name: "Taste this beer" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Start tasting party" })).toHaveAttribute(
+    await expect(page.getByRole("link", { name: "Start tasting", exact: true })).toHaveAttribute(
       "href",
       `/admin/tasting-parties?beverage=${id}`,
     );

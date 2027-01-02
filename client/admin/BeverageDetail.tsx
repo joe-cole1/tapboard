@@ -759,13 +759,13 @@ function Flavor({ view, base, ...bindings }: Tab<"flavor">) {
             {history.length > 0 ? "Taste it again" : view.beer ? "Taste this beer" : "Taste this"}
           </a>
           <AdminLink class={secondary} href={`/admin/tasting-parties?beverage=${beverage.id}`}>
-            Start tasting party
+            Start tasting
           </AdminLink>
           <AdminLink class={secondary} href={`/admin/tastings/solo/start?beverage=${beverage.id}`}>
             Fill in a BJCP scoresheet
           </AdminLink>
           <AdminLink class={secondary} href={`/admin/tastings/history?beverage=${beverage.id}`}>
-            Party history
+            Tasting history
           </AdminLink>
         </div>
       </div>

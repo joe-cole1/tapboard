@@ -7,6 +7,7 @@ import {
   deleteBeverageFixture,
   fillSheet,
   signIn,
+  startGuestParty,
   submitSheet,
   waitForAdminView,
 } from "./helpers.ts";
@@ -276,11 +277,15 @@ test("the lists of Events fit a tablet, also with long names and larger text", a
   const cdp = await page.context().newCDPSession(page);
   const name = "Unusually_Long_Beverage_Name for a Tasting";
   const id = await createBeverageFixture(page, { name });
-  const start = `/admin/tasting-parties?beverage=${id}`;
   try {
-    await page.goto(start);
-    await page.getByRole("button", { name: "Start party" }).click();
-    await expect(page.getByLabel("Guest link", { exact: true })).toBeVisible();
+    await startGuestParty(page, id, {
+      structured: "1",
+      format: "beer",
+      styleId: "20A",
+      entryNumber: "042",
+      serving: "Draft",
+      hostOptOut: "true",
+    });
     await page.goto(`/admin/tastings/solo/start?beverage=${id}&format=beer&styleId=20A`);
     await page.getByRole("button", { name: "Start evaluation" }).click();
     await page.getByLabel("Display name").fill("Sam");
@@ -288,7 +293,7 @@ test("the lists of Events fit a tablet, also with long names and larger text", a
     await submitSheet(page);
     await expect(page.getByText("Saved · 15 / 50 · Fair")).toBeVisible();
 
-    for (const path of ["/admin/mystery-taps", "/admin/tastings", "/admin/judging/solo"]) {
+    for (const path of ["/admin/mystery-taps", "/admin/judging", "/admin/judging/solo"]) {
       await page.goto(path);
       await waitForAdminView(page);
       await page.locator("main table").evaluate((table) => (table.style.fontSize = "130%"));

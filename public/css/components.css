@@ -92,11 +92,6 @@
     background: var(--danger);
     color: var(--on-danger);
   }
-  .button--small {
-    min-height: 2.1rem;
-    padding: var(--space-1-5) var(--space-2-5);
-    font-size: var(--text-compact);
-  }
   .button--touch {
     min-block-size: 2.75rem;
   }
@@ -899,30 +894,71 @@
     gap: var(--space-2);
     flex-wrap: wrap;
   }
+  /* Five steps from little to much. */
   .taste-steps {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: var(--space-1);
   }
-  .taste-brick {
+  .taste-step {
+    position: relative;
     display: grid;
     place-items: center;
-    block-size: 1.25rem;
+    block-size: 2.75rem;
     border: 1px solid var(--muted);
-    border-radius: var(--space-1);
+    border-radius: 0.4rem;
     background: var(--surface);
     transition:
       background-color var(--duration-fast) ease,
       border-color var(--duration-fast) ease;
   }
-  .taste-brick--chosen,
-  .party-comparison [data-own-stop="true"],
-  .taste-choice:has(:checked) .taste-brick {
+  label.taste-step {
+    cursor: pointer;
+  }
+  label.taste-step:hover {
+    border-color: var(--accent-strong);
+  }
+  .taste-steps--slim > .taste-step,
+  .taste-brick {
+    block-size: 1.1rem;
+    border-radius: var(--space-1);
+  }
+  .taste-brick {
+    border: 1px solid var(--muted);
+    background: var(--surface);
+  }
+  .taste-step[data-own="true"],
+  .taste-step:has(:checked),
+  .taste-brick--chosen {
+    border-color: var(--accent-strong);
     background: var(--accent-strong);
   }
-  .flavor-profile__title {
-    margin: 0 0 var(--space-2);
-    font-size: var(--text-title);
+  .taste-step[data-hint="true"]:not(:has(:checked)) {
+    background: color-mix(in srgb, var(--accent-strong) 32%, var(--surface));
+  }
+  .taste-step[data-hint="true"]::after {
+    content: "";
+    inline-size: 0.5rem;
+    block-size: 0.5rem;
+    border-radius: var(--radius-pill);
+    background: var(--text);
+  }
+  .taste-step[data-hint="true"]:has(:checked)::after {
+    background: var(--surface);
+  }
+  /* The group, which glides to a new place with each answer. */
+  .taste-mark {
+    position: absolute;
+    inset-block-start: 50%;
+    inline-size: 1.35rem;
+    block-size: 1.35rem;
+    border: 0.22rem solid var(--background);
+    border-radius: var(--radius-pill);
+    background: var(--text);
+    box-shadow: 0 0 0 2px var(--text);
+    translate: -50% -50%;
+    transition: inset-inline-start var(--duration-slow) ease;
   }
   .flavor-result {
     display: grid;
@@ -977,125 +1013,101 @@
   .taste-sheet > form,
   .tasting-style-picker,
   .tasting-style-picker > form,
-  .taste-sheet > .cluster,
-  .taste-private > label {
+  .taste-sheet > .cluster {
     margin-block-start: var(--space-4);
-  }
-  .taste-intro {
-    display: grid;
-    gap: var(--space-2);
-    margin-block: 0 var(--space-4);
-  }
-  .taste-intro > p {
-    margin: 0;
   }
   .taste-legend {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
-    margin: var(--space-1) 0;
+    gap: var(--space-1-5) var(--space-4);
+    margin: 0;
     padding: 0;
     list-style: none;
-    font-size: var(--text-compact);
+    color: var(--muted);
+    font-size: var(--text-small);
   }
-  .taste-legend__item {
+  .taste-legend > li {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
-    white-space: nowrap;
+    gap: var(--space-1-5);
   }
-  .taste-form.form {
+  .taste-key {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    inline-size: 1.4rem;
+    block-size: 0.8rem;
+    border-radius: 0.2rem;
+    background: var(--accent-strong);
+  }
+  .taste-key[data-mark="group"] {
+    inline-size: 1rem;
+    block-size: 1rem;
+    border: 0.18rem solid var(--background);
+    border-radius: var(--radius-pill);
+    background: var(--text);
+    box-shadow: 0 0 0 1.5px var(--text);
+  }
+  .taste-key[data-mark="hint"] {
+    border: 1px solid var(--muted);
+    background: color-mix(in srgb, var(--accent-strong) 32%, var(--surface));
+  }
+  .taste-key[data-mark="hint"]::after {
+    content: "";
+    inline-size: 0.35rem;
+    block-size: 0.35rem;
+    border-radius: var(--radius-pill);
+    background: var(--text);
+  }
+  .taste-key[data-mark="range"] {
+    block-size: 3px;
+    border-radius: 0;
+    background: var(--muted);
+  }
+  .taste-form {
+    display: grid;
     gap: var(--space-5);
-    max-inline-size: none;
-  }
-  .taste-setup > .form-actions > .button--primary {
-    inline-size: 100%;
-    max-inline-size: 28rem;
-  }
-  .taste-form > .button--primary,
-  .taste-form > .form-actions > .button--primary {
-    inline-size: 100%;
-    max-inline-size: 28rem;
-    min-block-size: 3.25rem;
-  }
-  .taste-form .autosave-status:empty {
-    display: none;
-  }
-  .taste-axis,
-  .taste-private {
     min-inline-size: 0;
+  }
+  .taste-form > p {
     margin: 0;
-    padding: var(--space-5) 0 0;
-    border: 0;
-    border-block-start: 1px solid var(--border);
   }
-  .taste-axis:has(+ .taste-words) {
-    padding-block-end: var(--space-5);
-    border-block-end: 1px solid var(--border);
+  .taste-bars {
+    display: grid;
+    gap: var(--space-4) var(--space-8);
   }
-  .taste-words {
+  .taste-axis {
+    display: grid;
+    align-content: start;
+    gap: var(--space-1-5);
     min-inline-size: 0;
     margin: 0;
     padding: 0;
     border: 0;
-  }
-  .taste-axis > .taste-line:first-of-type {
-    min-block-size: 2.75rem;
   }
   .taste-axis strong {
     font-size: var(--text-title);
     margin-inline-end: auto;
   }
-  .taste-default {
-    font-size: var(--text-compact);
+  .taste-value {
+    color: var(--accent-readable);
   }
-  .taste-key {
-    display: inline-grid;
-    place-items: center;
-    inline-size: 1.5rem;
-    block-size: 0.8rem;
-    border-radius: 0.2rem;
-  }
-  .taste-key .taste-dot {
-    inline-size: 0.4rem;
-    block-size: 0.4rem;
-  }
-  .taste-range-key {
-    display: inline-block;
-    inline-size: 1.5rem;
-  }
-  .taste-range {
-    margin-block: calc(-1 * var(--space-1-5)) var(--space-1-5);
-  }
-  .taste-range__text {
-    margin: var(--space-1-5) 0 0;
+  .taste-ends {
     font-size: var(--text-small);
   }
-  .taste-range-key,
-  .taste-range__segment {
+  .taste-range {
     block-size: 3px;
+  }
+  .taste-range > [data-usual="true"] {
     background: var(--muted);
   }
-  .taste-range__segment--join {
+  .taste-range > [data-joined="true"] {
     margin-inline-end: calc(-1 * var(--space-1));
   }
-  .taste-chip__style {
-    text-decoration: underline;
-    text-decoration-thickness: 0.15em;
-    text-underline-offset: 0.2em;
+  .taste-words {
+    min-inline-size: 0;
   }
-  .taste-choice {
-    display: grid;
-    align-items: center;
-    position: relative;
-    min-block-size: 44px;
-    cursor: pointer;
-  }
-  .taste-choice:hover .taste-brick {
-    border-color: var(--accent-strong);
-  }
-  .taste-choice input,
+  .taste-step input,
   .taste-chip input {
     position: absolute;
     opacity: 0;
@@ -1105,13 +1117,48 @@
     cursor: pointer;
     margin: 0;
   }
-  .taste-choice:has(:focus-visible),
+  .taste-step:has(:focus-visible),
   .taste-chip:has(:focus-visible) {
     outline: 3px solid var(--secondary);
     outline-offset: 2px;
   }
-  .taste-chip--recipe,
-  .taste-choice:not(:has(:checked)) .taste-brick:has(.taste-dot) {
+  /* Stays in reach at the bottom of a phone. */
+  .taste-send {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: var(--z-raised-control);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    margin-inline: calc(-1 * var(--space-4));
+    padding: var(--space-3) var(--space-4);
+    border-block-start: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .taste-send > :is(.error, .notice) {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  .taste-send > .button {
+    min-inline-size: 8.5rem;
+  }
+  .taste-title {
+    margin: 0 0 var(--space-2);
+    font-size: var(--text-title);
+  }
+  .taste-foot {
+    display: grid;
+    gap: var(--space-2);
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--border);
+    font-size: var(--text-small);
+  }
+  .taste-foot > p {
+    margin: 0;
+  }
+  .taste-chip--recipe {
     background: color-mix(in srgb, var(--accent-strong) 32%, var(--surface));
   }
   .taste-dot {
@@ -1119,23 +1166,6 @@
     background: var(--text);
     inline-size: 0.5rem;
     block-size: 0.5rem;
-  }
-  .taste-choice:has(:checked) .taste-dot {
-    background: var(--surface);
-  }
-  .taste-reason {
-    display: grid;
-    grid-template-columns: 3.5rem minmax(0, 1fr);
-    gap: var(--space-2);
-    font-size: var(--text-compact);
-    line-height: 1.4;
-    margin-block-start: var(--space-2-5);
-  }
-  .taste-why:not(.taste-why--fold) > summary {
-    display: none;
-  }
-  .taste-why--fold > summary {
-    min-block-size: 2.75rem;
   }
   .taste-chip {
     position: relative;
@@ -1185,39 +1215,109 @@
   .taste-more > .cluster {
     margin-block-start: var(--space-3);
   }
-  .taste-private h2 {
-    margin: 0 0 var(--space-1);
-    font-size: var(--text-title);
+  .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 1.5rem;
+    white-space: nowrap;
   }
-  .taste-private > p {
-    margin: 0;
+  @media (max-width: 44rem) {
+    .party-page > .button--primary {
+      justify-content: center;
+      inline-size: 100%;
+    }
+  }
+  button.text-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--secondary);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
   }
   .taste-credit {
     margin: 0;
     font-size: var(--text-small);
   }
-  .taste-axis:has(.taste-choice :checked) .taste-default,
-  .taste-value,
-  .taste-form [hidden] {
-    display: none;
+  .beer-glass {
+    display: inline-grid;
+    flex: none;
+    inline-size: 3rem;
   }
-  .taste-axis:has(.taste-choice:nth-child(1) :checked) .taste-value:nth-of-type(1) {
-    display: inline;
+  .beer-glass .tap-graphic {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
   }
-  .taste-axis:has(.taste-choice:nth-child(2) :checked) .taste-value:nth-of-type(2) {
-    display: inline;
+  .beer-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
   }
-  .taste-axis:has(.taste-choice:nth-child(3) :checked) .taste-value:nth-of-type(3) {
-    display: inline;
+  .beer-head > div {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
-  .taste-axis:has(.taste-choice:nth-child(4) :checked) .taste-value:nth-of-type(4) {
-    display: inline;
+  .beer-head :is(h1, p) {
+    margin: 0;
   }
-  .taste-axis:has(.taste-choice:nth-child(5) :checked) .taste-value:nth-of-type(5) {
-    display: inline;
+  .beer-head p {
+    margin-block-start: var(--space-1);
+  }
+  /* Every beer of a tasting, five to a row, so that it never scrolls sideways. */
+  .beer-strip {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .beer-strip a {
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: var(--space-1);
+    block-size: 100%;
+    min-block-size: 5.2rem;
+    padding: var(--space-2) var(--space-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: var(--text-caption);
+    text-decoration: none;
+  }
+  .beer-strip a[aria-current] {
+    border-color: var(--accent-strong);
+    box-shadow: inset 0 0 0 1px var(--accent-strong);
+    color: var(--text);
+    font-weight: var(--weight-bold);
+  }
+  .beer-strip__name {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  .beer-strip b {
+    font-size: var(--text-heading);
+  }
+  .beer-strip .beer-glass {
+    inline-size: 1.9rem;
+  }
+  .beer-strip__done {
+    color: var(--success);
+    font-weight: var(--weight-bold);
+  }
+  @media (min-width: 44rem) {
+    .taste-bars {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
   @media (prefers-reduced-motion: reduce) {
-    .taste-brick,
+    .taste-step,
+    .taste-mark,
     .taste-chip {
       transition: none;
     }
@@ -1227,34 +1327,24 @@
 @layer components {
   .party-page {
     box-sizing: border-box;
+    display: grid;
+    gap: var(--space-5);
     inline-size: 100%;
     margin-inline: auto;
-    padding: var(--space-6) var(--space-4) var(--space-8);
+    padding: var(--space-4) var(--space-4) 0;
+  }
+
+  .party-page > p,
+  .party-page h1 {
+    margin-block: 0;
   }
 
   .party-page h1 {
-    margin-block: 0 var(--space-2);
+    font-size: var(--text-heading);
+    line-height: 1.15;
   }
 
-  .party-page .party-kicker {
-    margin-block: 0 var(--space-1);
-  }
-
-  .party-page .party-facts {
-    margin-block-start: 0;
-  }
-
-  .party-page .taste-form > .button--primary {
-    max-inline-size: none;
-  }
-
-  .party-card {
-    display: grid;
-    gap: var(--space-3);
-    margin-block-start: var(--space-4);
-  }
-
-  .party-card > p {
+  .party-page .flavor-notes {
     margin: 0;
   }
 
@@ -1370,36 +1460,6 @@
 
   .party-credit .taste-credit {
     font-size: var(--text-small);
-  }
-
-  .party-comparison .flavor-result {
-    margin: 0;
-  }
-
-  .party-comparison h3,
-  .party-bar-values {
-    margin: 0;
-  }
-
-  .party-bar-values {
-    padding: 0;
-    list-style: none;
-    font-size: var(--text-small);
-  }
-
-  .party-comparison .party-group-marker,
-  .party-comparison [data-group-stop="true"] {
-    border-color: var(--party-group-color);
-    background: var(--party-group-color);
-  }
-
-  .party-comparison [data-own-stop="true"][data-group-stop="true"] {
-    border-color: var(--accent-strong);
-    background: linear-gradient(to bottom, var(--accent-strong) 50%, var(--party-group-color) 50%);
-  }
-
-  .party-comparison .taste-range {
-    margin-block: 0;
   }
 
   /* A page for a screen across the room, so it sits in the middle and its code is large. */

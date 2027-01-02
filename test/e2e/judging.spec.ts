@@ -88,14 +88,14 @@ test("blind scoring, independent publication, lost first response and shared-dev
     }
     for (const page of [guestA, guestB]) {
       await page.getByRole("button", { name: "Submit evaluation", exact: true }).first().click();
-      await expect(page.getByRole("heading", { name: "Your evaluation is saved" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Your answers are saved" })).toBeVisible();
     }
     const recovery = await guestA.getByLabel("Private recovery link").inputValue();
     const oldSession = (await first.cookies(share)).find(
       (cookie) => cookie.name === "tapboard_party_session",
     )?.value;
     expect(oldSession).toBeTruthy();
-    await guestA.getByRole("link", { name: "Return to my evaluation" }).click();
+    await guestA.getByRole("link", { name: "Back to my answers" }).click();
     await expect(guestA.getByText("Balanced finish.")).toBeVisible();
 
     // API request commits with the third browser's proof. Discard Set-Cookie and the body,

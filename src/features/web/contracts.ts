@@ -281,6 +281,7 @@ export type RegisterTapWarsPagesDependencies = Pick<
 export type RegisterSystemPagesDependencies = Pick<
   WebRouteDependencies,
   | "authService"
+  | "canonicalOrigin"
   | "connectionService"
   | "dashboardService"
   | "displayService"

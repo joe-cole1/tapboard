@@ -17,6 +17,8 @@ export type PartyTotals = {
   words: { word: string; count: number }[];
   none: number;
   approvedStops?: PartyAnswer["stops"];
+  /** Missing from a result that was approved while a word still needed two picks. */
+  approvedWords?: string[];
 };
 
 export const ANSWER_LIMIT = 100;
@@ -85,18 +87,41 @@ export function barAnswerCount(counts: readonly number[]) {
   return counts.reduce((total, count) => total + count, 0);
 }
 
+/** Where the answers of a bar balance, from 0 to 4. */
+export function averageStop(counts: readonly number[]) {
+  return counts.reduce((sum, count, stop) => sum + count * stop, 0) / barAnswerCount(counts);
+}
+
+/**
+ * The steps that a bar's result can be: the middle answer, or each step from the lower to the
+ * upper of two. `suggested` is the one closest to the average.
+ */
+export function resultSteps(counts: readonly number[]): { steps: Stop[]; suggested: Stop } | null {
+  const middle = medianChoices(counts);
+  const first = middle[0];
+  if (first === undefined) return null;
+  const last = middle[1] ?? first;
+  const steps: Stop[] = [];
+  for (let stop = first; stop <= last; stop++) steps.push(stop);
+  const average = averageStop(counts);
+  let suggested = first;
+  for (const stop of steps)
+    if (Math.abs(stop - average) < Math.abs(suggested - average)) suggested = stop;
+  return { steps, suggested };
+}
+
 export function resultWords(totals: PartyTotals) {
   const none = totals.none > (totals.words[0]?.count ?? 0);
-  const words = none ? [] : totals.words.filter(({ count }) => count >= 2).slice(0, 3);
+  const minimum = totals.approvedStops && !totals.approvedWords ? 2 : 1;
+  const words = none ? [] : totals.words.filter(({ count }) => count >= minimum).slice(0, 3);
   return { words, none };
 }
 
 export function hasPartyResult(totals: PartyTotals) {
-  const words = resultWords(totals);
+  const { words, none } = resultWords(totals);
   return (
-    totals.responses >= 3 &&
-    (Object.values(totals.bars).some((counts) => barAnswerCount(counts) >= 3) ||
-      words.words.length > 0 ||
-      words.none)
+    none ||
+    words.length > 0 ||
+    Object.values(totals.bars).some((counts) => barAnswerCount(counts) > 0)
   );
 }

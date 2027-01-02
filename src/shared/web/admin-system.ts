@@ -12,17 +12,14 @@ export interface SystemView {
   readonly status: readonly Fact[];
   readonly records: readonly Fact[];
   readonly lastCleanup: TimeLabel | null;
+  /** The external address uses HTTP. */
+  readonly isInsecure: boolean;
   readonly calculation: {
     readonly revision: string;
     readonly fallbackFg: string;
     readonly servingSize: string;
     readonly servingUnit: string;
     readonly units: DisplayUnitSystem;
-  };
-  readonly tasting: {
-    readonly revision: string;
-    readonly recipe: boolean;
-    readonly style: boolean;
   };
   readonly guestRetention: { readonly revision: string; readonly days: string };
   readonly units: {

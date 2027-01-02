@@ -1,5 +1,6 @@
 import type { VesselGeometryDescriptor } from "../story/types.ts";
 import type { PublicFlavorProfile } from "../story/profile.ts";
+import type { CasualForm, Glass, StyleCredit } from "./party.ts";
 import type {
   AdminBadge,
   ActionLink,
@@ -299,74 +300,45 @@ export type BeverageDetailView = BeverageDetailCommon &
     | ({ tab: "delete" } & BeverageDeleteTab)
   );
 
-interface TastePage {
+/** `/admin/beverages/:id/taste`: tasting alone, or changing the last tasting. */
+export interface TasteView {
   path: string;
   name: string;
-  beer: boolean;
-  tap: number;
+  glass: Glass;
+  /** Where this was opened from, for the way back. */
   parent: ActionLink;
-  isPublic: boolean;
-  showRecipe: boolean;
-  showStyle: boolean;
-  /** Where the guests' style name is set. */
-  styleHref: string;
-  styleName: string | null;
-}
-
-/** What guidance to taste with, before the form. */
-export interface TasteSetupView extends TastePage {
-  step: "setup";
-  updatedAt: string;
-  matched: StyleName | null;
-  styleChoice: StyleChoice | null;
-}
-
-export interface TasteStyle extends StyleName {
-  source: string;
-  summary: string | null;
-  words: readonly string[];
-}
-
-export interface TasteBar {
-  key: string;
-  label: string;
-  stops: readonly string[];
-  /** The recipe's estimate, while predictions are shown. */
-  shown: number | null;
-  selected: number | null;
-  skipped: boolean;
-  reason: string | null;
-  style: { first: number; last: number; label: string; sentence: string } | null;
-}
-
-export interface TasteFormView extends TastePage {
-  step: "form";
+  tap: number;
   /** The tasting this form changes, or null for a new one. */
   editing: string | null;
-  restartHref: string;
-  hidden: boolean;
-  facts: { abv: number | null; ibu: number | null };
-  style: TasteStyle | null;
+  /** Style and strength, where they don't give away what the host wants to find out. */
+  facts: string;
+  /** Null for a drink without styles and recipe hints. */
+  guidance: {
+    readonly hasStyle: boolean;
+    /** Where the style is set. */
+    readonly styleHref: string;
+  } | null;
+  /** The switches, as they were left. */
+  settings: { readonly bjcp: boolean; readonly predictions: boolean; readonly public: boolean };
+  style:
+    | (StyleCredit & {
+        readonly code: string;
+        /** The beer's numbers beside the style's. */
+        readonly summary: string | null;
+      })
+    | null;
   previous: string | null;
   /** The form's record, as `parseForm` reads it. */
   fields: Readonly<Record<string, string>>;
-  bars: readonly TasteBar[];
-  fold: boolean;
-  /** The first words to offer. The style's own words go between these and `moreSuggestions`. */
-  suggestions: readonly string[];
-  moreSuggestions: readonly string[];
-  vocabulary: readonly string[];
-  picks: readonly string[];
-  none: boolean;
-  tinted: readonly string[];
-  top: readonly string[];
+  form: Omit<CasualForm, "path" | "answerId" | "answered">;
+  /** What a bar without an answer says, by its key. */
+  unanswered: Readonly<Record<string, string>>;
+  /** Why the recipe says what it does, while hints are on. */
   reasons: readonly string[];
-  showGreen: boolean;
+  hasGreen: boolean;
   green: boolean;
   note: string | null;
 }
-
-export type TasteView = TasteSetupView | TasteFormView;
 
 export interface SavedTastingView {
   name: string;

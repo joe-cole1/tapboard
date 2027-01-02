@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 11;
+export const CURRENT_SCHEMA_VERSION = 12;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2601,6 +2601,37 @@ CREATE INDEX idx_admin_idempotency_expiry ON admin_idempotency(expires_at);
       // Without a place of its own, a Tap follows those that have one, by number.
       database.execute(`
 ALTER TABLE taps ADD COLUMN display_order INTEGER CHECK (display_order IS NULL OR display_order >= 1);
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 12,
+    name: "tastings-with-several-beers",
+    apply(database): undefined {
+      // The beers of one tasting share a link. A guest has a row for each beer they answered.
+      // bjcp_style_code stays for old rows: its check needs recipe hints and a visible name.
+      database.execute(`
+ALTER TABLE tasting_parties ADD COLUMN link_code TEXT
+  CHECK (link_code IS NULL OR (length(link_code) = 43 AND link_code NOT GLOB '*[^A-Za-z0-9_-]*'));
+ALTER TABLE tasting_parties ADD COLUMN position INTEGER NOT NULL DEFAULT 1
+  CHECK (position BETWEEN 1 AND 12);
+ALTER TABLE tasting_parties ADD COLUMN show_style INTEGER NOT NULL DEFAULT 0
+  CHECK (show_style IN (0, 1) AND (beer = 1 OR show_style = 0));
+ALTER TABLE tasting_parties ADD COLUMN hints_shown INTEGER NOT NULL DEFAULT 0
+  CHECK (hints_shown IN (0, 1));
+ALTER TABLE tasting_parties ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1
+  CHECK (is_public IN (0, 1));
+UPDATE tasting_parties SET link_code = code, hints_shown = show_predictions,
+  show_style = (bjcp_style_code IS NOT NULL);
+CREATE UNIQUE INDEX idx_tasting_parties_link ON tasting_parties (link_code, position);
+
+ALTER TABLE tasting_party_participants ADD COLUMN guest_id TEXT;
+UPDATE tasting_party_participants SET guest_id = id;
+CREATE INDEX idx_tasting_participants_guest ON tasting_party_participants (guest_id);
+
+ALTER TABLE tasting_settings ADD COLUMN is_public INTEGER NOT NULL DEFAULT 1
+  CHECK (is_public IN (0, 1));
 `);
       return undefined;
     },

@@ -12,21 +12,24 @@ import { TastingRepository } from "../src/features/tasting/repository.ts";
 
 import { HISTORY_BEERS } from "../src/features/simulation/history-beers.ts";
 import type { PublicStoryView } from "../src/shared/story/types.ts";
-import type { TasteFormView } from "../src/shared/web/admin-beverages.ts";
+import type { TasteView } from "../src/shared/web/admin-beverages.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 import {
   beverageTab,
   calibration,
+  olderTasteFields,
   savedTasting,
+  soloForm,
   tasteFields,
   tasteForm,
-  tasteSetup,
 } from "./fixtures/beverage-views.ts";
-import { systemPage } from "./fixtures/hardware-views.ts";
 
 type Admin = Awaited<ReturnType<typeof adminApp>>;
 
-const fields = async (admin: Admin, path: string) => tasteFields(await tasteForm(admin, path));
+/** What a page sends that changes the tasting it opened with. */
+const editFields = async (admin: Admin, path: string) => tasteFields(await tasteForm(admin, path));
+const fields = async (admin: Admin, root: string, switches?: Parameters<typeof soloForm>[2]) =>
+  tasteFields(await soloForm(admin, root, switches));
 
 /** A form, and the page it leads to without its message. */
 async function send(admin: Admin, path: string, values: Record<string, string>) {
@@ -35,13 +38,6 @@ async function send(admin: Admin, path: string, values: Record<string, string>) 
   target.searchParams.delete("notice");
   return target.pathname + target.search;
 }
-
-/** Saves the System page's Tasting defaults as it shows them now. */
-const tastingDefaults = async (admin: Admin, values: Record<string, string>) =>
-  admin.post("/admin/system/tasting", {
-    updatedAt: (await systemPage(admin)).tasting.revision,
-    ...values,
-  });
 
 /** What the page's own save answers when it is refused. */
 async function refused(admin: Admin, root: string, values: Record<string, string>, id?: string) {
@@ -56,8 +52,9 @@ async function refused(admin: Admin, root: string, values: Record<string, string
   return { status, ...error };
 }
 
-function normalizedTasting(view: TasteFormView, name: string) {
-  return JSON.stringify(view)
+function normalizedTasting(view: TasteView, name: string) {
+  // The glass beside the name is the one that guests see on the Tap card.
+  return JSON.stringify({ ...view, glass: null })
     .replaceAll(name, "Beer name")
     .replaceAll(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gu, "fixture-id");
 }
@@ -93,14 +90,12 @@ void test("both-off tasting data is identical for beers with different recipe es
   ] as const) {
     const beer = offlineBeer(beverages, index, name);
     const root = "/admin/beverages/" + beer.id;
-    forms.push(normalizedTasting(await tasteForm(admin, root + "/taste?start=1"), name));
-    assert.equal(
-      (await fields(admin, root + "/taste?start=1&recipe=1")).shown_roast,
-      index === 0 ? "0" : "3",
-    );
+    forms.push(normalizedTasting(await soloForm(admin, root), name));
+    const { form } = await soloForm(admin, root, { recipe: true });
+    assert.equal(form.bars.find(({ key }) => key === "roast")?.shown, index === 0 ? 0 : 3);
   }
   assert.equal(forms[0], forms[1]);
-  assert.doesNotMatch(forms[0]!, /shown_/u);
+  assert.doesNotMatch(forms[0]!, /"shown"|shown_/u);
 });
 
 void test("style-only tasting data excludes shown fields and any comparison with the beer's IBU", async (ctx) => {
@@ -117,10 +112,10 @@ void test("style-only tasting data excludes shown fields and any comparison with
       ibu,
     });
     const root = "/admin/beverages/" + beverage.id;
-    const styleOnly = await tasteForm(admin, root + "/taste?start=1&style=1");
+    const styleOnly = await soloForm(admin, root, { style: true });
     forms.push(normalizedTasting(styleOnly, "Style fixture"));
     assert.equal(styleOnly.style?.summary, "Strength and color are usual for the style.");
-    const both = await tasteForm(admin, root + "/taste?start=1&style=1&recipe=1");
+    const both = await soloForm(admin, root, { style: true, recipe: true });
     assert.match(
       both.style?.summary ?? "",
       ibu === 27
@@ -129,7 +124,7 @@ void test("style-only tasting data excludes shown fields and any comparison with
     );
   }
   assert.equal(forms[0], forms[1]);
-  assert.doesNotMatch(forms[0]!, /shown_/u);
+  assert.doesNotMatch(forms[0]!, /"shown"|shown_/u);
 });
 
 void test("blind and style-only saves use current estimates and ignore posted stops, including on error", async (ctx) => {
@@ -145,7 +140,7 @@ void test("blind and style-only saves use current estimates and ignore posted st
     });
     const root = "/admin/beverages/" + beverage.id;
     const post = root + "/tastings";
-    const initial = await fields(admin, root + "/taste?start=1&style=" + Number(style));
+    const initial = await fields(admin, root, { style });
     const invalid = await refused(admin, root, {
       ...initial,
       shown_bitterness: "3",
@@ -176,7 +171,7 @@ void test("blind and style-only saves use current estimates and ignore posted st
   assert.deepEqual([bar.whenTasted.n, bar.whenTasted.exact], [1, 1]);
 });
 
-void test("an empty save offers engine predictions only for beer with predictions off", async (ctx) => {
+void test("an empty save asks for at least one answer, whatever the switches say", async (ctx) => {
   const db = openDatabase(":memory:");
   const admin = await adminApp(ctx, db);
   const beverages = createBeverageService(db);
@@ -187,17 +182,12 @@ void test("an empty save offers engine predictions only for beer with prediction
       style: "American Porter",
     });
     const root = "/admin/beverages/" + beverage.id;
-    for (const query of beverageType === "beer"
-      ? ["?start=1", "?start=1&style=1", "?start=1&recipe=1"]
-      : ["?start=1"]) {
-      const f = await fields(admin, root + "/taste" + query);
+    for (const switches of beverageType === "beer"
+      ? [{}, { style: true }, { recipe: true }]
+      : [{}]) {
+      const f = await fields(admin, root, switches);
       const { fields: errors } = await refused(admin, root, { ...f, note: "Only a note" });
-      assert.deepEqual(errors, {
-        answers:
-          beverageType === "beer" && f.hidden === "1"
-            ? "Nothing to save yet. Answer at least one, or start over with engine predictions on."
-            : "Nothing to save yet. Answer at least one.",
-      });
+      assert.deepEqual(errors, { answers: "Nothing to save yet. Answer at least one." });
     }
   }
 });
@@ -214,9 +204,9 @@ void test("an open tasting survives restart with the same valid session and keep
   });
   const root = "/admin/beverages/" + beverage.id;
   const first = await adminApp(ctx, db);
-  const initial = await fields(first, root + "/taste?start=1&recipe=1");
+  const initial = olderTasteFields(await soloForm(first, root, { recipe: true }));
   assert.equal(initial.shown_bitterness, "3");
-  await tastingDefaults(first, { style: "true" });
+  await first.post(root + "/taste/settings", { predictions: "0", bjcp: "1" });
   const existingLogin = await first.stopForRestart();
   const reopened = openDatabase(path);
   const second = await adminApp(ctx, reopened, { existingLogin });
@@ -228,14 +218,18 @@ void test("an open tasting survives restart with the same valid session and keep
   assert.equal(await send(second, post, initial), saved);
   assert.match((await savedTasting(second, saved)).notice ?? "", /Guests will see it once this/u);
   const repo = new TastingRepository(reopened);
-  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: false, showStyle: true });
+  assert.deepEqual(repo.guidanceDefaults(), {
+    showRecipe: false,
+    showStyle: true,
+    isPublic: true,
+  });
   assert.deepEqual(repo.latest(beverage.id)?.axes.bitterness, {
     stop: 3,
     recipeStop: 3,
     answer: "left",
   });
   const beforeDate = repo.latest(beverage.id)!.tastedAt;
-  const edit = await fields(second, root + "/taste?tasting=" + initial.id);
+  const edit = await editFields(second, root + "/taste?tasting=" + initial.id);
   assert.equal(edit.initial_bitterness, "3");
   await second.post(saved + "/save", { ...edit, bitterness: "3", note: "green sample" });
   const latest = repo.latest(beverage.id)!;
@@ -263,7 +257,7 @@ void test("Admin tasting names the field of each refused answer and stores nothi
   });
   const root = "/admin/beverages/" + beverage.id;
   const admin = await adminApp(ctx, db);
-  const f = await fields(admin, root + "/taste?start=1");
+  const f = await fields(admin, root);
   const note = "é".repeat(1000);
   // Every word and a full UTF-8 note still fit in one save, so the refusal is about the words.
   const full = {
@@ -306,17 +300,17 @@ void test("an intervening tasting refuses stale prefill evidence and asks for no
   });
   const root = "/admin/beverages/" + beverage.id;
   const post = root + "/tastings";
-  const stale = await fields(admin, root + "/taste?start=1&recipe=1");
-  assert.equal(stale.initial_body, "3");
-  const blind = await fields(admin, root + "/taste?start=1");
+  const stale = olderTasteFields(await soloForm(admin, root, { recipe: true }));
+  const staleBody = { ...stale, initial_body: "3" };
+  const blind = await fields(admin, root);
   const saved = await send(admin, post, { ...blind, body: "3", green: "1" });
   // Without a revision in the answer, the page keeps the draft instead of reading a new record.
-  const conflict = await refused(admin, root, { ...stale, body: "3", note: "Private draft" });
+  const conflict = await refused(admin, root, { ...staleBody, body: "3", note: "Private draft" });
   assert.deepEqual([conflict.status, conflict.revision], [409, undefined]);
   assert.equal(repo.count(), 1);
   assert.equal(repo.latest(beverage.id)?.axes.body?.answer, "blind");
 
-  const edit = await fields(admin, root + "/taste?tasting=" + blind.id);
+  const edit = await editFields(admin, root + "/taste?tasting=" + blind.id);
   await admin.post(saved + "/save", { ...edit, body: "3", note: "Saved first" });
   const staleEdit = await refused(
     admin,
@@ -339,7 +333,7 @@ void test("an intervening tasting refuses stale prefill evidence and asks for no
   assert.equal(repo.count(), 0);
 });
 
-void test("an edit carries the style its page can show, and saves it only when it is on", async (ctx) => {
+void test("an edit offers the style range, and carries the style only while it is on", async (ctx) => {
   const db = openDatabase(":memory:");
   const admin = await adminApp(ctx, db);
   const repo = new TastingRepository(db);
@@ -348,14 +342,17 @@ void test("an edit carries the style its page can show, and saves it only when i
     style: "American Porter",
   });
   const root = "/admin/beverages/" + beverage.id;
-  const first = await fields(admin, root + "/taste?start=1");
+  const first = await fields(admin, root);
   await admin.post(root + "/tastings", { ...first, body: "1" });
-  const edit = await tasteForm(admin, root + "/taste?tasting=" + first.id + "&style=0");
-  assert.equal(edit.showStyle, false);
-  assert.equal(edit.style?.code, "20A");
-  assert.equal(edit.style.name, "American Porter");
-  assert.equal(edit.bars.find(({ key }) => key === "body")?.selected, 1);
+  const edit = await tasteForm(admin, root + "/taste?tasting=" + first.id);
+  assert.equal(edit.style, null);
+  assert.equal(edit.guidance?.hasStyle, true);
+  assert.equal(edit.form.bars.find(({ key }) => key === "body")?.selected, 1);
   assert.equal(tasteFields(edit).style, "");
+  await admin.post(root + "/taste/settings", { bjcp: "1" });
+  const shown = await tasteForm(admin, root + "/taste?tasting=" + first.id);
+  assert.equal(shown.style?.name, "American Porter");
+  assert.equal(tasteFields(shown).style, "20A");
   assert.equal(repo.latest(beverage.id)?.axes.body?.stop, 1);
 });
 
@@ -366,15 +363,19 @@ void test("the six visible beer bars record low predictions and tally taps in Ca
   const repo = new TastingRepository(db);
   const beer = offlineBeer(beverages, 6, "Untouched fixture");
   const root = "/admin/beverages/" + beer.id;
-  for (const query of ["", "&recipe=1", "&style=1", "&recipe=1&style=1"]) {
-    const form = await tasteForm(admin, root + "/taste?start=1" + query);
+  for (const [recipe, style] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ] as const) {
+    const { form } = await soloForm(admin, root, { recipe, style });
     assert.deepEqual(
       form.bars.map(({ label }) => label),
       ["Bitterness", "Body", "Finish", "Hop aroma", "Roast", "Tartness"],
     );
-    assert.equal(form.fields.more, undefined);
   }
-  const untouched = await fields(admin, root + "/taste?start=1&recipe=1");
+  const untouched = olderTasteFields(await soloForm(admin, root, { recipe: true }));
   const post = root + "/tastings";
   assert.equal(await send(admin, post, untouched), post + "/" + untouched.id);
   assert.deepEqual(repo.latest(beer.id)?.axes.roast, { answer: "left", stop: 0, recipeStop: 0 });
@@ -383,7 +384,7 @@ void test("the six visible beer bars record low predictions and tally taps in Ca
   const second = offlineBeer(beverages, 6, "Tapped fixture");
   const secondRoot = "/admin/beverages/" + second.id;
   await admin.post(secondRoot + "/tastings", {
-    ...(await fields(admin, secondRoot + "/taste?start=1&recipe=1")),
+    ...(await fields(admin, secondRoot, { recipe: true })),
     roast: "1",
   });
   assert.deepEqual(repo.latest(second.id)?.axes.roast, {
@@ -398,7 +399,8 @@ void test("the six visible beer bars record low predictions and tally taps in Ca
   );
   assert.equal(roast.visible.tappedHigher, 1);
   const hops = await calibrationBar(admin, "Hop aroma");
-  assert.deepEqual([hops.allWhenTasted.n, hops.allWhenTasted.exact], [2, 2]);
+  // The second page left its hop aroma alone, which answers nothing.
+  assert.deepEqual([hops.allWhenTasted.n, hops.allWhenTasted.exact], [1, 1]);
 });
 
 void test("editing only a previous tasting's note preserves its skipped bars", async (ctx) => {
@@ -423,7 +425,7 @@ void test("editing only a previous tasting's note preserves its skipped bars", a
     wordsAnswer: null,
     axes,
   });
-  const edit = await fields(admin, root + "/taste?tasting=" + id);
+  const edit = await editFields(admin, root + "/taste?tasting=" + id);
   assert.equal(edit.shown_roast, "0");
   assert.equal(edit.initial_roast, undefined);
   await admin.post(root + "/tastings/" + id + "/save", { ...edit, note: "Only changed the note" });
@@ -444,12 +446,12 @@ void test("None and Subtle predictions save as shown when the recipe changes und
   ] as const) {
     const beer = offlineBeer(beverages, 6, "Changed " + axis);
     const root = "/admin/beverages/" + beer.id;
-    const open = await fields(admin, root + "/taste?start=1&recipe=1");
+    const open = olderTasteFields(await soloForm(admin, root, { recipe: true }));
     assert.equal(open["shown_" + axis], String(stop));
     db.prepare(
       "UPDATE beverage_source_recipe_snapshots SET recipe_json = ? WHERE beverage_id = ?",
     ).run(HISTORY_BEERS[newRecipe].snapshotJson, beer.id);
-    const reopened = await fields(admin, root + "/taste?start=1&recipe=1");
+    const reopened = olderTasteFields(await soloForm(admin, root, { recipe: true }));
     assert.notEqual(reopened["shown_" + axis], String(stop));
     const invalid = await refused(admin, root, { ...open, none: "1", word_pine: "1" });
     assert.equal(invalid.status, 400);
@@ -489,7 +491,7 @@ void test("an off-tap public tasting appears once tapped and private tastings st
   const post = root + "/tastings";
   const untasted = await beverageTab(admin, beverage.id, "flavor");
   assert.deepEqual([untasted.beer, untasted.history], [true, []]);
-  const form = await fields(admin, root + "/taste?start=1&public=1");
+  const form = await fields(admin, root);
   assert.equal(form.fill, "");
   const saved = await send(admin, post, { ...form, body: "1", word_pine: "1" });
   assert.match((await savedTasting(admin, saved)).notice ?? "", /Guests will see it once this/u);
@@ -500,19 +502,22 @@ void test("an off-tap public tasting appears once tapped and private tastings st
   assert.deepEqual(flavorProfile?.words, ["pine"]);
   assert.equal(flavorProfile?.axes.find(({ key }) => key === "body")?.stop, 1);
 
-  const privateForm = await fields(admin, root + "/taste?start=1&public=0");
+  const privateForm = await fields(admin, root, { isPublic: false });
   assert.equal(privateForm.public, "0");
   const privateSaved = await send(admin, post, { ...privateForm, body: "4", word_coffee: "1" });
   assert.match((await savedTasting(admin, privateSaved)).notice ?? "", /as a private tasting/u);
   assert.deepEqual((await beverageTab(admin, beverage.id, "flavor")).profile?.words, ["coffee"]);
   assert.equal((await admin.request("GET", "/api/public" + story)).body, before.body);
 
-  const nextPublic = await fields(admin, root + "/taste?start=1&recipe=1&public=1");
-  assert.equal(nextPublic.prefillId, form.id);
-  assert.equal(nextPublic.initial_body, "1");
-  assert.equal(nextPublic.initial, "pine");
+  const repo = new TastingRepository(db);
+  const last = repo.latest(beverage.id, true)!;
+  assert.equal(last.id, form.id);
+  const nextPublic = olderTasteFields(await soloForm(admin, root, { recipe: true }), {
+    ...last,
+    stops: { body: 1 },
+  });
   await admin.post(post, { ...nextPublic, body: "1", word_pine: "1" });
-  assert.equal(new TastingRepository(db).latest(beverage.id)?.axes.body?.answer, "kept");
+  assert.equal(repo.latest(beverage.id)?.axes.body?.answer, "kept");
 });
 
 void test("a cider with only a private tasting can start and save its first public tasting", async (ctx) => {
@@ -524,12 +529,10 @@ void test("a cider with only a private tasting can start and save its first publ
   });
   const root = "/admin/beverages/" + beverage.id;
   const post = root + "/tastings";
-  const privateForm = await fields(admin, root + "/taste?start=1&public=0");
+  const privateForm = await fields(admin, root, { isPublic: false });
   await admin.post(post, { ...privateForm, body: "4" });
 
-  const publicForm = await fields(admin, root + "/taste?start=1&public=1");
-  assert.equal(publicForm.prefillId, "");
-  assert.equal(publicForm.prefillRevision, "");
+  const publicForm = await fields(admin, root);
   assert.equal(publicForm.initial_body, undefined);
   const saved = await send(admin, post, { ...publicForm, body: "2" });
   assert.match((await savedTasting(admin, saved)).notice ?? "", /Guests will see it once this/u);
@@ -545,8 +548,8 @@ void test("the saved preview follows the selected Tap’s public flavor projecti
   const taps = createTapService(db, { extensionPort: new DetectorService(db) });
   const tapId = taps.listTaps()[0]!.id;
   const root = "/admin/beverages/" + beer.id;
-  const form = await fields(admin, root + "/taste?tap=1&start=1&recipe=1");
-  const saved = await send(admin, root + "/tastings", form);
+  const form = await fields(admin, root, { tap: 1 });
+  const saved = await send(admin, root + "/tastings", { ...form, none: "1" });
   assert.deepEqual((await savedTasting(admin, saved)).profile?.processTags, [
     "Bourbon barrel-aged",
   ]);
@@ -568,8 +571,9 @@ void test("guests see Hop aroma from Moderate up, estimated or tasted", async (c
   const beer = offlineBeer(beverages, 3, "Hoppy fixture");
   const story = storyOnTap(db, beverages, beer.id);
   const root = "/admin/beverages/" + beer.id;
-  const form = await fields(admin, root + "/taste?start=1&recipe=1");
-  const estimate = Number(form.shown_hopAroma);
+  const view = await soloForm(admin, root, { recipe: true });
+  const form = tasteFields(view);
+  const estimate = Number(view.form.bars.find(({ key }) => key === "hopAroma")?.shown);
   assert.ok(estimate >= 2);
   for (const stop of [estimate, 2]) {
     const html = await admin.request("GET", story);
@@ -592,7 +596,7 @@ void test("guests never see Subtle hop aroma on Story while legacy JSON retains 
   for (const tasted of [false, true]) {
     if (tasted) {
       await admin.post(root + "/tastings", {
-        ...(await fields(admin, root + "/taste?start=1&recipe=1")),
+        ...(await fields(admin, root, { recipe: true })),
         hopAroma: "1",
         tartness: "0",
       });
@@ -614,44 +618,68 @@ void test("guests never see Subtle hop aroma on Story while legacy JSON retains 
   }
 });
 
-void test("the setup style picker preserves loaded modes and a newly matched beer uses the style default", async (ctx) => {
+void test("the solo page opens without a setup step and remembers each switch by itself", async (ctx) => {
   const db = openDatabase(":memory:");
   const admin = await adminApp(ctx, db);
+  const repo = new TastingRepository(db);
   const beverages = createBeverageService(db);
-  const { beverage } = beverages.createCustomBeverage({
-    name: "Matched fixture",
-    style: "American Porter",
+  const roots = ["American Porter", "House ale"].map((style, index) => {
+    const { beverage } = beverages.createCustomBeverage({ name: "Fixture " + index, style });
+    return "/admin/beverages/" + beverage.id;
   });
-  const { beverage: unmatched } = beverages.createCustomBeverage({
-    name: "Unmatched fixture",
-    style: "House ale",
+  const [matched, unmatched] = roots as [string, string];
+  assert.deepEqual((await tasteForm(admin, matched + "/taste")).settings, {
+    bjcp: false,
+    predictions: true,
+    public: true,
   });
-  await tastingDefaults(admin, { recipe: "true", style: "true" });
-  for (const [id, expectedStyle] of [
-    [beverage.id, false],
-    [unmatched.id, true],
+  const steps = [
+    [{ predictions: "0" }, { showRecipe: false, showStyle: false, isPublic: true }],
+    [{ bjcp: "1" }, { showRecipe: false, showStyle: true, isPublic: true }],
+    [{ public: "0" }, { showRecipe: false, showStyle: true, isPublic: false }],
+  ] as const;
+  for (const [change, expected] of steps) {
+    await admin.post(matched + "/taste/settings", change);
+    assert.deepEqual(repo.guidanceDefaults(), expected);
+  }
+  const first = await tasteForm(admin, matched + "/taste");
+  assert.deepEqual(first.settings, { bjcp: true, predictions: false, public: false });
+  // The next beer has no style, so there is no range to show, but the switch is not forgotten.
+  const second = await tasteForm(admin, unmatched + "/taste");
+  assert.equal(second.guidance?.hasStyle, false);
+  assert.deepEqual([second.settings.bjcp, second.style], [false, null]);
+  assert.equal(repo.guidanceDefaults().showStyle, true);
+  await admin.refused(matched + "/taste/settings", { bjcp: "yes" });
+  await admin.refused(matched + "/taste/settings", { other: "1" });
+});
+
+void test("a solo tasting that once showed hints never counts as blind", async (ctx) => {
+  const db = openDatabase(":memory:");
+  const admin = await adminApp(ctx, db);
+  const repo = new TastingRepository(db);
+  const beverages = createBeverageService(db);
+  const answers = { bitterness: "4", word_pine: "1" };
+  for (const [hinted, style, answer] of [
+    ["0", "", "blind"],
+    ["1", "", "tapped"],
+    ["1", "20A", "tapped"],
   ] as const) {
-    const root = "/admin/beverages/" + id;
-    const setup = await tasteSetup(admin, root + "/taste?tap=7&recipe=0&style=0");
-    // The page sends its switches along, and the style one only where there is a style to show.
-    const redirect = await admin.post(root + "/tasting-style", {
-      updatedAt: setup.updatedAt,
-      returnTo: "taste",
-      tap: String(setup.tap),
-      showRecipe: setup.showRecipe ? "1" : "0",
-      ...(setup.matched ? { showStyle: setup.showStyle ? "1" : "0" } : {}),
-      public: "1",
-      style: "21C",
+    const { beverage } = beverages.createCustomBeverage({
+      name: "Hinted fixture",
+      style: "American Porter",
+      ibu: 40,
     });
-    const query = new URL(redirect, "http://example.test").searchParams;
-    assert.equal(query.get("recipe"), "0");
-    assert.equal(query.get("tap"), "7");
-    assert.equal(query.get("style"), expectedStyle ? null : "0");
-    assert.equal(query.has("_csrf"), false);
-    const after = await tasteSetup(admin, redirect);
-    assert.equal(after.showRecipe, false);
-    assert.equal(after.showStyle, expectedStyle);
-    assert.equal(after.matched?.code, "21C");
+    const root = "/admin/beverages/" + beverage.id;
+    // The switches are off again when it is saved.
+    await admin.post(root + "/tastings", {
+      ...(await fields(admin, root)),
+      ...answers,
+      hinted,
+      style,
+    });
+    const saved = repo.latest(beverage.id)!;
+    assert.deepEqual(saved.axes, { bitterness: { stop: 4, recipeStop: 3, answer } });
+    assert.equal(saved.wordsAnswer, answer);
   }
 });
 
@@ -680,9 +708,9 @@ void test("two lines share answers and keep their keg context, reminder and priv
     return { tap, fill };
   });
   const post = root + "/tastings";
-  const f = await fields(admin, root + "/taste?tap=1&start=1");
+  const f = await fields(admin, root, { tap: 1 });
   assert.equal(f.fill, lines[0]!.fill.id);
-  assert.equal((await fields(admin, root + "/taste?start=1")).fill, "");
+  assert.equal((await fields(admin, root)).fill, "");
   const saved = await send(admin, post, {
     ...f,
     green: "1",
@@ -726,9 +754,10 @@ void test("a deleted beverage is not found, while cider only offers three bars",
   });
   const admin = await adminApp(ctx, db);
   const root = "/admin/beverages/" + beverage.id;
-  const form = await tasteForm(admin, root + "/taste?start=1");
-  assert.equal(form.bars.length, 3);
-  const f = tasteFields(form);
+  const view = await tasteForm(admin, root + "/taste");
+  assert.equal(view.form.bars.length, 3);
+  assert.equal(view.guidance, null);
+  const { hinted: _, ...f } = tasteFields(view);
   await admin.post(root + "/tastings", { ...f, body: "1" });
   db.prepare("DELETE FROM beverages WHERE id=?").run(beverage.id);
   assert.equal((await refused(admin, root, { ...f, body: "1" })).status, 404);
@@ -755,10 +784,10 @@ void test("disabled Tap context preserves its Filled Keg and notices use enabled
     return { tap, fill };
   });
   const root = "/admin/beverages/" + beverage.id;
-  const opening = await fields(admin, root + "/taste?tap=2&start=1&recipe=1");
+  const opening = await fields(admin, root, { tap: 2 });
   assert.equal(opening.fill, lines[0]!.fill.id);
-  assert.equal((await fields(admin, root + "/taste?tap=4&start=1&recipe=1")).fill, "");
-  const saved = await send(admin, root + "/tastings", opening);
+  assert.equal((await fields(admin, root, { tap: 4 })).fill, "");
+  const saved = await send(admin, root + "/tastings", { ...opening, body: "1" });
   assert.equal(new TastingRepository(db).latest(beverage.id)?.fillId, lines[0]!.fill.id);
   assert.equal((await savedTasting(admin, saved)).notice, "Guests see it on the Story now.");
   taps.updateTap(lines[1]!.tap.id, { enabled: false });
@@ -798,7 +827,7 @@ void test("empty cider flavor hides the Story section and shows the Admin empty 
   assert.equal((await beverageTab(admin, beverage.id, "flavor")).profile, null);
   const base = "/admin/beverages/" + beverage.id;
   const saved = await send(admin, base + "/tastings", {
-    ...(await fields(admin, base + "/taste?start=1")),
+    ...(await fields(admin, base)),
     none: "1",
   });
   const { notice, profile } = await savedTasting(admin, saved);
@@ -813,43 +842,32 @@ void test("tasting switches apply independently and only a submitted answer chan
   const details = { style: "American Porter", ibu: 27, fg: 1.014, abv: 5, srm: 45 };
   const { beverage } = beverages.createCustomBeverage({ ...details, name: "Engine example" });
   const root = "/admin/beverages/" + beverage.id;
-  for (const showRecipe of [false, true]) {
-    for (const showStyle of [false, true]) {
-      await tastingDefaults(admin, {
-        ...(showRecipe ? { recipe: "true" } : {}),
-        ...(showStyle ? { style: "true" } : {}),
-      });
-      assert.deepEqual(repo.guidanceDefaults(), { showRecipe, showStyle });
-      const setup = await tasteSetup(admin, root + "/taste");
-      assert.equal(setup.step, "setup");
-      assert.deepEqual([setup.showRecipe, setup.showStyle], [showRecipe, showStyle]);
-      assert.doesNotMatch(JSON.stringify(setup), /"bars"|Darker than usual/u);
-    }
-  }
-  const engine = await tasteForm(admin, root + "/taste?start=1&recipe=1");
-  assert.ok(engine.bars.some((bar) => bar.reason !== null));
+  const engine = await soloForm(admin, root, { recipe: true });
+  assert.ok(engine.reasons.length > 0);
   assert.equal(engine.style, null);
   assert.doesNotMatch(JSON.stringify(engine), /Darker than usual|20A|usual for the style/u);
   assert.equal((await calibration(admin)).hasEligibleAnswers, false);
-  await admin.post(root + "/tastings", tasteFields(engine));
-  assert.equal(repo.latest(beverage.id)?.axes.bitterness?.answer, "left");
+  const estimate = engine.form.bars.find(({ key }) => key === "bitterness")!.shown!;
+  await admin.post(root + "/tastings", { ...tasteFields(engine), bitterness: String(estimate) });
+  assert.equal(repo.latest(beverage.id)?.axes.bitterness?.answer, "tapped");
   const first = await calibrationBar(admin, "Bitterness");
   assert.deepEqual([first.allToday.n, first.allToday.exact], [1, 1]);
 
   const { beverage: other } = beverages.createCustomBeverage({ ...details, name: "Style example" });
   const otherRoot = "/admin/beverages/" + other.id;
-  const styleOnly = await tasteForm(admin, otherRoot + "/taste?start=1&style=1");
+  const styleOnly = await soloForm(admin, otherRoot, { style: true });
   assert.match(styleOnly.style?.summary ?? "", /Darker than usual for the style \(22–40 SRM\)/u);
   assert.deepEqual([styleOnly.style?.name, styleOnly.style?.code], ["American Porter", "20A"]);
-  assert.ok(styleOnly.bars.every((bar) => bar.reason === null && bar.shown === null));
-  assert.deepEqual([styleOnly.style?.words, styleOnly.facts.ibu], [[], null]);
-  const both = await tasteForm(admin, otherRoot + "/taste?start=1&style=1&recipe=1");
-  assert.ok(both.bars.some((bar) => bar.reason !== null));
-  assert.ok(both.style?.words.length);
-  assert.equal(both.facts.ibu, 27);
-  const neither = await tasteForm(admin, otherRoot + "/taste?start=1");
-  assert.doesNotMatch(JSON.stringify(neither), /Darker than usual|Porter|20A|"ibu":27/u);
-  assert.ok(neither.bars.every((bar) => bar.reason === null && bar.shown === null));
+  const hasHints = ({ form, reasons }: TasteView) =>
+    reasons.length > 0 || form.tinted.length > 0 || form.bars.some(({ shown }) => shown != null);
+  assert.equal(hasHints(styleOnly), false);
+  const both = await soloForm(admin, otherRoot, { style: true, recipe: true });
+  assert.equal(hasHints(both), true);
+  assert.ok(both.style);
+  const neither = await soloForm(admin, otherRoot);
+  assert.doesNotMatch(JSON.stringify(neither), /Darker than usual|Porter|20A|27 IBU/u);
+  assert.deepEqual([neither.style, neither.facts, hasHints(neither)], [null, "", false]);
+  assert.ok(neither.form.bars.every(({ style }) => !style));
   const saved = await send(admin, otherRoot + "/tastings", {
     ...tasteFields(styleOnly),
     bitterness: "4",
@@ -859,15 +877,14 @@ void test("tasting switches apply independently and only a submitted answer chan
   assert.deepEqual([compared.allToday.n, compared.allToday.exact, compared.styleOnly], [2, 1, 1]);
   assert.equal(compared.today.n, 0);
   await admin.post(saved + "/save", {
-    ...(await fields(admin, otherRoot + "/taste?tasting=" + repo.latest(other.id)!.id)),
+    ...(await editFields(admin, otherRoot + "/taste?tasting=" + repo.latest(other.id)!.id)),
     bitterness: "4",
     note: "Added later",
   });
   assert.equal(repo.latest(other.id)?.axes.bitterness?.styleGuided, true);
-  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: true, showStyle: true });
 });
 
-void test("a private BJCP choice survives opening from either page and reaches guests only as a picked word", async (ctx) => {
+void test("a private BJCP choice guides the solo page and reaches guests only as a picked word", async (ctx) => {
   const db = openDatabase(":memory:");
   const admin = await adminApp(ctx, db);
   const beverages = createBeverageService(db);
@@ -878,21 +895,17 @@ void test("a private BJCP choice survives opening from either page and reaches g
   });
   const root = "/admin/beverages/" + beverage.id;
   const unset = async () => {
-    for (const { styleChoice } of [
-      await beverageTab(admin, beverage.id, "info"),
-      await tasteSetup(admin, root + "/taste"),
-    ])
-      assert.deepEqual([styleChoice?.selected, styleChoice?.automatic], [null, null]);
+    const { styleChoice } = await beverageTab(admin, beverage.id, "info");
+    assert.deepEqual([styleChoice?.selected, styleChoice?.automatic], [null, null]);
+    assert.equal((await tasteForm(admin, root + "/taste")).guidance?.hasStyle, false);
   };
   const updatedAt = () => beverages.getBeverage(beverage.id).beverage.updatedAt;
   await unset();
-  const selected = await admin.post(root + "/tasting-style", {
+  await admin.post(root + "/tasting-style", {
     updatedAt: updatedAt(),
     style: "21C",
-    returnTo: "taste",
-    tap: "1",
+    returnTo: "info",
   });
-  assert.match(selected, /\/taste\?tap=1/u);
   assert.equal(beverages.getBeverage(beverage.id).effectivePresentation.style, "House ale");
   const taps = createTapService(db, { extensionPort: new DetectorService(db) });
   const keg = createKegService(db).createKeg({
@@ -915,9 +928,9 @@ void test("a private BJCP choice survives opening from either page and reaches g
     assert.doesNotMatch(body, privateText);
     assert.doesNotMatch(body, /tropical fruit/iu);
   }
-  const guided = await tasteForm(admin, root + "/taste?tap=1&start=1&recipe=1&style=1");
+  const guided = await soloForm(admin, root, { tap: 1, recipe: true, style: true });
   assert.deepEqual([guided.style?.name, guided.style?.code], ["Hazy IPA", "21C"]);
-  assert.ok(guided.style?.words.includes("tropical fruit"));
+  assert.ok([...guided.form.suggestions, ...guided.form.extra].includes("tropical fruit"));
   await admin.post(root + "/tastings", { ...tasteFields(guided), "word_tropical fruit": "1" });
   for (const path of publicPages) {
     const { body } = await admin.request("GET", path);
@@ -936,20 +949,4 @@ void test("a private BJCP choice survives opening from either page and reaches g
     returnTo: "info",
   });
   await unset();
-});
-
-void test("System tasting defaults save live and persist across reloads", async (ctx) => {
-  const db = openDatabase(":memory:");
-  const admin = await adminApp(ctx, db);
-  const repo = new TastingRepository(db);
-  await tastingDefaults(admin, {
-    recipe: "false",
-    style: "true",
-  });
-  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: false, showStyle: true });
-  await tastingDefaults(admin, {
-    recipe: "true",
-    style: "false",
-  });
-  assert.deepEqual(repo.guidanceDefaults(), { showRecipe: true, showStyle: false });
 });

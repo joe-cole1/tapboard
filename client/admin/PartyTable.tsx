@@ -1,23 +1,20 @@
 import type { PartySummary } from "../../src/shared/web/admin-events.ts";
 import { AdminLink, Badge } from "./forms.tsx";
 
-/** Tasting parties or judging sessions, one row each. */
+/** Judging sessions, one row each. */
 export function PartyTable({
   parties,
   caption,
-  answers,
 }: {
   parties: readonly PartySummary[];
   caption: string;
-  /** What the guests of these parties send in. */
-  answers: string;
 }) {
   return (
     <table class="table table--wide">
       <caption class="sr-only">{caption}</caption>
       <thead>
         <tr>
-          {["Beverage", "Status", "Started", "Guests", answers].map((heading) => (
+          {["Beverage", "Status", "Started", "Guests", "Scoresheets"].map((heading) => (
             <th scope="col" key={heading}>
               {heading}
             </th>
@@ -49,7 +46,7 @@ export function PartyTable({
             </td>
             <td data-label="Started">{party.started}</td>
             <td data-label="Guests">{party.participants}</td>
-            <td data-label={answers}>{party.answers}</td>
+            <td data-label="Scoresheets">{party.answers}</td>
           </tr>
         ))}
       </tbody>

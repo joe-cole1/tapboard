@@ -12,7 +12,7 @@ import { KegRoom } from "./KegRoom.tsx";
 import { MysteryTaps } from "./MysteryTaps.tsx";
 import { Taps } from "./Taps.tsx";
 import { TapWars } from "./TapWars.tsx";
-import { PARTIES } from "./TastingParties.tsx";
+import { PARTIES } from "./party-parts.tsx";
 import {
   canFrame,
   isAdminPage,

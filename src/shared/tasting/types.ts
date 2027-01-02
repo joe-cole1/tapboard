@@ -6,9 +6,11 @@ export interface AxisAnswer {
   recipeStop: Stop | null;
   styleGuided?: true;
 }
+/** The switches of a solo tasting, as they were left. */
 export interface TastingGuidance {
   readonly showRecipe: boolean;
   readonly showStyle: boolean;
+  readonly isPublic: boolean;
 }
 export interface Answers {
   axes: Partial<Record<TastingAxis, AxisAnswer>>;
@@ -27,6 +29,8 @@ export interface Tasting extends Answers {
 }
 export interface Opening {
   hidden: boolean;
+  /** Recipe hints were on at some time, so the answers are not blind. */
+  hinted?: true;
   styleGuided?: true;
   folded?: readonly TastingAxis[];
   shown: Partial<Record<TastingAxis, Stop>>;

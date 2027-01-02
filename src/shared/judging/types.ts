@@ -83,6 +83,8 @@ export interface Revision {
 export interface Participant {
   id: string;
   partyId: string;
+  /** The same guest has one participant for each beer of a tasting. Joins them. */
+  guestId: string;
   receipt: number;
   isHost: number;
   firstSubmissionId: string;

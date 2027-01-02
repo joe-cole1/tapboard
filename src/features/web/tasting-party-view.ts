@@ -1,22 +1,31 @@
 import { TASTING_AXES, type TastingAxis } from "../../shared/story/flavor/recipe-flavor.ts";
-import type { PublicStoryService } from "../story/service.ts";
-import type { PartyAnswer } from "../../shared/tasting-parties/answers.ts";
+import { vocabulary } from "../story/flavor/server-catalog.ts";
+import type { PartyAnswer, PartyPredictions } from "../../shared/tasting-parties/answers.ts";
 import type { PartyGroup } from "../../shared/tasting-parties/comparison.ts";
-import type { PartyDrinkIdentity } from "../tasting-parties/service.ts";
-import { matchStyle, styleBar } from "../../shared/tasting/styles.ts";
+import { common } from "../../shared/tasting/answers.ts";
+import { matchStyle, styleBar, styleByCode } from "../../shared/tasting/styles.ts";
+import type { CasualForm } from "../../shared/web/party.ts";
+import type { WebRouteDependencies } from "./contracts.ts";
 
 type BeerStyle = NonNullable<ReturnType<typeof matchStyle>>;
 
-export function partyStyle(
-  story: PublicStoryService,
-  identity: PartyDrinkIdentity | null,
-  styleCode: string | null,
-) {
-  if (!identity || !styleCode) return undefined;
-  const presentation = story.getPartyDrink(identity);
-  const style = matchStyle(presentation?.style ?? null);
-  return style?.code === styleCode ? style : undefined;
+/** The style whose usual ranges belong to a beer: the host's choice, or the one its name says. */
+export function beverageStyle(
+  d: Pick<WebRouteDependencies, "beverageService" | "tastingService">,
+  beverageId: string | null,
+): BeerStyle | undefined {
+  if (beverageId === null) return undefined;
+  const { beverageType, style } = d.beverageService.getBeverage(beverageId).effectivePresentation;
+  if (beverageType !== "beer") return undefined;
+  return styleByCode(d.tastingService.styleOverride(beverageId)) ?? matchStyle(style);
 }
+
+/** The number of a beer in an address or a form. */
+export const beerPosition = (value: string | null | undefined) =>
+  value && /^(?:[1-9]|1[0-2])$/u.test(value) ? Number(value) : null;
+
+export const drinkFacts = (drink: { readonly style: string | null; readonly abv: number | null }) =>
+  [drink.style, drink.abv === null ? null : `${drink.abv}% ABV`].filter(Boolean).join(" · ");
 
 export function partyStyleRange(style: BeerStyle | undefined, axis: TastingAxis) {
   const range = style && styleBar(style, axis);
@@ -30,17 +39,42 @@ export function partyStyleRange(style: BeerStyle | undefined, axis: TastingAxis)
   };
 }
 
+/** The bars and words that a guest answers, with what they answered before. */
+export function answerForm(
+  axes: readonly TastingAxis[],
+  answer: PartyAnswer | undefined,
+  predictions: PartyPredictions | null,
+  style: BeerStyle | undefined,
+): Omit<CasualForm, "path" | "answerId"> {
+  const tinted = predictions?.words ?? [];
+  const suggestions = [...new Set([...tinted, ...common])];
+  return {
+    answered: !!answer,
+    bars: axes.map((key) => ({
+      key,
+      ...TASTING_AXES[key],
+      selected: answer?.stops[key],
+      shown: predictions?.stops[key],
+      style: partyStyleRange(style, key),
+    })),
+    suggestions,
+    picks: answer?.words ?? [],
+    tinted,
+    extra: vocabulary.filter((word) => !suggestions.includes(word)),
+    none: answer?.words?.length === 0,
+  };
+}
+
 export function comparisonBars(
   axes: readonly TastingAxis[],
   choices: PartyAnswer | null,
   group: PartyGroup | null,
   style: BeerStyle | undefined,
 ) {
-  return axes.flatMap((axis) => {
-    const choice = choices?.stops[axis];
-    const result = group?.bars[axis];
-    const range = partyStyleRange(style, axis);
-    if (choice === undefined && !result && !range) return [];
-    return [{ ...TASTING_AXES[axis], choice, result, style: range }];
-  });
+  return axes.map((axis) => ({
+    ...TASTING_AXES[axis],
+    choice: choices?.stops[axis],
+    result: group?.bars[axis],
+    style: partyStyleRange(style, axis),
+  }));
 }

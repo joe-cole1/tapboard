@@ -4,16 +4,23 @@ import type { DatabaseExecutor } from "../../infrastructure/database/connection.
 import { axes, otherAxes } from "../../shared/tasting/answers.ts";
 import { readAnswer, tally } from "../../shared/tasting-parties/answers.ts";
 import { groupComparison } from "../../shared/tasting-parties/comparison.ts";
-import { PartyRepository, type Party } from "../tasting-parties/repository.ts";
-import { type TastingPartyService, validPartyToken } from "../tasting-parties/service.ts";
+import {
+  PartyRepository,
+  type Party,
+  type TastingSettings,
+} from "../tasting-parties/repository.ts";
+import {
+  randomPartyToken,
+  type TastingPartyService,
+  validPartyToken,
+} from "../tasting-parties/service.ts";
 import { accessExpiry, judgingGuard, revealEligible, votingClosed } from "./lifecycle.ts";
 import {
   allocateParticipant,
   findParticipant,
   participantAccess,
-  redeemParticipant,
-  replaceRecovery,
   revokeParticipant,
+  sessionDigest,
   tokenDigest,
   type SubmitIdentity,
 } from "./participants.ts";
@@ -37,12 +44,24 @@ import type {
   Evaluation,
   JudgingSession,
   JudgingSnapshot,
+  Participant,
   PublishedMember,
 } from "../../shared/judging/types.ts";
 
 type Context = { party: Party; session: JudgingSession; at: string };
 type PartyStart = Parameters<TastingPartyService["start"]>[0];
 type Decision = "approved" | "rejected";
+type Guest = { ctx: Context; participant: Participant };
+
+/** What the host decided about one beer before saving the result. */
+export interface BeerResult {
+  readonly isLeftOut: boolean;
+  /** The step of each tied bar that the host changed. */
+  readonly ties: Readonly<Record<string, string>>;
+  readonly stillGreen: boolean;
+  /** The newer tasting that the host has seen. */
+  readonly newer: string | undefined;
+}
 
 export class PartyJudgingService {
   readonly #db: DatabaseExecutor;
@@ -89,7 +108,58 @@ export class PartyJudgingService {
     );
   }
 
-  /** Starts a casual tasting party, or a BJCP judging session when the snapshot has an entry. */
+  /** Starts a tasting of one or several beers under one link. Returns the first beer's party. */
+  startTasting(
+    id: string,
+    beers: readonly {
+      beverageId: string;
+      fillId: string | null;
+      snapshot: JudgingSnapshot;
+    }[],
+    settings: TastingSettings,
+    retentionDays: number | null,
+  ) {
+    return this.#db.withTransaction(() => {
+      const prior = this.#parties.get(id);
+      if (prior) {
+        if (!prior.isTasting || prior.beverageId !== beers[0]?.beverageId)
+          judgingConflict("Reload the page and start again.");
+        return id;
+      }
+      const linkCode = randomPartyToken();
+      const startedAt = this.#now();
+      for (const [index, { beverageId, fillId, snapshot }] of beers.entries()) {
+        const party = this.#casual.start({
+          ...settings,
+          id: index === 0 ? id : randomUUID(),
+          name: snapshot.name,
+          beverageId,
+          fillId,
+          participantVersion: 2,
+          linkCode,
+          position: index + 1,
+          at: startedAt,
+        });
+        this.#repo.insertSession({
+          partyId: party,
+          snapshot: { ...snapshot, evaluatedAt: this.#parties.get(party)!.startedAt },
+          blind: 0,
+          hostJudging: 0,
+          hostOverrideAt: null,
+          scoring: "disabled",
+          scoringClosedAt: null,
+          decision: "not_applicable",
+          retentionDays,
+          revokedAt: null,
+          consensus: null,
+          version: 0,
+        });
+      }
+      return id;
+    });
+  }
+
+  /** Starts a BJCP judging session. */
   start(
     input: PartyStart,
     snapshot: JudgingSnapshot,
@@ -97,39 +167,32 @@ export class PartyJudgingService {
     retentionDays: number | null,
   ) {
     return this.#db.withTransaction(() => {
-      if (this.#parties.get(input.id)) {
-        const party = this.#parties.get(input.id)!;
-        if (party.beverageId !== input.beverageId || party.participantVersion !== 2)
+      const prior = this.#parties.get(input.id);
+      if (prior) {
+        if (prior.beverageId !== input.beverageId || prior.participantVersion !== 2)
           judgingConflict("Reload the setup page and try again.");
-        return party.id;
+        return prior.id;
       }
-      const judged = !!snapshot.entry;
-      if (judged && this.openSession(input.beverageId, input.fillId))
+      if (this.openSession(input.beverageId, input.fillId))
         judgingConflict("This drink already has BJCP judging open.");
-      const blind = snapshot.blind && judged;
       const id = this.#casual.start({
         ...input,
         participantVersion: 2,
-        casual: !judged,
-        ...(judged
-          ? {
-              showBeer: input.showBeer && !blind,
-              showPredictions: false,
-              showGroupImmediately: false,
-              showStyle: false,
-            }
-          : {}),
+        casual: false,
+        showBeer: input.showBeer && !snapshot.blind,
+        showPredictions: false,
+        showGroupImmediately: false,
+        showStyle: false,
       });
-      const party = this.#parties.get(id)!;
       this.#repo.insertSession({
         partyId: id,
-        snapshot: { ...snapshot, evaluatedAt: party.startedAt, blind },
-        blind: Number(blind),
-        hostJudging: Number(hostJudging && judged),
+        snapshot: { ...snapshot, evaluatedAt: this.#parties.get(id)!.startedAt },
+        blind: Number(snapshot.blind),
+        hostJudging: Number(hostJudging),
         hostOverrideAt: null,
-        scoring: judged ? "open" : "disabled",
+        scoring: "open",
         scoringClosedAt: null,
-        decision: judged ? "pending" : "not_applicable",
+        decision: "pending",
         retentionDays,
         revokedAt: null,
         consensus: null,
@@ -147,10 +210,254 @@ export class PartyJudgingService {
     return this.#parties.get(id)?.participantVersion === 2;
   }
 
+  /** The link of a tasting, as opposed to one that has BJCP judging. */
+  isTasting(code: string) {
+    return validPartyToken(code) && !!this.#parties.byCode(code)?.isTasting;
+  }
+
+  isTastingId(id: string) {
+    return !!this.#parties.get(id)?.isTasting;
+  }
+
+  #beers(party: Party | undefined): Context[] {
+    if (!party?.isTasting) missingJudging();
+    return this.#parties.byLink(party.linkCode).map(({ id }) => this.#context(id));
+  }
+
+  #openTo(ctx: Context, credential: string | undefined) {
+    const participant = this.#guestParticipant(ctx, credential);
+    return participant ? [{ ctx, participant }] : [];
+  }
+
+  /** The guest's place at each beer of the link that they answered. */
+  #guestRows(ctx: Context, credential: string | undefined): Guest[] {
+    return ctx.party.isTasting
+      ? this.#beers(ctx.party).flatMap((beer) => this.#openTo(beer, credential))
+      : this.#openTo(ctx, credential);
+  }
+
+  /** What changes while guests answer, added up over the beers. */
+  #progress(beers: readonly Context[]): PartyStatus {
+    return {
+      open: beers.some(({ party }) => !party.endedAt),
+      count: beers.reduce(
+        (sum, { party }) => sum + (party.totals?.responses ?? this.#parties.count(party.id)),
+        0,
+      ),
+      version: beers.reduce((sum, { session }) => sum + session.version, 0),
+    };
+  }
+
+  /** What the group tastes: the saved result, or the answers so far if they are shown live. */
+  #groupOf({ party }: Context, hasFlavor: boolean) {
+    const isSaved = party.decision === "approved";
+    if (!hasFlavor || (party.decision ? !isSaved : !party.showGroupImmediately)) return null;
+    return groupComparison(
+      party.totals ?? tally(this.#parties.answers(party.id)),
+      party.beer ? axes : otherAxes,
+      isSaved,
+    );
+  }
+
+  /** What guests may know about a beer. Mystery wins over the host's settings. */
+  #beerView(ctx: Context) {
+    const { party, session } = ctx;
+    const shown = this.#visible(ctx);
+    return {
+      id: party.id,
+      position: party.position,
+      isOpen: !party.endedAt,
+      isSaved: party.decision === "approved",
+      /** Left out or expired, so there will be no result. */
+      isDropped: party.decision !== null && party.decision !== "approved",
+      count: shown.casualCount,
+      name: shown.identity ? session.snapshot.name : null,
+      beverageId: shown.identity ? party.beverageId : null,
+      styleOf: party.showStyle && !shown.mystery ? party.beverageId : null,
+      axes: party.beer ? axes : otherAxes,
+      hasFlavor: shown.flavor,
+    };
+  }
+
+  tasting(id: string) {
+    return this.#db.withTransaction(() => {
+      const beers = this.#beers(this.#parties.get(id));
+      const { party, session } = beers[0]!;
+      return {
+        ...this.#progress(beers),
+        linkCode: party.linkCode,
+        startedAt: party.startedAt,
+        isRevoked: !!session.revokedAt,
+        guests: this.#guests(beers).length,
+        /** What an ended beer was set to is history, so an open one speaks for the tasting. */
+        settings: (beers.find((beer) => !beer.party.endedAt) ?? beers[0]!).party,
+        beers: beers.map((ctx) => ({
+          party: ctx.party,
+          name: ctx.session.snapshot.name,
+          count: ctx.party.totals?.responses ?? this.#parties.count(ctx.party.id),
+          isMystery: this.#visible(ctx).mystery,
+          hidesFlavor: !this.#parties.allowsFlavor(ctx.party),
+        })),
+      };
+    });
+  }
+
+  tastingScreen(id: string, position: number | null) {
+    return this.#db.withTransaction(() => {
+      const beers = this.#beers(this.#parties.get(id));
+      const shown =
+        beers.find(({ party }) => party.position === position) ??
+        beers.find(({ party }) => !party.endedAt) ??
+        beers[0]!;
+      const beer = this.#beerView(shown);
+      return {
+        ...this.#progress(beers),
+        linkCode: shown.party.linkCode,
+        guests: this.#guests(beers).length,
+        isLive: shown.party.showGroupImmediately,
+        beers: beers.map((ctx) => this.#beerView(ctx)),
+        beer,
+        group: this.#groupOf(shown, beer.hasFlavor),
+      };
+    });
+  }
+
+  /** What a guest's phone shows: all beers, and one of them to answer or to compare. */
+  guestTasting(code: string, credential: string | undefined, position: number | null) {
+    return this.#db.withTransaction(() => {
+      const beers = this.#beers(this.#parties.byCode(code));
+      const rows = beers.flatMap((ctx) => this.#openTo(ctx, credential));
+      const answers = new Map(
+        rows.flatMap(({ ctx, participant }) => {
+          const answer = this.#parties.participantAnswer(participant.id);
+          return answer ? [[ctx.party.id, answer.choices] as const] : [];
+        }),
+      );
+      const current =
+        beers.find(({ party }) => party.position === position) ??
+        beers.find(({ party }) => !party.endedAt && !answers.has(party.id)) ??
+        beers.find(({ party }) => answers.has(party.id)) ??
+        beers[0]!;
+      const { party } = current;
+      const beer = this.#beerView(current);
+      const answer = answers.get(party.id);
+      const home =
+        rows.find(({ participant }) => participant.id === participant.guestId) ?? rows[0];
+      return {
+        blocked: !!(credential && rows.length === 0) || !!current.session.revokedAt,
+        /** Names this guest's drafts on the device. Empty before the first answer. */
+        draftOwner: home
+          ? (home.ctx.party.position === 1 ? "" : home.ctx.party.position + "-") +
+            home.participant.receipt
+          : null,
+        beers: beers.map((ctx) => ({
+          ...this.#beerView(ctx),
+          isAnswered: answers.has(ctx.party.id),
+        })),
+        beer,
+        answer,
+        predictions: beer.hasFlavor && party.showPredictions ? party.predictions : null,
+        isLive: party.showGroupImmediately && beer.hasFlavor,
+        // The group's answers must not sway a guest who has yet to taste this beer.
+        group: answer ? this.#groupOf(current, beer.hasFlavor) : null,
+      };
+    });
+  }
+
+  changeTasting(id: string, change: Partial<TastingSettings>) {
+    this.#db.withTransaction(() => {
+      const open = this.#beers(this.#parties.get(id)).filter(({ party }) => !party.endedAt);
+      if (!open.length) judgingConflict("This tasting has ended.");
+      for (const ctx of open) {
+        const { party } = ctx;
+        const next = { ...party, ...change };
+        // A result that was tasted with the range on keeps saying so after it is switched off.
+        if (party.showStyle && !next.showStyle) this.#repo.event(party.id, "style_shown", ctx.at);
+        this.#parties.change(party.id, next);
+        this.#save(ctx);
+      }
+    });
+  }
+
+  endTasting(id: string) {
+    this.#db.withTransaction(() => {
+      for (const { party } of this.#beers(this.#parties.get(id))) this.closeCasual(party.id);
+    });
+  }
+
+  /** Saves the result of every beer at once, or of none. */
+  saveTasting(id: string, results: ReadonlyMap<string, BeerResult>, expected: number) {
+    const changed = this.#db.withTransaction(() => {
+      const beers = this.#beers(this.#parties.get(id));
+      const progress = this.#progress(beers);
+      if (progress.open) judgingConflict("End the tasting first.");
+      if (progress.version !== expected)
+        judgingConflict("Someone changed this first. Check the result again, then save it.");
+      const beverages = new Set<string>();
+      // Two kegs of one beverage: the result of the one that ended first must not seem newer.
+      const byEnd = beers.toSorted((a, b) =>
+        (a.party.endedAt ?? "").localeCompare(b.party.endedAt ?? ""),
+      );
+      for (const ctx of byEnd) {
+        const { party } = ctx;
+        if (party.decision || !party.totals?.responses) continue;
+        const result = results.get(party.id);
+        if (!result) judgingConflict("Reload the page and check every beer.");
+        const decision = result.isLeftOut ? "rejected" : "approved";
+        const styleShown = this.#repo.events(party.id).some(({ kind }) => kind === "style_shown");
+        this.#casual.decide(
+          party.id,
+          decision,
+          result.isLeftOut ? {} : result.ties,
+          result.stillGreen,
+          result.newer,
+          false,
+          styleShown,
+        );
+        ctx.party = this.#parties.get(party.id)!;
+        this.#repo.event(party.id, "casual_" + decision, ctx.at);
+        this.#save(ctx);
+        if (this.#refreshCasualPublication(ctx)) beverages.add(party.beverageId);
+      }
+      return beverages;
+    });
+    for (const beverage of changed) this.#casual.publishTasting(beverage);
+  }
+
+  /** Everybody who answered, once, whichever beers they tasted. */
+  #guests(beers: readonly Context[]) {
+    const guests = new Map<
+      string,
+      { id: string; receipt: number; isHost: boolean; createdAt: string; revoked: boolean }
+    >();
+    for (const { party, session, at } of beers)
+      for (const row of this.#repo.partyParticipants(party.id)) {
+        const revoked =
+          !!row.revokedAt || !!session.revokedAt || !!(row.expiresAt && row.expiresAt <= at);
+        const known = guests.get(row.guestId);
+        if (known) known.revoked &&= revoked;
+        else
+          guests.set(row.guestId, {
+            id: row.id,
+            receipt: row.receipt,
+            isHost: !!row.isHost,
+            createdAt: row.createdAt,
+            revoked,
+          });
+      }
+    const list = [...guests.values()];
+    if (beers.length > 1)
+      list
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        .forEach((guest, index) => (guest.receipt = index + 1));
+    return list;
+  }
+
   /** What changes while guests answer, for a host's page to notice that it is behind. */
   status(id: string): PartyStatus {
     return this.#db.withTransaction(() => {
       if (!this.isUnifiedId(id)) return { ...this.#casual.status(id), version: null };
+      if (this.isTastingId(id)) return this.#progress(this.#beers(this.#parties.get(id)));
       const { party, session } = this.#context(id);
       return {
         open: !party.endedAt,
@@ -299,7 +606,10 @@ export class PartyJudgingService {
       casualCount,
       // Before tastings and judging were separate, a party could have both.
       hasCasual: session.scoring === "disabled" || !party.endedAt || casualCount > 0,
-      identity: mysteryAllowsIdentity && (session.blind ? final : party.showBeer),
+      // The names of a blind tasting appear with its result.
+      identity:
+        mysteryAllowsIdentity &&
+        (session.blind ? final : party.showBeer || (party.isTasting && final)),
       flavor: this.#parties.allowsFlavor(party),
     };
   }
@@ -374,7 +684,7 @@ export class PartyJudgingService {
         axes: shownAxes,
         predictions:
           !session.blind && shown.flavor && party.showPredictions ? party.predictions : null,
-        styleCode: !session.blind && shown.identity ? party.styleCode : null,
+        styleOf: !session.blind && shown.identity && party.showStyle ? party.beverageId : null,
         group,
         result: result && result.count >= 3 ? result : null,
         publicationVersion: shown.publication?.version ?? null,
@@ -389,12 +699,22 @@ export class PartyJudgingService {
     });
   }
 
-  submitCasual(code: string, identity: SubmitIdentity, fields: Readonly<Record<string, string>>) {
+  submitCasual(
+    code: string,
+    identity: SubmitIdentity,
+    fields: Readonly<Record<string, string>>,
+    position: number | null = null,
+  ) {
     return this.#db.withTransaction(() => {
-      const ctx = this.#byCode(code);
+      const first = this.#byCode(code);
+      const ctx =
+        position === null || !first.party.isTasting
+          ? first
+          : this.#beers(first.party).find(({ party }) => party.position === position);
+      if (!ctx) missingJudging();
       const answer = readAnswer(vocabulary, fields, ctx.party.beer ? axes : otherAxes);
       const available = () => {
-        if (ctx.party.endedAt) judgingConflict("Casual voting has closed. Your draft was kept.");
+        if (ctx.party.endedAt) judgingConflict("The host has closed voting. Your draft was kept.");
       };
       const allocated = allocateParticipant(
         this.#repo,
@@ -404,6 +724,7 @@ export class PartyJudgingService {
         judgingDigest({ casual: answer }),
         ctx.at,
         available,
+        this.#guestRows(ctx, identity.credential)[0]?.participant,
       );
       if (allocated.replayed) return allocated;
       available();
@@ -507,28 +828,47 @@ export class PartyJudgingService {
     return this.#db.withTransaction(() => {
       const p = this.#repo.recoveryParticipant(tokenDigest("recovery", raw));
       if (!p || p.isHost) missingJudging();
-      const ctx = this.#context(p.partyId);
-      if (!participantAccess(p, ctx.session, ctx.at, accessExpiry(ctx.party, ctx.session)))
-        missingJudging();
-      const token = redeemParticipant(this.#repo, p);
-      return { code: ctx.party.code, token };
+      const open = this.#repo.guestParticipants(p.guestId).flatMap((participant) => {
+        const ctx = this.#context(participant.partyId);
+        const { party, session, at } = ctx;
+        return participantAccess(participant, session, at, accessExpiry(party, session))
+          ? [{ ctx, participant }]
+          : [];
+      });
+      if (!open.length) missingJudging();
+      const token = randomPartyToken();
+      for (const { ctx, participant } of open)
+        this.#repo.credentials({
+          ...participant,
+          sessionDigest: sessionDigest(ctx.party, token),
+          initialBrowserDigest: null,
+        });
+      return { code: open[0]!.ctx.party.linkCode, token };
     });
   }
 
   switch(code: string, credential: string | undefined) {
     return this.#db.withTransaction(() => {
-      const ctx = this.#byCode(code);
-      const p = this.#guestParticipant(ctx, credential);
-      if (p) this.#repo.credentials({ ...p, sessionDigest: null, initialBrowserDigest: null });
+      for (const { participant } of this.#guestRows(this.#byCode(code), credential))
+        this.#repo.credentials({ ...participant, sessionDigest: null, initialBrowserDigest: null });
     });
   }
 
   newRecovery(code: string, credential: string | undefined) {
     return this.#db.withTransaction(() => {
-      const ctx = this.#byCode(code);
-      const p = this.#guestParticipant(ctx, credential);
-      if (!p) missingJudging();
-      return { receipt: p.receipt, recovery: replaceRecovery(this.#repo, p) };
+      const rows = this.#guestRows(this.#byCode(code), credential);
+      const first = rows[0];
+      if (!first) missingJudging();
+      const recovery = randomPartyToken();
+      const recoveryDigest = tokenDigest("recovery", recovery);
+      // Only the newest link works, whichever beer the earlier one came with.
+      for (const participant of this.#repo.guestParticipants(first.participant.guestId))
+        this.#repo.credentials({
+          ...participant,
+          recoveryDigest: participant.id === first.participant.id ? recoveryDigest : null,
+          initialBrowserDigest: null,
+        });
+      return { receipt: first.participant.receipt, recovery };
     });
   }
 
@@ -539,14 +879,8 @@ export class PartyJudgingService {
       const shown = this.#visible(ctx);
       const host = this.#hostSheet(ctx);
       const rows = guarded ? [] : this.#repo.partyEvaluations(id);
-      const participants = this.#repo
-        .partyParticipants(id)
-        .map(({ id, receipt, isHost, revokedAt, expiresAt }) => ({
-          id,
-          receipt,
-          isHost: !!isHost,
-          revoked: !!revokedAt || !!ctx.session.revokedAt || !!(expiresAt && expiresAt <= ctx.at),
-        }));
+      const beers = ctx.party.isTasting ? this.#beers(ctx.party) : [ctx];
+      const participants = this.#guests(beers);
       return {
         session: ctx.session,
         party: ctx.party,
@@ -572,7 +906,10 @@ export class PartyJudgingService {
           shown.flavor &&
           !shown.mystery &&
           (shown.publication?.result?.count ?? 0) >= 3,
-        events: this.#repo.events(id),
+        events: beers
+          .flatMap(({ party }) => this.#repo.events(party.id))
+          .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)),
+        beers: beers.length,
       };
     });
   }
@@ -631,7 +968,7 @@ export class PartyJudgingService {
       ctx.party.tastingId &&
       this.#parties.setTastingPublic(
         ctx.party.tastingId,
-        shown.flavor && (!ctx.session.blind || shown.final) && !shown.mystery,
+        ctx.party.isPublic && shown.flavor && (!ctx.session.blind || shown.final) && !shown.mystery,
       )
     );
   }
@@ -647,6 +984,8 @@ export class PartyJudgingService {
     let beverage: string | undefined;
     this.#db.withTransaction(() => {
       const ctx = this.#context(id);
+      if (ctx.party.isTasting)
+        judgingConflict("Save the result of all beers together, on the page of the tasting.");
       this.#version(ctx, expected);
       if (this.#repo.activeRound(id))
         judgingConflict("Finish the discussion before deciding results.");
@@ -692,7 +1031,10 @@ export class PartyJudgingService {
   }
 
   #version(ctx: Context, version: number) {
-    if (ctx.session.version !== version)
+    const current = ctx.party.isTasting
+      ? this.#progress(this.#beers(ctx.party)).version
+      : ctx.session.version;
+    if (current !== version)
       judgingConflict(
         "Someone changed this first. Review the refreshed information and try again.",
       );
@@ -784,7 +1126,7 @@ export class PartyJudgingService {
         }
         case "revoke":
           if (!command.confirm) judgingConflict("Confirm that access should be revoked.");
-          this.#revoke(ctx, command.participant, round);
+          this.#revokeGuests(ctx, command.participant, round);
           break;
         case "consensus":
           if (
@@ -1005,11 +1347,23 @@ export class PartyJudgingService {
     });
   }
 
-  #revoke(ctx: Context, person: string | null, round?: DiscussionRound) {
+  /** Takes access from one guest, or from everybody, at every beer of the tasting. */
+  #revokeGuests(ctx: Context, person: string | null, round?: DiscussionRound) {
+    const beers = ctx.party.isTasting ? this.#beers(ctx.party) : [ctx];
+    const chosen = person === null ? undefined : this.#repo.participant(person);
+    if (person !== null && !beers.some(({ party }) => party.id === chosen?.partyId))
+      missingJudging();
+    for (const beer of beers) {
+      const isHere = beer.party.id === ctx.party.id;
+      this.#revoke(isHere ? ctx : beer, chosen?.guestId ?? null, round);
+      if (!isHere) this.#save(beer);
+    }
+  }
+
+  #revoke(ctx: Context, guestId: string | null, round?: DiscussionRound) {
     const all = this.#repo.partyParticipants(ctx.party.id);
-    const selected = person === null ? all : all.filter(({ id }) => person === id);
-    if (person && !selected.length) missingJudging();
-    if (!person) ctx.session.revokedAt = ctx.at;
+    const selected = guestId === null ? all : all.filter((p) => p.guestId === guestId);
+    if (guestId === null) ctx.session.revokedAt = ctx.at;
     let panelChanged = false;
     for (const p of selected) {
       if (p.revokedAt || p.isHost) continue;

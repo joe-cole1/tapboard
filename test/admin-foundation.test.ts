@@ -137,10 +137,8 @@ void test("no change goes through without this session's token, and Activity nam
     assert.notEqual(storedRows(database, ["admin_sessions"]), before, path);
     const added = entries().slice(count);
     assert.ok(added.length > 0, path);
-    // A destination's change names Admin, without the session.
-    const expected = path.endsWith("/required") ? null : session;
     for (const entry of added)
-      assert.deepEqual([entry.actor, entry.session], ["admin", expected], path);
+      assert.deepEqual([entry.actor, entry.session], ["admin", session], path);
   }
 });
 

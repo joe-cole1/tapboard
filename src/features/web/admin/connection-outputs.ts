@@ -39,6 +39,7 @@ import type {
   ConnectionOutputsDependencies,
   RegisterConnectionOutputsDependencies,
 } from "../contracts.ts";
+import { actor } from "./context.ts";
 import { CONNECTIONS_PATH, connectionNotFound, connectionPath } from "./connection-presentation.ts";
 import { eventLabel } from "./connection-sentences.ts";
 import { targets, targetTicks, ticked } from "./connection-targets.ts";
@@ -252,10 +253,10 @@ function register(dependencies: RegisterConnectionOutputsDependencies, page: Out
     dependencies,
     path,
     ({ id = "" }) => `${connectionPath(id)}/${page.path}`,
-    (form, _context, { id = "" }) => {
+    (form, context, { id = "" }) => {
       const { config, revision } = findOutput(dependencies, id);
       requireRevision(form, revision);
-      dependencies.outboundService!.updateSettings(id, page.settings(form, config));
+      dependencies.outboundService!.updateSettings(id, page.settings(form, config), actor(context));
       return { path: connectionPath(id), notice: `${page.title} saved.` };
     },
     {

@@ -119,9 +119,12 @@ export function registerConnectionMutations(
       dependencies,
       `${CONNECTIONS_PATH}/new/${kind}`,
       `${CONNECTIONS_PATH}/new/${kind}`,
-      (form) => ({
+      (form, context) => ({
         path: connectionPath(
-          requireOutboundService(dependencies).create(destinationFromForm(form, kind)).id,
+          requireOutboundService(dependencies).create(
+            destinationFromForm(form, kind),
+            actor(context),
+          ).id,
         ),
         notice: "Connection added.",
       }),
@@ -206,17 +209,18 @@ export function registerConnectionMutations(
     },
   );
 
-  const saveSettings = (form: Form, params: Form): OutboundDestination => {
+  const saveSettings = (form: Form, context: AdminContext, params: Form): OutboundDestination => {
     const destination = destinationFor(params);
     return requireOutboundService(dependencies).updateSettings(
       destination.id,
       settingsFromForm(form, destination.transport),
+      actor(context),
     );
   };
   registerAutosave(dependencies, `${CONNECTIONS_PATH}/:id/settings`, pathFromParams, {
     validate: checkDestination,
-    handle: (form, _context, params) => {
-      const saved = saveSettings(autosaveFieldStrings(form, SETTINGS_FIELDS), params);
+    handle: (form, context, params) => {
+      const saved = saveSettings(autosaveFieldStrings(form, SETTINGS_FIELDS), context, params);
       return { revision: destinationRevision(saved) };
     },
     current: destinationRecord,
@@ -227,13 +231,14 @@ export function registerConnectionMutations(
     dependencies,
     `${CONNECTIONS_PATH}/:id/endpoint`,
     pathFromParams,
-    (form, _context, params) => {
+    (form, context, params) => {
       const url = requiredAddress(form, "Enter the new address.");
       const { id, transport } = destinationFor(params);
-      requireOutboundService(dependencies).changeEndpoint(id, {
-        url,
-        ...(transport === "mqtt" ? signInFromForm(form) : tokenFromForm(form)),
-      });
+      requireOutboundService(dependencies).changeEndpoint(
+        id,
+        { url, ...(transport === "mqtt" ? signInFromForm(form) : tokenFromForm(form)) },
+        actor(context),
+      );
     },
     {
       ...FORM,
@@ -248,10 +253,11 @@ export function registerConnectionMutations(
     dependencies,
     `${CONNECTIONS_PATH}/:id/headers`,
     pathFromParams,
-    (form, _context, params) => {
+    (form, context, params) => {
       requireOutboundService(dependencies).replaceHeaders(
         destinationFor(params).id,
         headersFromForm(form),
+        actor(context),
       );
     },
     {
@@ -282,7 +288,7 @@ export function registerConnectionMutations(
         validateSetBrewfatherSyncEnabledInput(enabled),
         actor(context),
       );
-    else requireOutboundService(dependencies).setEnabled(id, enabled);
+    else requireOutboundService(dependencies).setEnabled(id, enabled, actor(context));
   };
   registerAutosave(dependencies, `${CONNECTIONS_PATH}/:id/enabled`, pathFromParams, {
     validate: (form, params) => requireRevision(form, powerRecord(params).revision),
@@ -297,12 +303,20 @@ export function registerConnectionMutations(
     validationFields: validationFieldsFor(["enabled"]),
   });
 
-  const saveRequired = (form: Form, { id = "" }: Form): OutboundDestination =>
-    requireOutboundService(dependencies).setRequired(id, switchValue(form, "required", "Required"));
+  const saveRequired = (
+    form: Form,
+    context: AdminContext,
+    { id = "" }: Form,
+  ): OutboundDestination =>
+    requireOutboundService(dependencies).setRequired(
+      id,
+      switchValue(form, "required", "Required"),
+      actor(context),
+    );
   registerAutosave(dependencies, `${CONNECTIONS_PATH}/:id/required`, pathFromParams, {
     validate: checkDestination,
-    handle: (form, _context, params) => ({
-      revision: destinationRevision(saveRequired(form, params)),
+    handle: (form, context, params) => ({
+      revision: destinationRevision(saveRequired(form, context, params)),
     }),
     current: (params) => {
       const destination = destinationFor(params);
@@ -318,10 +332,10 @@ export function registerConnectionMutations(
     dependencies,
     `${CONNECTIONS_PATH}/:id/token`,
     pathFromParams,
-    (form, _context, { id = "" }) => {
+    (form, context, { id = "" }) => {
       const token = form.token ?? "";
       if (token === "") invalidForm("A replacement Home Assistant token is required.", "token");
-      requireOutboundService(dependencies).setToken(id, token);
+      requireOutboundService(dependencies).setToken(id, token, actor(context));
     },
     { ...FORM, notice: "Token replaced.", secrets: isSecretField },
   );
@@ -329,8 +343,8 @@ export function registerConnectionMutations(
     dependencies,
     `${CONNECTIONS_PATH}/:id/token/remove`,
     pathFromParams,
-    (_form, _context, { id = "" }) => {
-      requireOutboundService(dependencies).removeToken(id);
+    (_form, context, { id = "" }) => {
+      requireOutboundService(dependencies).removeToken(id, actor(context));
     },
     { notice: "Token removed. This connection is stopped until you save a new one." },
   );
@@ -338,11 +352,11 @@ export function registerConnectionMutations(
     dependencies,
     `${CONNECTIONS_PATH}/:id/header-secret`,
     pathFromParams,
-    (form, _context, { id = "" }) => {
+    (form, context, { id = "" }) => {
       const slot = (form.slot ?? "").trim();
       const secret = form.secret ?? "";
       if (slot === "" || secret === "") invalidForm("Enter the new value for the secret header.");
-      requireOutboundService(dependencies).setHeaderSecret(id, slot, secret);
+      requireOutboundService(dependencies).setHeaderSecret(id, slot, secret, actor(context));
     },
     { ...FORM, notice: "Secret header replaced.", secrets: isSecretField },
   );
@@ -350,10 +364,10 @@ export function registerConnectionMutations(
     dependencies,
     `${CONNECTIONS_PATH}/:id/header-secret/remove`,
     pathFromParams,
-    (form, _context, { id = "" }) => {
+    (form, context, { id = "" }) => {
       const slot = (form.slot ?? "").trim();
       if (slot === "") invalidForm("Choose a secret header.");
-      requireOutboundService(dependencies).removeHeaderSecret(id, slot);
+      requireOutboundService(dependencies).removeHeaderSecret(id, slot, actor(context));
     },
     {
       notice: "Secret header value removed. This connection is stopped until you save a new one.",
@@ -375,7 +389,7 @@ export function registerConnectionMutations(
         dependencies.maintenanceKeyService.remove(id, actor(context));
       else if (isTelemetrySource({ connectorId }))
         dependencies.telemetryService.disableSource(id, actor(context));
-      else requireOutboundService(dependencies).retire(id);
+      else requireOutboundService(dependencies).retire(id, actor(context));
       return { path: CONNECTIONS_PATH, notice: "Connection removed." };
     },
   );

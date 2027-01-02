@@ -4,28 +4,23 @@ import { redirect } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { hasFlavorProfileContent } from "../../../shared/story/profile.ts";
 import { TASTING_AXES } from "../../../shared/story/flavor/recipe-flavor.ts";
-import { axes, common, opening, otherAxes } from "../../../shared/tasting/answers.ts";
-import {
-  matchStyle,
-  styleBar,
-  styleByCode,
-  styleNumber,
-  styleRangeLine,
-} from "../../../shared/tasting/styles.ts";
-import { requireUuid, validationError } from "../../../shared/validation.ts";
+import type { PartyAnswer } from "../../../shared/tasting-parties/answers.ts";
+import { axes, opening, otherAxes } from "../../../shared/tasting/answers.ts";
+import { styleByCode, styleRangeLine } from "../../../shared/tasting/styles.ts";
+import { rejectUnknownKeys, requireUuid, validationError } from "../../../shared/validation.ts";
 import type {
   MovedView,
   SavedTastingView,
-  TasteFormView,
   TasteView,
 } from "../../../shared/web/admin-beverages.ts";
-import { vocabulary } from "../../story/flavor/server-catalog.ts";
+import { drinkGlass } from "../../story/vessels.ts";
 import type { WebRouteDependencies } from "../contracts.ts";
-import { styleChoice } from "./beverage-detail.ts";
+import { answerForm, beverageStyle, drinkFacts } from "../tasting-party-view.ts";
 import { checkBeverageRevision } from "./beverages.ts";
 import { messageLocation, requestUrl } from "./context.ts";
 import { flavorReason, wordReasons } from "./flavor-reasons.ts";
 import { registerAdminGet } from "./http.ts";
+import { isOn } from "./party-lists.ts";
 import { timestampLabel } from "./presentation.ts";
 import { sendAdminShell } from "./shell.ts";
 import { unitSystemOf } from "./units.ts";
@@ -37,12 +32,6 @@ const tapSuffix = (tap: number) => (tap ? "?tap=" + tap : "");
 function tapNumber(value: string) {
   if (value && !/^[1-9]\d{0,8}$/.test(value)) throw validationError("tap", "Invalid Tap number");
   return Number(value);
-}
-function switchValue(query: URLSearchParams, name: string) {
-  const value = query.get(name);
-  if (value === null) return undefined;
-  if (value === "0" || value === "1") return value === "1";
-  throw validationError(name, "Invalid tasting mode.");
 }
 function missing(): never {
   throw new ApplicationError({
@@ -92,116 +81,67 @@ export function registerTastings(d: WebRouteDependencies) {
         ),
       };
     const previous = editing === null ? undefined : latest;
-    const defaults = service.guidanceDefaults();
-    const start = switchValue(query, "start") === true;
-    const isPublic = previous?.isPublic ?? switchValue(query, "public") ?? true;
-    const recipeSwitch = switchValue(query, "recipe") ?? (start ? false : defaults.showRecipe);
-    const styleSwitch = switchValue(query, "style") ?? (start ? false : defaults.showStyle);
-    const showRecipe = beer && (previous !== undefined || recipeSwitch);
-    const matched = beer
-      ? (styleByCode(service.styleOverride(id)) ?? matchStyle(presentation.style))
-      : undefined;
-    const showStyle = styleSwitch && matched !== undefined;
-    const page = {
-      path,
-      name: presentation.name,
-      beer,
-      tap,
-      parent: tap
-        ? { label: "Tap " + tap, href: "/t/" + tap }
-        : { label: presentation.name, href: path + "/flavor" },
-      isPublic,
-      showRecipe,
-      showStyle,
-      styleHref: path + (detail.beverage.ownershipType === "custom" ? "" : "/presentation"),
-      styleName: presentation.style,
-    };
-    if (previous === undefined && !start)
-      return {
-        ...page,
-        step: "setup",
-        updatedAt: detail.beverage.updatedAt,
-        matched: matched ? { code: matched.code, name: matched.name } : null,
-        styleChoice: styleChoice(d, detail),
-      };
+    const settings = service.guidanceDefaults();
+    // A saved tasting is changed beside the recipe's estimates, which some of its bars may keep.
+    const showRecipe = beer && (previous !== undefined || settings.showRecipe);
+    const matched = beverageStyle(d, id);
+    const style = settings.showStyle ? matched : undefined;
 
     const { flavor: r } = d.storyService.getRecipeFlavor(detail);
-    const prefill = previous ?? (isPublic ? service.latestPublic(id) : latest);
-    const hidden = beer && !showRecipe;
-    const o = opening(r, beer, hidden, previous !== undefined, prefill, detail.sensoryOverrides);
+    const o = opening(r, beer, previous);
+    const shownAxes = beer ? axes : otherAxes;
+    const shown: PartyAnswer["stops"] = {};
+    for (const key of showRecipe ? shownAxes : []) {
+      const { stop } = r.axes[key];
+      if (stop !== null) shown[key] = stop;
+    }
     const taps = assignedTaps(id);
     const fillId = (
       taps.find((t) => t.tapNumber === tap) ?? (taps.length === 1 ? taps[0] : undefined)
     )?.activeAssignment?.fillId;
     const display = d.displayService.getSettings();
-    const picks = o.selectedWords ?? [];
-    const ranked = r.words.map((w) => w.word);
-    // The tasting's own form can turn the style on later, so it always gets the matched one.
-    const style = previous !== undefined || showStyle ? matched : undefined;
-    const bars = (beer ? axes : otherAxes).map((key): TasteFormView["bars"][number] => {
-      const { label, stops } = TASTING_AXES[key];
-      const range = style && styleBar(style, key);
-      return {
-        key,
-        label,
-        stops,
-        shown: (showRecipe ? o.shown[key] : undefined) ?? null,
-        selected: o.selected[key] ?? null,
-        skipped: previous !== undefined && !previous.axes[key],
-        reason: showRecipe ? flavorReason(key, r.axes[key], unitSystemOf(display)) : null,
-        style: range
-          ? {
-              first: range[0],
-              last: range[1],
-              sentence: range[2],
-              label:
-                range[0] === range[1]
-                  ? stops[range[0]]
-                  : stops[range[0]] + " to " + stops[range[1]],
-            }
-          : null,
-      };
-    });
+    const { answered: _answered, ...form } = answerForm(
+      shownAxes,
+      { stops: o.selected, words: o.selectedWords },
+      { stops: shown, words: showRecipe ? r.words.slice(0, 3).map(({ word }) => word) : [] },
+      style,
+    );
     const fields: Record<string, string> = {
       id: editing ?? randomUUID(),
       fill: (previous ? previous.fillId : fillId) ?? "",
       tap: tap ? String(tap) : "",
-      hidden: o.hidden ? "1" : "0",
-      public: isPublic ? "1" : "0",
+      hidden: previous ? "0" : "1",
       initial: o.selectedWords === null ? "" : o.selectedWords.join(",") || "none",
       top: o.top.join(","),
     };
-    if (previous) fields.revision = previous.updatedAt;
-    else if (!o.hidden) {
-      fields.prefillId = prefill?.id ?? "";
-      fields.prefillRevision = prefill?.updatedAt ?? "";
+    if (previous) {
+      fields.revision = previous.updatedAt;
+      for (const [key, stop] of Object.entries(o.shown)) fields["shown_" + key] = String(stop);
+      for (const [key, stop] of Object.entries(o.selected)) fields["initial_" + key] = String(stop);
     }
-    for (const { key, shown, selected } of bars) {
-      if (shown !== null) fields["shown_" + key] = String(shown);
-      if (selected !== null) fields["initial_" + key] = String(selected);
-    }
+    // Before the first answer, the page doesn't say what the host wants to find out.
+    const hasFacts = !beer || showRecipe || style !== undefined;
     return {
-      ...page,
-      // A blind form names no style, not even in what the page only reads.
-      styleName: o.hidden && !style ? null : presentation.style,
-      step: "form",
+      path,
+      name: presentation.name,
+      glass: drinkGlass(presentation),
+      tap,
+      parent: tap
+        ? { label: "Tap " + tap, href: "/t/" + tap }
+        : { label: presentation.name, href: path + "/flavor" },
       editing,
-      restartHref:
-        path +
-        "/taste?" +
-        new URLSearchParams({
-          ...(tap ? { tap: String(tap) } : {}),
-          recipe: showRecipe ? "1" : "0",
-          style: showStyle ? "1" : "0",
-          public: isPublic ? "1" : "0",
-        }).toString(),
-      hidden: o.hidden,
-      facts: {
-        abv:
-          (style || showRecipe || !beer) && presentation.abv !== null
-            ? styleNumber(presentation.abv)
-            : null,
-        ibu: showRecipe && presentation.ibu !== null ? styleNumber(presentation.ibu) : null,
+      facts: hasFacts ? drinkFacts(presentation) : "",
+      guidance: beer
+        ? {
+            // Only that there is one: naming it would already be a hint.
+            hasStyle: matched !== undefined,
+            styleHref: path + (detail.beverage.ownershipType === "custom" ? "" : "/presentation"),
+          }
+        : null,
+      settings: {
+        bjcp: settings.showStyle && matched !== undefined,
+        predictions: showRecipe,
+        public: previous?.isPublic ?? settings.isPublic,
       },
       style: style
         ? {
@@ -209,25 +149,35 @@ export function registerTastings(d: WebRouteDependencies) {
             name: style.name,
             source: style.source,
             summary: styleRangeLine(style, presentation, showRecipe),
-            words: showRecipe ? style.words : [],
           }
         : null,
       previous:
-        previous === undefined && prefill
-          ? timestampLabel(prefill.tastedAt, display.timeZone)
-          : null,
+        previous === undefined && latest ? timestampLabel(latest.tastedAt, display.timeZone) : null,
       fields,
-      bars,
-      fold: service.count() >= 3,
-      suggestions: o.hidden ? common : ranked,
-      moreSuggestions: o.hidden ? [] : [...new Set([...r.unknownDoseWords, ...picks])],
-      vocabulary,
-      picks,
-      none: o.selectedWords?.length === 0,
-      tinted: showRecipe ? ranked.slice(0, 5) : [],
-      top: o.top,
-      reasons: showRecipe ? wordReasons(r.words) : [],
-      showGreen: beer && (o.hidden || (o.shown.hopAroma ?? 0) >= 3 || !!previous?.stillGreen),
+      form,
+      unanswered: previous
+        ? Object.fromEntries(
+            shownAxes.map((key) => {
+              const stop = previous.axes[key] && o.shown[key];
+              return [
+                key,
+                stop === undefined ? "Not answered" : TASTING_AXES[key].stops[stop] + " (recipe)",
+              ];
+            }),
+          )
+        : {},
+      reasons: showRecipe
+        ? [
+            ...shownAxes.map(
+              (key) =>
+                TASTING_AXES[key].label +
+                ": " +
+                flavorReason(key, r.axes[key], unitSystemOf(display)),
+            ),
+            ...wordReasons(r.words),
+          ]
+        : [],
+      hasGreen: beer,
       green: !!previous?.stillGreen,
       note: previous?.note ?? null,
     };
@@ -245,19 +195,22 @@ export function registerTastings(d: WebRouteDependencies) {
   registerView(d, `/api${root}/view/taste`, (params, request) => tasteView(params.id!, request));
   registerFormAction(
     d,
+    root + "/taste/settings",
+    (params) => base(params.id!) + "/taste",
+    (form) => {
+      rejectUnknownKeys(form, ["_csrf", "bjcp", "predictions", "public"]);
+      service.changeGuidanceDefaults({
+        ...(form.bjcp === undefined ? {} : { showStyle: isOn(form, "bjcp") }),
+        ...(form.predictions === undefined ? {} : { showRecipe: isOn(form, "predictions") }),
+        ...(form.public === undefined ? {} : { isPublic: isOn(form, "public") }),
+      });
+    },
+  );
+  registerFormAction(
+    d,
     root + "/tasting-style",
     (params, form) => {
-      const path = base(params.id!);
-      if (form.returnTo === "taste") {
-        const query = new URLSearchParams();
-        if (form.tap && /^[1-9]\d{0,8}$/.test(form.tap)) query.set("tap", form.tap);
-        if (form.showRecipe === "0" || form.showRecipe === "1")
-          query.set("recipe", form.showRecipe);
-        if (form.showStyle === "0" || form.showStyle === "1") query.set("style", form.showStyle);
-        if (form.public === "0" || form.public === "1") query.set("public", form.public);
-        return path + "/taste" + (query.size ? "?" + query.toString() : "");
-      }
-      return path + (form.returnTo === "presentation" ? "/presentation" : "");
+      return base(params.id!) + (form.returnTo === "presentation" ? "/presentation" : "");
     },
     (form, _context, params) => {
       const id = requireUuid(params.id, "id");

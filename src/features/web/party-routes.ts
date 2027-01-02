@@ -8,7 +8,6 @@ import { validateMutationOrigin } from "../../infrastructure/http/security/origi
 import { isApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
 import { displayStylesheetHref } from "../display/palette.ts";
-import { TASTING_AXES } from "../../shared/story/flavor/recipe-flavor.ts";
 import { readAnswer, type PartyAnswer } from "../../shared/tasting-parties/answers.ts";
 import {
   randomPartyToken,
@@ -16,13 +15,12 @@ import {
   validPartyToken,
   type TastingPartyService,
 } from "../tasting-parties/service.ts";
-import { common } from "../../shared/tasting/answers.ts";
 import type { CasualPage, GuestRefusal, GuestReply } from "../../shared/web/party.ts";
 import { readGuestForm, registerGuestForm } from "./guest-forms.ts";
 import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
 import { requestUrl } from "./admin/context.ts";
-import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
+import { answerForm, beverageStyle, comparisonBars } from "./tasting-party-view.ts";
 
 type Dependencies = Pick<
   WebRouteDependencies,
@@ -34,6 +32,8 @@ type Dependencies = Pick<
   | "logger"
   | "displayService"
   | "storyService"
+  | "beverageService"
+  | "tastingService"
   | "tastingPartyService"
   | "partyJudgingService"
 >;
@@ -44,10 +44,10 @@ const feedback = {
   invalid: "Check your answers and try again.",
   words: "Choose up to three flavor words or choose None of these.",
   empty: "Answer at least one bar or choose a flavor word.",
-  full: "This tasting party has reached its answer limit.",
-  origin: "Open the original party link and try again.",
+  full: "This tasting has reached its answer limit.",
+  origin: "Open the original link and try again.",
   unavailable: "Your answer could not be saved. Try again.",
-  answer_id: "Open the party link again to start an answer in this browser.",
+  answer_id: "Open the link again to start an answer in this browser.",
 };
 
 function partyCookies(request: IncomingMessage) {
@@ -112,7 +112,7 @@ export function registerPartyRoutes(
   function showForm(response: ServerResponse, path: string, view: OpenView, livePosition: string) {
     const identity = view.identity && d.storyService.getPartyDrink(view.identity);
     if (view.identity && !identity)
-      return showPartyPage(d, response, 200, "This tasting party has ended");
+      return showPartyPage(d, response, 200, "This tasting has ended");
     const facts =
       identity && view.predictions
         ? [
@@ -121,35 +121,19 @@ export function registerPartyRoutes(
             identity.ibu === null ? null : `${identity.ibu} IBU`,
           ].filter(Boolean)
         : [];
-    const style = partyStyle(d.storyService, view.identity, view.styleCode);
-    const tinted = view.predictions?.words ?? [];
-    const suggestions = [...new Set([...tinted, ...common])];
-    const shown = view.answer;
+    const style = beverageStyle(d, view.styleOf);
     showPartyPage(
       d,
       response,
       200,
-      identity?.beverageName || "Tasting party",
+      identity?.beverageName || "Tasting",
       {
-        predictions: view.predictions !== null,
+        facts: facts.join(" · "),
         style: style && { name: style.name, source: style.source },
         form: {
+          ...answerForm(view.axes, view.answer?.choices, view.predictions, style),
           path,
-          facts,
-          answered: !!view.answer,
-          answerId: shown?.id ?? randomUUID(),
-          bars: view.axes.map((key) => ({
-            key,
-            ...TASTING_AXES[key],
-            selected: shown?.choices.stops[key],
-            shown: view.predictions?.stops[key],
-            style: partyStyleRange(style, key),
-          })),
-          suggestions,
-          picks: shown?.choices.words ?? [],
-          tinted,
-          extra: vocabulary.filter((word) => !suggestions.includes(word)),
-          none: shown?.choices.words?.length === 0,
+          answerId: view.answer?.id ?? randomUUID(),
         },
       },
       livePosition,
@@ -165,10 +149,10 @@ export function registerPartyRoutes(
   ): CasualPage {
     const path = "/party/" + code;
     const result = d.tastingPartyService.comparison(code, token, receipt);
-    if (!result) return { title: "This tasting party has ended" };
+    if (!result) return { title: "This tasting has ended" };
     if (result.receipt !== receipt)
       setCookie(response, path, receiptCookieName, result.receipt, RECEIPT_MAX_AGE_SECONDS);
-    const style = partyStyle(d.storyService, result.identity, result.styleCode);
+    const style = beverageStyle(d, result.styleOf);
     return {
       title: "Answer saved",
       editHref: result.phase === "voting" ? path + "?edit=1" : null,
@@ -189,9 +173,7 @@ export function registerPartyRoutes(
     sendJson(response, status, { ...body });
   }
 
-  d.router.get("/party", (_request, response) =>
-    showPartyPage(d, response, 404, "Party link not found"),
-  );
+  d.router.get("/party", (_request, response) => showPartyPage(d, response, 404, "Link not found"));
   d.router.get("/party/:code", (request, response, { code }) => {
     setPartyHeaders(response);
     const livePosition = d.liveUpdates.position();
@@ -206,19 +188,19 @@ export function registerPartyRoutes(
       if (d.partyJudgingService.isUnified(code!)) return unified(request, response, code!);
       const { token, receipt } = partyCookies(request);
       const view = d.tastingPartyService.guest(code!, token);
-      if (view.state === "unknown") return present(404, "Party link not found");
+      if (view.state === "unknown") return present(404, "Link not found");
       const path = "/party/" + code;
       const editing = requestUrl(request).searchParams.get("edit") === "1";
       if (view.state !== "open" || (view.answer && !editing)) {
         const { title, ...page } = results(response, code!, token, receipt);
         return present(200, title, page);
       }
-      if (wantsJson) return present(200, "Tasting party");
+      if (wantsJson) return present(200, "Tasting");
       if (!token) offerCookie(response, path);
       showForm(response, path, view, livePosition);
     } catch {
       if (response.headersSent) response.destroy();
-      else present(500, "Tasting party unavailable");
+      else present(500, "Tasting unavailable");
     }
   });
   registerGuestForm(d, "/party/:code", async (request, response, { code }) => {
@@ -231,7 +213,7 @@ export function registerPartyRoutes(
           ...(party ? { current: { page: "party", party } } : {}),
         },
       });
-    if (!validPartyToken(code)) return refuse(404, "not_found", "Party link not found");
+    if (!validPartyToken(code)) return refuse(404, "not_found", "Link not found");
     const path = "/party/" + code;
     if (!validateMutationOrigin(request.headers.origin, d.canonicalOrigin))
       return refuse(403, "origin", feedback.origin);

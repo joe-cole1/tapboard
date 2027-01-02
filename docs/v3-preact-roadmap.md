@@ -37,7 +37,7 @@ If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
 | **PR 4.7** | Guest Scripts & Last Eta Pages                 | `refactor/preact-admin` | Guest tasting and judging forms as JSON at the same addresses and in Preact, the BJCP print sheet in Preact (loaded on demand), a plain not-found page without Eta or a script, both soak items, Insights hidden, and the tests of old form posts moved to the JSON actions                                                                                                                                                                                                                                                                                                        | Implemented in PR 4.7        |
 | **QC**     | Review of the whole branch against `main`      | `refactor/preact-admin` | Report-only review of PR 0–4.7 in five passes: foundation and security, data and contracts, public and guest pages, Admin, completeness and tests. 32 findings are fixed, 6 stay as they are, and the [decisions](#owner-decisions-made-for-the-qc) are recorded                                                                                                                                                                                                                                                                                                                   | Implemented in the QC PR     |
 | **PR 5**   | Deletion, then test clean-up                   | `refactor/preact-admin` | Part A deletes the old templates, scripts and form posts, with no change in behavior ([what was deleted](#pr-5-what-was-deleted)). Part B makes the tests faster without losing a rule: fewer waits, no test twice, real services in place of fakes, and three parts side by side in CI                                                                                                                                                                                                                                                                                            | Implemented in PR 5          |
-| **Ship**   | Cutover & Release `v3.0.0`                     | `main`                  | Section 5: merge of `main`, upgrade rehearsal on sample data, merge into `main` as `3.0.0`, release, empty database on the VPS                                                                                                                                                                                                                                                                                                                                                                                                                                                     | In the release PR            |
+| **Ship**   | Cutover & Release `v3.0.0`                     | `main`                  | Section 5: merge of `main`, upgrade rehearsal on sample data, merge into `main` as `3.0.0`, release, empty database on the VPS                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Released on 2027-01-02       |
 
 ### PR 4.2 Review Follow-Ups
 
@@ -229,16 +229,15 @@ The operator ran the finished branch and decided on 2027-01-02 to release `v3.0.
 2. **Merge into `main`** as one commit with version `3.0.0`. It includes the last changes of `main`.
 3. **Release** with the [release workflow](development.md#releases), which tests the image on amd64 and arm64. Write the release notes by hand, because the titles of the rebuild say nothing to the person who runs Tapboard. From then on the workflow refuses every lower version, so a repaired `1.2.1` would have to be [built by hand](operations.md#build-it-yourself).
 4. **Empty database on the VPS:**
-   - Stop `1.2.0`. In `compose.yaml`, set the new version in the `image:` line and give the volume a new name, with `name: tapboard-data-v3` under `tapboard-data:` in the `volumes:` section at the end. Then run `docker compose pull` and `docker compose up -d`.
-   - The volume of `1.2.0` stays untouched and is the way back. Never use `down --volumes`.
+   - `3.0.0` runs as its own stack with its own volume, so `1.2.0` and its volume stay untouched and are the way back. Never use `down --volumes`.
    - [Set the PIN](operations.md#initialize-and-update), then set up the Taps, Kegs, Beverages and connections again. Devices need their new keys. NFC tags keep working for the same Tap and Keg numbers.
    - Reload each screen once by hand, because the pages of `v1.2.0` don't notice an update: the wall tablet, the TV and every open phone. Later updates reload by themselves when the browser files changed.
 
 **Rollback on the VPS.** It brings back `1.2.0` with the data it had. What `3.0.0` recorded stays in its own volume.
 
-1. Stop the container: `docker compose stop tapboard`.
-2. In `compose.yaml`, set the `image:` line back to `ghcr.io/joe-cole1/tapboard:1.2.0` and remove the line `name: tapboard-data-v3`.
-3. Run `docker compose up -d`, and not `start`, which would bring back the version that ran before. Confirm that `GET /healthz` returns `200`, and reload each screen.
+1. Stop the stack of `3.0.0`.
+2. Start the stack of `1.2.0` if it is stopped, and lead the screens to it.
+3. Confirm that `GET /healthz` returns `200`, and reload each screen.
 
 Other installations [upgrade in place](operations.md#update), and go back with their [backup](operations.md#go-back).
 

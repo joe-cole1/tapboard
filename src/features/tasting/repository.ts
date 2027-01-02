@@ -74,16 +74,20 @@ export class TastingRepository {
   }
   guidanceDefaults(): TastingGuidance {
     const row = this.#db
-      .prepare<[], { show_recipe: number; show_style: number }>(
-        "SELECT show_recipe, show_style FROM tasting_settings WHERE id=1",
+      .prepare<[], { show_recipe: number; show_style: number; is_public: number }>(
+        "SELECT show_recipe, show_style, is_public FROM tasting_settings WHERE id=1",
       )
       .get()!;
-    return { showRecipe: row.show_recipe === 1, showStyle: row.show_style === 1 };
+    return {
+      showRecipe: row.show_recipe === 1,
+      showStyle: row.show_style === 1,
+      isPublic: row.is_public === 1,
+    };
   }
   updateGuidanceDefaults(defaults: TastingGuidance) {
     this.#db
-      .prepare("UPDATE tasting_settings SET show_recipe=?, show_style=? WHERE id=1")
-      .run(Number(defaults.showRecipe), Number(defaults.showStyle));
+      .prepare("UPDATE tasting_settings SET show_recipe=?, show_style=?, is_public=? WHERE id=1")
+      .run(Number(defaults.showRecipe), Number(defaults.showStyle), Number(defaults.isPublic));
   }
   styleOverride(beverageId: string) {
     return (

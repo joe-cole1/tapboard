@@ -22,7 +22,7 @@ import { act, addConnection, addKey, saveConnection } from "./fixtures/connectio
 import { kegList, kegRoom, newFilledKeg } from "./fixtures/keg-room-views.ts";
 import { NOT_ON_SCREEN } from "./fixtures/screen-words.ts";
 import { adminViewPath } from "./fixtures/admin-views.ts";
-import { beverageList, beverageTab, tasteForm } from "./fixtures/beverage-views.ts";
+import { beverageList, beverageTab } from "./fixtures/beverage-views.ts";
 import { newTap, tapList, tapTab } from "./fixtures/tap-views.ts";
 
 /** What a Preact page's JSON puts on screen: its words, not its ids, addresses and codes. */
@@ -477,14 +477,14 @@ void test("Overview says a reading is old instead of claiming the keg is low", a
   );
 });
 
-void test("Flavor selects legacy values on the five-stop scale without changing storage", async (context) => {
+void test("Flavor shows legacy values on the five-stop scale without changing storage", async (context) => {
   const database = openDatabase(":memory:");
   const room = await taproom(context, database);
   const beverages = createBeverageService(database);
   const id = room.porter.beverage.id;
   beverages.updateSensoryOverrides(id, { bitterness: 7.3 });
-  const form = await tasteForm(room.admin, `/admin/beverages/${id}/taste?start=1&recipe=1`);
-  assert.equal(form.bars.find(({ key }) => key === "bitterness")?.selected, 3);
+  const { profile } = await beverageTab(room.admin, id, "flavor");
+  assert.equal(profile?.axes.find(({ key }) => key === "bitterness")?.stop, 3);
   assert.equal(beverages.getBeverage(id).sensoryOverrides?.bitterness, 7.3);
 });
 

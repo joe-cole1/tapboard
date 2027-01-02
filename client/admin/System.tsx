@@ -115,7 +115,7 @@ function Settings({
   revision: pageRevision,
   ...page
 }: FormBindings & { view: SystemView; isSimulation: boolean }) {
-  const { calculation, tasting, guestRetention, units, sessions } = view;
+  const { calculation, guestRetention, units, sessions } = view;
   return (
     <>
       <Breadcrumb title="System" parents={[HARDWARE]} />
@@ -127,6 +127,12 @@ function Settings({
         <p class="muted">
           These settings and numbers belong to the Simulation. Sign-in is shared with your real
           taproom.
+        </p>
+      )}
+      {view.isInsecure && (
+        <p class="warning">
+          Guests reach Tapboard over HTTP. Anyone who can watch the network can read what a phone
+          sends, including the link that reopens a guest’s answers. Use HTTPS if you can.
         </p>
       )}
       <Section
@@ -193,21 +199,7 @@ function Settings({
           <AdminLink href="/admin/taps">Taps</AdminLink>.
         </p>
       </Section>
-      <Section
-        id="system-tasting"
-        title="Tasting defaults"
-        intro="Starting switch positions when you open the tasting setup screen for a beer."
-      >
-        <Saved {...page} name="tasting" revision={tasting.revision} label="Save tasting defaults">
-          <Toggle name="recipe" checked={tasting.recipe}>
-            Show engine predictions by default
-          </Toggle>
-          <Toggle name="style" checked={tasting.style}>
-            Show BJCP style by default
-          </Toggle>
-        </Saved>
-      </Section>
-      <Section id="system-guest-retention" title="Tasting party guest access">
+      <Section id="system-guest-retention" title="Guest access to results">
         <Saved
           {...page}
           name="guest-retention"
@@ -215,8 +207,8 @@ function Settings({
           label="Save guest access default"
         >
           <Field
-            label="Guest access duration for new parties (days)"
-            help="Counted from voting closure. Leave empty to allow access until revoked. A party can override this default."
+            label="Days that guests can open their results"
+            help="Counted from the end of a tasting or judging session. Leave empty for no limit. Each one can choose its own."
           >
             <input
               type="number"

@@ -417,6 +417,37 @@ void test("Home Assistant's address, token and headers are saved, and shown nowh
   );
 });
 
+void test("Activity says which session changed a webhook or Home Assistant", async (context) => {
+  const database = openDatabase(":memory:");
+  const admin = await adminApp(context, database, { secretKey: SECRET_KEY });
+  const session = database.prepare<[], { id: string }>("SELECT id FROM admin_sessions").get()!.id;
+  const hook = await addConnection(admin, "webhook", {
+    label: "Hook",
+    webhookUrl: "https://receiver.invalid/hook",
+  });
+  const home = await addConnection(admin, "home-assistant", {
+    label: "House",
+    baseUrl: "http://house.invalid",
+    token: "PRIVATE-TOKEN",
+  });
+  await admin.post(`${home}/token`, { token: "OTHER-TOKEN" });
+  await saveConnection(admin, home, "settings", { label: "Cabin" });
+  await admin.post(`${hook}/remove`, {});
+  const changes = database
+    .prepare<[], { change: string; session: string | null }>(
+      `SELECT json_extract(details_json, '$.change') AS change, session_id AS session FROM activity_log
+       WHERE entity_type = 'outbound_destination' AND action = 'configuration_changed' ORDER BY rowid`,
+    )
+    .all();
+  assert.deepEqual(
+    changes,
+    ["created", "created", "token_configured", "metadata", "retired"].map((change) => ({
+      change,
+      session,
+    })),
+  );
+});
+
 void test("a webhook is added turned off, and a refused one says so without its secrets", async (context) => {
   const { admin, secrets, kept } = await receiver(context);
   for (const [kind, values, isPrivate] of [

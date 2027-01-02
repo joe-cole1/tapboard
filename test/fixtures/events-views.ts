@@ -5,14 +5,19 @@ import type {
   SoloSheetView,
   SoloStartView,
 } from "../../src/shared/web/admin-judging.ts";
-import type { EventListView } from "../../src/shared/web/admin-events.ts";
+import type { EventListView, TastingListView } from "../../src/shared/web/admin-events.ts";
 import type {
   PartyPresentationView,
   PartyStartView,
   PartyView,
+  TastingHostView,
+  TastingScreenView,
+  TastingStartView,
 } from "../../src/shared/web/admin-parties.ts";
+import type { TastingPage } from "../../src/shared/web/party.ts";
 import type { MysteryTapsView, TapWarsView } from "../../src/shared/web/admin-tap-wars.ts";
 import type { adminApp } from "./admin-app.ts";
+import { publicBootstrap } from "./public-bootstrap.ts";
 
 type Admin = Pick<Awaited<ReturnType<typeof adminApp>>, "get">;
 
@@ -44,9 +49,31 @@ export const tapWars = (admin: Admin, query = "") =>
   read<TapWarsView>(admin, `/admin/tap-wars${query}`);
 export const mysteryTaps = (admin: Admin) => read<MysteryTapsView>(admin, "/admin/mystery-taps");
 export const eventList = (admin: Admin, path: string) => read<EventListView>(admin, path);
-/** `query` starts with the beverage's ID. */
-export const partyStart = (admin: Admin, query: string) =>
-  read<PartyStartView>(admin, `/admin/tasting-parties?beverage=${query}`);
+export const tastingList = (admin: Admin, path: string) => read<TastingListView>(admin, path);
+export const tastingStart = (admin: Admin) =>
+  read<TastingStartView>(admin, "/admin/tasting-parties");
+export const judgingStart = (admin: Admin, beverage: string) =>
+  read<PartyStartView>(admin, `/admin/tasting-parties?beverage=${beverage}&structured=1`);
+/** `path` is the tasting's own address, which each of its beers has. */
+export const tastingHost = (admin: Admin, path: string) => read<TastingHostView>(admin, path);
+export const tastingScreen = (admin: Admin, path: string, beer?: number) =>
+  read<TastingScreenView>(
+    admin,
+    `${path}/presentation${beer === undefined ? "" : `?beer=${beer}`}`,
+  );
+/** What a guest's phone gets when it opens `link`. */
+export async function guestPage(
+  admin: Pick<Awaited<ReturnType<typeof adminApp>>, "request">,
+  link: string,
+  headers: Record<string, string> = {},
+): Promise<TastingPage> {
+  const { pathname, search } = new URL(link, "http://127.0.0.1:3000");
+  const { data } = publicBootstrap(
+    (await admin.request("GET", pathname + search, { headers })).body,
+  );
+  if (data.page !== "tasting") throw new Error(`This is a ${data.page} page.`);
+  return data.party;
+}
 export const partyPage = (admin: Admin, path: string) => read<PartyView>(admin, path);
 export const partyPresentation = (admin: Admin, path: string) =>
   read<PartyPresentationView>(admin, `${path}/presentation`);

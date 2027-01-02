@@ -18,7 +18,7 @@ import { SignalService } from "../src/features/signals/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createLogger } from "../src/infrastructure/logging.ts";
-import type { CalibrationView, TasteSetupView } from "../src/shared/web/admin-beverages.ts";
+import type { CalibrationView, TasteView } from "../src/shared/web/admin-beverages.ts";
 import type {
   ConnectionsView,
   ConnectionView,
@@ -422,7 +422,8 @@ void test("Simulation supplies style-only calibration evidence and a private Por
   const view = async <T>(path: string) =>
     (await (await h.request(beverageViewPath(path)!)).json()) as T;
   const { bars } = await view<CalibrationView>("/admin/beverages/calibration");
-  assert.equal(bars.find(({ label }) => label === "Body")?.styleOnly, 1);
+  // One solo tasting, and the group tasting that had the style range on.
+  assert.equal(bars.find(({ label }) => label === "Body")?.styleOnly, 2);
   for (const tap of [3, 7]) {
     const tag = (await (
       await h.request("/api/admin/tags/tap/" + tap)
@@ -431,11 +432,8 @@ void test("Simulation supplies style-only calibration evidence and a private Por
       href?.includes("/taste?tap="),
     )?.href;
     assert.ok(link);
-    const taste = await view<TasteSetupView>(link + "&style=1");
-    if (tap === 3) {
-      assert.equal(taste.styleChoice?.selected, "20A");
-      assert.deepEqual(taste.matched, { code: "20A", name: "American Porter" });
-    } else assert.deepEqual([taste.matched, taste.showStyle], [null, false]);
+    const taste = await view<TasteView>(link);
+    assert.equal(taste.guidance?.hasStyle, tap === 3);
   }
 });
 
