@@ -113,7 +113,7 @@ void test("a save from an outdated page changes nothing, on every form of a dest
       assert.deepEqual(error.current.staticHeaders, [{ name: "X-Kept", value: "yes" }], action);
       assert.deepEqual(error.current.secretHeaders, ["X-Key"], action);
     }
-    assert.equal(refused.raw.includes("PRIVATE") || refused.raw.includes(ENDPOINT), false, action);
+    assert.doesNotMatch(refused.raw, /PRIVATE|private-path-sentinel/u, action);
   }
   const { name, power, destination } = await connectionPage(admin, page);
   assert.deepEqual(

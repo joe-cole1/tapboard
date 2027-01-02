@@ -105,7 +105,7 @@ void test("no page the server writes holds an inline style or script of its own"
     ];
     for (const html of documents) {
       assert.doesNotMatch(html, /<style|\sstyle=|\son[a-z]+=/iu);
-      for (const [, attributes] of html.matchAll(/<script([^>]*)>/gu))
+      for (const [, attributes] of html.matchAll(/<script([^>]*)>/giu))
         assert.match(attributes!, / src="\/assets\/|type="application\/json"/u);
     }
   }
