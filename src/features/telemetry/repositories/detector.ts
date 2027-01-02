@@ -6,8 +6,8 @@ import {
   type DetectorConfig,
   type DetectorConfigOverride,
   typedDetectorFields,
-} from "../detector-config.ts";
-import { waitingDetectorState } from "../detector.ts";
+} from "../../../shared/telemetry/detector-config.ts";
+import { waitingDetectorState } from "../../../shared/telemetry/detector.ts";
 import type {
   CompletedPour,
   CreateTelemetryEpoch,

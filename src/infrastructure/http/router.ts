@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { ApplicationError } from "../../shared/errors.ts";
-import type { Logger } from "../../shared/logging.ts";
+import type { Logger } from "../logging.ts";
 import { sendHttpError, sendJson } from "./error-mapper.ts";
+import { isOldForm } from "./form.ts";
+import { requestPathname } from "./request-path.ts";
 
 export type RouteHandler = (
   request: IncomingMessage,
@@ -29,8 +31,6 @@ interface Route {
   readonly paramNames: readonly string[];
   readonly handler: RouteHandler;
 }
-
-const MAX_REQUEST_TARGET_LENGTH = 8192;
 
 function parseSegments(path: string): {
   readonly segments: readonly string[];
@@ -137,10 +137,20 @@ export class Router {
   }
 
   async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    let [, api] = /^\/api\/(admin|public)(?:[/?]|$)/u.exec(request.url ?? "") ?? [];
     try {
       const method = request.method?.toUpperCase() ?? "";
-      const path = this.#pathname(request.url);
+      const path = requestPathname(request.url);
+      if (path === undefined)
+        throw new ApplicationError({
+          category: "validation",
+          code: "http.invalid_request_target",
+          clientMessage: "Invalid request target.",
+        });
       const requestSegments = path.split("/").filter((segment) => segment.length > 0);
+
+      if (requestSegments[0] === "api" && /^(?:admin|public)$/u.test(requestSegments[1] ?? ""))
+        api = requestSegments[1];
 
       let matchedHandler: RouteHandler | undefined;
       let matchedParams: Record<string, string> = {};
@@ -163,7 +173,7 @@ export class Router {
         return;
       }
 
-      if (allowedMethods.size > 0) {
+      if (allowedMethods.size > 0 && !isOldForm(request, path)) {
         const allowed = [...allowedMethods].sort();
         sendJson(
           response,
@@ -185,32 +195,7 @@ export class Router {
         clientMessage: "Resource not found.",
       });
     } catch (error) {
-      sendHttpError(error, response, this.#logger);
-    }
-  }
-
-  #pathname(requestTarget: string | undefined): string {
-    if (
-      requestTarget === undefined ||
-      requestTarget.length === 0 ||
-      requestTarget.length > MAX_REQUEST_TARGET_LENGTH
-    ) {
-      throw new ApplicationError({
-        category: "validation",
-        code: "http.invalid_request_target",
-        clientMessage: "Invalid request target.",
-      });
-    }
-
-    try {
-      return new URL(requestTarget, "http://tapboard.local").pathname;
-    } catch (cause) {
-      throw new ApplicationError({
-        category: "validation",
-        code: "http.invalid_request_target",
-        clientMessage: "Invalid request target.",
-        cause,
-      });
+      sendHttpError(error, response, this.#logger, api !== undefined, api === "admin");
     }
   }
 }

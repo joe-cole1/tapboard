@@ -206,6 +206,11 @@ const FULL_UNIT_TRIGGER_PATHS = new Set([
   "package.json",
   "package-lock.json",
   "tsconfig.json",
+  "tsconfig.base.json",
+  "tsconfig.client.json",
+  "tsconfig.server.json",
+  "tsconfig.shared.json",
+  "vite.config.ts",
   ".oxlintrc.json",
   "src/application.ts",
   "src/config.ts",
@@ -261,7 +266,7 @@ function stemsForChangedFile(file: string): readonly string[] {
     ) {
       stems.add(fileStem);
     }
-  } else if (file.startsWith("views/") || file.startsWith("public/")) {
+  } else if (file.startsWith("public/")) {
     stems.add("-web.test.ts");
     const fileStem = basename(file).replace(/\.[^.]+$/, "");
     if (fileStem.length >= 4) stems.add(fileStem);
@@ -357,6 +362,13 @@ const FULL_E2E_TRIGGER_PATHS = new Set([
   "package.json",
   "package-lock.json",
   "playwright.config.ts",
+  "tsconfig.base.json",
+  "tsconfig.client.json",
+  "tsconfig.server.json",
+  "tsconfig.shared.json",
+  "vite.config.ts",
+  "client/admin/main.tsx",
+  "client/public/main.tsx",
   "src/application.ts",
   "src/config.ts",
   "src/main.ts",
@@ -373,8 +385,7 @@ const FULL_E2E_TRIGGER_PATHS = new Set([
 function isFullE2eTrigger(file: string): boolean {
   if (FULL_E2E_TRIGGER_PATHS.has(file)) return true;
   return (
-    file.startsWith("views/layouts/") ||
-    file.startsWith("views/partials/") ||
+    file.startsWith("client/shared/") ||
     file.startsWith("public/css/") ||
     file.startsWith("src/features/auth/") ||
     file.startsWith("src/infrastructure/")
@@ -383,7 +394,7 @@ function isFullE2eTrigger(file: string): boolean {
 
 function isUiOrRouteChange(file: string): boolean {
   return (
-    file.startsWith("views/") ||
+    file.startsWith("client/") ||
     file.startsWith("public/") ||
     file.startsWith("src/features/web/") ||
     /^src\/features\/[^/]+\/routes\.ts$/.test(file) ||
@@ -509,6 +520,43 @@ export function planE2eRun(options: {
     retryOnFailure: true,
     reason: `matched ${selected.length} of ${allE2eSpecs.length} E2E specs from git diff`,
   };
+}
+
+/** How many parts a run of every browser spec is split into. CI uses as many. */
+const E2E_PARTS = 3;
+
+export interface E2ePart {
+  /** Goes behind the step's name and its log files; empty when there is one part. */
+  readonly suffix: string;
+  readonly args: readonly string[];
+  readonly env: Readonly<Record<string, string>>;
+}
+
+/**
+ * The Playwright runs of a plan. All specs run in parts at the same time, each with a server,
+ * database and output folder of its own. Chosen specs run in one.
+ */
+export function planE2eParts(
+  plan: E2ePlan,
+  logDir: string,
+  basePort: number,
+  outputRoot: string,
+): readonly E2ePart[] {
+  const args = plan.maxFailures === undefined ? [] : [`--max-failures=${plan.maxFailures}`];
+  if (plan.mode !== "full") return [{ suffix: "", args: [...args, ...plan.specs], env: {} }];
+  return Array.from({ length: E2E_PARTS }, (_, index) => {
+    const part = index + 1;
+    return {
+      suffix: `-part-${part}`,
+      args: [...args, `--shard=${part}/${E2E_PARTS}`],
+      env: {
+        // A fixture server uses its port and the one two above it.
+        TAPBOARD_E2E_PORT: String(basePort + index * 10),
+        TAPBOARD_E2E_DATABASE_PATH: join(logDir, `e2e-part-${part}.sqlite3`),
+        TAPBOARD_E2E_OUTPUT_DIR: join(outputRoot, `part-${part}`),
+      },
+    };
+  });
 }
 
 export function parseTapSummary(tapText: string): TapSummary | null {
@@ -832,7 +880,8 @@ function buildTestImportGraph(
 }
 
 function resolveBaseSha(repoRoot: string): string {
-  for (const ref of ["origin/main", "main"]) {
+  const refs = ["origin/refactor/preact-admin", "refactor/preact-admin", "origin/main", "main"];
+  for (const ref of refs) {
     const baseRef = spawnSync("git", ["merge-base", ref, "HEAD"], {
       cwd: repoRoot,
       encoding: "utf8",
@@ -902,7 +951,7 @@ function printUsage(): void {
       "  (default)             Fast static gates + git-diff targeted unit tests (falls back to full).",
       "  --e2e <spec...>       Static gates + unit tests + specified Playwright specs (--max-failures=3).",
       "  --preflight           All static gates + whitespace + all unit tests + relevant E2E (with 1 retry).",
-      "  --preflight --full-e2e  Same as --preflight, forcing all Playwright specs.",
+      "  --preflight --full-e2e  Same as --preflight, forcing all Playwright specs (three parts at once).",
       "",
       "Options:",
       "  --fix                 Run `npm run format` (Prettier --write) before checking.",
@@ -977,7 +1026,7 @@ async function runWhitespaceCheck(
   };
 }
 
-function runStaticGates(
+async function runStaticGates(
   repoRoot: string,
   logDir: string,
   preflight: boolean,
@@ -1036,7 +1085,40 @@ function runStaticGates(
     tasks.push(runWhitespaceCheck(repoRoot, logDir, timeoutMs));
   }
 
-  return Promise.all(tasks);
+  const readOnlyReports = await Promise.all(tasks);
+
+  // Run check:bundle-size after read-only gates so Vite output in dist/ never races with Prettier.
+  const bundleLogPath = join(logDir, "bundle-size.log");
+  const bundleResult = await runCommand(npmBin, ["run", "check:bundle-size"], {
+    cwd: repoRoot,
+    timeoutMs,
+  });
+  writeFileSync(bundleLogPath, bundleResult.output, "utf8");
+  const bundleReport: StepReport =
+    bundleResult.exitCode === 0
+      ? {
+          name: "check:bundle-size",
+          status: "PASS",
+          detail: formatSeconds(bundleResult.durationMs),
+          exitCode: 0,
+          logPath: bundleLogPath,
+        }
+      : {
+          name: "check:bundle-size",
+          status: "FAIL",
+          detail: bundleResult.timedOut
+            ? `TIMEOUT (${formatSeconds(bundleResult.durationMs)})`
+            : `exit ${bundleResult.exitCode}, ${formatSeconds(bundleResult.durationMs)}`,
+          exitCode: bundleResult.exitCode,
+          logPath: bundleLogPath,
+          diagnostics: formatStaticFailure(
+            bundleResult.output,
+            bundleResult.timedOut,
+            bundleLogPath,
+          ),
+        };
+
+  return [...readOnlyReports, bundleReport];
 }
 
 async function runUnitTestsStep(
@@ -1122,6 +1204,7 @@ async function runSinglePlaywrightPass(
   jsonPath: string,
   stdioPath: string,
   extraArgs: readonly string[],
+  env: Readonly<Record<string, string>>,
   timeoutMs: number,
 ): Promise<{ readonly result: CommandResult; readonly summary: PlaywrightSummary | null }> {
   const result = await runCommand(
@@ -1132,6 +1215,7 @@ async function runSinglePlaywrightPass(
       timeoutMs,
       env: {
         ...process.env,
+        ...env,
         PLAYWRIGHT_JSON_OUTPUT_NAME: jsonPath,
       },
     },
@@ -1147,30 +1231,72 @@ async function runE2eStep(
   logDir: string,
   plan: E2ePlan,
   noRetry: boolean,
+  buildClientFirst: boolean,
   timeoutMs: number,
-): Promise<StepReport> {
+): Promise<readonly StepReport[]> {
   if (plan.mode === "skip") {
-    return {
-      name: "e2e",
-      status: "SKIP",
-      detail: plan.reason,
-      exitCode: 0,
-    };
+    return [
+      {
+        name: "e2e",
+        status: "SKIP",
+        detail: plan.reason,
+        exitCode: 0,
+      },
+    ];
   }
 
   const specSuffix = plan.specs.length === 1 ? "" : "s";
   const label = `e2e (${plan.mode}: ${plan.specs.length} spec${specSuffix})`;
-  const jsonPath = join(logDir, "e2e.json");
-  const stdioPath = join(logDir, "e2e.stdio.log");
-  const passArgs: string[] = [];
-  if (plan.maxFailures !== undefined) {
-    passArgs.push(`--max-failures=${plan.maxFailures}`);
-  }
-  if (plan.mode === "targeted") {
-    passArgs.push(...plan.specs);
+
+  if (buildClientFirst) {
+    const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+    const buildLogPath = join(logDir, "build-client.log");
+    const buildResult = await runCommand(npmBin, ["run", "build:client"], {
+      cwd: repoRoot,
+      timeoutMs,
+    });
+    writeFileSync(buildLogPath, buildResult.output, "utf8");
+    if (buildResult.exitCode !== 0) {
+      const duration = formatSeconds(buildResult.durationMs);
+      return [
+        {
+          name: label,
+          status: "FAIL",
+          detail: `build:client failed (exit ${buildResult.exitCode}, ${duration})`,
+          exitCode: buildResult.exitCode,
+          logPath: buildLogPath,
+          diagnostics: formatStaticFailure(buildResult.output, buildResult.timedOut, buildLogPath),
+        },
+      ];
+    }
   }
 
-  const pass1 = await runSinglePlaywrightPass(repoRoot, jsonPath, stdioPath, passArgs, timeoutMs);
+  const parts = planE2eParts(
+    plan,
+    logDir,
+    Number(process.env.TAPBOARD_E2E_PORT ?? "4176"),
+    process.env.TAPBOARD_E2E_OUTPUT_DIR ?? "test-results",
+  );
+  return Promise.all(
+    parts.map((part) =>
+      runE2ePart(repoRoot, logDir, label, part, plan.retryOnFailure && !noRetry, timeoutMs),
+    ),
+  );
+}
+
+async function runE2ePart(
+  repoRoot: string,
+  logDir: string,
+  planLabel: string,
+  { suffix, args, env }: E2ePart,
+  retryOnFailure: boolean,
+  timeoutMs: number,
+): Promise<StepReport> {
+  const label = `${planLabel}${suffix.replaceAll("-", " ")}`;
+  const jsonPath = join(logDir, `e2e${suffix}.json`);
+  const stdioPath = join(logDir, `e2e${suffix}.stdio.log`);
+
+  const pass1 = await runSinglePlaywrightPass(repoRoot, jsonPath, stdioPath, args, env, timeoutMs);
   const pass1Failed =
     pass1.result.exitCode !== 0 ||
     pass1.summary === null ||
@@ -1195,18 +1321,19 @@ async function runE2eStep(
     };
   }
 
-  if (plan.retryOnFailure && !noRetry && !pass1.result.timedOut) {
-    const pass1Backup = join(logDir, "e2e-pass1.json");
+  if (retryOnFailure && !pass1.result.timedOut) {
+    const pass1Backup = join(logDir, `e2e${suffix}-pass1.json`);
     if (existsSync(jsonPath)) {
       copyFileSync(jsonPath, pass1Backup);
     }
-    const retryJsonPath = join(logDir, "e2e-retry.json");
-    const retryStdioPath = join(logDir, "e2e-retry.stdio.log");
+    const retryJsonPath = join(logDir, `e2e${suffix}-retry.json`);
+    const retryStdioPath = join(logDir, `e2e${suffix}-retry.stdio.log`);
     const pass2 = await runSinglePlaywrightPass(
       repoRoot,
       retryJsonPath,
       retryStdioPath,
       ["--last-failed"],
+      env,
       timeoutMs,
     );
     const totalMs = pass1.result.durationMs + pass2.result.durationMs;
@@ -1360,7 +1487,16 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 
   reports.push(await runUnitTestsStep(repoRoot, logDir, unitSelection, args.unitTimeoutMs));
-  reports.push(await runE2eStep(repoRoot, logDir, e2ePlan, args.noRetry, args.e2eTimeoutMs));
+  reports.push(
+    ...(await runE2eStep(
+      repoRoot,
+      logDir,
+      e2ePlan,
+      args.noRetry,
+      args.skipStatic,
+      args.e2eTimeoutMs,
+    )),
+  );
 
   const failedReports = reports.filter((report) => report.status === "FAIL");
   const exitCode = failedReports.length === 0 ? 0 : (failedReports[0]?.exitCode ?? 1);

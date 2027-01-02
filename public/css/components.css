@@ -100,19 +100,11 @@
   .button--touch {
     min-block-size: 2.75rem;
   }
-  /* A square icon button: an inline SVG plus an accessible name on the button. */
-  .button--icon {
-    inline-size: 2.5rem;
-    block-size: 2.5rem;
-    padding: 0;
+  [data-area="public"] {
+    display: contents;
   }
-  .button--icon svg {
-    inline-size: 1.25rem;
-    block-size: 1.25rem;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
+  [data-area="public"] .button.button--touch {
+    min-block-size: 3rem;
   }
   summary.button::-webkit-details-marker {
     display: none;
@@ -152,12 +144,8 @@
     color: var(--text);
     font-weight: var(--weight-strong);
   }
-  /*
-   * The one visually hidden definition. The PIN field shares it once the keypad script runs;
-   * without JavaScript it stays visible, so it can't carry the class.
-   */
-  .sr-only,
-  .admin-shell--js [data-pin-input] {
+  /* The one visually hidden definition. */
+  .sr-only {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -182,7 +170,7 @@
     min-width: 0;
     flex-wrap: nowrap;
     gap: var(--space-2-5);
-    padding: var(--space-2) clamp(0.75rem, 3vw, 3rem);
+    padding: var(--space-1-5) clamp(0.75rem, 3vw, 3rem);
   }
   .public-header h1,
   .public-header p {
@@ -261,27 +249,13 @@
     text-decoration: none;
     white-space: nowrap;
   }
-  .admin-header nav {
-    display: flex;
-    gap: var(--space-1-5) var(--space-3);
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .admin-header nav a {
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .admin-header nav [aria-current="page"] {
-    color: var(--accent-readable);
-    text-decoration: underline;
-    text-underline-offset: 0.35rem;
-  }
   .notice,
   .warning,
   .error {
     padding: var(--space-3) var(--space-4);
     background: var(--surface-raised);
     border-left: 4px solid var(--success);
+    overflow-wrap: anywhere;
   }
   .warning {
     border-left-color: var(--warning);
@@ -466,6 +440,11 @@
     font-size: var(--text-small);
     line-height: 1.35;
   }
+  .field__error {
+    display: block;
+    color: var(--danger);
+    font-size: var(--text-small);
+  }
   .fieldset {
     display: grid;
     gap: var(--space-3);
@@ -494,7 +473,7 @@
   }
   /*
    * The one on/off switch: a 2.75 × 1.5rem track whose thumb sits at the end when on.
-   * Two hosts share the look, and both work without JavaScript:
+   * Two hosts share the look:
    * - a checkbox for a setting saved with the rest of its form:
    *   <label class="switch"><input class="switch__control" type="checkbox" role="switch">Text</label>
    * - a submit button for a setting that saves on its own:
@@ -700,7 +679,7 @@
    * cell (the row header, when there is one), then one "label: value" line per cell with a
    * data-label, then the cells without one, such as actions. A `.table` stacks below 40rem.
    * A `.table--wide` stacks below 60rem, and also while its size container (Admin's <main>)
-   * is under 48rem, because beside the sidebar a wide screen leaves less room than a tablet.
+   * is under 48rem, because beside the menu a wide screen leaves less room than a tablet.
    * Stacked rows keep their table roles: the header row is only visually hidden (display:
    * none would drop the column headers from the accessibility tree), and the drawn label has
    * empty alternative text, so a screen reader hears each column header once.
@@ -874,7 +853,7 @@
   }
   @media (max-width: 40rem) {
     .public-header {
-      padding-block: var(--space-1-5);
+      padding-block: var(--space-1);
     }
     .offline-status:not(:empty) {
       font-size: 0;
@@ -908,9 +887,6 @@
     .admin-header {
       align-items: flex-start;
       flex-direction: column;
-    }
-    .admin-header nav {
-      justify-content: flex-start;
     }
   }
 }
@@ -1033,11 +1009,12 @@
     gap: var(--space-5);
     max-inline-size: none;
   }
-  .taste-setup > .button--primary {
+  .taste-setup > .form-actions > .button--primary {
     inline-size: 100%;
     max-inline-size: 28rem;
   }
-  .taste-form > .button--primary {
+  .taste-form > .button--primary,
+  .taste-form > .form-actions > .button--primary {
     inline-size: 100%;
     max-inline-size: 28rem;
     min-block-size: 3.25rem;
@@ -1281,18 +1258,6 @@
     margin: 0;
   }
 
-  .taste-skip {
-    min-block-size: 2.75rem;
-    margin-block-start: var(--space-1);
-    color: var(--muted);
-    font-size: var(--text-small);
-  }
-
-  .party-page .taste-axis:not(:has(.taste-choice :checked)) > .taste-skip:not(:focus-within),
-  .party-page[data-party-js] .taste-skip {
-    display: none;
-  }
-
   .party-section {
     margin-block-start: var(--space-5);
     padding-block-start: var(--space-5);
@@ -1383,10 +1348,6 @@
     block-size: 0.75rem;
   }
 
-  .party-review > .party-bar {
-    margin: 0;
-  }
-
   .party-bar h3,
   .party-bar p {
     margin: 0;
@@ -1395,12 +1356,6 @@
   .party-spread {
     margin: 0;
     padding-inline-start: var(--space-5);
-  }
-
-  .party-reject {
-    display: grid;
-    gap: var(--space-3);
-    justify-items: start;
   }
 
   .party-section[hidden] {
@@ -1447,8 +1402,12 @@
     margin-block: 0;
   }
 
+  /* A page for a screen across the room, so it sits in the middle and its code is large. */
   .party-presentation {
-    max-inline-size: 54rem;
+    display: grid;
+    align-content: center;
+    min-block-size: 100dvh;
+    max-inline-size: 64rem;
   }
 
   .party-presentation h1 {
@@ -1464,7 +1423,8 @@
   }
 
   .party-presentation__join img {
-    inline-size: min(100%, 18rem);
+    inline-size: 24rem;
+    max-inline-size: 100%;
     block-size: auto;
     image-rendering: pixelated;
   }

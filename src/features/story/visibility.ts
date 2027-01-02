@@ -1,5 +1,5 @@
 import type { TapAssignmentMysteryConfig } from "../taps/types.ts";
-import type { MysteryRevealKey, MysteryVisibilityPolicy } from "./types.ts";
+import type { MysteryRevealKey, MysteryVisibilityPolicy } from "../../shared/story/types.ts";
 
 const MYSTERY_TITLE = "Mystery Tap" as const;
 

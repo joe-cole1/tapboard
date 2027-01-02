@@ -1,5 +1,5 @@
 import { chromium, type Browser } from "@playwright/test";
-import type { BrewingIngredientRole } from "../../src/features/beverages/brewing-types.ts";
+import type { BrewingIngredientRole } from "../../src/shared/beverages/brewing-types.ts";
 import type { ParsedProduct } from "./build.ts";
 import type { CachedSource } from "./fetch.ts";
 

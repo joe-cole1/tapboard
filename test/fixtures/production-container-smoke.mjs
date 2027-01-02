@@ -37,7 +37,7 @@ function sourceManifest(root) {
       paths.push(relative);
     }
   }
-  for (const directory of ["src", "views", "public"]) visit(directory);
+  for (const directory of ["src", "public"]) visit(directory);
   return paths.sort().map((path) => ({
     path,
     sha256: createHash("sha256")
@@ -186,7 +186,11 @@ async function verifyPublic(origin = baseUrl) {
   const health = await request("/healthz", {}, origin);
   check(health.status === 200, "get-health-status");
   const readiness = await health.json();
-  check(readiness.status === "ok" && readiness.schemaVersion === 8, "schema-8-readiness");
+  check(readiness.status === "ok" && readiness.schemaVersion === 11, "schema-11-readiness");
+  check(
+    (await request("/assets/app/manifest.json", {}, origin)).status === 404,
+    "manifest-private",
+  );
   const head = await request("/healthz", { method: "HEAD" }, origin);
   check(head.status === 200 && (await head.text()) === "", "head-health");
   for (const path of ["/", "/admin/login"]) {
@@ -197,9 +201,40 @@ async function verifyPublic(origin = baseUrl) {
     );
     const html = await response.text();
     check(/<!doctype html>/i.test(html) && /<body\b/i.test(html), "ssr-document");
-    if (path === "/admin/login") {
-      check(/name="pin"/.test(html) && /type="password"/.test(html), "login-form");
-    }
+    check(response.headers.get("cache-control") === "no-store", "shell-cache");
+    const bootstrap = JSON.parse(
+      html.match(
+        /<script type="application\/json" id="tapboard-bootstrap">([^<]+)<\/script>/u,
+      )?.[1] || "null",
+    );
+    check(bootstrap?.data.page === (path === "/" ? "dashboard" : "login"), "public-shell-data");
+    check(
+      /^[a-f0-9]{64}$/u.test(bootstrap.buildId) && typeof bootstrap.livePosition === "string",
+      "public-shell-version",
+    );
+    const entry = html.match(/data-public-entry src="(\/assets\/app\/public-[\w-]+\.js)"/u)?.[1];
+    check(entry && (await request(entry, {}, origin)).status === 200, "public-shell-entry");
+  }
+}
+
+async function verifyClientAssets() {
+  const manifest = readJson("/app/dist/client/.vite/manifest.json");
+  for (const entry of ["client/public/main.tsx", "client/admin/main.tsx"]) {
+    const chunk = manifest[entry];
+    check(chunk?.isEntry === true, "built-client-entry");
+    const file = "/app/dist/client/" + chunk.file;
+    const stat = lstatSync(file);
+    check(stat.isFile() && stat.uid === 0 && (stat.mode & 0o022) === 0, "client-asset-mode");
+    const asset = await request("/assets/app/" + chunk.file);
+    check(
+      asset.status === 200 && asset.headers.get("content-type")?.startsWith("text/javascript"),
+      "client-asset-response",
+    );
+    check(
+      asset.headers.get("cache-control") === "public, max-age=31536000, immutable",
+      "client-asset-cache",
+    );
+    await asset.arrayBuffer();
   }
 }
 
@@ -243,7 +278,6 @@ function verifyRuntime(credentials) {
   const require = createRequire("/app/package.json");
   check(
     typeof require("better-sqlite3") === "function" &&
-      typeof require("eta").Eta === "function" &&
       typeof require("mqtt").MqttClient === "function",
     "production-dependencies",
   );
@@ -260,6 +294,10 @@ function verifyRuntime(credentials) {
   for (const path of [
     "/app/.env",
     "/app/.git",
+    "/app/client",
+    "/app/views",
+    "/app/node_modules/eta",
+    "/app/vite.config.ts",
     "/app/test",
     "/app/docs",
     "/app/Dockerfile",
@@ -290,7 +328,7 @@ async function login(credentials) {
     body: new URLSearchParams({ pin: credentials.pin }),
   });
   check(
-    response.status === 303 && response.headers.get("location") === "/admin/overview",
+    response.status === 303 && response.headers.get("location") === "/admin",
     "stdin-pin-login",
   );
   const setCookies = response.headers.getSetCookie();
@@ -316,7 +354,12 @@ async function login(credentials) {
 async function api(path, headers, method = "GET", body) {
   const response = await request(path, {
     method,
-    headers: { ...headers, "content-type": "application/json" },
+    headers: {
+      ...headers,
+      "content-type": "application/json",
+      "x-tapboard-workspace": "live",
+      ...(method === "POST" ? { "idempotency-key": globalThis.crypto.randomUUID() } : {}),
+    },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   check(
@@ -324,6 +367,29 @@ async function api(path, headers, method = "GET", body) {
     "admin-api-status",
   );
   return response.json();
+}
+
+async function verifyAdminShell(headers) {
+  const shell = await request("/admin", { headers });
+  const html = await shell.text();
+  check(shell.status === 200 && shell.headers.get("cache-control") === "no-store", "admin-shell");
+  const entry = html.match(/data-admin-entry src="(\/assets\/app\/admin-[\w-]+\.js)"/u)?.[1];
+  check(entry && (await request(entry)).status === 200, "admin-shell-entry");
+  const { authenticated, csrfToken, workspace } = await api("/api/admin/session", headers);
+  check(
+    authenticated === true && csrfToken === headers["x-csrf-token"] && workspace === "live",
+    "admin-session",
+  );
+  const overview = await api("/api/admin/overview", headers);
+  check(
+    overview.health === "empty" &&
+      overview.taps.length === 0 &&
+      overview.kegRoom.length === 4 &&
+      overview.connections.length === 2,
+    "admin-home-overview",
+  );
+  const bookmark = await request("/admin/overview?view=home", { headers });
+  check(bookmark.status === 200 && (await bookmark.text()).includes(entry), "admin-home-bookmark");
 }
 
 async function verifySavedKeg(headers) {
@@ -340,6 +406,7 @@ async function exercise(phase, credentials) {
   await verifyPublic();
   const headers = await login(credentials);
   if (phase === "create") {
+    await verifyAdminShell(headers);
     const { keg } = await api("/api/admin/kegs", headers, "POST", {
       kegNumber: 1,
       label: "Production smoke keg",
@@ -434,6 +501,7 @@ async function main() {
     if (phase === "preflight") {
       verifyRuntime(credentials);
       await verifyPublic();
+      await verifyClientAssets();
       check((await request("/api/admin/kegs")).status === 401, "fresh-admin-auth-required");
     } else {
       await exercise(phase, credentials);

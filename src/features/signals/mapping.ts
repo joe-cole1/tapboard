@@ -19,6 +19,8 @@ export const MAPPED_METRICS: Readonly<Record<string, TelemetryMetricDefinition>>
   ...TELEMETRY_METRICS,
   /** Pulses counted so far; the row's scale is the volume of one pulse. */
   pulses: TELEMETRY_METRICS.dispensed_volume!,
+  /** Pulses counted since the previous packet. */
+  pulses_delta: TELEMETRY_METRICS.dispensed_volume!,
   /** The bound applies before conversion, so it only rejects garbage. */
   flow_rate: {
     role: "flow",
@@ -36,7 +38,10 @@ export const MAPPED_METRICS: Readonly<Record<string, TelemetryMetricDefinition>>
 };
 
 /** What a reading belongs to: a Tap by its number, or a piece of Equipment by its name. */
-export type MappingTarget = { readonly tapNumber: number } | { readonly equipment: string };
+export type BoundMappingTarget =
+  { readonly tapNumber: number; readonly line?: true } | { readonly equipment: string };
+
+export type MappingTarget = BoundMappingTarget | { readonly unbound: true };
 
 export type MappingRow = MappingTarget & {
   readonly field: string;
@@ -47,7 +52,11 @@ export type MappingRow = MappingTarget & {
 };
 
 export const targetName = (target: MappingTarget): string =>
-  "equipment" in target ? target.equipment : `Tap ${target.tapNumber}`;
+  "equipment" in target
+    ? target.equipment
+    : "unbound" in target
+      ? "Unbound"
+      : `Tap ${target.tapNumber}${target.line ? " line" : ""}`;
 
 export interface SignalMapping {
   readonly timeField: string | null;
@@ -158,10 +167,23 @@ export function checkMapping(
       problem("belongsTo", `There is no Equipment called ${target.equipment}.`);
     else if (known && "equipment" in target && !isEquipmentMetric(row.metric))
       problem("metric", "Equipment takes a weight, a percentage, a temperature or a pressure.");
+    else if (
+      known &&
+      "tapNumber" in target &&
+      target.line &&
+      mappedRole(row.metric) !== "condition"
+    )
+      problem("metric", "A line takes a temperature or a pressure reading.");
     else if (known) {
       const name = targetName(target);
       const input = "equipment" in target ? row.metric : mappedInput(row.metric);
-      const key = JSON.stringify([target, input]);
+      const key = JSON.stringify(
+        "tapNumber" in target
+          ? ["tap", target.tapNumber, input]
+          : "equipment" in target
+            ? ["equipment", target.equipment, input]
+            : ["unbound", field],
+      );
       const first = taken.get(key);
       if (first === undefined) taken.set(key, row.field.trim());
       else
@@ -187,6 +209,8 @@ function readTarget(row: MappingDraft["rows"][number]): MappingTarget | string {
   const equipment = row.equipment.trim();
   if (tap !== "" && equipment !== "") return "Choose a Tap or Equipment, not both.";
   if (equipment !== "") return { equipment };
+  if (tap === "unbound") return { unbound: true };
+  if (/^line:\d+$/u.test(tap)) return { tapNumber: Number(tap.slice(5)), line: true };
   return /^\d+$/u.test(tap)
     ? { tapNumber: Number(tap) }
     : "Choose the Tap or Equipment it belongs to.";
@@ -202,7 +226,13 @@ export function mappingFile(mapping: SignalMapping): string {
       ...(mapping.timeField === null ? {} : { time_field: mapping.timeField }),
       rows: mapping.rows.map(({ field, metric, unit, scale, offset, ...target }) => ({
         ...{ field, metric, unit, scale, offset },
-        ...("equipment" in target ? { equipment: target.equipment } : { tap: target.tapNumber }),
+        ...("equipment" in target
+          ? { equipment: target.equipment }
+          : "unbound" in target
+            ? { unbound: true }
+            : target.line
+              ? { line: target.tapNumber }
+              : { tap: target.tapNumber }),
       })),
     },
     undefined,
@@ -218,10 +248,13 @@ const ROW_SETTINGS = {
   scale: "a number",
   offset: "a number",
   tap: "a number",
+  line: "a number",
+  unbound: "boolean",
   equipment: "text",
 } as const;
 /** A row leaves out one of the last two: it belongs to a Tap or to Equipment. */
-const OPTIONAL_SETTINGS = ["scale", "offset", "tap", "equipment"];
+const TARGET_SETTINGS = ["tap", "line", "unbound", "equipment"] as const;
+const OPTIONAL_SETTINGS = ["scale", "offset", ...TARGET_SETTINGS];
 
 function plainObject(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -278,11 +311,18 @@ export function parseMappingFile(text: string): MappingDraft {
       for (const [setting, kind] of Object.entries(ROW_SETTINGS)) {
         const given = row[setting];
         if (given === undefined && OPTIONAL_SETTINGS.includes(setting)) continue;
-        if (typeof given !== (kind === "text" ? "string" : "number"))
+        if (typeof given !== (kind === "text" ? "string" : kind === "a number" ? "number" : kind))
           refuse(`${where}: ${setting} must be ${kind}.`);
       }
-      if ((row.tap === undefined) === (row.equipment === undefined))
-        refuse(`${where} must have either tap or equipment.`);
+      if (
+        TARGET_SETTINGS.filter((key) => row[key] !== undefined).length !== 1 ||
+        row.unbound === false
+      )
+        refuse(
+          row.line === undefined && row.unbound === undefined
+            ? `${where} must have either tap or equipment.`
+            : `${where} must choose one Tap, line, Equipment or unbound target.`,
+        );
       const setting = (name: keyof typeof ROW_SETTINGS) =>
         String((row[name] as string | number | undefined) ?? "");
       return {
@@ -291,7 +331,12 @@ export function parseMappingFile(text: string): MappingDraft {
         unit: setting("unit"),
         scale: setting("scale"),
         offset: setting("offset"),
-        tap: setting("tap"),
+        tap:
+          row.unbound === true
+            ? "unbound"
+            : row.line === undefined
+              ? setting("tap")
+              : `line:${setting("line")}`,
         equipment: setting("equipment"),
       };
     }),

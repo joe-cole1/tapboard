@@ -2,46 +2,16 @@
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
+import { closeCurrentWar, startWar } from "./helpers.ts";
+
 // 36 characters with a 15-letter word: before #186 this winner pushed the banner 56 px past
 // the 980 px guest preview (names made only of short words wrapped and fit).
 const LONG_NAME = "Weihenstephaner Hefeweissbier Dunkel";
 
 async function login(page: Page): Promise<void> {
-  await page.goto("/admin");
+  await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
-}
-
-async function closeCurrentWar(page: Page): Promise<void> {
-  await page.goto("/admin/tap-wars");
-  const stop = page.getByRole("button", { name: "Stop Tap War" });
-  if (await stop.count()) {
-    await stop.click();
-    await expect(page.getByRole("heading", { name: "Published result" })).toBeVisible();
-  }
-  const dismiss = page.getByRole("button", { name: "Hide result from guests" });
-  if (await dismiss.count()) {
-    await dismiss.click();
-    await expect(page.getByRole("heading", { name: "Start a Tap War" })).toBeVisible();
-  }
-}
-
-async function startWar(page: Page): Promise<void> {
-  await page.goto("/admin/tap-wars");
-  const selects = page.locator("[data-tap-wars-selector]");
-  for (const [index, tapNumber] of [4, 5].entries()) {
-    const value = await selects
-      .nth(index)
-      .locator(`option[data-tap-number="${tapNumber}"]`)
-      .getAttribute("value");
-    if (value === null) throw new Error(`Expected fixture Tap ${tapNumber}.`);
-    await selects.nth(index).selectOption(value);
-  }
-  // Without JavaScript the Start form gets the pair from the previewed page.
-  const update = page.getByRole("button", { name: "Update preview" });
-  if (await update.isVisible()) await update.click();
-  await page.getByRole("button", { name: "Start Tap War" }).click();
-  await expect(page.getByRole("heading", { name: "Current Tap War" })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
 /** Renames a fixture beverage through the Admin autosave. */
@@ -52,11 +22,10 @@ async function renameCompetitor(page: Page, from: string, to: string): Promise<v
     .filter({ hasText: from })
     .getByRole("link", { name: from })
     .click();
-  const form = page.locator('form[action$="/update"][data-autosave="blur"]');
-  await expect(form).toHaveAttribute("data-autosave-initialized", "true");
-  await form.getByLabel("Name").fill(to);
-  await form.getByLabel("Name").blur();
-  await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill(to);
+  await name.blur();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(to);
 }
 
 async function expectBannerFits(page: Page): Promise<void> {
@@ -239,7 +208,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       const fields = page.locator(
         "main :is(input:not([type=hidden], [type=checkbox], [type=radio], [type=color]), select, textarea):visible",
       );
-      expect(await fields.count(), path).toBeGreaterThan(0);
+      await expect(fields.first(), path).toBeVisible();
       for (const field of await fields.all()) {
         const name = `${path} ${await field.evaluate((node) => node.outerHTML.slice(0, 80))}`;
         expect(await field.evaluate(contrastOf, "border" as const), name).toBeGreaterThanOrEqual(3);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import {
   activateCandidate,
   advanceDetector,
@@ -9,7 +9,7 @@ import {
   reduceDetector,
   waitingDetectorState,
   type DetectorRuntimeState,
-} from "../src/features/telemetry/detector.ts";
+} from "../src/shared/telemetry/detector.ts";
 import { interpretTelemetry } from "../src/features/telemetry/interpretation.ts";
 
 const config = {

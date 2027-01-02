@@ -368,6 +368,13 @@ export function updateTap(database: DatabaseExecutor, tap: Tap): boolean {
   return result.changes > 0;
 }
 
+/** Every saved Tap setting moves the Tap's revision, so a form rendered before it is refused. */
+export function touchTap(database: DatabaseExecutor, tapId: string, updatedAt: string): void {
+  database
+    .prepare<[string, string]>("UPDATE taps SET updated_at = ? WHERE id = ?")
+    .run(updatedAt, tapId);
+}
+
 export function touchTapIfUpdatedAt(
   database: DatabaseExecutor,
   tapId: string,
@@ -487,6 +494,27 @@ export function listTaps(database: DatabaseExecutor): Tap[] {
     .all();
 
   return rows.map(mapTapRow);
+}
+
+/** Every Tap that isn't retired, in the order that guests see them, also the hidden ones. */
+export function listTapDisplayOrder(
+  database: DatabaseExecutor,
+): { readonly id: string; readonly display_order: number | null }[] {
+  return database
+    .prepare<[], { id: string; display_order: number | null }>(
+      `SELECT id, display_order FROM taps WHERE retired_at IS NULL
+       ORDER BY display_order IS NULL, display_order, tap_number`,
+    )
+    .all();
+}
+
+/** Gives the listed Taps their places. Every other Tap loses its own. */
+export function writeTapDisplayOrder(database: DatabaseExecutor, tapIds: readonly string[]): void {
+  database.prepare("UPDATE taps SET display_order = NULL").run();
+  const place = database.prepare<[number, string]>(
+    "UPDATE taps SET display_order = ? WHERE id = ?",
+  );
+  for (const [index, id] of tapIds.entries()) place.run(index + 1, id);
 }
 
 export function deleteTapById(database: DatabaseExecutor, id: string): boolean {

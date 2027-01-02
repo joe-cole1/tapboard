@@ -6,7 +6,7 @@ import {
   type SanitizedRecipeSnapshot,
   type SanitizedSourceProfile,
 } from "../brewfather/sanitizer.ts";
-import type { BrewingInputFormat } from "../brewing-types.ts";
+import type { BrewingInputFormat } from "../../../shared/beverages/brewing-types.ts";
 import { beerJsonRecipe, beerJsonRecipes, isBeerJson } from "./beerjson.ts";
 import { beerXmlRecipe, beerXmlRecipes } from "./beerxml.ts";
 import { invalidRecipeFile, oneRecipe } from "./problem.ts";

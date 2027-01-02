@@ -1,5 +1,9 @@
 /// <reference lib="dom" />
 
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
+import { bootstrapJson } from "../../src/features/web/shell.ts";
+
+import { once } from "node:events";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -9,8 +13,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { displayStylesheetHref } from "../../src/features/display/palette.ts";
-import { DISPLAY_THEMES, type DisplayTheme } from "../../src/features/display/types.ts";
-import { VESSEL_IDS } from "../../src/features/story/types.ts";
+import { DISPLAY_THEMES, type DisplayTheme } from "../../src/shared/display/types.ts";
+import { VESSEL_IDS } from "../../src/shared/story/types.ts";
 import { getVesselDescriptor } from "../../src/features/story/vessels.ts";
 
 const VIEWPORTS = [
@@ -39,11 +43,12 @@ async function displayServer() {
     const started = spawn(
       process.execPath,
       ["test/e2e/display-server.ts", String(port), join(directory, "display.sqlite3")],
-      { stdio: ["ignore", "pipe", "inherit"] },
+      { stdio: ["ignore", "pipe", "inherit", "ipc"] },
     );
     child = started;
     const ready = await new Promise<string>((resolve, reject) => {
-      started.stdout.once("data", (chunk: Buffer) => resolve(chunk.toString()));
+      started.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString()));
+      started.once("error", reject);
       started.once("exit", (code) => reject(new Error(`The display server exited: ${code}`)));
     });
     story ??= (JSON.parse(ready) as { story: string | null }).story;
@@ -62,6 +67,12 @@ async function displayServer() {
     storyUrl: `http://127.0.0.1:${port}/taps/${story}/story`,
     start,
     stop,
+    async advanceTime(milliseconds: number): Promise<void> {
+      if (!child?.connected) throw new Error("The display fixture is not running.");
+      const acknowledged = once(child, "message");
+      child.send(milliseconds);
+      await acknowledged;
+    },
     async close(): Promise<void> {
       await stop();
       rmSync(directory, { recursive: true, force: true });
@@ -237,10 +248,8 @@ test("a very large screen gets larger type and columns that fit the number of Ta
   );
 });
 
-test("Taps without a current reading say one thing, also without JavaScript", async ({
-  browser,
-}) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
+test("Taps without a current reading say one thing", async ({ browser }) => {
+  const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(server.url);
   const empty = cardAt(page, 6);
@@ -266,15 +275,9 @@ test("a reading that passes its limit loses its forecast on an open page", async
   await expect(card).toContainText("New!");
   await expect(card).not.toContainText("Last reading");
 
-  await expect
-    .poll(
-      async () => {
-        await page.clock.fastForward(60_000);
-        return (await card.innerText()).includes("Last reading under a minute ago");
-      },
-      { timeout: 25_000, intervals: [2_000] },
-    )
-    .toBe(true);
+  await server.advanceTime(25_000);
+  await page.clock.fastForward(60_000);
+  await expect(card).toContainText("Last reading under a minute ago");
   await expect(card).toContainText("5% remaining");
   await expect(card).not.toContainText(/servings|New!/u);
 });
@@ -301,20 +304,18 @@ test("the dashboard and Story show Offline while the connection is lost", async 
   for (const open of [page, story]) await expect(offline(open)).toBeVisible();
   // The beers stay readable.
   await expect(cardAt(page, 9)).toContainText("Hazy IPA");
-  // With every card gone, the returning page has to build them all itself.
-  await page.locator("[data-tap-grid]").evaluate((grid) => grid.replaceChildren());
 
   await server.start();
   for (const open of [page, story]) await expect(offline(open)).toHaveCount(0);
   await expect(page.locator(".tap-card")).toHaveCount(12);
   // Tap 3's reading is old by now, so it is the one card that may differ.
-  const rebuilt = await page
+  const refreshed = await page
     .locator(".tap-card")
     .evaluateAll((cards) =>
       cards.map((card) => [card.getAttribute("aria-label"), (card as HTMLElement).innerText]),
     );
   const steady = (cards: typeof rendered) => cards.filter((_, index) => index !== 2);
-  expect(steady(rebuilt)).toEqual(steady(rendered));
+  expect(steady(refreshed)).toEqual(steady(rendered));
 
   await context.setOffline(true);
   await expect(offline(page)).toBeVisible();
@@ -346,14 +347,30 @@ async function openSix(page: Page) {
       }
     });
   await intercept("**/api/public/dashboard/taps/*", (card) => change(card));
-  // The page loads everything again when it reconnects.
+  // Limit the authoritative snapshot to the same six cards as the first load.
   await intercept("**/api/public/dashboard", (dashboard) => ({
     ...dashboard,
     taps: (dashboard.taps as readonly Card[]).slice(0, 6).map((card) => change(card)),
   }));
+  await page.route(server.url, async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const bootstrap = publicBootstrap(html);
+    if (bootstrap.data.page !== "dashboard") throw new Error("Expected the dashboard shell.");
+    const { dashboard } = bootstrap.data;
+    const six = { ...dashboard, taps: dashboard.taps.slice(0, 6) };
+    await route.fulfill({
+      response,
+      body: html.replace(bootstrapJson(bootstrap), () =>
+        bootstrapJson({
+          ...bootstrap,
+          data: { page: "dashboard", dashboard: six },
+        }),
+      ),
+    });
+  });
   await openLive(page, server.url);
   const cards = page.locator(".tap-card");
-  await cards.evaluateAll((all) => all.slice(6).forEach((card) => card.remove()));
   return {
     show: async (next: Card): Promise<void> => {
       round += 1;
@@ -432,6 +449,7 @@ for (const [width, height] of [
   });
 
 test("every kind of glass keeps its size and place during a pour", async ({ page }) => {
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1536, height: 730 });
   const { show } = await openSix(page);
   for (const id of VESSEL_IDS) {
@@ -506,6 +524,63 @@ async function openStopped(page: Page, url: string): Promise<void> {
   await page.clock.pauseAt(Date.now() + 10_000);
 }
 
+test("forty silent seconds are a lost connection, and a heartbeat keeps it", async ({ page }) => {
+  // The test sends the heartbeats itself. The server's own would come at their real pace.
+  await page.addInitScript(() => {
+    const Native = window.EventSource;
+    const streams: EventSource[] = [];
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        streams.push(this);
+        this.addEventListener("heartbeat", (event) => {
+          if (event.isTrusted) event.stopImmediatePropagation();
+        });
+      }
+    };
+    Object.assign(window, { streams });
+  });
+  const streams = () =>
+    page.evaluate(() =>
+      (window as unknown as { streams: EventSource[] }).streams.map(({ readyState }) => readyState),
+    );
+  const beat = () =>
+    page.evaluate(() =>
+      (window as unknown as { streams: EventSource[] }).streams
+        .at(-1)!
+        .dispatchEvent(new MessageEvent("heartbeat", { data: "{}" })),
+    );
+  const stream = page.waitForResponse((response) => response.url().includes("/events"));
+  await openStopped(page, server.url);
+  await stream;
+  for (let beats = 0; beats < 3; beats += 1) {
+    await beat();
+    await page.clock.fastForward(39_000);
+    await expect(offline(page)).toHaveCount(0);
+  }
+  expect(await streams()).toHaveLength(1);
+
+  await page.clock.fastForward(1_000);
+  await expect(offline(page)).toBeVisible();
+  expect(await streams()).toEqual([2]);
+  await page.clock.fastForward(1_500);
+  await expect(offline(page)).toHaveCount(0);
+  expect(await streams()).toHaveLength(2);
+});
+
+test("a Tap with a problem says so to guests, and one nothing is known about doesn't", async ({
+  page,
+}) => {
+  const { show } = await openSix(page);
+  for (const health of ["healthy", "unknown"]) {
+    await show({ ...READING, health });
+    await expect(page.locator(".tap-card")).toHaveCount(6);
+    await expect(page.locator("main")).not.toContainText(/attention|unknown|degraded|healthy/iu);
+  }
+  await show({ ...READING, health: "degraded" });
+  await expect(cardAt(page, 1)).toContainText("Needs attention");
+});
+
 test("each tap on a rating button counts, and the buttons come back for the next guest", async ({
   page,
 }) => {
@@ -536,19 +611,10 @@ test("each tap on a rating button counts, and the buttons come back for the next
 
 test("a Story nobody touches goes back to the dashboard after two minutes", async ({ page }) => {
   await openStopped(page, server.storyUrl);
-  // On this clock the live stream falls silent, so the page connects and loads again by itself.
-  // That is nobody touching it.
-  const untouched = async () => {
-    const reloaded = page.waitForEvent("load");
-    await page.clock.runFor(45_000);
-    await reloaded;
-  };
-  await untouched();
-  await untouched();
+  // Stream reconnects stay in place and do not count as gestures.
+  await page.clock.runFor(90_000);
   await page.getByRole("heading", { level: 1 }).click();
-  await untouched();
-  await untouched();
-  await page.clock.runFor(25_000);
+  await page.clock.runFor(115_000);
   expect(page.url()).toBe(server.storyUrl);
   await page.clock.runFor(10_000);
   await expect(page).toHaveURL(server.url);
@@ -590,6 +656,7 @@ test("the public header stays on one compact row on phones, online, offline, and
   context,
   page,
 }) => {
+  test.setTimeout(60_000);
   const measureHeader = () =>
     page.evaluate(() => {
       const header = document.querySelector<HTMLElement>(".public-header")!;

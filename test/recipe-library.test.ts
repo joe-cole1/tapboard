@@ -9,6 +9,7 @@ import { upsertCandidate } from "../src/features/beverages/repository.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { recipeFile } from "./fixtures/beverage-views.ts";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`./fixtures/recipe-files/${name}`, import.meta.url), "utf8");
@@ -192,23 +193,26 @@ void test("BeerXML's fourth step, aging, is kept", () => {
 void test("the page reads a file, shows the choice and adds it, and explains a lost list", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  assert.match(await admin.get("/admin/beverages"), /href="\/admin\/beverages\/from-file"/u);
-  assert.match(
-    await admin.post("/admin/beverages/from-file", { recipeFile: "<RECIPES>" }),
-    /^\/admin\/beverages\/from-file\?error=/u,
-  );
+  const unread = await admin.refused("/admin/beverages/from-file", { recipeFile: "<RECIPES>" });
+  assert.match(unread.message, /not well-formed XML/u);
   const list = await admin.post("/admin/beverages/from-file", {
     recipeFile: beerXml("Amber &lt;b&gt;", "Bitter"),
   });
-  const page = await admin.get(list);
-  assert.match(page, /Amber &lt;b&gt;/u);
-  assert.match(page, /name="recipe1" value="true" checked/u);
-  const file = /name="file" value="([0-9a-f-]+)"/u.exec(page)![1]!;
-  const nothing = await admin.post("/admin/beverages/from-file/add", { file });
-  assert.match(decodeURIComponent(nothing), new RegExp(`file=${file}.*at least one`, "u"));
+  const waiting = (await recipeFile(admin, list)).file!;
+  assert.deepEqual(
+    waiting.rows.map((row) => [row.row, row.name, row.problem === null && row.chosen]),
+    [
+      [0, "Amber <b>", true],
+      [1, "Bitter", true],
+    ],
+  );
+  const file = waiting.id;
+  const nothing = await admin.refused("/admin/beverages/from-file/add", { file });
+  assert.match(nothing.message, /at least one/u);
   assert.match(
     await admin.post("/admin/beverages/from-file/add", { file, recipe0: "true", recipe1: "true" }),
     /^\/admin\/beverages\?notice=2/u,
   );
-  assert.match(await admin.get(list), /no longer waiting/u);
+  const lost = await recipeFile(admin, list);
+  assert.deepEqual([lost.gone, lost.file], [true, null]);
 });

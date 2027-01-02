@@ -5,9 +5,8 @@ import { createKegService } from "../src/features/kegs/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { noonOn } from "../src/shared/time-zone.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
-
-const message = (location: string, kind: "notice" | "error") =>
-  new URL(location, "http://x").searchParams.get(kind) ?? "";
+import { keg, kegList, newFilledKeg, newKeg } from "./fixtures/keg-room-views.ts";
+import { tapSwap, tapTab } from "./fixtures/tap-views.ts";
 
 /** Tap 1 pours Porter, Tap 2 is free, Tap 3 is off; Stout waits On Deck and Cider beside it. */
 async function taproom(context: TestContext) {
@@ -62,20 +61,25 @@ async function taproom(context: TestContext) {
          FROM tap_line_maintenance_records m JOIN taps t ON t.id = m.tap_id ORDER BY m.rowid`,
       ),
     swap: (tap: number, values: Record<string, string>) =>
-      admin.post(`/admin/taps/${tapId(tap)}/swap`, values),
+      admin.post(`/api/admin/taps/${tapId(tap)}/swap`, values),
+    swapRefused: async (tap: number, values: Record<string, string>) =>
+      (await admin.refused(`/api/admin/taps/${tapId(tap)}/swap`, values)).message,
   };
 }
 
 void test("a Tap's tag shows guests the Story, and nothing about a Tap they can't see", async (context) => {
   const f = await taproom(context);
   const story = `/taps/${f.tapId(1)}/story?tag=1`;
-  assert.equal((await f.guest("/t/1")).location, story);
-  const page = (await f.guest(story)).body;
-  assert.match(page, /href="\/admin\/login\?next=%2Ft%2F1"/u);
+  const tagged = await f.guest("/t/1");
+  assert.equal(tagged.status, 302);
+  assert.equal(tagged.location, story);
   assert.doesNotMatch((await f.guest(story.replace("?tag=1", ""))).body, /admin\/login/u);
   // Empty, off, unknown and nonsense look the same.
-  for (const path of ["/t/2", "/t/3", "/t/99", "/t/abc", "/t/0", "/t/1e0"])
-    assert.equal((await f.guest(path)).location, "/", path);
+  for (const path of ["/t/2", "/t/3", "/t/99", "/t/abc", "/t/0", "/t/1e0"]) {
+    const response = await f.guest(path);
+    assert.equal(response.status, 302, path);
+    assert.equal(response.location, "/", path);
+  }
 });
 
 void test("a keg's tag answers a guest the same for every number", async (context) => {
@@ -97,14 +101,14 @@ void test("opening tags changes nothing, and shows what makes sense now", async 
     f.one<{ n: number }>("SELECT (SELECT count(*) FROM activity_log) AS n").n + f.lines().length;
   const before = count();
   const [tap, free, retired, keg, onTap, unknown] = [
-    await f.admin.get("/t/1"),
-    await f.admin.get("/t/2"),
-    await f.admin.get("/t/99"),
-    await f.admin.get("/k/2"),
-    await f.admin.get("/k/1"),
-    await f.admin.get("/k/77"),
+    await f.admin.get("/api/admin/tags/tap/1"),
+    await f.admin.get("/api/admin/tags/tap/2"),
+    await f.admin.get("/api/admin/tags/tap/99"),
+    await f.admin.get("/api/admin/tags/keg/2"),
+    await f.admin.get("/api/admin/tags/keg/1"),
+    await f.admin.get("/api/admin/tags/keg/77"),
   ];
-  await f.admin.get("/t/1");
+  await f.admin.get("/api/admin/tags/tap/1");
   await f.admin.get(`/admin/taps/${f.tapId(1)}/swap`);
   assert.equal(count(), before);
   assert.match(tap, /Porter \(Keg 1\)[\s\S]*This line cleaned[\s\S]*Swap the keg/u);
@@ -112,23 +116,27 @@ void test("opening tags changes nothing, and shows what makes sense now", async 
   assert.match(retired, /No such Tap/u);
   assert.match(keg, /Put it on Tap 2[\s\S]*Put it on Tap 1/u);
   assert.match(onTap, /on Tap 1/u);
-  assert.match(unknown, /href="\/admin\/keg-room\/kegs\/new\?number=77"/u);
-  assert.match(await f.admin.get("/admin/keg-room/kegs/new?number=77"), /value="77"/u);
+  assert.match(unknown, /"href":"\/admin\/keg-room\/kegs\/new\?number=77"/u);
+  assert.equal((await newKeg(f.admin, "?number=77")).kegNumber, "77");
 });
 
 void test("a swap kicks, logs the cleaning and puts the next keg on in one step", async (context) => {
   const f = await taproom(context);
-  const page = await f.admin.get(`/admin/taps/${f.tapId(1)}/swap`);
   // The one On Deck is chosen, and listed before the others.
-  assert.match(page, new RegExp(`value="${f.fill.Stout}" required checked`, "u"));
-  assert.ok(page.indexOf("Stout (Keg 2)") < page.indexOf("Cider (Keg 3)"));
+  assert.deepEqual(
+    (await tapSwap(f.admin, f.tapId(1))).waiting.map(({ label, chosen }) => [label, chosen]),
+    [
+      ["Stout (Keg 2)", true],
+      ["Cider (Keg 3)", false],
+    ],
+  );
   const values = {
     current: f.fill.Porter!,
     next: f.fill.Stout!,
     lineCleaned: "true",
     mystery: "true",
   };
-  assert.match(message(await f.swap(1, values), "error"), /Confirm/u);
+  assert.match(await f.swapRefused(1, values), /Confirm/u);
   assert.equal(f.ended("Porter"), false);
 
   const done = await f.swap(1, { ...values, confirmKick: "true" });
@@ -139,11 +147,12 @@ void test("a swap kicks, logs the cleaning and puts the next keg on in one step"
     f.lines().map(({ tap, type }) => [tap, type]),
     [[1, "line_cleaned"]],
   );
-  assert.match(await f.admin.get(`/admin/taps/${f.tapId(1)}`), /Mystery/u);
+  const { assignment } = (await tapTab(f.admin, f.tapId(1), "card")).tap;
+  assert.equal(assignment.mystery?.enabled, true);
 
   // Pressed twice: the second one names a keg that is gone.
-  const again = await f.swap(1, { ...values, confirmKick: "true", next: "none" });
-  assert.match(message(again, "error"), /Nothing changed/u);
+  const again = await f.swapRefused(1, { ...values, confirmKick: "true", next: "none" });
+  assert.match(again, /Nothing changed/u);
   assert.equal(f.onTap(1), f.fill.Stout);
   assert.equal(f.lines().length, 1);
 });
@@ -152,13 +161,13 @@ void test("a swap that can't finish changes nothing at all", async (context) => 
   const f = await taproom(context);
   await f.swap(2, { current: "", next: f.fill.Cider! });
   assert.equal(f.onTap(2), f.fill.Cider);
-  const failed = await f.swap(1, {
+  const failed = await f.swapRefused(1, {
     current: f.fill.Porter!,
     confirmKick: "true",
     lineCleaned: "true",
     next: f.fill.Cider!,
   });
-  assert.notEqual(message(failed, "error"), "");
+  assert.match(failed, /already assigned/u);
   assert.equal(f.ended("Porter"), false);
   assert.equal(f.onTap(1), f.fill.Porter);
   assert.equal(f.onTap(2), f.fill.Cider);
@@ -167,7 +176,7 @@ void test("a swap that can't finish changes nothing at all", async (context) => 
 
 void test("a swap can leave the Tap empty, and an empty Tap needs a keg", async (context) => {
   const f = await taproom(context);
-  assert.match(message(await f.swap(2, { current: "", next: "none" }), "error"), /Choose/u);
+  assert.match(await f.swapRefused(2, { current: "", next: "none" }), /Choose/u);
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
   assert.equal(f.ended("Porter"), true);
   assert.equal(f.onTap(1), undefined);
@@ -175,11 +184,11 @@ void test("a swap can leave the Tap empty, and an empty Tap needs a keg", async 
 
 void test("cleaning buttons count a second press once and can log every line", async (context) => {
   const f = await taproom(context);
-  const press = (lines: string) =>
-    f.admin.post(`/admin/taps/${f.tapId(1)}/line-cleaned`, { lines });
-  assert.match(message(await press("this"), "notice"), /Line logged/u);
-  assert.match(message(await press("this"), "notice"), /Already logged/u);
-  assert.match(message(await press("all"), "notice"), /All lines/u);
+  const press = async (lines: string) =>
+    (await f.admin.act(`/api/admin/taps/${f.tapId(1)}/line-cleaned`, { lines })).body.notice ?? "";
+  assert.match(await press("this"), /Line logged/u);
+  assert.match(await press("this"), /Already logged/u);
+  assert.match(await press("all"), /All lines/u);
   assert.deepEqual(
     f
       .lines()
@@ -191,69 +200,74 @@ void test("cleaning buttons count a second press once and can log every line", a
 
 void test("a kicked keg says it isn't clean until that is logged, and can be filled anyway", async (context) => {
   const f = await taproom(context);
-  const page = () => f.admin.get(`/admin/keg-room/kegs/${f.keg[1]}`);
-  assert.doesNotMatch(await page(), /Not cleaned since/u);
+  const uncleaned = async () => (await keg(f.admin, f.keg[1]!)).uncleaned;
+  assert.equal(await uncleaned(), null);
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
-  assert.match(await page(), /Not cleaned since Porter/u);
-  assert.match(await f.admin.get("/admin/keg-room/kegs"), /Not cleaned since Porter/u);
-  assert.match(await f.admin.get("/k/1"), /Keg cleaned/u);
-  assert.match(await f.admin.get(`/admin/keg-room/fills/new?keg=${f.keg[1]}`), /selected/u);
+  assert.equal(await uncleaned(), "Porter");
+  assert.equal(
+    (await kegList(f.admin)).kegs.find(({ id }) => id === f.keg[1])?.uncleaned,
+    "Porter",
+  );
+  assert.match(await f.admin.get("/api/admin/tags/keg/1"), /Keg cleaned/u);
+  const chosen = await newFilledKeg(f.admin, `?keg=${f.keg[1]}`);
+  assert.equal(chosen.chosenKegId, f.keg[1]);
+  assert.ok(chosen.kegs.some(({ id }) => id === f.keg[1]));
   // Any spelling of the word in the free-text form counts; other work doesn't.
   await f.admin.post(`/admin/kegs/${f.keg[1]}/maintenance`, { maintenanceType: "New lid" });
-  assert.match(await page(), /Not cleaned since/u);
+  assert.equal(await uncleaned(), "Porter");
   const today = new Date().toISOString().slice(0, 10);
   await f.admin.post(`/admin/kegs/${f.keg[1]}/maintenance`, {
     maintenanceType: "cleaned",
     performedOn: today,
   });
-  assert.doesNotMatch(await page(), /Not cleaned since/u);
+  assert.equal(await uncleaned(), null);
 });
 
-void test("a button pressed after the sign-in ended says so, and leads back to the tag", async (context) => {
+void test("a button pressed after the sign-in ended is refused and logs nothing", async (context) => {
   const f = await taproom(context);
-  const pressed = await f.admin.request("POST", `/admin/taps/${f.tapId(1)}/line-cleaned`, {
-    body: "lines=this",
+  const pressed = await f.admin.request("POST", `/api/admin/taps/${f.tapId(1)}/line-cleaned`, {
+    headers: { "content-type": "application/json" },
+    body: '{"lines":"this"}',
   });
-  const location = new URL(pressed.location ?? "", "http://x");
-  assert.equal(location.pathname, "/admin/login");
-  assert.equal(location.searchParams.get("next"), "/t/1");
-  assert.notEqual(location.searchParams.get("error"), null);
+  assert.equal(pressed.status, 401);
   assert.deepEqual(f.lines(), []);
 });
 
-void test("a button for a keg or Tap that is gone answers with a page", async (context) => {
+void test("a button for a keg or Tap that is gone says so", async (context) => {
   const f = await taproom(context);
   const gone = "00000000-0000-4000-8000-000000000000";
-  const keg = await f.admin.post(`/admin/kegs/${gone}/cleaned`, {});
-  assert.match(keg, /^\/admin\/keg-room\/kegs\?error=/u);
-  const tap = await f.admin.post(`/admin/taps/${gone}/line-cleaned`, { lines: "this" });
-  assert.match(tap, /^\/admin\/taps\?error=/u);
+  for (const [path, values] of [
+    [`/api/admin/kegs/${gone}/cleaned`, {}],
+    [`/api/admin/taps/${gone}/line-cleaned`, { lines: "this" }],
+  ] as const)
+    assert.equal((await f.admin.refused(path, values)).status, 404, path);
 });
 
 void test("a keg kicked right after a cleaning can be logged as cleaned again", async (context) => {
   const f = await taproom(context);
   const press = async () =>
-    message(await f.admin.post(`/admin/kegs/${f.keg[1]}/cleaned`, {}), "notice");
+    (await f.admin.act(`/api/admin/kegs/${f.keg[1]}/cleaned`, {})).body.notice ?? "";
   assert.match(await press(), /logged as cleaned/u);
   await f.swap(1, { current: f.fill.Porter!, confirmKick: "true", next: "none" });
   assert.match(await press(), /logged as cleaned/u);
   assert.match(await press(), /Already logged/u);
-  assert.doesNotMatch(await f.admin.get("/k/1"), /Not cleaned since/u);
+  assert.doesNotMatch(await f.admin.get("/api/admin/tags/keg/1"), /Not cleaned since/u);
 });
 
 void test("a cleaning is logged for the day it was done, never for tomorrow", async (context) => {
   const f = await taproom(context);
   const day = (offset: number) =>
     new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
-  const log = (values: Record<string, string>) =>
-    f.admin.post(`/admin/taps/${f.tapId(1)}/maintenance`, {
-      maintenanceType: "line_cleaned",
-      ...values,
-    });
+  const maintenance = `/admin/taps/${f.tapId(1)}/maintenance`;
+  const cleaned = { maintenanceType: "line_cleaned" };
   for (const performedOn of [day(2), "2026-02-30", "yesterday"])
-    assert.notEqual(message(await log({ performedOn }), "error"), "", performedOn);
+    assert.match(
+      (await f.admin.refused(maintenance, { ...cleaned, performedOn })).fields?.performedOn ?? "",
+      /day/u,
+      performedOn,
+    );
   assert.deepEqual(f.lines(), []);
-  await log({ performedOn: day(-2), allLines: "true" });
+  await f.admin.post(maintenance, { ...cleaned, performedOn: day(-2), allLines: "true" });
   assert.equal(f.lines().length, 3);
   assert.ok(f.lines().every(({ at }) => at === `${day(-2)}T12:00:00.000Z`));
 });
@@ -267,4 +281,16 @@ void test("noon is noon in the household's zone, also when the clocks change", (
   assert.equal(noon("2026-06-01", "Pacific/Kiritimati"), "2026-05-31T22:00:00.000Z");
   assert.equal(noon("2026-06-01", "Asia/Kolkata"), "2026-06-01T06:30:00.000Z");
   assert.equal(noon("2026-02-29", "UTC"), undefined);
+});
+
+void test("a tag's page is refused when the other workspace is on, and so shows nothing of it", async (context) => {
+  const f = await taproom(context);
+  for (const path of ["/api/admin/tags/tap/1", "/api/admin/tags/keg/1"]) {
+    const read = (workspace: string) =>
+      f.admin.api("GET", path, undefined, { "x-tapboard-workspace": workspace });
+    assert.equal((await read("live")).status, 200, path);
+    const other = await read("simulation");
+    assert.equal(other.status, 409, path);
+    assert.doesNotMatch(other.body, /Porter/u);
+  }
 });

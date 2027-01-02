@@ -1,9 +1,0 @@
-<details class="disclosure kick-disclosure">
-  <summary><span><strong>Kick keg…</strong><small>Marks this Filled Keg as empty for good and takes it off its Tap.</small></span></summary>
-  <form class="form" action="/admin/fills/<%= it.fillId %>/kick" method="post" data-confirm="Kick this Filled Keg? This can't be undone.">
-    <input type="hidden" name="_csrf" value="<%= it.csrfToken %>" />
-    <label class="field">Reason <input name="reason" maxlength="255" /></label>
-    <%~ include("/partials/kick-confirmation") %>
-    <button class="button button--danger button--small" type="submit">Kick keg</button>
-  </form>
-</details>

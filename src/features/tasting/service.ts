@@ -1,12 +1,18 @@
+import { vocabulary } from "../story/flavor/server-catalog.ts";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
 import { appendActivity } from "../activity/index.ts";
-import type { RecipeFlavor } from "../story/flavor/recipe-flavor.ts";
-import { decide, matchesEdit } from "./answers.ts";
+import type { RecipeFlavor } from "../../shared/story/flavor/recipe-flavor.ts";
+import { decide, matchesEdit } from "../../shared/tasting/answers.ts";
 import { TastingRepository } from "./repository.ts";
-import { parseForm, revision, type Form, type TastingError } from "./tasting-validation.ts";
-import type { Tasting, TastingGuidance } from "./types.ts";
+import {
+  parseForm,
+  revision,
+  type Form,
+  type TastingError,
+} from "../../shared/tasting/tasting-validation.ts";
+import type { Tasting, TastingGuidance } from "../../shared/tasting/types.ts";
 
 function conflict(message: string): never {
   throw new ApplicationError({
@@ -55,7 +61,10 @@ export class TastingService {
     return this.#repo.styleOverride(id);
   }
   setStyleOverride(id: string, code: string | null) {
-    this.#repo.setStyleOverride(id, code);
+    this.#db.withTransaction(() => {
+      if (this.#repo.styleOverride(id) === code) return;
+      this.#repo.setStyleOverride(id, code, this.#clock().toISOString());
+    });
   }
   #requireBeverage(id: string) {
     if (!this.#repo.exists(id))
@@ -87,7 +96,7 @@ export class TastingService {
     editId?: string,
     readCurrentEstimates?: () => RecipeFlavor["axes"],
   ) {
-    const p = parseForm(form, beer, editId);
+    const p = parseForm(vocabulary, form, beer, editId);
     const result = this.#db.withTransaction(() => {
       this.#requireBeverage(beverageId);
       const prior = this.#repo.get(p.id);

@@ -12,7 +12,7 @@ import {
   type BrokerAddress,
   type DnsLookupAddress,
   type DnsLookupAll,
-} from "../../../shared/network-address.ts";
+} from "../../../infrastructure/network-address.ts";
 
 /** Looking up, connecting and signing in together, and each answer after that. */
 export const MQTT_TIMEOUT_MS = 10_000;

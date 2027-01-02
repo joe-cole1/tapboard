@@ -1,6 +1,6 @@
 # Tapboard
 
-Tapboard is a self-hosted taproom display for one homebrewing household. It shows what is on tap, detects pours from keg-scale and flow-meter telemetry, forecasts when each keg runs out, syncs recipes from Brewfather or imports them from recipe files, gives recipe-based flavor guidance, and raises health incidents that can be sent to Home Assistant or any webhook. It can read sensors from an MQTT broker and send its state there. It runs as one Node 24 process with SQLite and server-rendered pages: `/` is the public dashboard and `/admin` is the PIN-protected Admin. Pages work without JavaScript, and Home Assistant, Brewfather, an MQTT broker, and every destination are optional.
+Tapboard is a self-hosted taproom display for one homebrewing household. It shows what is on tap, detects pours from keg-scale and flow-meter telemetry, forecasts when each keg runs out, syncs recipes from Brewfather or imports them from recipe files, gives recipe-based flavor guidance, and raises health incidents that can be sent to Home Assistant or any webhook. It can read sensors from an MQTT broker and send its state there. It runs as one Node 24 process with SQLite: `/` is the public dashboard and `/admin` is the PIN-protected Admin. Pages need JavaScript. Home Assistant, Brewfather, an MQTT broker, and every destination are optional.
 
 ## Quick start
 
@@ -42,7 +42,7 @@ TAPBOARD_PUBLISH_ADDRESS=192.168.1.50
 TAPBOARD_EXTERNAL_ORIGIN=http://192.168.1.50:3005
 ```
 
-To try Tapboard without hardware, sign in, open **Admin → Simulation**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
+To try Tapboard without hardware, sign in, open **Admin → Sandbox**, and turn on **Enable simulation** (see [Simulation](docs/operations.md#built-in-simulation)). The dashboard's **Settings** link always leads to Admin, even with no taps or with integrations offline.
 
 [Operations](docs/operations.md#deploy-with-compose) shows how to update, back up, go back, and use HTTPS. To run Tapboard from its source code instead, see [Development](docs/development.md).
 
@@ -89,7 +89,7 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **A second choice for every sensor.** Each of a Tap's jobs can have up to three sensors in order. When one goes quiet, the next takes over by itself, and the first returns after five steady minutes, without a false or double pour.
 - **Equipment.** A sensor that belongs to no Tap, such as a CO₂ tank's scale or a keezer thermometer, gets a name, its latest readings, and a low or high limit that warns in Admin and at your destinations.
 - **Flavor and tastings.** Open a Beverage’s Flavor tab or scan a Tap tag to taste a drink. You can taste a Beverage off tap. The latest public tasting updates its guest Stories whenever it’s on tap and Flavor is visible. Turn off **Public tasting** to keep the result in Admin. Notes and the green beer flag stay private. See [the flavor model](docs/flavor-model.md) and [catalog sources](docs/flavor-catalog-sources.md).
-- **Activities and judging.** Open **Activities → Tastings** for casual and structured solo tastings, parties, history and printable evaluations. Guests can join a one-beverage party by QR code without an account. Optional BJCP Scoring supports beer, mead, cider and perry, with blind judging, independent result publication and optional public Stories. See [operations](docs/operations.md#tasting-parties).
+- **Events and judging.** Open **Events → Tastings** for casual tastings and tasting parties, and **Events → BJCP Judging** for solo scoresheets, judging sessions, history and printable evaluations. Guests can join a party or a session for one beverage by QR code without an account. BJCP judging supports beer, mead, cider and perry, with blind judging, independent result publication and optional public Stories. See [operations](docs/operations.md#tasting-parties).
 - **Brewing.** The line under the Tap cards can show more than On Deck: batches that are conditioning, cold crashing or fermenting, with the days left or the days so far. Brewfather supplies the stage and the planned days, and a beverage without Brewfather takes a stage and a date by hand. Any batch can be hidden or kept a mystery. See [operations](docs/operations.md#show-what-is-brewing).
 - **Recipe file import.** **Add from a file** turns each recipe in a file into a beverage. A Custom beverage can also take one recipe file: a Brewfather batch or recipe JSON export, BeerJSON, or BeerXML (BeerSmith, Brewer's Friend, Grainfather and others export it). It feeds the recipe sheet and flavor guidance with no Brewfather account; see [operations](docs/operations.md#import-a-recipe-file).
 - **Mystery Tap and Tap Wars.** A keg can hide its beer's identity from the moment it is assigned, or earlier, and reveal chosen fields, and two Taps can compete in an anonymous public vote.
@@ -105,14 +105,14 @@ Each command reads secrets only from stdin and prints only safe metadata. In a c
 - **Filters and message formats.** Each connection chooses which Taps, Equipment, events and warnings it gets. A webhook gets Tapboard's standard JSON, the same with names, a Discord message, or JSON you write yourself, with ready-made templates for ntfy, Gotify and Brewfather.
 - **Messages for your phone.** Each event is one plain sentence with an icon, such as "Tap 2 (Galaxy Pale) is low: 19% left.", and a keg is announced as low, almost empty or empty soon only once. Each connection can have quiet hours, in which only real problems arrive.
 - **Slow leaks.** A warning when a keg loses a small glass of beer two nights in a row and nobody poured.
-- **System administration.** **Admin → System** has readiness, storage and delivery counts, default values, units, and sign-in; **Admin → Logs** has the Activity log, Admin sessions, and retention; see [operations](docs/operations.md#system-administration).
+- **System administration.** **System** has readiness, storage and delivery counts, default values, units, and sign-in; **Activity log** has what happened, Admin sessions, and retention. Both are under **Admin → Hardware & Settings**; see [operations](docs/operations.md#system-administration).
 - **Built-in Simulation.** A saved sample taproom with simulated scales and flow meters, kept apart from real data; see [operations](docs/operations.md#built-in-simulation).
 
 Admin error messages carry a reference that matches one sanitized event in the server log; [operations](docs/operations.md#diagnose-failures) explains the connectivity indicator and diagnostics.
 
 ## Documentation
 
-- [Operations](docs/operations.md): production Compose, reverse proxy, PIN and key, backup and restore, Simulation, System and Logs, diagnostics.
+- [Operations](docs/operations.md): production Compose, reverse proxy, PIN and key, backup and restore, Simulation, System and the Activity log, diagnostics.
 - [Development](docs/development.md): running from source, tests, the development container, and pull requests.
 - [Architecture](docs/architecture.md): the current design.
 - [Telemetry clients](docs/telemetry-clients.md) and the contracts [`openapi/telemetry-v1.json`](openapi/telemetry-v1.json) and [`openapi/json-webhook-v1.json`](openapi/json-webhook-v1.json): sending readings; and [`openapi/state-v1.json`](openapi/state-v1.json): reading the current state; and [`openapi/maintenance-v1.json`](openapi/maintenance-v1.json): logging a cleaning.

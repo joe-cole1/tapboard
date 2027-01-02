@@ -1,7 +1,9 @@
 /// <reference lib="dom" />
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { SimulationStatus } from "../../src/features/simulation/ui-types.ts";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
+import { enterSimulation, resetSimulation, signIn, waitForAdminView } from "./helpers.ts";
 
 test("simulation workspace: actual live pour, pause, persistent exit/reentry, reset and mobile layout", async ({
   page,
@@ -10,7 +12,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   test.setTimeout(65_000);
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview/u);
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/u);
   await page.evaluate(() => {
     localStorage.setItem(
       "tapboard.v2.display-preferences.v1",
@@ -22,11 +24,17 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     );
   });
   await page.goto("/admin/simulator");
-  await page.getByRole("switch", { name: "Enable simulation" }).click();
+  const toggle = page.getByRole("switch", { name: "Enable simulation" });
+  if ((await toggle.getAttribute("aria-checked")) === "true") {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+  }
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect(page).toHaveURL(/\/admin\/simulator/u);
   await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
   const sensor = page.locator("[data-simulation-sensor]").first();
-  await expect(sensor.locator("[data-sensor-status-label]")).toHaveText("Ready", {
+  await expect(sensor.locator("[data-sensor-status]")).toHaveText("Ready", {
     timeout: 10_000,
   });
   const noise = sensor.getByRole("switch", { name: "Noise for tap 1" });
@@ -82,7 +90,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   await expect(story.getByText("Bourbon barrel-aged", { exact: true })).toBeVisible();
   await story.close();
   await sensor.getByRole("button", { name: "Pour 12 fl oz from Tap 1", exact: true }).click();
-  await expect(sensor.locator("[data-sensor-status-label]")).toHaveText("Pouring");
+  await expect(sensor.locator("[data-sensor-status]")).toHaveText("Pouring");
   await expect
     .poll(
       async () => {
@@ -94,7 +102,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
       { timeout: 12_000 },
     )
     .toBeCloseTo(first.remainingMl - 12 * 29.5735295625, 2);
-  await expect(sensor.locator("[data-sensor-status-label]")).toHaveText("Ready", {
+  await expect(sensor.locator("[data-sensor-status]")).toHaveText("Ready", {
     timeout: 20_000,
   });
   const after = (await (
@@ -125,6 +133,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     .getByRole("switch", { name: /^Online for Tap/u });
   await expect(onlineSwitch).toHaveAttribute("aria-checked", "true");
   await page.evaluate(() => window.scrollTo(0, 200));
+  await onlineSwitch.scrollIntoViewIfNeeded();
   const scrolled = await page.evaluate(() => window.scrollY);
   await onlineSwitch.click();
   await expect(onlineSwitch).toHaveAttribute("aria-checked", "false");
@@ -136,7 +145,7 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     animations: "disabled",
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator("[data-admin-sidebar]")).not.toBeInViewport();
+  await expect(page.getByRole("navigation", { name: "Admin sections" })).toBeHidden();
   await page.screenshot({
     path: test.info().outputPath("simulator-mobile.png"),
     fullPage: true,
@@ -151,7 +160,9 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
   await expect(display.locator(".workspace-banner")).toHaveCount(0, { timeout: 8000 });
   await expect(display.locator("html")).toHaveAttribute("data-theme", "warm_pub");
   await page.bringToFront();
+  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
   await page.getByRole("switch", { name: "Enable simulation" }).click();
+  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6, { timeout: 20_000 });
   await expect(page).toHaveURL(/\/admin\/simulator/u);
   const resumed = (await (
     await context.request.get("/api/admin/simulation")
@@ -163,14 +174,90 @@ test("simulation workspace: actual live pour, pause, persistent exit/reentry, re
     .getByRole("switch", { name: "I want to replace my simulation and its history." })
     .check();
   await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("reset");
+  await expect(page.getByText("Simulation reset.")).toBeVisible();
   const reset = (await (
     await context.request.get("/api/admin/simulation")
   ).json()) as SimulationStatus;
   expect(reset.sensors[0]!.tapId).not.toBe(first.tapId);
   expect(reset.sensors[0]!.online).toBe(true);
   await page.getByRole("switch", { name: "Enable simulation" }).click();
+  // The sensors go as soon as the change starts, and the next test needs it to be over.
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await expect(page.locator("[data-simulation-sensor]")).toHaveCount(0);
   await display.close();
+});
+
+test("Reset simulation never locks Admin while it replaces the session", async ({ page }) => {
+  // Record the page's streams, so the test can drop one as the reset does.
+  await page.addInitScript(() => {
+    const sources: EventSource[] = [];
+    const Native = window.EventSource;
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        sources.push(this);
+      }
+    };
+    (window as unknown as { recordedSources: EventSource[] }).recordedSources = sources;
+  });
+  await signIn(page);
+  await enterSimulation(page);
+  try {
+    // Until the reset's answer brings the new session, the old one is refused everywhere.
+    let isReplacing = false;
+    const refused = new Set<string>();
+    for (const path of ["**/api/admin/session", "**/api/admin/simulation"])
+      await page.route(path, async (route) => {
+        if (!isReplacing || route.request().method() !== "GET") return route.fallback();
+        refused.add(new URL(route.request().url()).pathname);
+        await route.fulfill({
+          status: 401,
+          json: { error: { code: "auth.unauthorized", message: "Sign in to continue." } },
+        });
+      });
+    await page.route("**/simulation/actions/reset", async (route) => {
+      isReplacing = true;
+      await page.evaluate(() =>
+        (window as unknown as { recordedSources: EventSource[] }).recordedSources
+          .at(-1)!
+          .dispatchEvent(new Event("error")),
+      );
+      await expect.poll(() => refused.size).toBe(2);
+      // The page hears the refusals before the answer.
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      const response = await route.fetch();
+      isReplacing = false;
+      await route.fulfill({ response });
+    });
+    await page
+      .getByRole("switch", { name: "I want to replace my simulation and its history." })
+      .check();
+    await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
+    await expect(page.getByText("Simulation reset.")).toBeVisible();
+    await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6);
+    // A session that really ended still locks the page.
+    isReplacing = true;
+    const locked = page.getByRole("dialog", { name: "Admin session locked" });
+    await expect(locked).toBeVisible();
+    // So does one that had ended before the reset.
+    isReplacing = false;
+    await page.reload();
+    await page.route("**/simulation/actions/reset", (route) =>
+      route.fulfill({
+        status: 401,
+        json: { error: { code: "auth.unauthorized", message: "Sign in to continue." } },
+      }),
+    );
+    await page
+      .getByRole("switch", { name: "I want to replace my simulation and its history." })
+      .check();
+    await page.getByRole("button", { name: "Reset simulation", exact: true }).click();
+    await expect(locked).toBeVisible();
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.reload();
+    await resetSimulation(page);
+  }
 });
 
 async function simulationEnabled(page: Page): Promise<boolean> {
@@ -178,93 +265,31 @@ async function simulationEnabled(page: Page): Promise<boolean> {
   return response.ok() && ((await response.json()) as SimulationStatus).enabled;
 }
 
-// Signs in without JavaScript, enters Simulation and runs `body`. Simulation is exited
-// afterwards even when `body` fails, so later specs start from the live workspace, and the
-// failure itself is what the test reports.
-async function withNoJavaScriptSimulation(
-  browser: Browser,
-  body: (page: Page) => Promise<void>,
-  beforeEntering?: (page: Page) => Promise<void>,
-): Promise<void> {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  try {
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await page.goto("/admin/simulator");
-    const toggle = page.getByRole("switch", { name: "Enable simulation" });
-    if ((await toggle.getAttribute("aria-checked")) === "true") {
-      await toggle.click();
-      await expect(toggle).toHaveAttribute("aria-checked", "false");
-    }
-    if (beforeEntering) {
-      await beforeEntering(page);
-      await page.goto("/admin/simulator");
-    }
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await body(page);
-  } finally {
-    try {
-      // A dead page cannot report anything; the body's own failure is what matters then.
-      if (await simulationEnabled(page).catch(() => false)) {
-        await page.goto("/admin/simulator");
-        await page.getByRole("switch", { name: "Enable simulation" }).click();
-        await expect(page).toHaveURL(/\/admin\/simulator/u);
-      }
-    } finally {
-      await context.close();
-    }
-  }
-}
-
-test("simulation controls work with JavaScript disabled", async ({ browser }) => {
-  await withNoJavaScriptSimulation(browser, async (page) => {
-    const online = () =>
-      page
-        .locator("[data-simulation-sensor]")
-        .first()
-        .getByRole("switch", { name: /^Online for Tap/u });
-    await expect(online()).toHaveAttribute("aria-checked", "true");
-    await online().click();
-    await expect(page).toHaveURL(/\/admin\/simulator\?notice=/u);
-    await expect(online()).toHaveAttribute("aria-checked", "false");
-    await page.getByRole("switch", { name: "Enable simulation" }).click();
-    await expect(page).toHaveURL(/\/admin\/simulator/u);
-  });
-});
-
-test("a failure inside a no-JavaScript Simulation spec still exits Simulation", async ({
-  browser,
-  page,
-}) => {
-  await expect(
-    withNoJavaScriptSimulation(browser, () => Promise.reject(new Error("deliberate failure"))),
-  ).rejects.toThrow("deliberate failure");
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview/u);
-  expect(await simulationEnabled(page)).toBe(false);
-});
-
 for (const javaScriptEnabled of [true, false]) {
-  test(`public simulation layout fits desktop and tablet with JavaScript ${javaScriptEnabled ? "enabled" : "disabled"}`, async ({
+  test(`public simulation ${javaScriptEnabled ? "layout fits desktop and tablet" : "shows its shell prompt without JavaScript"}`, async ({
     page,
     browser,
   }) => {
     await page.goto("/admin/login");
     await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await expect(page).toHaveURL(/\/admin\/overview/u);
+    await expect(page).toHaveURL(/\/admin(?:\?|$)/u);
     await page.goto("/admin/simulator");
     await page.getByRole("switch", { name: "Enable simulation" }).click();
-    await expect(page).toHaveURL(/\/admin\/simulator/u);
+    await expect(page.locator("[data-simulation-sensor]")).toHaveCount(6, { timeout: 20_000 });
     const displayContext = await browser.newContext({
       baseURL: new URL(page.url()).origin,
       javaScriptEnabled,
     });
     try {
       const display = await displayContext.newPage();
+      if (!javaScriptEnabled) {
+        const response = await display.goto("/");
+        const shell = publicBootstrap((await response?.text()) ?? "");
+        expect(shell.workspace).toBe("simulation");
+        expect(shell.data.page === "dashboard" && shell.data.dashboard.taps).toHaveLength(6);
+        await expect(display.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
+        return;
+      }
       for (const viewport of [
         { width: 800, height: 900 },
         { width: 1280, height: 720 },
@@ -358,42 +383,46 @@ for (const javaScriptEnabled of [true, false]) {
     } finally {
       await displayContext.close();
       await page.goto("/admin/simulator");
-      await page.getByRole("switch", { name: "Enable simulation" }).click();
-      await expect(page).toHaveURL(/\/admin\/simulator/u);
+      const toggle = page.getByRole("switch", { name: "Enable simulation" });
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
     }
   });
 }
 
-test("Calibration has its own Simulation results and works on a phone without JavaScript", async ({
-  browser,
-}) => {
-  let normalReport: string;
-  await withNoJavaScriptSimulation(
-    browser,
-    async (page) => {
-      await page.setViewportSize({ width: 320, height: 844 });
-      await page.goto("/admin/beverages");
-      await page.getByRole("link", { name: "Calibration", exact: true }).click();
-      await expect(page.getByRole("heading", { name: "Calibration", exact: true })).toBeVisible();
-      const blind = page.getByRole("table", {
-        name: "Blind answers compared with current and stored estimates",
-      });
-      await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("1 beer");
-      await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("9 more needed");
-      await expect(
-        page.getByRole("table", { name: "Counts for answers given with the recipe showing" }),
-      ).toBeVisible();
-      expect(
-        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-      ).toBe(true);
-      await page.goto("/admin/simulator");
-      await page.getByRole("switch", { name: "Enable simulation" }).click();
-      await page.goto("/admin/beverages/calibration");
-      await expect(page.getByRole("main")).toHaveText(normalReport);
-    },
-    async (page) => {
-      await page.goto("/admin/beverages/calibration");
-      normalReport = (await page.getByRole("main").textContent())!;
-    },
-  );
+test("Calibration has its own Simulation results and fits a phone", async ({ page }) => {
+  await signIn(page);
+  await page.setViewportSize({ width: 320, height: 844 });
+  const toggle = page.getByRole("switch", { name: "Enable simulation" });
+  const report = async (): Promise<string> => {
+    await page.goto("/admin/beverages/calibration");
+    await waitForAdminView(page);
+    return (await page.getByRole("main").textContent())!;
+  };
+  expect(await simulationEnabled(page)).toBe(false);
+  const liveReport = await report();
+  await page.goto("/admin/simulator");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  try {
+    await page.goto("/admin/beverages");
+    await page.getByRole("link", { name: "Calibration", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Calibration", exact: true })).toBeVisible();
+    const blind = page.getByRole("table", {
+      name: "Blind answers compared with current and stored estimates",
+    });
+    await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("1 beer");
+    await expect(blind.getByRole("row", { name: /Bitterness/u })).toContainText("9 more needed");
+    await expect(
+      page.getByRole("table", { name: "Counts for answers given with the recipe showing" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  } finally {
+    await page.goto("/admin/simulator");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+  }
+  expect(await report()).toBe(liveReport);
 });

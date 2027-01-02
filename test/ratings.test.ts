@@ -1,3 +1,4 @@
+import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
@@ -8,6 +9,9 @@ import { RatingsService } from "../src/features/ratings/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
+import { filledKeg } from "./fixtures/keg-room-views.ts";
+import { beverageTab } from "./fixtures/beverage-views.ts";
 
 const ORIGIN = "http://127.0.0.1:3000";
 
@@ -101,13 +105,11 @@ void test("each tap on a button counts once, and blind ones are counted apart", 
   ]);
 });
 
-void test("ratings work without JavaScript", async (context) => {
-  const { rate, admin, tap } = await taproom(context);
+void test("the legacy form submission still redirects to the rating acknowledgement", async (context) => {
+  const { rate, tap } = await taproom(context);
   const response = await rate(tap.id, "rating=good", { accept: "text/html" });
   assert.equal(response.status, 303);
   assert.equal(response.location, `/taps/${tap.id}/story?rated=yes#story-rating`);
-  assert.match((await admin.request("GET", `/taps/${tap.id}/story?rated=yes`)).body, /Thanks!/u);
-  assert.doesNotMatch((await admin.request("GET", `/taps/${tap.id}/story`)).body, /Thanks!/u);
   const refused = await rate(tap.id, "rating=awful", { accept: "text/html" });
   assert.equal(refused.location, `/taps/${tap.id}/story?rated=no#story-rating`);
 });
@@ -142,35 +144,31 @@ void test("another site, another value and a Tap without a public keg are refuse
 
 void test("guests see the likes, never the dislikes, and a mystery starts at zero", async (context) => {
   const { rate, admin, taps, tap, fill } = await taproom(context);
-  const likes = async () =>
-    /data-rating-likes-text>([^<]*)</u.exec(
-      (await admin.request("GET", `/taps/${tap.id}/story`)).body,
-    )?.[1];
+  const likes = async () => {
+    const page = publicBootstrap((await admin.request("GET", `/taps/${tap.id}/story`)).body).data;
+    assert.equal(page.page, "story");
+    return page.story?.likes;
+  };
   const press = async (rating: string) =>
     (JSON.parse((await rate(tap.id, `rating=${rating}`)).body) as { likes: string }).likes;
   assert.equal(await press("not_for_me"), "");
-  assert.equal(await likes(), "");
+  assert.equal(await likes(), 0);
   assert.equal(await press("good"), "1 like");
   assert.equal(await press("love_it"), "2 likes");
   assert.equal(await press("not_for_me"), "2 likes");
-  assert.equal(await likes(), "2 likes");
+  assert.equal(await likes(), 2);
 
   // The number seen beside the name must not tell which beer the mystery is.
   taps.setFillMystery(fill.id, { mystery: true });
-  assert.equal(await likes(), "");
+  assert.equal(await likes(), 0);
   assert.equal(await press("good"), "1 like");
   taps.setFillMystery(fill.id, { mystery: false });
-  assert.equal(await likes(), "3 likes");
+  assert.equal(await likes(), 3);
 });
 
-void test("no public JSON or dashboard has a count, and Story shows no dislikes", async (context) => {
+void test("only Story projects likes and dislikes never appear publicly", async (context) => {
   const { rate, admin, tap } = await taproom(context);
-  const paths = [
-    "/",
-    "/api/public/dashboard",
-    `/api/public/dashboard/taps/${tap.id}`,
-    `/api/public/taps/${tap.id}/story`,
-  ];
+  const paths = ["/", "/api/public/dashboard", `/api/public/dashboard/taps/${tap.id}`];
   const read = async () =>
     Promise.all(
       paths.map(async (path) =>
@@ -185,44 +183,54 @@ void test("no public JSON or dashboard has a count, and Story shows no dislikes"
   for (let index = 0; index < 3; index += 1) await rate(tap.id, "rating=love_it");
   assert.deepEqual(await read(), before);
   for (let index = 0; index < 41; index += 1) await rate(tap.id, "rating=not_for_me");
-  assert.doesNotMatch(await story(), /\b4[14]\b (?:like|rating|guest)/u);
+  const page = publicBootstrap(await story()).data;
+  assert.equal(page.page, "story");
+  assert.equal(page.story?.likes, 3);
+  const api = (await admin.request("GET", `/api/public/taps/${tap.id}/story`)).body;
+  assert.deepEqual(JSON.parse(api), page.story);
+  assert.doesNotMatch(api, /not_for_me|dislike|guestRatings|history/u);
 });
 
 void test("the operator sees and clears the ratings of a keg", async (context) => {
   const { rate, admin, ratings, tap, mysteryTap, fill, mystery, beverage } = await taproom(context);
-  const page = `/admin/keg-room/fills/${fill.id}`;
-  const cells = (html: string) =>
-    [
-      ...html.matchAll(
-        /<th scope="row">([^<]+)<\/th>\s*<td data-label="Guests">(\d+)<\/td>(?:\s*<td data-label="Rated blind">(\d+)<\/td>)?/gu,
-      ),
-    ].map(([, ...cell]) => cell.filter((value) => value !== undefined));
-  assert.match(await admin.get(page), /No ratings yet/u);
+  // admin-keg-room.spec.ts reads the table and "No ratings yet" on the page.
+  const shown = async () => (await filledKeg(admin, fill.id)).ratings;
+  assert.equal(await shown(), null);
   await rate(tap.id, "rating=love_it");
   await rate(tap.id, "rating=love_it");
   await rate(mysteryTap.id, "rating=good");
-  assert.deepEqual(cells(await admin.get(page)), [
-    ["Not for me", "0"],
-    ["Good", "0"],
-    ["Love it", "2"],
-  ]);
-  assert.deepEqual(cells(await admin.get(`/admin/beverages/${beverage.id}/usage`)), [
-    ["Not for me", "0", "0"],
-    ["Good", "0", "1"],
-    ["Love it", "2", "0"],
-  ]);
-
-  const clear = `/admin/fills/${fill.id}/ratings/clear`;
-  const signedOut = await admin.request("POST", clear, {
-    headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
-    body: "",
+  assert.deepEqual(await shown(), {
+    hasBlind: false,
+    rows: [
+      { label: "Not for me", named: 0, blind: 0 },
+      { label: "Good", named: 0, blind: 0 },
+      { label: "Love it", named: 2, blind: 0 },
+    ],
   });
-  assert.equal(signedOut.status, 303);
+  const usage = await beverageTab(admin, beverage.id, "usage");
+  assert.deepEqual(usage.ratings, {
+    hasBlind: true,
+    rows: [
+      { label: "Not for me", named: 0, blind: 0 },
+      { label: "Good", named: 0, blind: 1 },
+      { label: "Love it", named: 2, blind: 0 },
+    ],
+  });
+
+  const clear = `/api/admin/fills/${fill.id}/actions/clear-ratings`;
+  const signedOut = await admin.request("POST", clear, {
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: "{}",
+  });
+  assert.equal(signedOut.status, 401);
   assert.equal(ratings.forFill(fill.id)[2]!.count, 2);
   await admin.post(clear, {});
-  assert.match(await admin.get(page), /No ratings yet/u);
+  assert.equal(await shown(), null);
   assert.equal(ratings.forFill(mystery.id)[1]!.count, 1);
-  assert.match(await admin.get("/admin/logs"), /Pale Ale \(Keg 1\) guest ratings cleared/u);
+  assert.match(
+    await admin.get(adminViewPath("/admin/logs")!),
+    /Pale Ale \(Keg 1\) guest ratings cleared/u,
+  );
 });
 
 void test("deleting a Filled Keg names its ratings and deletes them", async (context) => {
@@ -232,7 +240,7 @@ void test("deleting a Filled Keg names its ratings and deletes them", async (con
   await rate(mysteryTap.id, "rating=love_it");
   await fills.kickFill(fill.id, {});
   assert.match(
-    await admin.get(`/admin/keg-room/fills/${fill.id}`),
+    (await filledKeg(admin, fill.id)).deletion.impact ?? "",
     /This also deletes 2 guest ratings\./u,
   );
   fills.deleteFill(fill.id, {

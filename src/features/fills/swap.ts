@@ -29,6 +29,7 @@ export async function swapKeg(
   tapId: string,
   swap: KegSwap,
   actor: Omit<MaintenanceActor, "actorType">,
+  recordReply?: () => void,
 ): Promise<void> {
   const by = { ...actor, actorType: "admin" } as const;
   if ((tapService.getTap(tapId).activeAssignment?.fillId ?? null) !== swap.expectedFillId)
@@ -43,6 +44,7 @@ export async function swapKeg(
       maintenanceService.logLines(tapId, "line_cleaned", { skipRepeats: true }, by);
     if (swap.nextFillId !== null)
       tapService.assignFill(tapId, { fillId: swap.nextFillId, mystery: swap.mystery }, by);
+    recordReply?.();
   };
   if (swap.expectedFillId === null) database.withTransaction(finish);
   else await fillService.kickFill(swap.expectedFillId, {}, { ...by, inTransaction: finish });

@@ -118,9 +118,19 @@ void test("shared transaction callbacks preserve detector-before-health ordering
     measuredAt: NOW,
     receivedAt: NOW,
     normalizationVersion: 1,
-    primaryMeasurement: { kind: "remaining_volume", value: 10 },
-    temperatureC: null,
-    dispensedVolumeMl: null,
+    readings: [
+      {
+        sourceId: "00000000-0000-4000-8000-000000000005",
+        channel: "remaining_volume",
+        quantity: "remaining_volume",
+        unit: "ml",
+        value: 10,
+        measuredAtMs: Date.parse(NOW),
+        receivedAtMs: Date.parse(NOW),
+        quality: "ok",
+        target: { kind: "tap", tapId: assignmentOpened.tapId },
+      },
+    ],
     capturedAssignmentId: assignmentOpened.assignmentId,
     capturedFillId: assignmentOpened.fillId,
   };

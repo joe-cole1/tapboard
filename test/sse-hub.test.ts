@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { ServerResponse } from "node:http";
+import { createAuthService } from "../src/features/auth/service.ts";
+import { LiveUpdateService } from "../src/features/live/service.ts";
+import { openDatabase } from "../src/infrastructure/database/connection.ts";
 
 import { SseHub, type SseResponse } from "../src/infrastructure/sse/index.ts";
 
@@ -116,5 +120,57 @@ void test("SSE emits heartbeats a browser can hear and revalidates authenticated
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(response.ended, true);
   assert.equal(hub.stats().clients, 0);
+  hub.stop();
+});
+
+void test("public replay is ordered and an evicted or cross-workspace cursor receives one resync", (context) => {
+  const db = openDatabase(":memory:");
+  const live = new LiveUpdateService(createAuthService(db), { replayLimit: 2, heartbeatMs: 0 });
+  context.after(() => {
+    live.stop();
+    db.close();
+  });
+  const hello = { buildId: "deployed-build", workspace: "live" } as const;
+  const connect = (since: string) => {
+    const response = new Response();
+    assert.equal(live.connectPublic(response as unknown as ServerResponse, since, hello), true);
+    response.emit("close");
+    return response.writes.join("");
+  };
+  const initial = live.position();
+  live.publish({ name: "tap.updated", tapId: "one" });
+  const first = live.position();
+  live.publish({ name: "fill.updated", tapId: "two" });
+  const replay = connect(initial);
+  assert.match(replay, /hello[\s\S]+tap\.updated[\s\S]+fill\.updated/u);
+  assert.doesNotMatch(replay, /event: resync/u);
+  assert.doesNotMatch(connect(first), /event: tap\.updated/u);
+  live.publish({ name: "display.updated", target: "display" });
+  for (const cursor of [initial, "different-workspace.1"]) {
+    const result = connect(cursor);
+    assert.equal([...result.matchAll(/event: resync/gu)].length, 1);
+    assert.doesNotMatch(result, /event: (?:display|fill|tap)\.updated/u);
+    assert.match(
+      result,
+      new RegExp("id: " + live.position().replace(".", "\\.") + "\nevent: resync", "u"),
+    );
+  }
+  assert.doesNotMatch(connect(live.position()), /event: resync/u);
+});
+
+void test("a backpressured client sees sequenced updates in increasing cursor order", () => {
+  const hub = new SseHub({ heartbeatMs: 0 });
+  const response = new Response();
+  response.writable = false;
+  hub.connect(response);
+  hub.publish("tap.updated", {}, { id: "run.1", dirtyKey: "tap" });
+  hub.publish("fill.updated", {}, { id: "run.2", dirtyKey: "fill" });
+  hub.publish("tap.updated", {}, { id: "run.3", dirtyKey: "tap" });
+  response.writable = true;
+  response.emit("drain");
+  assert.deepEqual(
+    response.writes.slice(1).map((frame) => frame.split("\n")[0]),
+    ["id: run.2", "id: run.3"],
+  );
   hub.stop();
 });

@@ -1,16 +1,18 @@
 /**
  * Stylesheet guardrails; docs/architecture.md ("Architecture enforcement") describes each rule.
  * Compares every class in public/css (plus the generated /assets/css/display.css) with the
- * markup in views/, public/js and src/, checks each hand-written rule's layer and declarations,
+ * markup in client/, public/js and src/, checks each hand-written rule's layer and declarations,
  * and reports the violated rule and path.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parseSync, Visitor, type ESTree } from "vite";
+
 import { generateDisplayStylesheet } from "../src/features/display/palette.ts";
 
-/** Class families whose modifier comes from data, such as `badge--<%= fill.state %>`. */
+/** Class families whose modifier comes from data, such as `badge--${fill.state}`. */
 export const DYNAMIC_MODIFIER_PREFIXES: readonly string[] = [
   "badge--",
   "display-accent-swatch--",
@@ -70,10 +72,9 @@ export interface CssCheckInput {
   readonly stylesheets: readonly SourceFile[];
   /** Stylesheets built by code: they only define classes. */
   readonly generatedStylesheets: readonly SourceFile[];
-  /** Eta templates: markup, and the no-inline-CSS rule. */
-  readonly views: readonly SourceFile[];
-  /** Browser scripts and server code that build class names. */
+  /** Browser scripts and server code that write markup or build class names. */
   readonly scripts: readonly SourceFile[];
+  readonly components?: readonly SourceFile[];
 }
 
 export type CssRuleName =
@@ -85,6 +86,9 @@ export type CssRuleName =
   | "colour-literal"
   | "important"
   | "unlayered"
+  | "layer-order"
+  | "invalid-tsx"
+  | "nested-rule"
   | "bare-button-modifier"
   | "button-modifier"
   | "unclassed-button";
@@ -111,6 +115,8 @@ interface StyleRule {
   readonly context: string;
   readonly line: number;
   readonly declarations: readonly Declaration[];
+  /** The line of the first block inside this rule, whose content is not read. */
+  readonly nestedLine?: number;
 }
 
 interface ClassUse {
@@ -223,6 +229,15 @@ function parseDeclarations(
   return declarations;
 }
 
+/** Where a block starts inside the block from `open` to `close`. */
+function nestedBlock(text: string, open: number, close: number): number | undefined {
+  for (let index = open + 1; index < close; index += 1) {
+    if (text[index] === '"' || text[index] === "'") index = skipString(text, index) - 1;
+    else if (text[index] === "{") return index;
+  }
+  return undefined;
+}
+
 /** Every style rule with its at-rule context. Comments are blanked so line numbers hold. */
 export function parseStylesheet(css: string): StyleRule[] {
   const text = css.replace(/\/\*[\s\S]*?\*\//gu, (comment) => comment.replace(/[^\n]/gu, " "));
@@ -251,11 +266,13 @@ export function parseStylesheet(css: string): StyleRule[] {
       const close = closingBrace(text, index);
       if (atRule === undefined) {
         const offset = start + prelude.length - prelude.trimStart().length;
+        const nested = nestedBlock(text, index, close);
         rules.push({
           selector: normalizeSelector(head),
           context: contexts.join(" "),
           line: line(offset),
           declarations: parseDeclarations(text, index, close, line),
+          ...(nested === undefined ? {} : { nestedLine: line(nested) }),
         });
       }
       index = close;
@@ -374,7 +391,7 @@ function classTokens(
   }
 }
 
-/** Reads `<% %>` (Eta) or `${ }` (template literal) expressions until the closing quote. */
+/** Reads a template literal's `${ }` expressions until the closing quote. */
 function readTemplate(
   text: string,
   start: number,
@@ -384,22 +401,7 @@ function readTemplate(
   const expressions: string[] = [];
   let index = start;
   while (index < text.length && text[index] !== quote) {
-    if (text.startsWith("<%", index)) {
-      const close = text.indexOf("%>", index + 2);
-      const end = close < 0 ? text.length : close;
-      const body = text.slice(index + 2, end);
-      const output = /^[=~]/u.exec(body);
-      if (output !== null) {
-        expressions.push(
-          body
-            .slice(1)
-            .replace(/^-|-$|_$/gu, "")
-            .trim(),
-        );
-        literal += EXPRESSION_MARK;
-      }
-      index = end + 2;
-    } else if (text.startsWith("${", index)) {
+    if (text.startsWith("${", index)) {
       const end = closingBrace(text, index + 1);
       expressions.push(text.slice(index + 2, end).trim());
       literal += EXPRESSION_MARK;
@@ -468,15 +470,9 @@ function collectScriptClasses(file: SourceFile, markup: Markup): void {
     add(rightHandSide(file.text, match.index + match[0].length), match.index);
 }
 
-/** The text with Eta tags blanked: they hold JavaScript (`it.beverage.style === null`), not markup. */
-function withoutEta(text: string): string {
-  return text.replace(/<%[\s\S]*?%>/gu, (tag) => tag.replace(/[^\n]/gu, " "));
-}
-
 function inlineStyles(file: SourceFile): CssViolation[] {
   const violations: CssViolation[] = [];
-  const markup = withoutEta(file.text);
-  for (const match of markup.matchAll(/<style[\s>]|<[a-zA-Z][^>]*?(?<![\w:.-])style\s*=/gu)) {
+  for (const match of file.text.matchAll(/<style[\s>]|<[a-zA-Z][^>]*?(?<![\w:.-])style\s*=/gu)) {
     const element = match[0].startsWith("<style");
     violations.push({
       rule: "inline-style",
@@ -492,7 +488,7 @@ function inlineStyles(file: SourceFile): CssViolation[] {
 
 /** A `<button>` written in markup with no class: the base layer no longer styles bare buttons. */
 function unclassedButtons(file: SourceFile): CssViolation[] {
-  return [...withoutEta(file.text).matchAll(/<button\b[^>]*>/gu)]
+  return [...file.text.matchAll(/<button\b[^>]*>/gu)]
     .filter((match) => !/(?<![\w:.-])class\s*=/u.test(match[0]))
     .map((match) => ({
       rule: "unclassed-button",
@@ -563,6 +559,13 @@ function ruleViolations(sheet: SourceFile, rule: StyleRule): CssViolation[] {
       line: rule.line,
       message: `\`${rule.selector}\` is ${layer === undefined ? "not in a cascade layer" : `in an undeclared layer \`${layer}\``}; put it in @layer ${CASCADE_LAYERS.join(", ")}`,
     });
+  if (rule.nestedLine !== undefined)
+    violations.push({
+      rule: "nested-rule",
+      path: sheet.path,
+      line: rule.nestedLine,
+      message: `\`${rule.selector}\` has a block inside it, which these checks don't read; write it as a rule of its own`,
+    });
   const literalsAllowed = basename(sheet.path) === "tokens.css" || PRINT_CONTEXT.test(rule.context);
   for (const declaration of rule.declarations) {
     const allowed = IMPORTANT_ALLOWED.some(
@@ -587,15 +590,157 @@ function ruleViolations(sheet: SourceFile, rule: StyleRule): CssViolation[] {
   return violations;
 }
 
+function checkComponent(file: SourceFile, markup: Markup): CssViolation[] {
+  const violations: CssViolation[] = [];
+  const line = lineFinder(file.text);
+  const report = (rule: CssRuleName, offset: number, message: string): void => {
+    violations.push({ rule, path: file.path, line: line(offset), message });
+  };
+  const styleValue = (property: string, value: string, start: number): void => {
+    if (/!important/iu.test(value))
+      report("important", start, "CSSOM values cannot use !important");
+    const literal = colourLiteral({ property, value });
+    if (literal !== undefined)
+      report("colour-literal", start, `\`${literal}\` is a colour literal; use a CSS token`);
+  };
+  /** Checks every value that one style property can have. */
+  const styleExpression = (property: string, value: ESTree.Node): void => {
+    if (value.type === "Literal" && typeof value.value === "string")
+      styleValue(property, value.value, value.start);
+    if (value.type === "TemplateLiteral") {
+      for (const part of value.quasis)
+        styleValue(property, part.value.cooked ?? part.value.raw, part.start);
+      for (const part of value.expressions) styleExpression(property, part);
+    }
+    if (value.type === "ConditionalExpression") {
+      styleExpression(property, value.consequent);
+      styleExpression(property, value.alternate);
+    }
+    if (value.type === "LogicalExpression") {
+      styleExpression(property, value.left);
+      styleExpression(property, value.right);
+    }
+  };
+  /** Checks a style, or reports it where it can be anything but an object written in place. */
+  const styleObject = (value: ESTree.Node | null): void => {
+    if (value?.type === "ObjectExpression") {
+      for (const property of value.properties) {
+        if (property.type === "SpreadElement") styleObject(property.argument);
+        else
+          styleExpression(
+            property.key.type === "Identifier" ? property.key.name : "",
+            property.value,
+          );
+      }
+    } else if (value?.type === "ConditionalExpression") {
+      styleObject(value.consequent);
+      styleObject(value.alternate);
+    } else if (value?.type === "LogicalExpression" && value.operator === "&&") {
+      styleObject(value.right);
+    } else if (!(value?.type === "Identifier" && value.name === "undefined")) {
+      report(
+        "inline-style",
+        value?.start ?? 0,
+        "use a CSSOM object style={{ ... }} written in place, or a class",
+      );
+    }
+  };
+  /** Finds a style among attributes that are spread from an object written in place. */
+  const spreadAttributes = (value: ESTree.Node): void => {
+    if (value.type === "ObjectExpression") {
+      for (const property of value.properties) {
+        if (property.type === "SpreadElement") spreadAttributes(property.argument);
+        else if (property.key.type === "Identifier" && property.key.name === "style")
+          styleObject(property.value);
+      }
+    } else if (value.type === "ConditionalExpression") {
+      spreadAttributes(value.consequent);
+      spreadAttributes(value.alternate);
+    } else if (value.type === "LogicalExpression") {
+      spreadAttributes(value.right);
+    }
+  };
+  const classExpression = (expression: ESTree.Expression, row: number): void => {
+    if (expression.type === "ConditionalExpression") {
+      classExpression(expression.consequent, row);
+      classExpression(expression.alternate, row);
+      return;
+    }
+    const text = file.text.slice(expression.start, expression.end);
+    classTokens(
+      expression.type === "TemplateLiteral"
+        ? readTemplate(text, 1, "`").template
+        : { text: EXPRESSION_MARK, expressions: [text] },
+      file.path,
+      row,
+      markup,
+    );
+  };
+  const classAttribute = (attribute: ESTree.JSXAttribute): void => {
+    const value = attribute.value;
+    const row = line(attribute.start);
+    if (value?.type === "Literal" && typeof value.value === "string")
+      classTokens({ text: value.value, expressions: [] }, file.path, row, markup);
+    if (value?.type === "JSXExpressionContainer" && value.expression.type !== "JSXEmptyExpression")
+      classExpression(value.expression, row);
+  };
+
+  const parsed = parseSync(file.path, file.text, { preserveParens: false });
+  for (const error of parsed.errors) report("invalid-tsx", 0, error.message);
+  new Visitor({
+    // Button classes that components share, such as `export const danger = "button button--danger"`.
+    VariableDeclarator({ init }) {
+      if (
+        init?.type === "Literal" &&
+        typeof init.value === "string" &&
+        /^button\s/u.test(init.value)
+      )
+        classTokens({ text: init.value, expressions: [] }, file.path, line(init.start), markup);
+    },
+    JSXOpeningElement(element) {
+      const tag = element.name.type === "JSXIdentifier" ? element.name.name : undefined;
+      if (tag === "style")
+        report("inline-style", element.start, "put stylesheet rules in CSS files");
+      let hasClass = false;
+      for (const attribute of element.attributes) {
+        if (attribute.type === "JSXSpreadAttribute") spreadAttributes(attribute.argument);
+        if (attribute.type !== "JSXAttribute" || attribute.name.type !== "JSXIdentifier") continue;
+        const name = attribute.name.name;
+        if (name === "class" || name === "className") {
+          hasClass = true;
+          classAttribute(attribute);
+        }
+        if (name === "style") {
+          const value = attribute.value;
+          styleObject(value?.type === "JSXExpressionContainer" ? value.expression : value);
+        }
+        if (/^(?:fill|stroke|color|stop-?color|flood-?color)$/iu.test(name)) {
+          const value =
+            attribute.value?.type === "JSXExpressionContainer"
+              ? attribute.value.expression
+              : attribute.value;
+          if (value?.type === "Literal" && typeof value.value === "string")
+            styleValue(name, value.value, attribute.start);
+        }
+      }
+      if (tag === "button" && !hasClass) {
+        report("unclassed-button", element.start, "give the button a class that styles it");
+      }
+    },
+  }).visit(parsed.program);
+  return violations;
+}
+
 export function checkCss(input: CssCheckInput): CssViolation[] {
   const violations: CssViolation[] = [
-    ...input.views.flatMap(inlineStyles),
-    ...[...input.views, ...input.scripts].flatMap(unclassedButtons),
+    ...input.scripts.flatMap(inlineStyles),
+    ...input.scripts.flatMap(unclassedButtons),
   ];
 
   const markup: Markup = { classes: [], dynamicPrefixes: [], serial: 0 };
-  for (const view of input.views) collectClassAttributes(view, markup);
   for (const script of input.scripts) collectScriptClasses(script, markup);
+  for (const component of input.components ?? [])
+    violations.push(...checkComponent(component, markup));
   violations.push(...buttonClassViolations(markup.classes));
 
   const defined = new Set<string>();
@@ -638,6 +783,17 @@ export function checkCss(input: CssCheckInput): CssViolation[] {
         name.length > prefix.length,
     );
   for (const sheet of input.stylesheets) {
+    if (
+      sheet.path === "public/css/tokens.css" &&
+      !sheet.text.startsWith(`@layer ${CASCADE_LAYERS.join(", ")};`)
+    ) {
+      violations.push({
+        rule: "layer-order",
+        path: sheet.path,
+        line: 1,
+        message: "declare the cascade layer order first",
+      });
+    }
     const selectors = new Map<string, number>();
     for (const rule of parseStylesheet(sheet.text)) {
       violations.push(...ruleViolations(sheet, rule));
@@ -647,7 +803,7 @@ export function checkCss(input: CssCheckInput): CssViolation[] {
           rule: "unused-selector",
           path: sheet.path,
           line: rule.line,
-          message: `\`.${name}\` is not used by any template or script; delete the rule`,
+          message: `\`.${name}\` is not used by any component or script; delete the rule`,
         });
       }
       const key = `${rule.context}\u0000${rule.selector}`;
@@ -685,15 +841,19 @@ function filesUnder(root: string, directory: string, extension: string): SourceF
 /** Reads a checkout. The display stylesheet always comes from this checkout's palette code. */
 export function readCheckout(root: string): CssCheckInput {
   return {
-    stylesheets: filesUnder(root, "public/css", ".css"),
+    stylesheets: [...filesUnder(root, "public/css", ".css"), ...filesUnder(root, "client", ".css")],
     generatedStylesheets: [
       {
         path: "/assets/css/display.css",
         text: generateDisplayStylesheet("auto", "theme", "all").css,
       },
     ],
-    views: filesUnder(root, "views", ".eta"),
-    scripts: [...filesUnder(root, "public/js", ".js"), ...filesUnder(root, "src", ".ts")],
+    scripts: [
+      ...filesUnder(root, "public/js", ".js"),
+      ...filesUnder(root, "src", ".ts"),
+      ...filesUnder(root, "client", ".ts"),
+    ],
+    components: filesUnder(root, "client", ".tsx"),
   };
 }
 

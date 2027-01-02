@@ -12,7 +12,7 @@ import {
 } from "../../infrastructure/http/security/body.ts";
 import { requireMutationAuth, requireSession } from "../auth/http.ts";
 import type { AuthService } from "../auth/service.ts";
-import { mergeDetectorConfig } from "./detector-config.ts";
+import { mergeDetectorConfig } from "../../shared/telemetry/detector-config.ts";
 import type { DetectorService } from "./detector-service.ts";
 import {
   validateDetectorArbitrationGroupCreate,

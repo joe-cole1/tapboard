@@ -1,19 +1,27 @@
 import { randomUUID } from "node:crypto";
 import type { WebRouteDependencies } from "./contracts.ts";
-import { CATALOGS, suggestedStyle, type JudgingFormat } from "../judging/catalog.ts";
-import { entryView, formatForBeverage } from "../judging/entry.ts";
+import { CATALOGS, suggestedStyle, type JudgingFormat } from "../../shared/judging/catalog.ts";
+import { entryView, formatForBeverage } from "../../shared/judging/entry.ts";
 import {
   INTENSITIES,
   JUDGE_STATUSES,
   QUALIFICATIONS,
   QUALITY_BANDS,
   COURTESY_MINIMUM,
+  DISCUSSION_SPREAD,
   SCALE_LEVELS,
   SCORESHEETS,
   SERVING_FORMATS,
   classification,
-} from "../judging/scoring.ts";
-import type { Evaluation, JudgingEntry, JudgingSnapshot, Revision } from "../judging/types.ts";
+} from "../../shared/judging/scoring.ts";
+import type { GuestJudgingResult, JudgeEditor } from "../../shared/web/party.ts";
+import type {
+  Evaluation,
+  JudgingEntry,
+  JudgingSnapshot,
+  Revision,
+  Statistics,
+} from "../../shared/judging/types.ts";
 
 function elapsedDays(at: string, from: string | null | undefined) {
   const days = Math.floor((Date.parse(at) - Date.parse(from ?? "")) / 86_400_000);
@@ -83,28 +91,50 @@ export function setupView(
   };
 }
 
-export function evaluationView(
+export function judgeEditor(
   entry: JudgingEntry,
   evaluation?: Evaluation,
   revision?: Revision,
-  fields: Readonly<Record<string, string>> = {},
   mystery = false,
-) {
+): JudgeEditor {
+  const judge = evaluation?.judge;
   return {
-    fields,
     entry: entryView(entry, mystery),
     scoring: SCORESHEETS[entry.format],
-    judge: evaluation?.judge,
+    // It names its judge. The rest of the profile is only for a print.
+    judge: judge && { displayName: judge.displayName, status: judge.status },
     revision: revision?.revision ?? 0,
     sheet: revision?.sheet,
     total: revision?.total,
     rank: revision && classification(revision.total),
-    submissionId: fields.submissionId || randomUUID(),
+    submissionId: randomUUID(),
     judgeStatuses: JUDGE_STATUSES,
     qualifications: QUALIFICATIONS,
     intensities: INTENSITIES,
     scaleLevels: SCALE_LEVELS,
     bands: QUALITY_BANDS,
     courtesy: COURTESY_MINIMUM,
+  };
+}
+
+/** What guests see of a published result: never one judge's own score. */
+export function guestResult({
+  headline,
+  classification,
+  count,
+  consensus,
+  average,
+  categories,
+  maximum,
+  minimum,
+}: Statistics): GuestJudgingResult {
+  return {
+    headline,
+    classification,
+    count,
+    consensus,
+    average,
+    categories,
+    wideSpread: maximum - minimum > DISCUSSION_SPREAD,
   };
 }

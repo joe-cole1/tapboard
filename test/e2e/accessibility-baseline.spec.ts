@@ -1,17 +1,17 @@
 /// <reference lib="dom" />
 
 // #183 and #184: every fixture page, one per template, keeps the baseline the frontend audit
-// (#174) set. Dates are text, tables are named, the outline starts with one <h1>. At 1280, 768
-// and 375px, in both Admin schemes: nothing scrolls sideways or spills out of a table cell,
-// controls don't overlap and are 24px targets, text and focus rings keep their contrast,
-// every control has a name, and the CSP reports nothing. Without JavaScript: sign-in works,
-// no inert script-only button shows, the phone menu comes after the content, and the Tap Wars
-// split is visible.
+// (#174) set. Dates are text, tables are named, the outline starts with one <h1>. At each width, in
+// both Admin schemes: nothing scrolls sideways or is drawn outside its table cell, form controls
+// stay in their column, controls don't overlap and are 24px targets, text and focus rings keep their contrast,
+// every control has a name, and the CSP reports nothing. On a phone the menu stays closed, so the
+// content starts right after the header.
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { closeCurrentWar, signIn, startWar } from "./helpers.ts";
+import { waitForAdminView, signIn } from "./helpers.ts";
 
-const WIDTHS = [1280, 768, 375] as const;
+/** The layout is the same in both schemes, so only one is measured at 1024px as well. */
+const WIDTHS = { light: [1280, 768, 375], dark: [1280, 1024, 768, 375] } as const;
 const SKIP = /\/logout|\/export|\/api\/|\/admin\/login|\.(csv|json|svg|png|js|css)(\?|$)/u;
 
 /** A page's template: record ids and page numbers do not make a new one. */
@@ -24,12 +24,15 @@ function template(path: string): string {
 let crawled: string[] | undefined;
 
 /**
- * One path per page template, found by following links from Overview and the dashboard.
+ * One path per page template, found by following links from Overview and the dashboard. Every
+ * link has to lead to a page.
  * `visit` runs on each page as the crawl loads it.
  */
 async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promise<string[]> {
   const origin = new URL(page.url()).origin;
-  const queue = ["/admin/overview", "/"];
+  const queue = ["/admin/taps", "/"];
+  const from = new Map<string, string>();
+  const broken: string[] = [];
   const templates = new Set<string>();
   const paths: string[] = [];
   while (queue.length > 0) {
@@ -37,7 +40,16 @@ async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promi
     if (templates.has(template(path))) continue;
     templates.add(template(path));
     const response = await page.goto(path);
+    await waitForAdminView(page);
+    // A page that Admin draws says it itself: the server answers 200 for it.
+    if (
+      !response?.ok() ||
+      (await page.getByRole("heading", { level: 1, name: "Page not found" }).count()) > 0
+    )
+      broken.push(`${path} (linked from ${from.get(path)})`);
     if (!(response?.headers()["content-type"] ?? "").includes("text/html")) continue;
+    if (/^\/admin(?:\/overview)?$/u.test(path))
+      await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
     paths.push(path);
     await visit?.(path);
     const links = await page.evaluate(() =>
@@ -47,9 +59,12 @@ async function crawl(page: Page, visit?: (path: string) => Promise<void>): Promi
       const url = new URL(href, new URL(path, origin));
       if (url.origin !== origin) continue;
       const next = url.pathname + url.search;
-      if (!SKIP.test(next) && !templates.has(template(next))) queue.push(next);
+      if (SKIP.test(next) || templates.has(template(next))) continue;
+      queue.push(next);
+      if (!from.has(next)) from.set(next, path);
     }
   }
+  expect(broken).toEqual([]);
   crawled = paths;
   return paths;
 }
@@ -137,7 +152,7 @@ function auditPage(focus: boolean): { problems: string[]; texts: number; rings: 
       .slice(0, 24);
     return `${element.tagName.toLowerCase()}${classes.join("")}${data.join("")}${text ? ` "${text}"` : ""}`;
   };
-  // Off-screen (a closed drawer) and visually hidden (1px) elements are not shown.
+  // Off-screen and visually hidden (1px) elements are not shown.
   const shown = (element: Element): boolean => {
     const rect = element.getBoundingClientRect();
     return (
@@ -160,6 +175,49 @@ function auditPage(focus: boolean): { problems: string[]; texts: number; rings: 
     if (shown(cell) && cell.scrollWidth > cell.clientWidth + 1) {
       problems.push(`content spills out of cell ${describe(cell)}`);
     }
+  }
+  // The same for each element and text in a cell, also above, below and to the left of it.
+  for (const cell of document.querySelectorAll("main table tbody :is(th, td)")) {
+    const box = cell.getBoundingClientRect();
+    const outside = (rect: DOMRect): boolean =>
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (rect.left < box.left - 1 ||
+        rect.right > box.right + 1 ||
+        rect.top < box.top - 1 ||
+        rect.bottom > box.bottom + 1);
+    // Closed <details> content and visually hidden text still have boxes, but are not drawn.
+    const drawn = (node: Element): boolean => {
+      if (!node.checkVisibility({ visibilityProperty: true })) return false;
+      for (let current: Element | null = node; current && current !== cell;) {
+        const style = getComputedStyle(current);
+        if (style.clip !== "auto" || style.clipPath !== "none") return false;
+        current = current.parentElement;
+      }
+      return true;
+    };
+    for (const element of cell.querySelectorAll("*")) {
+      if (outside(element.getBoundingClientRect()) && drawn(element))
+        problems.push(`${describe(element)} is drawn outside its cell`);
+    }
+    const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      if (!text.textContent?.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      if ([...range.getClientRects()].some(outside) && drawn(text.parentElement!))
+        problems.push(`text "${text.textContent.trim().slice(0, 24)}" is drawn outside its cell`);
+    }
+  }
+  // Form controls that stick out of their field, the form's column.
+  for (const control of document.querySelectorAll(
+    "main .field :is(input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea)",
+  )) {
+    if (!shown(control)) continue;
+    const rect = control.getBoundingClientRect();
+    const column = control.closest(".field")!.getBoundingClientRect();
+    if (rect.left < column.left - 1 || rect.right > column.right + 1)
+      problems.push(`${describe(control)} sticks out of its field`);
   }
 
   // Interactive targets: 24px, not overlapping, and named.
@@ -184,14 +242,10 @@ function auditPage(focus: boolean): { problems: string[]; texts: number; rings: 
       );
     }
   }
-  // Fixed and sticky bars float over content by design; a wrapped link is several boxes.
-  const layered = (element: Element): boolean => {
-    for (let current: Element | null = element; current; current = current.parentElement) {
-      if (["fixed", "sticky"].includes(getComputedStyle(current).position)) return true;
-    }
-    return false;
-  };
-  const flowing = controls.filter((control) => !layered(control));
+  // From the top of the page, where the skip link waits above it. On a phone the display's
+  // On Deck bar floats over the cards by design. A wrapped link is several boxes.
+  window.scrollTo(0, 0);
+  const flowing = controls.filter((control) => !control.matches("[data-on-deck-viewport]"));
   const boxes = flowing.map((control) => [...control.getClientRects()]);
   for (const [index, first] of flowing.entries()) {
     for (const [offset, second] of flowing.slice(index + 1).entries()) {
@@ -199,8 +253,8 @@ function auditPage(focus: boolean): { problems: string[]; texts: number; rings: 
       const overlapping = boxes[index]!.some((a) =>
         boxes[index + 1 + offset]!.some(
           (b) =>
-            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 &&
-            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2,
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
         ),
       );
       if (overlapping) problems.push(`${describe(first)} overlaps ${describe(second)}`);
@@ -311,12 +365,27 @@ test("every page shows readable dates, named tables, one h1 first, a favicon and
   expect(problems).toEqual([]);
 });
 
+/** On a phone the menu stays closed, and the page's content comes right after the header. */
+const phoneMenuProblems = (page: Page) =>
+  page.evaluate(() => {
+    const sections = document.querySelector("#admin-sections");
+    const header = document.querySelector(".admin-console-header");
+    const main = document.querySelector("main");
+    if (!sections || !header || !main) return [];
+    const gap = main.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+    return [
+      ...(sections.checkVisibility() ? ["the menu is open"] : []),
+      ...(gap > 1 ? [`the content starts ${Math.round(gap)}px below the header`] : []),
+    ];
+  });
+
 for (const colorScheme of ["light", "dark"] as const) {
-  test(`every page fits, contrasts and is operable at 1280, 768 and 375px (${colorScheme})`, async ({
+  const widths = WIDTHS[colorScheme];
+  test(`every page fits, contrasts and is operable at ${widths.join(", ")}px (${colorScheme})`, async ({
     browser,
   }) => {
     test.setTimeout(240_000);
-    // Reduced motion: a resized page settles at once (the drawer slides otherwise).
+    // Reduced motion: a resized page settles at once.
     const context = await browser.newContext({ colorScheme, reducedMotion: "reduce" });
     const cspErrors = watchCsp(context);
     const page = await context.newPage();
@@ -326,12 +395,16 @@ for (const colorScheme of ["light", "dark"] as const) {
       let texts = 0;
       let rings = 0;
       for (const path of await templatePaths(page)) {
-        await page.setViewportSize({ width: WIDTHS[0], height: 900 });
+        await page.setViewportSize({ width: widths[0], height: 900 });
         await page.goto(path);
-        for (const width of WIDTHS) {
+        await waitForAdminView(page);
+        if (/^\/admin(?:\/overview)?$/u.test(path))
+          await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+        for (const width of widths) {
           await page.setViewportSize({ width, height: 900 });
-          const audit = await page.evaluate(auditPage, width === WIDTHS[0]);
+          const audit = await page.evaluate(auditPage, width === widths[0]);
           collect(problems, audit.problems, `${path}@${width}`);
+          if (width === 375) collect(problems, await phoneMenuProblems(page), path);
           texts += audit.texts;
           rings += audit.rings;
         }
@@ -346,61 +419,3 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
-
-test("without JavaScript: sign-in works, no inert buttons, menu after content on phones, Tap Wars split shows", async ({
-  browser,
-}) => {
-  test.setTimeout(180_000);
-  const admin = await browser.newContext();
-  const adminPage = await admin.newPage();
-  await signIn(adminPage);
-  await closeCurrentWar(adminPage);
-  await startWar(adminPage);
-  const paths = await templatePaths(adminPage);
-
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const cspErrors = watchCsp(context);
-  const page = await context.newPage();
-  try {
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/admin\/overview$/u);
-
-    const problems = new Map<string, string[]>();
-    for (const path of paths) {
-      await page.setViewportSize({ width: 375, height: 800 });
-      await page.goto(path);
-      const found = await page.evaluate(() => {
-        const issues: string[] = [];
-        for (const button of document.querySelectorAll("button[type='button']")) {
-          if (button.checkVisibility({ visibilityProperty: true })) {
-            issues.push(`inert button "${(button.textContent ?? "").trim()}" shows`);
-          }
-        }
-        const main = document.querySelector("main");
-        const sidebar = document.querySelector("[data-admin-sidebar]");
-        if (main && sidebar && sidebar.checkVisibility()) {
-          const mainTop = main.getBoundingClientRect().top;
-          if (sidebar.getBoundingClientRect().top < mainTop) {
-            issues.push(
-              `menu renders above the content, which starts ${Math.round(mainTop)}px down`,
-            );
-          }
-        }
-        return issues;
-      });
-      collect(problems, found, path);
-    }
-    expect(report(problems)).toEqual([]);
-
-    await page.goto("/");
-    await expect(page.locator("[data-tap-wars] [data-tap-wars-meter]")).toBeVisible();
-    await expect(page.locator("[data-tap-wars-label='1']")).toContainText("Tap 4");
-    expect(cspErrors).toEqual([]);
-  } finally {
-    await context.close();
-    await closeCurrentWar(adminPage);
-    await admin.close();
-  }
-});

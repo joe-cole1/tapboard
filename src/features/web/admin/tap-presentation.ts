@@ -1,5 +1,5 @@
-import { reportFailure } from "../../../shared/diagnostics.ts";
-import type { Logger } from "../../../shared/logging.ts";
+import { reportFailure } from "../../../infrastructure/diagnostics.ts";
+import type { Logger } from "../../../infrastructure/logging.ts";
 import type { DashboardService } from "../../dashboard/service.ts";
 import type { PublicTapCardView } from "../../dashboard/types.ts";
 import type { HealthService } from "../../health/service.ts";
@@ -156,6 +156,7 @@ export interface TapHealth {
   readonly needsAttention: boolean;
   /** False until a check has something to report. */
   readonly reported: boolean;
+  readonly available: boolean;
   readonly checks: readonly {
     readonly label: string;
     readonly stateLabel: string;
@@ -170,6 +171,7 @@ const UNKNOWN_TAP_HEALTH: TapHealth = {
   badge: { label: "Unknown", tone: "muted" },
   needsAttention: false,
   reported: false,
+  available: false,
   checks: [],
 };
 
@@ -226,6 +228,7 @@ function reportedTapHealth(
       badge: healthBadge(aggregate.state, aggregate.severity),
       needsAttention: needsAttention(aggregate.state, aggregate.severity),
       reported: aggregate.state !== "not_configured",
+      available: true,
       checks: checks.map((check) => ({
         label: healthCheckPresentation(check.checkId).title,
         stateLabel: healthBadge(check.state, check.severity).label,

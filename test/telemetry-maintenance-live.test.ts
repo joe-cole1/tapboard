@@ -11,12 +11,12 @@ import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { Router } from "../src/infrastructure/http/router.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 class CapturedResponse extends EventEmitter {
   status = 200;
@@ -135,10 +135,10 @@ void test("a flow pour closed by maintenance refreshes the display and health wi
   const tapEvent = `data: {"tapId":"${tap.id}"}\n\n`;
   // Health is evaluated before the display is told to refresh, so the first refresh already
   // carries the new low-keg state.
-  assert.deepEqual(events.chunks, [
-    `event: health.updated\n${tapEvent}`,
-    `event: telemetry.updated\n${tapEvent}`,
-  ]);
+  assert.deepEqual(
+    events.chunks.map((frame) => frame.replace(/^id: [\w.-]+\n/u, "")),
+    [`event: health.updated\n${tapEvent}`, `event: telemetry.updated\n${tapEvent}`],
+  );
   const evaluated = { state: "degraded", reason_code: "threshold_settling" };
   assert.deepEqual(healthAtEvent, [evaluated, evaluated]);
   assert.equal(database.prepare<[], { n: number }>("SELECT count(*) AS n FROM pours").get()!.n, 1);

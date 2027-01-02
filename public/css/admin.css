@@ -9,13 +9,13 @@
     container-type: inline-size;
     padding: var(--space-6) clamp(1rem, 4vw, 4rem) 4rem;
   }
-  .admin-shell [data-confirm-fallback][hidden] {
-    display: none;
-  }
   .admin-page section {
     margin-block: var(--space-6);
   }
   /* Page sections are flat: after the first, a hairline divider and space separate them. */
+  .admin-page .party-bar {
+    margin: 0;
+  }
   .admin-page > section ~ section:not(.card) {
     padding-top: var(--space-6);
     border-top: 1px solid var(--border);
@@ -31,7 +31,7 @@
   .page-actions {
     margin-block: var(--space-4);
   }
-  /* Beats .admin-page and .admin-shell > main. */
+  /* Beats .admin-page. */
   .admin-shell .login {
     max-width: 28rem;
     align-self: start;
@@ -52,6 +52,7 @@
       Consolas,
       monospace;
     user-select: all;
+    margin-bottom: var(--space-3);
   }
   .fill-glass-picker {
     display: block;
@@ -139,32 +140,9 @@
  * Admin's light and dark palettes are generated in src/features/display/palette.ts and
  * arrive through /assets/css/display.css, independent of the public display theme.
  */
-  .admin-shell {
-    display: grid;
-    grid-template-rows: auto auto 1fr;
-    grid-template-columns: minmax(14rem, 17rem) minmax(0, 1fr);
-    min-height: 100vh;
-    background: var(--background);
-    color: var(--text);
+  /* The rest of the palette is inherited, but the root's font is the public theme's own. */
+  .admin-palette {
     font-family: var(--font-family);
-  }
-  .admin-shell > .admin-header {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-3) var(--space-4);
-    min-width: 0;
-    padding: var(--space-3) clamp(1rem, 3vw, 2.5rem);
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-  .admin-header__identity {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2-5);
-    min-width: 0;
   }
   .admin-header__context {
     color: var(--muted);
@@ -183,78 +161,10 @@
     color: var(--text);
     font-size: var(--text-body);
   }
-  /* The menu button shows a hamburger, and ✕ while the narrow-screen drawer is open. */
-  .admin-menu-icon[data-menu-icon="close"],
-  .admin-shell[data-drawer-open="true"] .admin-menu-icon[data-menu-icon="open"] {
-    display: none;
-  }
-  .admin-shell[data-drawer-open="true"] .admin-menu-icon[data-menu-icon="close"] {
-    display: block;
-  }
   .admin-exit {
     white-space: nowrap;
   }
-  /* Exit Admin and Log out sit at the end of the menu, under the navigation. */
-  .admin-sidebar__account {
-    margin-top: var(--space-5);
-    padding: var(--space-4) var(--space-2-5) 0;
-    border-top: 1px solid var(--border);
-  }
-  .admin-sidebar {
-    grid-column: 1;
-    grid-row: 2 / 4;
-    min-width: 0;
-    padding: var(--space-4) var(--space-3);
-    background: var(--surface);
-    border-right: 1px solid var(--border);
-  }
-  .admin-sidebar nav {
-    display: grid;
-    gap: var(--space-4);
-  }
-  /* Group labels name their list but are not headings, so each page's <h1> comes first. */
-  .admin-nav-group__label {
-    margin: 0 0 var(--space-1-5);
-    padding-inline: var(--space-2-5);
-    color: var(--muted);
-    font-family: var(--font-heading);
-    font-size: var(--text-caption);
-    font-weight: 700;
-  }
-  .admin-nav-group ul {
-    display: grid;
-    gap: 0.15rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .admin-nav-group a {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: 2.5rem;
-    padding: var(--space-2) var(--space-2-5);
-    border-radius: var(--radius-sm);
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .admin-nav-group a:hover,
-  .admin-nav-group a[aria-current="page"] {
-    background: color-mix(in srgb, var(--accent) 15%, transparent);
-    color: var(--text);
-  }
-  .admin-nav-group a[aria-current="page"] {
-    box-shadow: inset 3px 0 0 var(--accent);
-    font-weight: var(--weight-strong);
-  }
-  .admin-nav-label {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
   .admin-breadcrumbs {
-    grid-column: 2;
-    grid-row: 2;
-    align-self: start;
     display: flex;
     gap: var(--space-2);
     /* As wide as the page content, so the trail starts at the page's left edge. */
@@ -299,18 +209,6 @@
   .admin-breadcrumbs__trail li + li::before {
     content: "/" / "";
   }
-  .admin-shell > .admin-sidebar ~ main {
-    grid-column: 2;
-    grid-row: 3;
-    padding-top: var(--space-3);
-  }
-  .admin-shell > main {
-    grid-column: 1 / -1;
-    grid-row: 2 / 4;
-  }
-  .admin-shell > .admin-sidebar ~ .admin-breadcrumbs {
-    display: flex;
-  }
   .page-header {
     display: grid;
     gap: var(--space-1);
@@ -327,7 +225,7 @@
   .page-header > p {
     max-width: 43rem;
   }
-  .admin-shell :is(.header-row, .empty-state) h2 {
+  :is(.admin-shell, .admin-console-main) :is(.header-row, .empty-state) h2 {
     font-size: var(--text-title);
   }
   .text-link {
@@ -360,29 +258,6 @@
   .confirm-prompt__value {
     font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
     overflow-wrap: anywhere;
-  }
-  .confirm-prompt .button--icon {
-    inline-size: 2rem;
-    block-size: 2rem;
-  }
-  .confirm-prompt__status {
-    color: var(--muted);
-    font-size: var(--text-small);
-  }
-  [data-reorder-handle] {
-    cursor: grab;
-    touch-action: none;
-  }
-  [data-reorder-handle]:active {
-    cursor: grabbing;
-  }
-  [data-reorder-item].is-dragging {
-    opacity: 0.55;
-  }
-  .reorder-enhancement {
-    display: grid;
-    gap: var(--space-1-5);
-    margin-block: var(--space-3);
   }
   .empty-state {
     color: var(--muted);
@@ -474,47 +349,16 @@
     padding-block: var(--space-3);
     border-top: 1px solid var(--border);
   }
-  .tap-assignment-action__copy {
-    display: grid;
-    gap: var(--space-1);
-    min-width: 0;
-  }
-  .tap-assignment-action__copy label,
-  .tap-assignment-action__copy strong {
-    font-weight: var(--weight-bold);
-  }
-  .tap-assignment-action__copy p {
-    margin: 0;
-    font-size: var(--text-small);
-  }
-  .tap-assignment-action__controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .tap-assignment-action__controls select {
-    width: auto;
-    min-width: 12rem;
-  }
-  .tap-assignment-actions .kick-disclosure {
-    margin-top: var(--space-2);
-    padding-top: var(--space-4);
-    border-top: 1px solid var(--border);
-  }
-  .kick-disclosure > summary strong {
-    color: var(--danger);
+  .tap-assignment-action > :is(.field, .muted) {
+    flex: 1 1 12rem;
   }
   .pin-indicators {
-    display: none;
+    display: grid;
     grid-template-columns: repeat(4, 3.25rem);
     justify-content: center;
     gap: var(--space-2-5);
     margin-block: var(--space-1) var(--space-2);
     cursor: text;
-  }
-  .admin-shell--js .pin-indicators {
-    display: grid;
   }
   .pin-indicators span {
     display: grid;
@@ -541,16 +385,13 @@
     content: "";
   }
   .pin-keypad {
-    display: none;
+    display: grid;
     grid-template-columns: repeat(3, minmax(3.5rem, 1fr));
     gap: var(--space-2);
     max-width: 22rem;
     margin-inline: auto;
     padding: 0;
     border: 0;
-  }
-  .admin-shell--js .pin-keypad {
-    display: grid;
   }
   .pin-keypad .button {
     width: 100%;
@@ -559,73 +400,7 @@
   .pin-keypad + .button {
     margin-inline: auto;
   }
-  /* Later than .admin-shell > .admin-header, at the same specificity. */
-  .admin-shell > .admin-login-header {
-    grid-template-columns: auto 1fr auto;
-  }
-  .admin-drawer-backdrop {
-    display: none;
-  }
   @media (max-width: 60rem) {
-    .admin-shell {
-      display: block;
-    }
-    /* Without JavaScript there is no drawer, so the menu follows the page content. */
-    .admin-shell:not(.admin-shell--js) {
-      display: flex;
-      flex-direction: column;
-    }
-    .admin-shell:not(.admin-shell--js) > .admin-sidebar {
-      order: 1;
-    }
-    /* The drawer and its backdrop start below the header, which keeps the menu button on top. */
-    .admin-shell.admin-shell--js > .admin-header {
-      position: relative;
-      z-index: var(--z-drawer);
-    }
-    .admin-sidebar {
-      position: fixed;
-      inset: var(--admin-drawer-top, 0) auto 0 0;
-      z-index: var(--z-drawer);
-      width: min(19rem, 86vw);
-      overflow-y: auto;
-      transform: translateX(-105%);
-      transition: transform var(--duration-base) ease-out;
-    }
-    .admin-shell:not(.admin-shell--js) .admin-sidebar {
-      position: static;
-      width: auto;
-      transform: none;
-      grid-column: 1 / -1;
-      border-right: 0;
-      border-bottom: 1px solid var(--border);
-    }
-    .admin-shell.admin-shell--js .admin-sidebar {
-      grid-column: 1 / -1;
-    }
-    .admin-shell.admin-shell--js .admin-sidebar[aria-hidden="true"] {
-      visibility: hidden;
-    }
-    .admin-shell[data-drawer-open="true"] .admin-sidebar {
-      transform: translateX(0);
-      box-shadow: var(--shadow);
-    }
-    .admin-shell.admin-shell--js .admin-drawer-backdrop:not([hidden]) {
-      position: fixed;
-      inset: var(--admin-drawer-top, 0) 0 0;
-      z-index: var(--z-drawer-backdrop);
-      display: block;
-      width: 100%;
-      height: calc(100% - var(--admin-drawer-top, 0px));
-      padding: 0;
-      border: 0;
-      border-radius: 0;
-      background: var(--scrim);
-    }
-    .admin-shell > .admin-sidebar ~ main,
-    .admin-shell > .admin-sidebar ~ .admin-breadcrumbs {
-      grid-column: 1 / -1;
-    }
     .admin-breadcrumbs {
       padding-block: var(--space-3) var(--space-1-5);
     }
@@ -635,58 +410,6 @@
     .admin-breadcrumbs__back {
       display: inline-flex;
     }
-  }
-  @media (min-width: 60.0625rem) {
-    /* Collapsed hides the whole sidebar; the menu button brings it back. */
-    .admin-shell[data-sidebar-collapsed="true"] {
-      grid-template-columns: 0 minmax(0, 1fr);
-    }
-    .admin-shell[data-sidebar-collapsed="true"] .admin-sidebar {
-      display: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .admin-sidebar {
-      transition: none;
-    }
-  }
-
-  .admin-shell[data-workspace-enabled="true"] {
-    grid-template-rows: auto auto auto 1fr;
-  }
-  .admin-shell > .workspace-banner {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-header {
-    grid-row: 2;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-sidebar {
-    grid-row: 3 / 5;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-breadcrumbs {
-    grid-row: 3;
-  }
-  .admin-shell[data-workspace-enabled="true"] > main {
-    grid-row: 3 / 5;
-  }
-  .admin-shell[data-workspace-enabled="true"] > .admin-sidebar ~ main {
-    grid-row: 4;
-  }
-  .simulator-note {
-    margin-block-start: var(--space-4);
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface);
-  }
-  .simulator-note p {
-    margin: 0;
-    font-size: var(--text-compact);
-  }
-  .simulator-note p + p {
-    margin-top: var(--space-1);
-    font-size: var(--text-small);
   }
   .simulator-grid {
     display: grid;
@@ -836,20 +559,12 @@
   .simulator-reset form {
     margin-top: 0;
   }
-  .simulator-page [hidden] {
-    display: none;
-  }
   @media (max-width: 76rem) {
     .simulator-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
   @media (max-width: 48rem) {
-    .admin-header__identity {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.1rem;
-    }
     .simulator-reset {
       grid-template-columns: 1fr;
     }
@@ -932,20 +647,8 @@
     color: var(--success);
   }
 
-  .autosave-status[data-autosave-state="error"],
-  .autosave-status[data-autosave-state="conflict"] {
+  .autosave-status[data-autosave-state="error"] {
     color: var(--danger);
-  }
-
-  .autosave-undo {
-    margin-inline-start: var(--space-2);
-  }
-
-  .autosave-field-error {
-    display: block;
-    margin-top: var(--space-1);
-    color: var(--danger);
-    font-size: var(--text-small);
   }
 
   [aria-invalid="true"] {
@@ -1033,24 +736,9 @@
     border-radius: var(--radius-md);
   }
 
-  /* Display configuration keeps the first decision small and visual. */
-  .display-settings-form {
-    display: grid;
-    gap: var(--space-4);
-    max-width: 48rem;
-  }
-  .display-settings-form > label,
-  .display-settings-form > fieldset {
-    display: grid;
-    gap: var(--space-1-5);
-  }
-  .display-settings-form > label > input,
-  .display-settings-form > label > select {
-    width: 100%;
-  }
   /*
- * Theme, font and accent choices are real radio buttons inside labels, so they work
- * without JavaScript. The radio is visually hidden; its label shows the choice.
+ * Theme, font and accent choices are real radio buttons inside labels. The radio is visually
+ * hidden; its label shows the choice.
  */
   .display-choice {
     display: grid;
@@ -1119,6 +807,7 @@
   }
   .display-font-preview {
     gap: 0.15rem;
+    min-height: 3rem;
     padding-inline: var(--space-3);
   }
   .display-accent-options {
@@ -1144,20 +833,13 @@
       0 0 0 2px var(--surface),
       0 0 0 4px var(--text);
   }
-  .display-accent-custom {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    width: fit-content;
-  }
   .display-accent-custom input[type="color"] {
-    width: 3.25rem;
-    min-height: 2.5rem;
+    width: 4rem;
     padding: var(--space-1);
     cursor: pointer;
   }
   /* The colour input is only needed while Custom is chosen. */
-  .display-accent-field:not(:has([data-accent-custom-choice]:checked)) .display-accent-custom {
+  .display-accent-field:not(:has([value="custom"]:checked)) .display-accent-custom {
     display: none;
   }
   .display-font-preview span {
@@ -1225,9 +907,6 @@
   .display-accent-swatch--custom {
     background: var(--accent-swatch-custom);
   }
-  .display-preview-card {
-    overflow: hidden;
-  }
   /* Default theme editor: preview first on narrow screens, a sticky right column on wide ones. */
   .display-editor {
     display: grid;
@@ -1242,10 +921,10 @@
   .display-editor__settings > section {
     margin-block: 0;
   }
-  /* Two columns only once the preview column can hold a full-size Tap card. */
+  /* Two columns only once a picture of a TV is still readable in one. */
   @media (min-width: 90rem) {
     .display-editor {
-      grid-template-columns: minmax(0, 1fr) 30rem;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .display-editor__preview {
       position: sticky;
@@ -1257,6 +936,44 @@
       grid-column: 1;
       grid-row: 1;
     }
+  }
+  .display-editor__preview .button[aria-pressed="true"] {
+    border-color: var(--accent-strong);
+    box-shadow: inset 0 0 0 2px var(--accent-strong);
+  }
+  .display-order {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0 0 var(--space-4);
+    padding: 0;
+    list-style: none;
+  }
+  .display-order li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .display-order li > span {
+    flex: 1 1 7rem;
+    overflow-wrap: anywhere;
+  }
+  .display-order .button[aria-disabled="true"] {
+    opacity: 0.5;
+  }
+  .display-screen-space {
+    margin-top: var(--space-4);
+  }
+  .display-screen {
+    max-width: 100%;
+    margin-inline: auto;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+  }
+  .display-screen iframe {
+    display: block;
+    border: 0;
+    transform-origin: 0 0;
   }
   .display-preview {
     display: grid;
@@ -1444,9 +1161,7 @@
     gap: var(--space-2) var(--space-3);
     align-items: end;
   }
-  .outbound-header-row + .outbound-header-row,
-  .outbound-header-add > .outbound-header-row,
-  .outbound-header-row + .outbound-header-add {
+  .outbound-header-row + .outbound-header-row {
     margin-top: var(--space-3);
   }
   .outbound-header-row input {
@@ -1524,14 +1239,6 @@
     border-radius: var(--radius-sm);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-  }
-  /* Once open, the next button takes over; hidden this way, the used one keeps keyboard focus. */
-  .outbound-header-add[open] > summary {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
   .outbound-secret-row {
     display: flex;

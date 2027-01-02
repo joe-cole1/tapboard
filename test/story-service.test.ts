@@ -2,27 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ApplicationError } from "../src/shared/errors.ts";
-import { createLogger, type Logger } from "../src/shared/logging.ts";
+import { createLogger, type Logger } from "../src/infrastructure/logging.ts";
 import { PublicStoryService } from "../src/features/story/service.ts";
 import type { PublicStoryServiceDependencies } from "../src/features/story/service.ts";
 import type { AdminTapView, TapAssignmentMysteryConfig } from "../src/features/taps/types.ts";
 
 import { sanitizeRecipeSnapshot } from "../src/features/beverages/brewfather/sanitizer.ts";
-import type { BeverageType } from "../src/features/beverages/types.ts";
+import type { BeverageType } from "../src/shared/beverages/types.ts";
 import type {
   BrewfatherPresentationOverrides,
   EffectiveBeveragePresentation,
 } from "../src/features/beverages/types.ts";
 import { batchFixture } from "./fixtures/flavor/corpus.ts";
-import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
-import { displayThemeColors } from "../src/features/display/palette.ts";
-import { storyLabels } from "../src/features/web/public-routes.ts";
-import { TASTING_AXES } from "../src/features/story/flavor/recipe-flavor.ts";
-import { hasFlavorProfileContent } from "../src/features/story/profile.ts";
 import type { BeverageDetailResult } from "../src/features/beverages/service.ts";
-import type { PublicStoryView } from "../src/features/story/types.ts";
-import { temperature, volume } from "../src/features/web/admin/presentation.ts";
-import { recipeAmount, recipeMass, recipeNumber } from "../src/features/web/recipe-presentation.ts";
 
 const TAP_ID = "00000000-0000-4000-8000-000000000077";
 const BEVERAGE_ID = "00000000-0000-4000-8000-000000000078";
@@ -224,6 +216,7 @@ function fixture(
   const dependencies = {
     tapService: {
       listTaps: () => [tap],
+      getDisplayOrder: () => ({ tapIds: [tap.id], isCustom: false }),
       getTap: (id: unknown) => {
         if (id === TAP_ID) return tap;
         throw new ApplicationError({
@@ -1141,50 +1134,20 @@ void test("Mystery flavor redaction gates process history separately from abstra
   }
 });
 
-void test("flavor summary follows the sensory reveal and renders only without a brewer description", () => {
-  const renderer = createRenderer();
-  const html = (story: PublicStoryView) =>
-    renderer.render("/public/story", {
-      sharedDisplay: { theme: "modern_dark", unitSystem: "us" },
-      themeColors: displayThemeColors("modern_dark"),
-      header: { tapboardName: "Tapboard", connectivity: "connected", connectivityLabel: "Online" },
-      ssePath: "/api/public/events",
-      tapId: TAP_ID,
-      isAdmin: false,
-      ratingButtons: [],
-      registry: TASTING_AXES,
-      temperature,
-      volume,
-      recipeAmount,
-      recipeMass,
-      recipeNumber,
-      story,
-      showFlavorProfile: hasFlavorProfileContent(story.flavorProfile),
-      labels: storyLabels(story, "UTC"),
-    });
+void test("the flavor summary follows the sensory reveal and carries no hidden text", () => {
   const described = fixture({ flavorBatch: batchFixture("B011") });
-  const withDescription = described.service.getStory(TAP_ID)!;
-  const summary = withDescription.flavor?.summary;
+  const { summary } = described.service.getStory(TAP_ID)!.flavor!;
   assert.ok(summary?.startsWith("Coffee, malty and roast character"));
-  assert.equal(html(withDescription).includes(summary!), false);
-  const bare = fixture({
-    flavorBatch: batchFixture("B011"),
-    presentationPatch: { description: null },
-  });
-  assert.ok(html(bare.service.getStory(TAP_ID)!).includes(summary!));
   // Sensory reveal alone shows the sentence; it carries no hidden style or metric text.
   described.setMystery(mystery({ enabled: true, revealSensory: true }));
   const mysteryStory = described.service.getStory(TAP_ID)!;
   assert.equal(mysteryStory.presentation.description, null);
   assert.equal(mysteryStory.flavor?.summary, summary);
-  const mysteryHtml = html(mysteryStory);
-  assert.ok(mysteryHtml.includes(summary!));
   for (const secret of ["Secret Style", "Secret Description", "Secret Beverage Name"])
-    assert.equal(mysteryHtml.includes(secret), false, secret);
+    assert.equal(JSON.stringify(mysteryStory).includes(secret), false, secret);
   described.setMystery(mystery({ enabled: true, revealDescription: true }));
   const hidden = described.service.getStory(TAP_ID)!;
   assert.equal(hidden.flavor, null);
-  assert.equal(html(hidden).includes(summary!), false);
   assert.equal(JSON.stringify(hidden).includes(summary!), false);
 });
 

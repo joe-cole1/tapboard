@@ -4,52 +4,27 @@ import test from "node:test";
 import { connectionsBadge } from "../src/features/web/admin/connection-presentation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { session } from "./fixtures/judging-session.ts";
 
-/** The value a refused page's text field comes back with. */
-const typed = (page: string, name: string): string | undefined =>
-  new RegExp(`<input[^>]*name="${name}"[^>]*?value="([^"]*)"`, "u").exec(page)?.[1];
-const chosen = (page: string, value: string): boolean =>
-  new RegExp(`<option value="${value}" selected`, "u").test(page);
-
-void test("a refused Add form comes back with everything typed, in the units it was typed in", async (context) => {
+void test("a refused Add form says why, names the field and adds nothing", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  await admin.post("/admin/taps/create", { tapNumber: "1", units: "us" });
   await admin.post("/admin/kegs/create", { kegNumber: "1", capacityMl: "5", units: "us" });
 
-  const tap = await admin.submit("/admin/taps/create", {
-    tapNumber: "1",
-    name: 'Left "one"',
-    enabled: "false",
-    gasType: "Nitro",
-    lineLengthMm: "3.5",
-    units: "metric",
-    notes: "By the window",
-  });
-  assert.equal(tap.status, 409);
-  assert.match(tap.body, /role="alert">Tap 1 already exists\./u);
-  assert.equal(typed(tap.body, "name"), "Left &quot;one&quot;");
-  assert.equal(typed(tap.body, "gasType"), "Nitro");
-  assert.equal(typed(tap.body, "lineLengthMm"), "3.5");
-  assert.equal(typed(tap.body, "units"), "metric");
-  assert.ok(chosen(tap.body, "false"));
-  assert.match(tap.body, /By the window<\/textarea>/u);
-
-  const keg = await admin.submit("/admin/kegs/create", {
+  // The form keeps what was typed: admin-kegs.spec.ts and admin-beverage-pages.spec.ts cover that.
+  const typedKeg = {
     kegNumber: "1",
     label: "Dented",
     capacityMl: "2.5",
     currentTareG: "9",
     units: "us",
-  });
+  };
+  const keg = await admin.api("POST", "/api/admin/kegs/actions/create", typedKeg);
   assert.equal(keg.status, 409);
   assert.match(keg.body, /already a Keg with this number/u);
-  assert.deepEqual(
-    ["kegNumber", "label", "capacityMl", "currentTareG"].map((name) => typed(keg.body, name)),
-    ["1", "Dented", "2.5", "9"],
-  );
+  assert.equal(database.prepare<[], { n: number }>("SELECT count(*) AS n FROM kegs").get()!.n, 1);
 
-  const beverage = await admin.submit("/admin/beverages/create", {
+  const typedBeverage = {
     name: "Typed Cider",
     beverageType: "cider",
     og: "3",
@@ -59,17 +34,12 @@ void test("a refused Add form comes back with everything typed, in the units it 
     displayColor: "#123456",
     description: "Crisp",
     recipeJson: '{"notes":"kept"}',
-  });
+  };
+  const beverage = await admin.api("POST", "/api/admin/beverages/actions/create", typedBeverage);
   assert.equal(beverage.status, 400);
-  assert.match(beverage.body, /role="alert">Original gravity must be between 0\.5 and 2\./u);
-  assert.ok(chosen(beverage.body, "cider"));
-  assert.deepEqual(
-    ["name", "og", "srmExact", "displayColor"].map((name) => typed(beverage.body, name)),
-    ["Typed Cider", "3", "7.5", "#123456"],
-  );
-  assert.match(beverage.body, /name="displayColorCustom"[^>]*checked/u);
-  assert.match(beverage.body, /Crisp<\/textarea>/u);
-  assert.match(beverage.body, /kept/u);
+  assert.deepEqual((JSON.parse(beverage.body) as { error: { fields?: unknown } }).error.fields, {
+    og: "Original gravity must be between 0.5 and 2.",
+  });
   assert.equal(
     database.prepare<[], { n: number }>("SELECT count(*) AS n FROM beverages").get()!.n,
     0,
@@ -78,14 +48,59 @@ void test("a refused Add form comes back with everything typed, in the units it 
 
 void test("a form that isn't from this session is never shown again", async (context) => {
   const admin = await adminApp(context, openDatabase(":memory:"));
-  const forged = await admin.submit("/admin/taps/create", {
-    _csrf: "wrong",
-    tapNumber: "1",
-    name: "Forged",
-    units: "us",
-  });
-  assert.equal(forged.status, 303);
+  const forged = await admin.api(
+    "POST",
+    "/api/admin/taps/actions/create",
+    { tapNumber: "1", name: "Forged", units: "us" },
+    { "x-csrf-token": "wrong" },
+  );
+  assert.equal(forged.status, 403);
   assert.doesNotMatch(forged.body, /Forged/u);
+});
+
+void test("a form of a page from before the update changes nothing and says to open it again", async (context) => {
+  const { admin, database, code, guest } = await session(context);
+  const cookie = await guest();
+  const taps = () => database.prepare<[], { n: number }>("SELECT count(*) AS n FROM taps").get()!.n;
+  const before = taps();
+  const post = (path: string, contentType = "application/x-www-form-urlencoded") =>
+    admin.request("POST", path, {
+      headers: { "content-type": contentType, cookie, origin: "http://127.0.0.1:3000" },
+      body: "displayName=Typed+Name&tapNumber=99&share=1",
+    });
+  for (const path of [
+    "/admin/taps/create",
+    // This address still has a page, and these take JSON now.
+    "/admin/display/shared",
+    "/party",
+    `/party/${code}`,
+    `/party/${code}/casual`,
+    `/party/${code}/scoring`,
+    `/party/${code}/switch`,
+    "/party/recover",
+  ]) {
+    const page = await post(path);
+    assert.equal(page.status, 410, path);
+    assert.match(page.body, /<h1>Open this page again<\/h1>/u);
+    assert.match(page.body, /href="\/"/u);
+    assert.doesNotMatch(page.body, /<script|Typed|Secret Stout/u);
+    assert.equal(page.headers["set-cookie"], undefined, path);
+  }
+  assert.equal(taps(), before);
+  // Devices and the pages' own requests keep their JSON answers.
+  for (const [path, type, status] of [
+    ["/api/admin/taps/actions/create", undefined, 401],
+    ["/api/public/nope", undefined, 404],
+    ["/api/v1/telemetry/taps/1", undefined, 401],
+    ["/admin/display/shared", "application/json", 405],
+    // An older page's background save takes a redirect to the sign-in page for "Saved".
+    ["/admin/kegs/1/update", "application/json", 404],
+    ["/healthz", undefined, 405],
+  ] as const) {
+    const answer = await post(path, type);
+    assert.equal(answer.status, status, path);
+    assert.ok("error" in (JSON.parse(answer.body) as object), path);
+  }
 });
 
 void test("an unknown address is a page for people and stays JSON for devices", async (context) => {
@@ -95,6 +110,7 @@ void test("an unknown address is a page for people and stays JSON for devices", 
   assert.equal(page.status, 404);
   assert.match(page.body, /<h1>Page not found<\/h1>/u);
   assert.match(page.body, /href="\/"/u);
+  assert.doesNotMatch(page.body, /<script/u);
   for (const [path, headers] of [
     ["/nope", {}],
     ["/api/public/nope", { accept }],

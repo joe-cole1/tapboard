@@ -1,5 +1,19 @@
+import { redirect } from "../../../infrastructure/http/html.ts";
+import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
+import type {
+  DefaultThemeView,
+  DisplayStudioView,
+  DisplaySummaryView,
+} from "../../../shared/web/admin-display.ts";
 import { displayStylesheetHref } from "../../display/palette.ts";
-import { invalidForm } from "./forms.ts";
+import type { WebRouteDependencies } from "../contracts.ts";
+import {
+  safeBottomLineResource,
+  safeDisplayResource,
+  safeTapCardResource,
+} from "../presenters/display.ts";
+import { createPublicShell } from "../shell.ts";
+import { actor, type AdminContext } from "./context.ts";
 import {
   displayAccentLabel,
   displayAccentOptions,
@@ -8,127 +22,100 @@ import {
   displayThemeLabel,
   displayThemeOptions,
 } from "./display-options.ts";
-import type { PublicTapCardMetricSettings } from "../../story/service.ts";
+import { invalidForm } from "./forms.ts";
 import {
-  safeBottomLineResource,
-  safeDisplayResource,
-  safeTapCardResource,
-} from "../presenters/display.ts";
-import {
-  registerAdminGet,
-  registerAdminAction,
   autosaveFieldStrings,
+  registerAdminGet,
   requiredAutosaveField,
   validationFieldsFor,
 } from "./http.ts";
-import { adminTabs, renderAdmin } from "./layout.ts";
+import { sendAdminShell } from "./shell.ts";
 import { previewSampleCard } from "./tap-presentation.ts";
-import { actor, type AdminContext } from "./context.ts";
-import type {
-  RegisterDisplayPagesDependencies,
-  RegisterDisplayMutationsDependencies,
-} from "../contracts.ts";
+import { registerAutosave, registerFormAction, registerView, requireViewSession } from "./views.ts";
 
-export function registerDisplayPages(dependencies: RegisterDisplayPagesDependencies): void {
-  registerAdminGet(dependencies, "/admin/display", (request, response, context) => {
-    const sharedDisplay = dependencies.displayService.getSettings();
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/display",
-      "Display",
-      "/admin/display",
-      {
-        tabs: adminTabs("display", "/admin/display"),
-        sharedDisplay,
-        defaultThemeSummary: {
-          theme: displayThemeLabel(sharedDisplay.theme),
-          accent: displayAccentLabel(sharedDisplay.accent),
-          font: displayFontLabel(sharedDisplay.font),
-        },
-      },
-    );
-  });
-  registerAdminGet(dependencies, "/admin/display/shared", (request, response, context) => {
-    const sharedDisplay = dependencies.displayService.getSettings();
-    const tapCardSettings =
-      typeof dependencies.displayService.getTapCardSettings === "function"
-        ? dependencies.displayService.getTapCardSettings()
-        : undefined;
-    const previewSettings: PublicTapCardMetricSettings = tapCardSettings ?? {
-      showAbv: true,
-      showIbu: true,
-      showOg: true,
-      showFg: true,
-      showSrm: false,
+const DISPLAY = "/admin/display";
+const SHARED = `${DISPLAY}/shared`;
+
+export function registerDisplayPages(dependencies: WebRouteDependencies): void {
+  const { dashboardService, displayService } = dependencies;
+  const shell = dependencies.publicShell ?? createPublicShell(undefined, false, false);
+  /** The choices, and the dashboard through the projection that guests get. */
+  const studio = (): DisplayStudioView => {
+    const { theme, accent } = displayService.getSettings();
+    const dashboard = dashboardService.getDashboard();
+    const isSample = dashboard.taps.length === 0;
+    return {
+      stylesheet: displayStylesheetHref(theme, accent, "all"),
+      themes: displayThemeOptions(),
+      fonts: displayFontOptions(),
+      accents: displayAccentOptions(),
+      dashboard: isSample
+        ? { ...dashboard, taps: [previewSampleCard(displayService.getTapCardSettings())] }
+        : dashboard,
+      isSample,
     };
-    const previewTap = previewSampleCard(previewSettings);
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/display-shared",
-      "Default theme",
-      "/admin/display/shared",
-      {
-        tabs: adminTabs("display", "/admin/display/shared"),
-        sharedDisplay,
-        themeOptions: displayThemeOptions(),
-        fontOptions: displayFontOptions(),
-        accentOptions: displayAccentOptions(),
-        tapCardSettings,
-        metricSwitches: (
-          [
-            ["showAbv", "ABV"],
-            ["showIbu", "IBU"],
-            ["showOg", "OG"],
-            ["showFg", "FG"],
-            ["showSrm", "SRM"],
-          ] as const
-        ).map(([name, label]) => ({ name, label, checked: tapCardSettings?.[name] === true })),
-        bottomLine: dependencies.displayService.getBottomLineSettings(),
-        previewTap,
-        displayStylesheetHref: displayStylesheetHref(
-          sharedDisplay.theme,
-          sharedDisplay.accent,
-          "all",
-        ),
-        includeDashboardStyles: true,
-      },
+  };
+  for (const page of [DISPLAY, SHARED, `${DISPLAY}/this-display`]) {
+    registerAdminGet(dependencies, page, (_request, response) =>
+      sendAdminShell(dependencies, response),
     );
+  }
+  // The page around this frame sends it what to draw. Drawing it is no use of the session.
+  dependencies.router.get(`${DISPLAY}/preview`, (request, response) => {
+    try {
+      requireViewSession(dependencies, request);
+    } catch (error) {
+      if (!isApplicationError(error) || error.category !== "unauthorized") throw error;
+      redirect(response, SHARED);
+      return;
+    }
+    const { theme, accent, font } = displayService.getSettings();
+    shell.sendPreview(response, displayStylesheetHref(theme, accent, font));
   });
-  registerAdminGet(dependencies, "/admin/display/this-display", (request, response, context) => {
-    const sharedDisplay = dependencies.displayService.getSettings();
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/display-this-display",
-      "This display",
-      "/admin/display/this-display",
-      {
-        tabs: adminTabs("display", "/admin/display/this-display"),
-        themeOptions: displayThemeOptions(),
-        fontOptions: displayFontOptions(),
-        accentOptions: displayAccentOptions(),
-        // "all" loads every font face so the font cards render in their own fonts.
-        displayStylesheetHref: displayStylesheetHref(
-          sharedDisplay.theme,
-          sharedDisplay.accent,
-          "all",
-        ),
-      },
-    );
+  registerView(dependencies, "/api/admin/display/view", (): DisplaySummaryView => {
+    const { tapboardName, theme, accent, font } = displayService.getSettings();
+    return {
+      tapboardName,
+      theme: displayThemeLabel(theme),
+      accent: displayAccentLabel(accent),
+      font: displayFontLabel(font),
+    };
   });
+  registerView(dependencies, "/api/admin/display/shared/view", (): DefaultThemeView => {
+    const look = displayService.getSettings();
+    const tapCards = displayService.getTapCardSettings();
+    const bottomLine = displayService.getBottomLineSettings();
+    return {
+      ...studio(),
+      look: { revision: look.revision, ...safeDisplayResource(look) },
+      tapCards: { revision: tapCards.revision, ...safeTapCardResource(tapCards) },
+      bottomLine: { revision: bottomLine.revision, ...safeBottomLineResource(bottomLine) },
+      tapOrder: tapOrder(dependencies),
+    };
+  });
+  registerView(dependencies, "/api/admin/display/this-display/view", studio);
 }
 
-export function registerDisplayMutations(dependencies: RegisterDisplayMutationsDependencies): void {
+function tapOrder({ tapService }: WebRouteDependencies): DefaultThemeView["tapOrder"] {
+  const { tapIds, isCustom } = tapService.getDisplayOrder();
+  const taps = new Map(tapService.listTaps().map((tap) => [tap.id, tap]));
+  return {
+    revision: tapIds.join(),
+    isCustom,
+    taps: tapIds.map((id) => {
+      const { tapNumber, name, enabled } = taps.get(id)!;
+      return {
+        id,
+        label: `Tap ${tapNumber}${name === null ? "" : ` · ${name}`}`,
+        isHidden: !enabled,
+      };
+    }),
+  };
+}
+
+export function registerDisplayMutations(dependencies: WebRouteDependencies): void {
   const sharedFields = [
-    "expectedRevision",
+    "updatedAt",
     "tapboardName",
     "theme",
     "font",
@@ -136,7 +123,6 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
     "accentCustom",
     "layoutMode",
   ];
-  /** The Default theme form's save, shared by the form post and the live save. */
   const saveShared = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     if (!form.tapboardName?.trim()) invalidForm("Enter a Tapboard name.", "tapboardName");
     // The Custom choice posts accent=custom plus the colour picker's #rrggbb.
@@ -144,11 +130,11 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
     if (form.accent === "custom" && !/^#[0-9a-f]{6}$/u.test(accent ?? ""))
       invalidForm("Choose a custom color as #rrggbb.", "accentCustom");
     // Units and serving temperature live on the System page; keep their current values.
-    // expectedRevision still rejects the save if either changed meanwhile.
+    // The revision still rejects the save if either changed meanwhile.
     const current = dependencies.displayService.getSettings();
     return dependencies.displayService.updateSettings(
       {
-        expectedRevision: Number(form.expectedRevision),
+        expectedRevision: Number(form.updatedAt),
         tapboardName: form.tapboardName,
         theme: form.theme,
         font: form.font,
@@ -161,45 +147,24 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
       actor(context),
     );
   };
-  registerAdminAction(
-    dependencies,
-    "/admin/display/shared",
-    "/admin/display/shared",
-    (form, context) => {
-      saveShared(form, context);
+  registerAutosave(dependencies, "/admin/display/shared", SHARED, {
+    // The display service checks the revision, so a stale one (a Units save on System counts)
+    // answers 409.
+    handle: (form, context) => saveShared(autosaveFieldStrings(form, sharedFields), context),
+    current: () => {
+      const current = dependencies.displayService.getSettings();
+      return { current: safeDisplayResource(current), revision: current.revision };
     },
-    "Default theme saved.",
-    {},
-    {
-      // The display service checks the revision, so a stale one (a Units save on System
-      // counts) answers 409.
-      handle: (body, context) => {
-        const fields = autosaveFieldStrings(body, sharedFields);
-        requiredAutosaveField(fields, "expectedRevision");
-        const updated = saveShared(fields, context);
-        return { resource: safeDisplayResource(updated), revision: updated.revision };
-      },
-      current: () => {
-        const current = dependencies.displayService.getSettings();
-        return { current: safeDisplayResource(current), revision: current.revision };
-      },
-      validationFields: validationFieldsFor(sharedFields),
-    },
-  );
+    validationFields: validationFieldsFor(sharedFields),
+  });
   // Units, serving temperature and the time zone are edited on the System page but stored
   // with the display settings; every other field keeps its current value.
-  const unitsFields = [
-    "expectedDisplayRevision",
-    "unitSystem",
-    "showServingTemperature",
-    "timeZone",
-  ];
+  const unitsFields = ["updatedAt", "unitSystem", "showServingTemperature", "timeZone"];
   const saveUnits = (form: Readonly<Record<string, string>>, context: AdminContext) => {
     const current = dependencies.displayService.getSettings();
     return dependencies.displayService.updateSettings(
       {
-        // Named apart from the System page's other expectedRevision fields.
-        expectedRevision: Number(form.expectedDisplayRevision),
+        expectedRevision: Number(form.updatedAt),
         tapboardName: current.tapboardName,
         theme: current.theme,
         font: current.font,
@@ -207,43 +172,28 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
         unitSystem: form.unitSystem,
         showServingTemperature: form.showServingTemperature === "true",
         layoutMode: current.layoutMode,
-        // A System page opened before this field existed posts none; keep the saved zone.
         timeZone: form.timeZone ?? current.timeZone,
       },
       actor(context),
     );
   };
-  const unitsView = (settings: ReturnType<typeof dependencies.displayService.getSettings>) => ({
-    unitSystem: settings.unitSystem,
-    showServingTemperature: settings.showServingTemperature,
-    timeZone: settings.timeZone,
+  registerAutosave(dependencies, "/admin/system/units", "/admin/system", {
+    // The display service checks the revision, so a stale one (a Default theme save counts)
+    // answers 409.
+    handle: (form, context) => {
+      const fields = autosaveFieldStrings(form, unitsFields);
+      requiredAutosaveField(fields, "updatedAt");
+      return saveUnits(fields, context);
+    },
+    current: () => {
+      const { unitSystem, showServingTemperature, timeZone, revision } =
+        dependencies.displayService.getSettings();
+      return { current: { unitSystem, showServingTemperature, timeZone }, revision };
+    },
+    validationFields: validationFieldsFor(unitsFields),
   });
-  registerAdminAction(
-    dependencies,
-    "/admin/system/units",
-    "/admin/system",
-    (form, context) => {
-      saveUnits(form, context);
-    },
-    "Units and time zone saved.",
-    {},
-    {
-      // The display service checks the revision, so a stale one answers 409.
-      handle: (body, context) => {
-        const fields = autosaveFieldStrings(body, unitsFields);
-        requiredAutosaveField(fields, "expectedDisplayRevision");
-        const updated = saveUnits(fields, context);
-        return { resource: unitsView(updated), revision: updated.revision };
-      },
-      current: () => {
-        const current = dependencies.displayService.getSettings();
-        return { current: unitsView(current), revision: current.revision };
-      },
-      validationFields: validationFieldsFor(unitsFields),
-    },
-  );
   const tapCardFields = [
-    "expectedRevision",
+    "updatedAt",
     "showAbv",
     "showIbu",
     "showOg",
@@ -255,7 +205,7 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
   const saveTapCard = (form: Readonly<Record<string, string>>, context: AdminContext) =>
     dependencies.displayService.updateTapCardSettings(
       {
-        expectedRevision: Number(form.expectedRevision),
+        expectedRevision: Number(form.updatedAt),
         showAbv: form.showAbv === "true",
         showIbu: form.showIbu === "true",
         showOg: form.showOg === "true",
@@ -265,32 +215,17 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
       },
       actor(context),
     );
-  registerAdminAction(
-    dependencies,
-    "/admin/display/tap-card",
-    "/admin/display/shared",
-    (form, context) => {
-      saveTapCard(form, context);
+  registerAutosave(dependencies, "/admin/display/tap-card", SHARED, {
+    // The display service checks this form's own revision, so a stale one answers 409.
+    handle: (form, context) => saveTapCard(autosaveFieldStrings(form, tapCardFields), context),
+    current: () => {
+      const current = dependencies.displayService.getTapCardSettings();
+      return { current: safeTapCardResource(current), revision: current.revision };
     },
-    "Tap cards saved.",
-    {},
-    {
-      // The display service checks this form's own revision, so a stale one answers 409.
-      handle: (body, context) => {
-        const fields = autosaveFieldStrings(body, tapCardFields);
-        requiredAutosaveField(fields, "expectedRevision");
-        const updated = saveTapCard(fields, context);
-        return { resource: safeTapCardResource(updated), revision: updated.revision };
-      },
-      current: () => {
-        const current = dependencies.displayService.getTapCardSettings();
-        return { current: safeTapCardResource(current), revision: current.revision };
-      },
-      validationFields: validationFieldsFor(tapCardFields),
-    },
-  );
+    validationFields: validationFieldsFor(tapCardFields),
+  });
   const bottomLineFields = [
-    "expectedRevision",
+    "updatedAt",
     "showOnDeck",
     "showConditioning",
     "showColdCrashing",
@@ -299,7 +234,7 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
   const saveBottomLine = (form: Readonly<Record<string, string>>, context: AdminContext) =>
     dependencies.displayService.updateBottomLineSettings(
       {
-        expectedRevision: Number(form.expectedRevision),
+        expectedRevision: Number(form.updatedAt),
         showOnDeck: form.showOnDeck === "true",
         showConditioning: form.showConditioning === "true",
         showColdCrashing: form.showColdCrashing === "true",
@@ -307,27 +242,45 @@ export function registerDisplayMutations(dependencies: RegisterDisplayMutationsD
       },
       actor(context),
     );
-  registerAdminAction(
-    dependencies,
-    "/admin/display/bottom-line",
-    "/admin/display/shared",
-    (form, context) => {
-      saveBottomLine(form, context);
+  registerAutosave(dependencies, "/admin/display/bottom-line", SHARED, {
+    handle: (form, context) =>
+      saveBottomLine(autosaveFieldStrings(form, bottomLineFields), context),
+    current: () => {
+      const current = dependencies.displayService.getBottomLineSettings();
+      return { current: safeBottomLineResource(current), revision: current.revision };
     },
-    "Bottom line saved.",
-    {},
+    validationFields: validationFieldsFor(bottomLineFields),
+  });
+  registerFormAction(
+    dependencies,
+    `${DISPLAY}/tap-order`,
+    SHARED,
+    (form, context) => {
+      if (form.updatedAt !== tapOrder(dependencies).revision)
+        throw new ApplicationError({
+          category: "conflict",
+          code: "display.tap_order_stale",
+          clientMessage:
+            "The Taps or their order changed on another device. This is the order now, so try again.",
+        });
+      if (form.direction === "number") {
+        dependencies.tapService.resetDisplayOrder(actor(context));
+      } else {
+        if (form.direction !== "up" && form.direction !== "down")
+          invalidForm("Choose where to move the Tap.");
+        dependencies.tapService.moveInDisplayOrder(
+          form.tapId ?? "",
+          form.direction === "up" ? -1 : 1,
+          actor(context),
+        );
+      }
+      return { notice: "Tap order saved.", revision: tapOrder(dependencies).revision };
+    },
     {
-      handle: (body, context) => {
-        const fields = autosaveFieldStrings(body, bottomLineFields);
-        requiredAutosaveField(fields, "expectedRevision");
-        const updated = saveBottomLine(fields, context);
-        return { resource: safeBottomLineResource(updated), revision: updated.revision };
+      record: () => {
+        const { revision, ...record } = tapOrder(dependencies);
+        return { current: record, revision };
       },
-      current: () => {
-        const current = dependencies.displayService.getBottomLineSettings();
-        return { current: safeBottomLineResource(current), revision: current.revision };
-      },
-      validationFields: validationFieldsFor(bottomLineFields),
     },
   );
 }

@@ -1,10 +1,11 @@
 @layer features {
   main[data-dashboard] {
+    --bottom-line-height: 3rem;
     display: flex;
     min-height: calc(100dvh - 3.25rem);
     flex-direction: column;
     padding: var(--space-4) clamp(0.75rem, 3vw, 3rem)
-      calc(2.625rem + var(--space-4) + max(0.5rem, env(safe-area-inset-bottom)));
+      calc(var(--bottom-line-height) + var(--space-4) + max(0.5rem, env(safe-area-inset-bottom)));
   }
   /* Nothing on the bottom line: the cards take its space. */
   main[data-dashboard]:has(> .on-deck[hidden]) {
@@ -103,7 +104,10 @@
     }
   }
   @media (min-width: 40rem) {
-    body:has(main[data-dashboard]):has(> .workspace-banner) {
+    body:has(main[data-dashboard]):has(
+        > .workspace-banner,
+        > [data-area="public"] > .workspace-banner
+      ) {
       grid-template-rows: auto auto minmax(0, 1fr);
     }
   }
@@ -321,7 +325,7 @@
     color: var(--muted);
     line-height: 1.42;
   }
-  /* Set by dashboard.js when the text doesn't fit: the last whole line then ends in "…". */
+  /* Set by TapCard when the text doesn't fit: the last whole line then ends in "…". */
   .description[data-lines] {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -537,8 +541,8 @@
     bottom: max(0.5rem, env(safe-area-inset-bottom));
     left: clamp(0.75rem, 3vw, 3rem);
     display: flex;
-    /* The same with and without the Pause button of a long line. */
-    min-height: 2.625rem;
+    /* Reserve space for the Pause button and a horizontal scrollbar. */
+    min-height: var(--bottom-line-height);
     min-width: 0;
     align-items: center;
     gap: var(--space-3);
@@ -610,12 +614,20 @@
     color: var(--text);
   }
   .on-deck-toggle {
+    position: relative;
     flex: 0 0 auto;
     padding: var(--space-1) var(--space-2);
     color: var(--muted);
     background: transparent;
     border: 1px solid var(--border);
     font-size: var(--text-caption);
+  }
+  .on-deck-toggle::before {
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 3rem;
+    transform: translateY(-50%);
+    content: "";
   }
   .on-deck-toggle:hover,
   .on-deck-toggle:focus-visible {
@@ -767,7 +779,7 @@
     margin: 0;
   }
   .tap-wars-vote-form button {
-    min-height: 2rem;
+    min-height: 3rem;
     padding: var(--space-1-5) var(--space-2-5);
     font-size: var(--text-caption);
   }
@@ -776,6 +788,9 @@
   @container (max-height: 11.5rem) {
     .tap-card[data-tap-wars-participant] :is(.description, .temperature) {
       display: none;
+    }
+    .tap-wars-vote-form button {
+      min-height: 2rem;
     }
   }
   @container (max-height: 8.25rem) {
@@ -901,7 +916,7 @@
   .story-back {
     display: inline-flex;
     align-items: center;
-    min-block-size: 1.5rem;
+    min-block-size: 3rem;
     margin-block: var(--space-1) var(--space-5);
     color: var(--accent-readable);
     font-weight: var(--weight-heavy);

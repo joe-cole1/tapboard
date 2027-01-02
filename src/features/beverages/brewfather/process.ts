@@ -1,4 +1,4 @@
-import type { BrewingProcessFact } from "../brewing-types.ts";
+import type { BrewingProcessFact } from "../../../shared/beverages/brewing-types.ts";
 /** Completed action/object clauses only; private text and dates never enter the snapshot. */
 export function extractProcessFacts(batch: Record<string, unknown>): {
   facts: readonly BrewingProcessFact[];

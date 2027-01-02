@@ -1,4 +1,4 @@
-import type { BrewingInputs } from "./brewing-types.ts";
+import type { BrewingInputs } from "../../shared/beverages/brewing-types.ts";
 import { normalizeBrewfatherBrewingInputs } from "./brewfather/brewing.ts";
 import { object } from "./brewfather/brewing.ts";
 const boundedText = (v: unknown, max = 256): boolean =>

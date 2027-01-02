@@ -1,13 +1,14 @@
+import { vocabulary } from "../src/features/story/flavor/server-catalog.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { axes, vocabulary } from "../src/features/tasting/answers.ts";
+import { axes } from "../src/shared/tasting/answers.ts";
 import {
   BEER_STYLES,
   matchStyle,
   styleBar,
   styleByCode,
   styleRangeLine,
-} from "../src/features/tasting/styles.ts";
+} from "../src/shared/tasting/styles.ts";
 import { sanitizeBatchToSourceProfile } from "../src/features/beverages/brewfather/sanitizer.ts";
 import { batchFixture, corpus } from "./fixtures/flavor/corpus.ts";
 

@@ -4,7 +4,12 @@ import type { TapService } from "../taps/service.ts";
 import { TELEMETRY_METRICS } from "../telemetry/metrics.ts";
 import type { DetectorActorOptions, DetectorService } from "../telemetry/detector-service.ts";
 import type { TelemetryService } from "../telemetry/service.ts";
-import { checkScale, readScale, type ScaleCheck, type ScaleReading } from "./weighing.ts";
+import {
+  checkScale,
+  readScale,
+  type ScaleCheck,
+  type ScaleReading,
+} from "../../shared/scales/weighing.ts";
 
 const RECENT_READINGS = 20;
 
@@ -29,7 +34,8 @@ export interface ScaleServiceDependencies {
   readonly telemetryService: Pick<
     TelemetryService,
     "freshForMs" | "getSourceById" | "getTapAuthority" | "listLatestReadings" | "listRecentWeights"
-  >;
+  > &
+    Partial<Pick<TelemetryService, "getTapInputs">>;
   readonly signalService: Pick<SignalService, "correctLevel" | "levelRow" | "recentInputs">;
   readonly detectorService: Pick<DetectorService, "pauseLevel" | "resumeLevel">;
   readonly clock?: () => Date;
@@ -53,35 +59,63 @@ export class ScaleService {
 
   /** Every Tap's scale, by Tap number. */
   list(): readonly Scale[] {
-    const { signalService, tapService, telemetryService } = this.#dependencies;
+    const { tapService, telemetryService } = this.#dependencies;
     return tapService.listTaps().flatMap((tap) => {
+      if (tap.isRetired) return [];
       const sourceId = telemetryService.getTapAuthority(tap.id).level?.sourceId;
-      if (tap.isRetired || sourceId === undefined) return [];
-      const mapping = signalService.levelRow(sourceId, tap.id) ?? null;
-      if (
-        mapping === null
-          ? !this.#sendsWeight(sourceId, tap.tapNumber)
-          : mapping.row.metric !== "total_weight"
-      )
-        return [];
-      return [
-        {
-          tapId: tap.id,
-          tapNumber: tap.tapNumber,
-          tapName: tap.name,
-          kegId: tap.activeAssignment?.kegId ?? null,
-          pausedAt: tap.levelPausedAt,
-          sourceId,
-          sourceName: telemetryService.getSourceById(sourceId)?.name ?? "Scale",
-          mapping,
-          key: `${sourceId}@${mapping?.revision ?? ""}`,
-        },
-      ];
+      const scale = sourceId === undefined ? undefined : this.#scale(tap, sourceId);
+      return scale === undefined ? [] : [scale];
     });
   }
 
-  forTap(tapId: string): Scale | undefined {
-    return this.list().find((scale) => scale.tapId === tapId);
+  forTap(tapId: string, sourceId?: string): Scale | undefined {
+    const choices = this.forTapCheck(tapId);
+    return sourceId === undefined
+      ? choices[0]
+      : choices.find((scale) => scale.sourceId === sourceId);
+  }
+
+  /** The active scale first, followed by any mapped fallback scales on this Tap. */
+  forTapCheck(tapId: string): readonly Scale[] {
+    const { tapService, telemetryService } = this.#dependencies;
+    const tap = tapService.listTaps().find((item) => item.id === tapId && !item.isRetired);
+    if (tap === undefined) return [];
+    const active = telemetryService.getTapAuthority(tap.id).level?.sourceId;
+    const sources = new Set([
+      active,
+      ...(telemetryService.getTapInputs?.(tap.id).level.map((input) => input.sourceId) ?? []),
+    ]);
+    return [...sources].flatMap((sourceId) => {
+      const scale = sourceId === undefined ? undefined : this.#scale(tap, sourceId);
+      return scale === undefined ? [] : [scale];
+    });
+  }
+
+  #scale(tap: ReturnType<TapService["listTaps"]>[number], sourceId: string): Scale | undefined {
+    const { signalService, telemetryService } = this.#dependencies;
+    const mapping = signalService.levelRow(sourceId, tap.id) ?? null;
+    if (
+      mapping === null
+        ? !this.#sendsWeight(sourceId, tap.tapNumber)
+        : mapping.row.metric !== "total_weight"
+    )
+      return undefined;
+    return {
+      tapId: tap.id,
+      tapNumber: tap.tapNumber,
+      tapName: tap.name,
+      kegId: tap.activeAssignment?.kegId ?? null,
+      pausedAt: tap.levelPausedAt,
+      sourceId,
+      sourceName: telemetryService.getSourceById(sourceId)?.name ?? "Scale",
+      mapping,
+      key: [
+        sourceId,
+        mapping?.revision ?? "",
+        tap.activeAssignment?.id ?? "",
+        tap.levelPausedAt ?? "",
+      ].join("@"),
+    };
   }
 
   /** The scales an empty keg can stand on now: a free Tap's, or that of the Tap it is on. */
@@ -178,6 +212,16 @@ export class ScaleService {
 
   #read(scale: Scale, readings: Parameters<typeof readScale>[0], perUnit: number): ScaleReading {
     const oldAfterMs = this.#dependencies.telemetryService.freshForMs(scale.tapId);
-    return readScale(readings, this.#clock().getTime(), oldAfterMs, perUnit);
+    const now = this.#clock().getTime();
+    const reading = readScale(readings, now, oldAfterMs, perUnit);
+    if (reading.state !== "silent" || reading.ageMs !== null) return reading;
+    // Raw weight history expires before the latest accepted reading. That timestamp can explain
+    // the silence, but a retained reading alone cannot be used to calibrate a scale.
+    const last = this.#dependencies.telemetryService
+      .listLatestReadings(scale.sourceId)
+      .find((item) => item.tapNumber === scale.tapNumber && item.metric === "total_weight");
+    return last === undefined
+      ? reading
+      : { state: "silent", ageMs: Math.max(0, now - Date.parse(last.receivedAt)) };
   }
 }

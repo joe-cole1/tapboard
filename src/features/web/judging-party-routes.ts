@@ -1,38 +1,42 @@
+import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { missingJudging } from "../judging/service.ts";
 import { LIVE_JUDGING_DISCUSSION } from "../judging/lifecycle.ts";
-import { printJudging } from "./admin/party-judging.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { reportFailure } from "../../shared/diagnostics.ts";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { requireUuid } from "../../shared/validation.ts";
-import { sendJson } from "../../infrastructure/http/error-mapper.ts";
-import { readFormBody } from "../../infrastructure/http/form.ts";
-import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
+import { fieldErrors, sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { clientAddress } from "../../infrastructure/http/security/client-address.ts";
 import { parseCookieHeader } from "../../infrastructure/http/security/cookie.ts";
 import { validateMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { displayStylesheetHref } from "../display/palette.ts";
-import { entryView } from "../judging/entry.ts";
+import { entryView } from "../../shared/judging/entry.ts";
 import type { PartyJudgingService } from "../judging/party-service.ts";
 import { tokenDigest } from "../judging/participants.ts";
-import { readAnswer } from "../tasting-parties/answers.ts";
 import { randomPartyToken, validPartyToken } from "../tasting-parties/service.ts";
-import { TASTING_AXES } from "../story/flavor/recipe-flavor.ts";
-import { common, vocabulary } from "../tasting/answers.ts";
+import { TASTING_AXES } from "../../shared/story/flavor/recipe-flavor.ts";
+import { common } from "../../shared/tasting/answers.ts";
 import { judgingFormLimits, revisionRequest } from "./admin/judging.ts";
 import { requestUrl } from "./admin/context.ts";
+import type { GuestPage, GuestRefusal, GuestReply, JudgingPage } from "../../shared/web/party.ts";
+import { readGuestForm, registerGuestForm } from "./guest-forms.ts";
+import { createPublicShell } from "./shell.ts";
 import type { WebRouteDependencies } from "./contracts.ts";
-import { evaluationView } from "./judging-view.ts";
+import { printJudging } from "./judging-print.ts";
+import { guestResult, judgeEditor } from "./judging-view.ts";
 import { comparisonBars, partyStyle, partyStyleRange } from "./tasting-party-view.ts";
 
 type Dependencies = Pick<
   WebRouteDependencies,
+  | "publicShell"
+  | "liveUpdates"
   | "canonicalOrigin"
   | "trustedProxies"
+  | "logger"
   | "router"
+  | "dashboardService"
   | "displayService"
-  | "renderer"
   | "storyService"
   | "partyJudgingService"
 >;
@@ -76,6 +80,7 @@ class PartyLimits {
 
 export function registerUnifiedParties(d: Dependencies) {
   const service = d.partyJudgingService;
+  const shell = d.publicShell ?? createPublicShell(undefined, false, false);
   const limits = new PartyLimits();
   const secure = d.canonicalOrigin?.startsWith("https://") ? "; Secure" : "";
 
@@ -103,25 +108,56 @@ export function registerUnifiedParties(d: Dependencies) {
   function view(
     response: ServerResponse,
     status: number,
-    data: Readonly<Record<string, unknown>>,
-    template = "/public/judging-party",
+    data: Exclude<GuestPage, { page: "party" }>,
+    livePosition = d.liveUpdates.position(),
   ) {
     const { theme, accent, font } = d.displayService.getSettings();
-    sendHtml(
-      response,
-      status,
-      d.renderer.render(template, {
-        stylesheet: displayStylesheetHref(theme, accent, font),
-        ...data,
-      }),
-      { "x-robots-tag": "noindex, nofollow" },
-    );
+    response.setHeader("x-robots-tag", "noindex, nofollow");
+    shell.send(response, status, {
+      title:
+        data.page === "judging"
+          ? (data.party.title ?? "Tasting party") + " · Tapboard"
+          : "Private recovery link · Tapboard",
+      stylesheet: displayStylesheetHref(theme, accent, font),
+      data,
+      livePosition,
+    });
+  }
+
+  const report = (error: unknown, operation: string) =>
+    reportFailure(error, { operation, ...(d.logger ? { logger: d.logger } : {}) });
+
+  function reply(response: ServerResponse, status: number, body: GuestReply | GuestRefusal) {
+    response.setHeader("x-robots-tag", "noindex, nofollow");
+    sendJson(response, status, { ...body });
+  }
+
+  const leave = (response: ServerResponse, address: string) =>
+    reply(response, 200, { redirect: address });
+
+  function refuse(
+    response: ServerResponse,
+    status: number,
+    code: string,
+    message: string,
+    retryAfterSeconds?: number,
+  ) {
+    if (retryAfterSeconds !== undefined)
+      response.setHeader("retry-after", String(retryAfterSeconds));
+    reply(response, status, {
+      error: { code, message, ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) },
+    });
   }
 
   function rate(response: ServerResponse, key: string, maximum: number, period: number) {
     if (limits.consume(key, maximum, period)) return true;
-    response.setHeader("retry-after", String(Math.ceil(period / 1000)));
-    view(response, 429, { error: "Too many requests. Wait a moment and try again." });
+    refuse(
+      response,
+      429,
+      "party.rate_limited",
+      "Too many requests. Wait a moment and try again.",
+      Math.ceil(period / 1000),
+    );
     return false;
   }
 
@@ -130,7 +166,7 @@ export function registerUnifiedParties(d: Dependencies) {
       throw new ApplicationError({
         category: "forbidden",
         code: "party.origin",
-        clientMessage: "Open the original party link and try again.",
+        clientMessage: "Open the original link and try again.",
       });
   }
 
@@ -142,19 +178,16 @@ export function registerUnifiedParties(d: Dependencies) {
     clearDraft?: string,
     moveDrafts?: { from: string; to: string },
   ) {
-    view(
-      response,
-      200,
-      {
-        code,
+    reply(response, 200, {
+      page: "recovery",
+      party: {
         path: rootPath(code),
         receipt: String(receipt).padStart(3, "0"),
         recoveryLink: d.canonicalOrigin + "/party/recover#" + recovery,
         clearDraft,
         moveDrafts,
       },
-      "/public/party-recovery",
-    );
+    });
   }
 
   function guestPage(
@@ -163,28 +196,27 @@ export function registerUnifiedParties(d: Dependencies) {
     code: string,
     guest: Guest,
     options: {
-      error?: string | undefined;
-      status?: number;
-      draft?: Readonly<Record<string, string>>;
       clearDraft?: string;
+      /** The section whose form was just saved. */
+      saved?: "casual" | "scoring";
     } = {},
-  ) {
+  ): { readonly page: "judging"; readonly party: JudgingPage } {
+    // Return before preparing any personal page data for a revoked credential.
+    if (guest.blocked) return { page: "judging", party: { blocked: true } };
     const discussion = LIVE_JUDGING_DISCUSSION ? guest.discussion : null;
     const q = requestUrl(request).searchParams;
-    const draft = options.draft ?? {};
     const browser = cookieValues(request).browser;
     const jar = browser ?? randomPartyToken();
     if (!browser && !guest.participant && !guest.blocked)
       cookies(response, code, [[browserCookie, jar, 86_400]]);
     const path = rootPath(code);
     const section =
-      draft.operation === "casual" ||
-      q.get("section") === "casual" ||
-      (!guest.evaluation && guest.scoring !== "open" && guest.casualOpen)
+      !guest.entry ||
+      (guest.hasCasual &&
+        ((options.saved ?? q.get("section")) === "casual" ||
+          (!guest.evaluation && guest.scoring !== "open" && guest.casualOpen)))
         ? "casual"
-        : guest.entry
-          ? "scoring"
-          : "casual";
+        : "scoring";
     const base =
       code + ":" + (guest.participant?.receipt ?? tokenDigest("draft", jar).slice(0, 20));
     const casualDraftKey = "party:" + base + ":casual";
@@ -195,11 +227,9 @@ export function registerUnifiedParties(d: Dependencies) {
       (guest.entry?.definition ?? "") +
       ":" +
       (discussion?.roundId ?? guest.expectedRevision);
-    const editingCasual =
-      guest.casualOpen && (!guest.answer || q.get("edit") === "1" || draft.operation === "casual");
+    const editingCasual = guest.casualOpen && (!guest.answer || q.get("edit") === "1");
     const showScoreForm =
-      (guest.canScore &&
-        (!guest.evaluation || q.get("edit") === "1" || draft.operation === "structured")) ||
+      (guest.canScore && (!guest.evaluation || q.get("edit") === "1")) ||
       discussion?.status === "pending";
     const identity = guest.legacyIdentity
       ? { tapId: guest.legacyIdentity.tapId, assignmentId: guest.legacyIdentity.assignmentId }
@@ -216,118 +246,107 @@ export function registerUnifiedParties(d: Dependencies) {
         ].filter(Boolean)
       : [];
 
-    const picks =
-      draft.operation === "casual"
-        ? readAnswer(
-            Object.fromEntries(
-              Object.entries(draft).filter(([key]) => key !== "operation" && key !== "id"),
-            ),
-            [...guest.axes],
-            true,
-          )
-        : guest.answer?.choices;
+    const picks = guest.answer?.choices;
     const tinted = guest.predictions?.words ?? [];
     const suggestions = [...new Set([...tinted, ...common])];
-    view(response, options.status ?? 200, {
-      path,
-      section,
-      error: options.error,
-      clearDraft:
-        options.clearDraft ??
-        (q.get("saved") === "1"
-          ? q.get("section") === "casual"
-            ? casualDraftKey
-            : discussion?.status !== "pending"
-              ? scoreDraftKey
-              : null
-          : null),
-      title: guest.identity ?? "Tasting party",
-      partyScope: "party:" + code + ":",
-      blocked: guest.blocked,
-      anonymous: guest.participant === null,
-      hasEntry: !!guest.entry,
-      receipt: guest.participant && String(guest.participant.receipt).padStart(3, "0"),
-      entry: guest.entry && entryView(guest.entry, guest.mystery),
-      editor:
-        guest.entry &&
-        evaluationView(guest.entry, guest.evaluation, guest.revision, draft, guest.mystery),
-      hasSheet: !!guest.evaluation,
-      showScoreForm,
-      scoring: guest.scoring,
-      casualOpen: guest.casualOpen,
-      canScore: guest.canScore,
-      editingCasual,
-      scoreDraftKey,
-      discussion,
-      withdrawal: LIVE_JUDGING_DISCUSSION ? guest.withdrawal : null,
-      allowGuess: guest.mystery,
-      setupFields: [
-        { key: "operation", value: discussion ? "discussion" : "structured" },
-        ...(discussion ? [{ key: "round", value: discussion.roundId }] : []),
-      ],
-      casual: {
-        facts,
-        path: path + "/casual",
-        draftKey: casualDraftKey,
-        answerId: draft.id ?? randomUUID(),
-        answered: !!guest.answer,
-        style,
-        bars: guest.axes.map((key) => ({
-          key,
-          ...TASTING_AXES[key],
-          selected: picks?.stops[key],
-          shown: guest.predictions?.stops[key],
-          style: partyStyleRange(style, key),
-        })),
-        suggestions,
-        picks: picks?.words ?? [],
-        tinted,
-        extra: vocabulary.filter((word) => !suggestions.includes(word)),
-        none: picks?.words?.length === 0,
+    const editor =
+      guest.entry && judgeEditor(guest.entry, guest.evaluation, guest.revision, guest.mystery);
+    const result = guest.result;
+    return {
+      page: "judging",
+      party: {
+        path,
+        section,
+        clearDraft:
+          options.clearDraft ??
+          (options.saved === "casual" || q.get("saved") === "1"
+            ? section === "casual"
+              ? casualDraftKey
+              : discussion?.status !== "pending"
+                ? scoreDraftKey
+                : null
+            : null),
+        title: guest.identity ?? (guest.hasCasual ? "Tasting party" : "BJCP judging"),
+        partyScope: "party:" + code + ":",
+        blocked: guest.blocked,
+        receipt: guest.participant && String(guest.participant.receipt).padStart(3, "0"),
+        entry: guest.entry && entryView(guest.entry, guest.mystery),
+        editor,
+        hasSheet: !!guest.evaluation,
+        showScoreForm,
+        scoring: guest.scoring,
+        casualOpen: guest.casualOpen,
+        canScore: guest.canScore,
+        editingCasual,
+        scoreDraftKey,
+        allowGuess: guest.mystery,
+        setupFields: [
+          { key: "operation", value: discussion ? "discussion" : "structured" },
+          ...(discussion ? [{ key: "round", value: discussion.roundId }] : []),
+        ],
+        casual: guest.hasCasual
+          ? {
+              facts,
+              path: path + "/casual",
+              draftKey: casualDraftKey,
+              answerId: randomUUID(),
+              answered: !!guest.answer,
+              bars: guest.axes.map((key) => ({
+                key,
+                ...TASTING_AXES[key],
+                selected: picks?.stops[key],
+                shown: guest.predictions?.stops[key],
+                style: partyStyleRange(style, key),
+              })),
+              suggestions,
+              picks: picks?.words ?? [],
+              tinted,
+              extra: vocabulary.filter((word) => !suggestions.includes(word)),
+              none: picks?.words?.length === 0,
+            }
+          : null,
+        comparison: guest.answer
+          ? {
+              bars: comparisonBars(guest.axes, guest.answer.choices, guest.group, style),
+              words: guest.answer.choices.words,
+              group: guest.group,
+              approved: guest.phase === "approved",
+            }
+          : null,
+        result: result && guestResult(result),
+        publicationVersion: guest.publicationVersion,
+        notice: q.get("saved") === "1" ? "Your evaluation is saved." : null,
       },
-      comparison: guest.answer && {
-        bars: comparisonBars(guest.axes, guest.answer.choices, guest.group, style),
-        words: guest.answer.choices.words,
-        group: guest.group,
-        approved: guest.phase === "approved",
-        personal: true,
-      },
-      result: guest.result,
-      publicationVersion: guest.publicationVersion,
-      notice: q.get("saved") === "1" ? "Your evaluation is saved." : null,
-    });
+    };
   }
 
   d.router.get("/party/recover", (_request, response) =>
-    view(response, 200, { landing: true }, "/public/party-recovery"),
+    view(response, 200, { page: "recovery", party: { landing: true } }),
   );
-  d.router.post("/party/recover", async (request, response) => {
+  registerGuestForm(d, "/party/recover", async (request, response) => {
     try {
       origin(request);
       const key = "recovery:" + clientAddress(request, d.trustedProxies);
       if (!rate(response, key, 40, 60_000)) return;
-      const form = await readFormBody(request, { maxBytes: 512, maxFields: 1 });
+      const form = await readGuestForm(request, { maxBytes: 512, maxFields: 1 });
       const redeemed = service.redeem(form.recovery ?? "");
       cookies(response, redeemed.code, [[sessionCookie, redeemed.token, year]]);
-      redirect(response, rootPath(redeemed.code));
+      leave(response, rootPath(redeemed.code));
     } catch {
-      view(
-        response,
-        404,
-        { error: "This recovery link is unavailable. It may have expired or been revoked." },
-        "/public/party-recovery",
-      );
+      const message = "This recovery link is unavailable. It may have expired or been revoked.";
+      refuse(response, 404, "party.recovery_unavailable", message);
     }
   });
 
   // The legacy routes remain responsible for v1 parties. Specific paths above must win over :code.
   function handle(request: IncomingMessage, response: ServerResponse, code: string) {
-    guestPage(request, response, code, service.guest(code, cookieValues(request).credential));
+    const livePosition = d.liveUpdates.position();
+    const guest = service.guest(code, cookieValues(request).credential);
+    view(response, 200, guestPage(request, response, code, guest), livePosition);
   }
 
-  d.router.post("/party/:code/casual", async (request, response, { code }) => {
+  registerGuestForm(d, "/party/:code/casual", async (request, response, { code }) => {
     const value = code!;
-    let form: Readonly<Record<string, string>> = {};
     try {
       origin(request);
       const jar = cookieValues(request);
@@ -335,8 +354,7 @@ export function registerUnifiedParties(d: Dependencies) {
         ? tokenDigest("rate", jar.credential)
         : clientAddress(request, d.trustedProxies);
       if (!rate(response, "casual:" + key, jar.credential ? 35 : 150, 60_000)) return;
-      form = await readFormBody(request, { maxBytes: 2048, maxFields: 20 });
-      const { id, ...answer } = form;
+      const { id, ...answer } = await readGuestForm(request, { maxBytes: 2048, maxFields: 20 });
       const result = service.submitCasual(
         value,
         { ...jar, submissionId: requireUuid(id, "submission") },
@@ -344,7 +362,7 @@ export function registerUnifiedParties(d: Dependencies) {
       );
       saved(request, response, value, result, "casual");
     } catch (error) {
-      refused(request, response, value, error, { ...form, operation: "casual" });
+      refused(request, response, value, error);
     }
   });
 
@@ -370,7 +388,7 @@ export function registerUnifiedParties(d: Dependencies) {
     response: ServerResponse,
     code: string,
     result: { participant: { receipt: number }; sessionToken?: string; recovery?: string },
-    section: string,
+    section: "casual" | "scoring",
     clearDraft?: string,
   ) {
     if (result.sessionToken && result.recovery) {
@@ -394,16 +412,9 @@ export function registerUnifiedParties(d: Dependencies) {
           : undefined,
       );
     }
-    if (clearDraft) {
-      return guestPage(
-        request,
-        response,
-        code,
-        service.guest(code, cookieValues(request).credential),
-        { clearDraft },
-      );
-    }
-    redirect(response, rootPath(code) + "?section=" + section + "&saved=1");
+    const guest = service.guest(code, cookieValues(request).credential);
+    const options = { saved: section, ...(clearDraft ? { clearDraft } : {}) };
+    reply(response, 200, guestPage(request, response, code, guest, options));
   }
 
   function refused(
@@ -411,7 +422,6 @@ export function registerUnifiedParties(d: Dependencies) {
     response: ServerResponse,
     code: string,
     error: unknown,
-    draft: Readonly<Record<string, string>>,
   ) {
     if (response.headersSent) return response.destroy();
     if (
@@ -421,11 +431,14 @@ export function registerUnifiedParties(d: Dependencies) {
       error.code.startsWith("SQLITE_BUSY")
     ) {
       response.setHeader("retry-after", "2");
-      return view(response, 503, {
-        error: "The database is busy. Your local draft was kept. Return to the party and retry.",
-      });
+      return refuse(
+        response,
+        503,
+        "sqlite.busy",
+        "The database is busy. Your local draft was kept. Go back and try again.",
+      );
     }
-    const failure = reportFailure(error, { operation: "tasting_party.guest" });
+    const failure = report(error, "tasting_party.guest");
     let guest: Guest | undefined;
     try {
       guest = service.guest(code, cookieValues(request).credential);
@@ -437,31 +450,17 @@ export function registerUnifiedParties(d: Dependencies) {
       : error instanceof ApplicationError
         ? error.clientMessage
         : "The evaluation could not be saved. Try again.";
-    if (!guest) return view(response, failure.status, { error: message });
-    let safe = draft;
-    if (draft.operation === "casual") {
-      try {
-        readAnswer(
-          Object.fromEntries(
-            Object.entries(draft).filter(([key]) => key !== "operation" && key !== "id"),
-          ),
-          [...guest.axes],
-          true,
-        );
-      } catch {
-        safe = { operation: "casual" };
-      }
-    }
-    return guestPage(request, response, code, guest, {
-      error: message,
-      status: failure.status,
-      draft: safe,
+    if (!guest) return refuse(response, failure.status, failure.code, message);
+    // The page that sent the form still has what was typed, so only its new state goes back.
+    const current = guestPage(request, response, code, guest);
+    const fields = fieldErrors(error, { code: failure.code, message });
+    reply(response, failure.status, {
+      error: { code: failure.code, message, ...(fields ? { fields } : {}), current },
     });
   }
 
-  d.router.post("/party/:code/scoring", async (request, response, { code }) => {
+  registerGuestForm(d, "/party/:code/scoring", async (request, response, { code }) => {
     const value = code!;
-    let form: Readonly<Record<string, string>> = {};
     try {
       origin(request);
       const jar = cookieValues(request);
@@ -469,7 +468,7 @@ export function registerUnifiedParties(d: Dependencies) {
         ? tokenDigest("rate", jar.credential)
         : clientAddress(request, d.trustedProxies);
       if (!rate(response, "scoring:" + key, jar.credential ? 35 : 150, 60_000)) return;
-      form = await readFormBody(request, judgingFormLimits);
+      const form = await readGuestForm(request, judgingFormLimits);
       const prior = service.guest(value, jar.credential);
       const keyToClear = draftKey(value, request, "scoring", prior);
       const input = revisionRequest(form);
@@ -480,7 +479,7 @@ export function registerUnifiedParties(d: Dependencies) {
           requireUuid(form.round, "round"),
           { save: input, unchanged: form.confirmUnchanged === "1" },
         );
-        redirect(response, rootPath(value) + "?saved=1");
+        leave(response, rootPath(value) + "?saved=1");
         return;
       }
       const result = service.submitSheet(
@@ -490,12 +489,12 @@ export function registerUnifiedParties(d: Dependencies) {
       );
       saved(request, response, value, result, "scoring", keyToClear);
     } catch (error) {
-      refused(request, response, value, error, form);
+      refused(request, response, value, error);
     }
   });
 
   if (LIVE_JUDGING_DISCUSSION)
-    d.router.post("/party/:code/consent", async (request, response, { code }) => {
+    registerGuestForm(d, "/party/:code/consent", async (request, response, { code }) => {
       try {
         origin(request);
         const credential = cookieValues(request).credential;
@@ -504,12 +503,15 @@ export function registerUnifiedParties(d: Dependencies) {
           !rate(response, "consent:" + tokenDigest("rate", credential), 35, 60_000)
         ) {
           if (!response.headersSent)
-            view(response, 403, {
-              error: "Return with your private recovery link to change consent.",
-            });
+            refuse(
+              response,
+              403,
+              "party.consent",
+              "Return with your private recovery link to change consent.",
+            );
           return;
         }
-        const form = await readFormBody(request, { maxBytes: 512, maxFields: 2 });
+        const form = await readGuestForm(request, { maxBytes: 512, maxFields: 2 });
         if (form.share !== "1" && form.share !== "0")
           throw new ApplicationError({
             category: "validation",
@@ -519,21 +521,31 @@ export function registerUnifiedParties(d: Dependencies) {
         service.discussionAction({ code: code!, credential }, requireUuid(form.round, "round"), {
           consent: form.share === "1",
         });
-        redirect(response, rootPath(code!));
+        leave(response, rootPath(code!));
       } catch (error) {
-        refused(request, response, code!, error, {});
+        refused(request, response, code!, error);
       }
     });
 
   d.router.get("/party/:code/print", (request, response, { code }) => {
-    const view = service.guestPrint(code!, cookieValues(request).credential);
+    let print: ReturnType<typeof service.guestPrint>;
+    try {
+      print = service.guestPrint(code!, cookieValues(request).credential);
+    } catch (error) {
+      const { status } = report(error, "tasting_party.print");
+      const message =
+        error instanceof ApplicationError
+          ? error.clientMessage
+          : "The evaluation could not be read. Try again.";
+      return view(response, status, { page: "judging", party: { error: message } });
+    }
     printJudging(
       d,
       response,
-      view.snapshot,
-      [{ evaluation: view.evaluation, revision: view.revision }],
+      print.snapshot,
+      [{ evaluation: print.evaluation, revision: print.revision }],
       requestUrl(request).searchParams,
-      { mystery: view.mystery, hideIdentity: view.hideIdentity },
+      { mystery: print.mystery, hideIdentity: print.hideIdentity },
     );
   });
 
@@ -556,26 +568,29 @@ export function registerUnifiedParties(d: Dependencies) {
     });
 
   for (const action of ["switch", "recovery-link"] as const) {
-    d.router.post("/party/:code/" + action, async (request, response, { code }) => {
+    registerGuestForm(d, "/party/:code/" + action, async (request, response, { code }) => {
       const value = code!;
       try {
         origin(request);
         const jar = cookieValues(request);
-        const form = await readFormBody(request, { maxBytes: 1024, maxFields: 1 });
-        if (form.confirm !== "1") return handle(request, response, value);
+        const form = await readGuestForm(request, { maxBytes: 1024, maxFields: 1 });
+        if (form.confirm !== "1") {
+          const guest = service.guest(value, jar.credential);
+          return reply(response, 200, guestPage(request, response, value, guest));
+        }
         if (action === "switch") {
           service.switch(value, jar.credential);
           cookies(response, value, [
             [sessionCookie, "", 0],
             [browserCookie, randomPartyToken(), 86_400],
           ]);
-          redirect(response, rootPath(value) + "?switched=1");
+          leave(response, rootPath(value) + "?switched=1");
         } else {
           const issued = service.newRecovery(value, jar.credential);
           recoveryView(response, value, issued.recovery, issued.receipt);
         }
       } catch (error) {
-        refused(request, response, value, error, {});
+        refused(request, response, value, error);
       }
     });
   }

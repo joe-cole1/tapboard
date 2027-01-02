@@ -1,28 +1,23 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { ML_PER_US_FL_OZ } from "../forecasting/forecast.ts";
-import { sendJson } from "../../infrastructure/http/error-mapper.ts";
-import { readFormBody } from "../../infrastructure/http/form.ts";
-import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
-import type { Router } from "../../infrastructure/http/router.ts";
-import {
-  parseCsrfCookie,
-  parseSessionCookie,
-  serializeCsrfCookie,
-} from "../../infrastructure/http/security/cookie.ts";
-import type { Renderer } from "../../infrastructure/rendering/renderer.ts";
+import { ML_PER_US_FL_OZ } from "../../shared/forecasting/forecast.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { adminFailureMessage, reportFailure } from "../../shared/diagnostics.ts";
-import type { Logger } from "../../shared/logging.ts";
-import type { AuthService, AuthenticatedSession, SessionMaterial } from "../auth/service.ts";
-import { signInLocation } from "../web/admin/context.ts";
-import { adminBreadcrumbs, adminNav } from "../web/admin/layout.ts";
+import type { SimulationView } from "../../shared/web/admin-simulation.ts";
+import { readJsonBody } from "../../infrastructure/http/security/body.ts";
+import { sendJson } from "../../infrastructure/http/error-mapper.ts";
+import type { Router } from "../../infrastructure/http/router.ts";
+import { serializeCsrfCookie } from "../../infrastructure/http/security/cookie.ts";
+import { requireAdminMutation, requireWorkspace } from "../admin-api/guards.ts";
+import { sendMutation, type AdminIdempotency } from "../admin-api/idempotency.ts";
+import { requireSession } from "../auth/http.ts";
+import type { AuthService, SessionMaterial } from "../auth/service.ts";
+import { adminContext, type AdminContext } from "../web/admin/context.ts";
+import { temperature } from "../web/admin/presentation.ts";
+import type { UnitSystem } from "../web/admin/units.ts";
+import { actionForm } from "../web/admin/views.ts";
 import { SIMULATION_MAX_POUR_OUNCES } from "./runner.ts";
 import { SCALE_LOADS, type ScaleLoad } from "./types.ts";
 import type { SimulationController } from "./ui-types.ts";
-import { temperature } from "../web/admin/presentation.ts";
-import type { UnitSystem } from "../web/admin/units.ts";
-import { ADMIN_THEME_COLORS } from "../display/palette.ts";
 
 /** The pours each unit system offers. The field name states the unit its number is in. */
 const POUR_SIZES = {
@@ -61,36 +56,13 @@ function pourOunces(form: Readonly<Record<string, string>>): number {
 
 export interface SimulationRouteDependencies {
   readonly router: Router;
-  readonly renderer: Renderer;
   readonly authService: AuthService;
   readonly canonicalOrigin?: string;
-  readonly logger?: Logger;
+  /** Kept with the real data, which the Simulation's own reset leaves alone. */
+  readonly idempotency?: AdminIdempotency;
   readonly controller: SimulationController;
 }
 
-interface AdminContext {
-  readonly session: AuthenticatedSession;
-  readonly sessionToken: string;
-  readonly csrfToken: string;
-}
-
-function adminContext(request: IncomingMessage, auth: AuthService): AdminContext | undefined {
-  try {
-    const sessionToken = parseSessionCookie(request.headers.cookie);
-    if (sessionToken === undefined) return undefined;
-    const session = auth.authenticateSession(sessionToken);
-    if (session === undefined) return undefined;
-    return {
-      session,
-      sessionToken,
-      csrfToken: parseCsrfCookie(request.headers.cookie) ?? "",
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-/** Project fields explicitly even if a controller implementation carries extra state. */
 /** The Simulation page's words for a sensor's status. */
 const SENSOR_STATUS_LABELS: Readonly<Record<string, string>> = {
   stopped: "Stopped",
@@ -111,11 +83,16 @@ const LOAD_LABELS: Readonly<Record<ScaleLoad, string>> = {
   known_weight: "A 25 lb (11.3 kg) weight",
 };
 
-/** What the Simulation page and its script show: finished text, so both always agree. */
-function projectStatus(controller: SimulationController) {
+/**
+ * What the Simulation page shows, as finished text. It names each field, so nothing else that a
+ * controller carries gets out.
+ */
+function projectStatus(controller: SimulationController): SimulationView {
   const current = controller.status();
   const { unitSystem } = current;
+  const { field, unit, presets, custom, minimum, maximum } = POUR_SIZES[unitSystem];
   return {
+    pour: { field, unit, presets, custom, minimum, maximum },
     enabled: current.enabled,
     revision: current.revision,
     changing: current.changing,
@@ -169,7 +146,7 @@ function validation(message: string): ApplicationError {
 }
 
 function onlyFields(form: Readonly<Record<string, string>>, fields: readonly string[]): void {
-  if (Object.keys(form).some((field) => field !== "_csrf" && !fields.includes(field))) {
+  if (Object.keys(form).some((field) => !fields.includes(field))) {
     throw validation("The form contains an unsupported field. Reload and try again.");
   }
 }
@@ -202,10 +179,6 @@ function requireRunning(controller: SimulationController): void {
   }
 }
 
-function messageLocation(path: string, kind: "notice" | "error", message: string): string {
-  return `${path}?${kind}=${encodeURIComponent(message.slice(0, 240))}`;
-}
-
 function replaceSession(
   dependencies: SimulationRouteDependencies,
   response: ServerResponse,
@@ -219,251 +192,93 @@ function replaceSession(
   ]);
 }
 
-interface Action {
-  readonly path: string;
-  readonly fields: readonly string[];
-  readonly notice: string;
-  readonly returnPath?: string;
-  readonly enhance?: boolean;
-  readonly handle: (
-    form: Readonly<Record<string, string>>,
-    context: AdminContext,
-    response: ServerResponse,
-  ) => void | Promise<void>;
-}
-
-function registerAction(dependencies: SimulationRouteDependencies, action: Action): void {
-  dependencies.router.post(action.path, async (request, response) => {
-    const enhanced = action.enhance === true && request.headers.accept === "application/json";
-    const context = adminContext(request, dependencies.authService);
-    try {
-      if (context === undefined)
-        throw new ApplicationError({
-          category: "forbidden",
-          code: "auth.mutation_forbidden",
-          clientMessage: "The form could not be authorized. Reload and try again.",
-        });
-      const form = await readFormBody(request, { maxBytes: 1_024, maxFields: 4 });
-      const authorized = dependencies.authService.authorizeCookieMutation({
-        cookieHeader: request.headers.cookie,
-        originHeader: request.headers.origin,
-        csrfHeader: form._csrf,
-        canonicalOrigin: dependencies.canonicalOrigin,
-      });
-      if (context === undefined || authorized?.id !== context.session.id) {
-        throw new ApplicationError({
-          category: "forbidden",
-          code: "auth.mutation_forbidden",
-          clientMessage: "The form could not be authorized. Reload and try again.",
-        });
-      }
-      onlyFields(form, action.fields);
-      await action.handle(form, context, response);
-      if (enhanced) {
-        sendJson(response, 200, {
-          message: action.notice,
-          state: projectStatus(dependencies.controller),
-        });
-      } else {
-        redirect(
-          response,
-          messageLocation(action.returnPath ?? "/admin/simulator", "notice", action.notice),
-        );
-      }
-    } catch (error) {
-      if (response.headersSent) throw error;
-      const failure = reportFailure(error, {
-        operation: `admin.simulation:${action.path}`,
-        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
-      });
-      const message =
-        context === undefined
-          ? "The form could not be authorized. Reload and try again."
-          : adminFailureMessage(
-              failure,
-              "The simulation change could not be completed. Try again.",
-            );
-      if (enhanced) {
-        sendJson(response, failure.status, {
-          message,
-          code: failure.code,
-          ...(failure.reference ? { reference: failure.reference } : {}),
-        });
-      } else {
-        redirect(
-          response,
-          messageLocation(action.returnPath ?? "/admin/simulator", "error", message),
-        );
-      }
-    }
-  });
-}
+const PAGE = "/admin/simulator";
 
 export function registerSimulationRoutes(dependencies: SimulationRouteDependencies): void {
-  const { controller, router } = dependencies;
-  router.get("/admin/simulator", (request, response) => {
-    const context = adminContext(request, dependencies.authService);
-    if (context === undefined) {
-      redirect(response, signInLocation(request.url));
-      return;
-    }
-    try {
-      const query = new URL(request.url ?? "/", "http://tapboard.local").searchParams;
-      const state = projectStatus(controller);
-      const workspace = {
-        enabled: state.enabled,
-        revision: state.revision,
-        changing: state.changing,
-      };
-      const breadcrumbs = adminBreadcrumbs("/admin/simulator", "/admin/simulator", "Simulation");
-      sendHtml(
-        response,
-        200,
-        dependencies.renderer.render("/admin/simulator", {
-          page: {
-            title: "Simulation",
-            path: "/admin/simulator",
-            breadcrumbs,
-            csrfToken: context.csrfToken,
-            themeColors: ADMIN_THEME_COLORS,
-            workspace,
-            notice: query.get("notice")?.slice(0, 240),
-            error: query.get("error")?.slice(0, 240),
-          },
-          nav: adminNav("/admin/simulator", breadcrumbs),
-          workspace,
-          simulation: { ...state, pour: POUR_SIZES[controller.status().unitSystem] },
-        }),
-      );
-    } catch (error) {
-      if (response.headersSent) throw error;
-      const failure = reportFailure(error, {
-        operation: "admin.simulation.page",
-        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
+  const { authService, controller, idempotency, router } = dependencies;
+
+  const workspace = () => (controller.status().enabled ? "simulation" : "live");
+  const read = async (
+    request: IncomingMessage,
+    fields: readonly string[],
+  ): Promise<AdminContext & { form: Readonly<Record<string, string>> }> => {
+    const form = actionForm(await readJsonBody(request, { maxBytes: 1_024 }));
+    onlyFields(form, fields);
+    // The workspace checked this too, but the body took a moment to arrive.
+    requireAdminMutation(request, authService, dependencies.canonicalOrigin, workspace());
+    return { form, ...adminContext(request, authService)! };
+  };
+
+  router.post("/api/admin/workspace", async (request, response) => {
+    const { form, sessionToken } = await read(request, ["workspace"]);
+    if (form.workspace !== "live" && form.workspace !== "simulation") {
+      throw new ApplicationError({
+        category: "unprocessable",
+        code: "workspace.invalid",
+        clientMessage: "Choose Live or Simulation.",
+        details: { field: "workspace" },
       });
-      const failureCrumbs = adminBreadcrumbs(
-        "/admin/simulator",
-        "/admin/simulator",
-        "Simulation unavailable",
-      );
-      sendHtml(
-        response,
-        failure.status,
-        dependencies.renderer.render("/admin/error", {
-          page: {
-            title: "Simulation unavailable",
-            path: "/admin/simulator",
-            breadcrumbs: failureCrumbs,
-            csrfToken: context.csrfToken,
-            themeColors: ADMIN_THEME_COLORS,
-            error: adminFailureMessage(failure, "The Simulation page could not be loaded."),
-          },
-          nav: adminNav("/admin/simulator", failureCrumbs),
-        }),
-      );
     }
+    replaceSession(
+      dependencies,
+      response,
+      await controller.setEnabled(form.workspace === "simulation", sessionToken),
+    );
+    sendJson(response, 200, { workspace: form.workspace });
   });
 
   router.get("/api/admin/simulation", (request, response) => {
-    if (adminContext(request, dependencies.authService) === undefined) {
-      sendJson(response, 401, {
-        error: { code: "auth.unauthorized", message: "Sign in to view the Simulator." },
-      });
-      return;
-    }
-    try {
-      sendJson(response, 200, { ...projectStatus(controller) });
-    } catch (error) {
-      if (response.headersSent) throw error;
-      const failure = reportFailure(error, {
-        operation: "admin.simulation.status",
-        ...(dependencies.logger ? { logger: dependencies.logger } : {}),
-      });
-      sendJson(response, failure.status, {
-        error: {
-          code: failure.code,
-          message: adminFailureMessage(failure, "The Simulator status could not be loaded."),
-          ...(failure.reference ? { reference: failure.reference } : {}),
-        },
-      });
-    }
+    // The page asks every second, which must never extend the session.
+    requireSession(request, authService, false);
+    if (request.headers["x-tapboard-workspace"] !== undefined)
+      requireWorkspace(request, workspace());
+    sendJson(response, 200, { ...projectStatus(controller) });
   });
 
-  registerAction(dependencies, {
-    path: "/admin/simulation/enable",
-    fields: [],
-    notice: "Simulation enabled. Your saved sample workspace is ready.",
-    handle: async (_form, context, response) => {
-      replaceSession(
-        dependencies,
-        response,
-        await controller.setEnabled(true, context.sessionToken),
-      );
-    },
+  // A retry finds its session replaced, so it can't reset a second time.
+  router.post("/api/admin/simulation/actions/reset", async (request, response) => {
+    const { form, sessionToken } = await read(request, ["confirm"]);
+    requireRunning(controller);
+    if (form.confirm !== "true") {
+      throw validation("Confirm that you want to replace your simulation and its history.");
+    }
+    replaceSession(dependencies, response, await controller.reset(sessionToken));
+    sendJson(response, 200, {
+      path: PAGE,
+      notice: "Simulation reset. The original sample Taps are ready.",
+    });
   });
-  registerAction(dependencies, {
-    path: "/admin/simulation/disable",
-    fields: [],
-    notice: "Simulation ended. Your sample workspace is saved for next time.",
-    handle: async (_form, context, response) => {
-      replaceSession(
-        dependencies,
-        response,
-        await controller.setEnabled(false, context.sessionToken),
-      );
-    },
+
+  const sensorAction = (
+    name: string,
+    fields: readonly string[],
+    notice: string,
+    handle: (form: Readonly<Record<string, string>>) => void,
+  ): void => {
+    router.post(`/api/admin/simulation/actions/${name}`, async (request, response) => {
+      const { form } = await read(request, fields);
+      sendMutation(response, idempotency, request, form, () => {
+        requireRunning(controller);
+        handle(form);
+        return { status: 200, body: { path: PAGE, notice } };
+      });
+    });
+  };
+  sensorAction(
+    "pour",
+    ["tapId", "ounces", "milliliters"],
+    "Pour started. Watch the remaining beer change on the dashboard.",
+    (form) => controller.pour(sensorId(form), pourOunces(form)),
+  );
+  sensorAction("sensor", ["tapId", "online"], "Sensor updated.", (form) =>
+    controller.setOnline(sensorId(form), booleanField(form, "online")),
+  );
+  sensorAction("load", ["tapId", "load"], "The scale has something else on it now.", (form) => {
+    const load = SCALE_LOADS.find((value) => value === form.load);
+    if (load === undefined) throw validation("Choose what stands on the scale.");
+    controller.setLoad(sensorId(form), load);
   });
-  registerAction(dependencies, {
-    path: "/admin/simulation/reset",
-    fields: ["confirm"],
-    notice: "Simulation reset. The original sample Taps are ready.",
-    handle: async (form, context, response) => {
-      requireRunning(controller);
-      if (form.confirm !== "yes") {
-        throw validation("Confirm that you want to replace your simulation and its history.");
-      }
-      replaceSession(dependencies, response, await controller.reset(context.sessionToken));
-    },
-  });
-  registerAction(dependencies, {
-    path: "/admin/simulation/pour",
-    fields: ["tapId", "ounces", "milliliters"],
-    notice: "Pour started. Watch the remaining beer change on the dashboard.",
-    enhance: true,
-    handle: (form) => {
-      requireRunning(controller);
-      controller.pour(sensorId(form), pourOunces(form));
-    },
-  });
-  registerAction(dependencies, {
-    path: "/admin/simulation/sensor",
-    fields: ["tapId", "online"],
-    notice: "Sensor updated.",
-    enhance: true,
-    handle: (form) => {
-      requireRunning(controller);
-      controller.setOnline(sensorId(form), booleanField(form, "online"));
-    },
-  });
-  registerAction(dependencies, {
-    path: "/admin/simulation/load",
-    fields: ["tapId", "load"],
-    notice: "The scale has something else on it now.",
-    handle: (form) => {
-      requireRunning(controller);
-      const load = SCALE_LOADS.find((value) => value === form.load);
-      if (load === undefined) throw validation("Choose what stands on the scale.");
-      controller.setLoad(sensorId(form), load);
-    },
-  });
-  registerAction(dependencies, {
-    path: "/admin/simulation/noise",
-    fields: ["tapId", "enabled"],
-    notice: "Reading noise updated.",
-    enhance: true,
-    handle: (form) => {
-      requireRunning(controller);
-      controller.setNoise(sensorId(form), booleanField(form, "enabled"));
-    },
-  });
+  sensorAction("noise", ["tapId", "enabled"], "Reading noise updated.", (form) =>
+    controller.setNoise(sensorId(form), booleanField(form, "enabled")),
+  );
 }

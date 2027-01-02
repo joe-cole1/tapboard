@@ -1,10 +1,11 @@
+import { resolveIngredient } from "../../../src/features/story/flavor/server-catalog.ts";
 import { readFileSync } from "node:fs";
 
 import { readBrewingInputs } from "../../../src/features/beverages/brewing-inputs.ts";
 import { sanitizeRecipeSnapshot } from "../../../src/features/beverages/brewfather/sanitizer.ts";
-import { resolveIngredient } from "../../../src/features/story/flavor/catalog.ts";
+
 import { resolveFlavorProfile } from "./v4-profile.ts";
-import { BEVERAGE_SENSORY_AXES } from "../../../src/features/beverages/types.ts";
+import { BEVERAGE_SENSORY_AXES } from "../../../src/shared/beverages/types.ts";
 
 export interface FlavorFixture {
   readonly caseId: string;

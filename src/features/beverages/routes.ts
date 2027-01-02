@@ -2,11 +2,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { sendJson } from "../../infrastructure/http/error-mapper.ts";
 import type { Router } from "../../infrastructure/http/router.ts";
 import { readJsonBody, readRequestBody } from "../../infrastructure/http/security/body.ts";
+import { type AdminIdempotency, sendMutation } from "../admin-api/idempotency.ts";
 import { requireMutationAuth, requireSession } from "../auth/http.ts";
 import type { AuthService } from "../auth/service.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { reportFailure } from "../../shared/diagnostics.ts";
-import type { Logger } from "../../shared/logging.ts";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
+import type { Logger } from "../../infrastructure/logging.ts";
 import {
   splitExpectedUpdatedAt,
   validateBrewfatherConfigRouteInput,
@@ -24,6 +25,7 @@ export interface BeverageRouteDependencies {
   readonly logger?: Logger;
   readonly router: Router;
   readonly beverageService: BeverageService;
+  readonly idempotency?: AdminIdempotency;
   readonly authService: AuthService;
 }
 
@@ -155,37 +157,43 @@ export function registerBeverageRoutes(dependencies: BeverageRouteDependencies):
   router.post(
     "/api/admin/beverages",
     async (request: IncomingMessage, response: ServerResponse) => {
-      const session = requireMutationAuth(request, authService);
+      requireMutationAuth(request, authService);
       const body = await readJsonBody(request);
-      if (body && typeof body === "object" && "sensoryOverrides" in body)
-        throw new ApplicationError({
-          category: "validation",
-          code: "beverage.retired_field",
-          clientMessage: "Use Flavor to save a tasting.",
-        });
+      const session = requireMutationAuth(request, authService);
+      sendMutation(response, dependencies.idempotency, request, body, () => {
+        if (body && typeof body === "object" && "sensoryOverrides" in body)
+          throw new ApplicationError({
+            category: "validation",
+            code: "beverage.retired_field",
+            clientMessage: "Use Flavor to save a tasting.",
+          });
 
-      // If sourceBatchId is present, it's a Brewfather linking request; otherwise Custom creation
-      let result: BeverageDetailResult;
-      const actor = { actorType: "admin" as const, sessionId: session.id };
-      if (
-        typeof body === "object" &&
-        body !== null &&
-        "sourceBatchId" in body &&
-        typeof body.sourceBatchId === "string"
-      ) {
-        result = beverageService.linkBrewfatherCandidate(
-          validateLinkBrewfatherCandidateInput(body),
-          actor,
-        );
-      } else {
-        result = beverageService.createCustomBeverage(
-          validateCreateCustomBeverageInput(body),
-          actor,
-        );
-      }
+        // If sourceBatchId is present, it's a Brewfather linking request; otherwise Custom creation
+        let result: BeverageDetailResult;
+        const actor = { actorType: "admin" as const, sessionId: session.id };
+        if (
+          typeof body === "object" &&
+          body !== null &&
+          "sourceBatchId" in body &&
+          typeof body.sourceBatchId === "string"
+        ) {
+          result = beverageService.linkBrewfatherCandidate(
+            validateLinkBrewfatherCandidateInput(body),
+            actor,
+          );
+        } else {
+          result = beverageService.createCustomBeverage(
+            validateCreateCustomBeverageInput(body),
+            actor,
+          );
+        }
 
-      sendJson(response, 201, {
-        beverage: toBeverageDetailDto(result),
+        return {
+          status: 201,
+          body: {
+            beverage: toBeverageDetailDto(result),
+          },
+        };
       });
     },
   );

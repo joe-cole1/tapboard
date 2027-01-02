@@ -1,3 +1,4 @@
+import type { AdminIdempotency } from "../admin-api/idempotency.ts";
 import type { PartyJudgingService } from "../judging/party-service.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { BeverageService } from "../beverages/service.ts";
@@ -21,6 +22,7 @@ export interface SimulationRuntimeServices {
   readonly tastingPartyService: TastingPartyService;
   readonly partyJudgingService: PartyJudgingService;
   readonly authService: AuthService;
+  readonly idempotency: AdminIdempotency;
   readonly beverageService: BeverageService;
   readonly kegService: KegService;
   readonly fillService: FillService;

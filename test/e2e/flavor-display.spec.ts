@@ -2,11 +2,7 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
-import {
-  DISPLAY_ACCENTS,
-  DISPLAY_FONTS,
-  DISPLAY_THEMES,
-} from "../../src/features/display/types.ts";
+import { DISPLAY_ACCENTS, DISPLAY_FONTS, DISPLAY_THEMES } from "../../src/shared/display/types.ts";
 
 async function noOverflow(page: Page) {
   expect(
@@ -149,7 +145,7 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   });
   await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
   await page.goto(`/admin/beverages/${manifest.taps[0]!.beverageId}/flavor`);
   await expect(page.getByRole("heading", { name: "What the estimate uses" })).toBeVisible();
   await page.getByRole("link", { name: "Taste this beer" }).click();
@@ -162,19 +158,18 @@ test("isolated corpus preview displays privacy-safe fixture guidance and capture
   ).json()) as { sensory: Record<"body" | "malt", { value: number | null }> };
   expect(after.sensory.body.value).toBe(5);
   expect(after.sensory.malt.value).toBeNull();
-  const noJsContext = await browser.newContext({
-    javaScriptEnabled: false,
+  const guestContext = await browser.newContext({
     viewport: { width: 390, height: 900 },
   });
-  const noJsPage = await noJsContext.newPage();
-  await noJsPage.goto(manifest.taps[0]!.storyPath);
-  await expect(noJsPage.locator(".flavor-result").first()).toBeVisible();
-  await noOverflow(noJsPage);
-  await noJsPage.screenshot({
-    path: "/tmp/tapboard-sensory-preview/screenshots/B064-nojs-390.png",
+  const guestPage = await guestContext.newPage();
+  await guestPage.goto(manifest.taps[0]!.storyPath);
+  await expect(guestPage.locator(".flavor-result").first()).toBeVisible();
+  await noOverflow(guestPage);
+  await guestPage.screenshot({
+    path: "/tmp/tapboard-sensory-preview/screenshots/B064-guest-390.png",
     fullPage: true,
   });
-  await noJsContext.close();
+  await guestContext.close();
   await context.close();
 });
 

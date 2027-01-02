@@ -16,7 +16,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # `check` and `e2e` are the names that the ruleset requires. GitHub counts a skipped required job
+  # as passed, so both always run and fail unless every part they need succeeded.
+  # test/ci-workflow.test.ts holds them to that.
   check:
+    if: always()
+    needs: [static, unit-part]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part succeeded
+        run: test "${{ needs.static.result }} ${{ needs.unit-part.result }}" = "success success"
+
+  e2e:
+    if: always()
+    needs: [e2e-part]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part succeeded
+        run: test "${{ needs.e2e-part.result }}" = "success"
+
+  static:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -30,7 +51,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run check
+      - run: npm run check:static
       - name: Check changed-line whitespace
         shell: bash
         run: |
@@ -51,9 +72,32 @@ jobs:
 
           git diff --check "$diff_base" HEAD
 
-  e2e:
+  # The command takes the number of parts from the matrix, so none can be left out.
+  unit-part:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node --test --test-shard=${{ matrix.part }}/${{ strategy.job-total }} test/*.test.ts
+
+  e2e-part:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,7 +114,7 @@ jobs:
       - name: Run browser tests
         id: browser-tests
         continue-on-error: true
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
       # The rerun clears test-results/, so keep the first run's traces and
       # screenshots: a spec that passes on the rerun may still have failed
       # because an earlier spec left state behind.
@@ -78,14 +122,14 @@ jobs:
         if: steps.browser-tests.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-first-run
+          name: e2e-first-run-${{ matrix.part }}
           path: test-results/
           if-no-files-found: ignore
           retention-days: 14
       - name: Rerun failed browser tests once
         if: steps.browser-tests.outcome == 'failure'
         run: |
-          echo "::warning::Browser tests failed; rerunning only the failed specs once. The first run's output is in the e2e-first-run artifact."
+          echo "::warning::Browser tests failed; rerunning only the failed specs once. The first run's output is in the e2e-first-run-${{ matrix.part }} artifact."
           npm run test:e2e -- --last-failed
 
   production-container:

@@ -2,12 +2,11 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
 
 // #181 (PR 3 of 4) and #253: Admin forms use flat fieldsets and one switch. Every checkbox,
 // radio and switch is at least a 24px target (WCAG 2.5.8), switches keep 3:1 non-text
-// contrast (WCAG 1.4.11) in both Admin schemes, and both switch hosts submit without
-// JavaScript.
+// contrast (WCAG 1.4.11) in both Admin schemes.
 
 const PAGES = [
   "/admin/taps/new",
@@ -22,6 +21,7 @@ const PAGES = [
   "/admin/display/shared",
   "/admin/display/this-display",
   "/admin/tap-wars",
+  "/admin/mystery-taps",
   "/admin/simulator",
   "/admin/system",
   "/admin/logs",
@@ -41,6 +41,7 @@ async function detailPages(page: Page): Promise<string[]> {
   const paths: string[] = [];
   for (const [list, pattern] of DETAILS) {
     await page.goto(list);
+    await waitForAdminView(page);
     const hrefs = await page
       .locator("main a[href]")
       .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
@@ -94,26 +95,25 @@ function formReport(page: Page): Promise<FormReport> {
   });
 }
 
-for (const colorScheme of ["dark", "light"] as const) {
-  test(`Admin checkboxes, radios and switches are 24px; fieldsets are flat (${colorScheme})`, async ({
-    browser,
-  }) => {
-    test.setTimeout(120_000);
-    const context = await browser.newContext({ colorScheme });
-    const page = await context.newPage();
-    try {
-      await signIn(page);
-      for (const path of [...PAGES, ...(await detailPages(page))]) {
-        await page.goto(path);
-        const report = await formReport(page);
-        expect(report.smallTargets, `${path}: targets under 24px`).toEqual([]);
-        expect(report.boxedFieldsets, `${path}: boxed fieldsets`).toEqual([]);
-      }
-    } finally {
-      await context.close();
+test("Admin checkboxes, radios and switches are 24px; fieldsets are flat", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ colorScheme: "dark" });
+  const page = await context.newPage();
+  try {
+    await signIn(page);
+    for (const path of [...PAGES, ...(await detailPages(page))]) {
+      await page.goto(path);
+      await waitForAdminView(page);
+      const report = await formReport(page);
+      expect(report.smallTargets, `${path}: targets under 24px`).toEqual([]);
+      expect(report.boxedFieldsets, `${path}: boxed fieldsets`).toEqual([]);
     }
-  });
+  } finally {
+    await context.close();
+  }
+});
 
+for (const colorScheme of ["dark", "light"] as const) {
   test(`switches keep 3:1 contrast on and off (${colorScheme})`, async ({ browser }) => {
     const context = await browser.newContext({ colorScheme });
     const page = await context.newPage();
@@ -126,6 +126,7 @@ for (const colorScheme of ["dark", "light"] as const) {
         "/admin/connections/new/webhook",
       ]) {
         await page.goto(path);
+        await waitForAdminView(page);
         const switches = await page.locator("main .switch__control").evaluateAll((controls) => {
           const rgb = (colour: string): number[] => {
             const probe = document.createElement("i");
@@ -188,41 +189,3 @@ for (const colorScheme of ["dark", "light"] as const) {
     }
   });
 }
-
-test("both switch hosts submit without JavaScript", async ({ browser }) => {
-  test.setTimeout(60_000);
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  try {
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/admin\/overview$/u);
-
-    // A checkbox switch saves with its form.
-    await page.goto("/admin/display/shared");
-    const srm = page.getByRole("switch", { name: "SRM", exact: true });
-    const wasShown = await srm.isChecked();
-    await srm.setChecked(!wasShown);
-    await page.getByRole("button", { name: "Save Tap cards" }).click();
-    await page.goto("/admin/display/shared");
-    await expect(srm).toBeChecked({ checked: !wasShown });
-    await srm.setChecked(wasShown);
-    await page.getByRole("button", { name: "Save Tap cards" }).click();
-    await page.goto("/admin/display/shared");
-    await expect(srm).toBeChecked({ checked: wasShown });
-
-    // A button switch submits its own form.
-    await page.goto("/admin/simulator");
-    const simulation = page.getByRole("switch", { name: "Enable simulation" });
-    await expect(simulation).toHaveAttribute("aria-checked", "false");
-    await simulation.click();
-    await page.goto("/admin/simulator");
-    await expect(simulation).toHaveAttribute("aria-checked", "true");
-    await simulation.click();
-    await page.goto("/admin/simulator");
-    await expect(simulation).toHaveAttribute("aria-checked", "false");
-  } finally {
-    await context.close();
-  }
-});

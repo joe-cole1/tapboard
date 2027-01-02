@@ -1,20 +1,23 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { Readable } from "node:stream";
 import test, { type TestContext } from "node:test";
 
+import { AdminIdempotency } from "../src/features/admin-api/idempotency.ts";
 import { createAuthService } from "../src/features/auth/service.ts";
 import { registerSimulationRoutes } from "../src/features/simulation/routes.ts";
 import type {
   SimulationController,
   SimulationSensorView,
 } from "../src/features/simulation/ui-types.ts";
+import type { SimulationView } from "../src/shared/web/admin-simulation.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
-import { createRenderer } from "../src/infrastructure/rendering/renderer.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const ORIGIN = "https://tapboard.example";
+const ACTIONS = "/api/admin/simulation/actions";
 const SENSOR_ID = "test-sensor";
 const secret = "projection-must-not-include-this-value";
 
@@ -115,42 +118,48 @@ async function fixture(context: TestContext) {
   const router = new Router(logger);
   registerSimulationRoutes({
     router,
-    renderer: createRenderer(),
     authService: auth,
     canonicalOrigin: ORIGIN,
-    logger,
+    idempotency: new AdminIdempotency(database, "live"),
     controller,
   });
+  /** A read, or an action with these values, as the page sends it. */
   const request = async (
     path: string,
-    values?: Readonly<Record<string, string>> | string,
+    values?: Readonly<Record<string, unknown>>,
     headers: IncomingHttpHeaders = {},
   ): Promise<Response> => {
-    const body =
-      values === undefined
-        ? ""
-        : typeof values === "string"
-          ? values
-          : new URLSearchParams({ _csrf: csrf, ...values }).toString();
-    const input = Object.assign(Readable.from(body ? [Buffer.from(body)] : []), {
-      method: values === undefined ? "GET" : "POST",
-      url: path,
-      headers: {
-        cookie,
-        origin: ORIGIN,
-        "content-type": "application/x-www-form-urlencoded",
-        ...headers,
+    const input = Object.assign(
+      Readable.from(values === undefined ? [] : [Buffer.from(JSON.stringify(values))]),
+      {
+        method: values === undefined ? "GET" : "POST",
+        url: path,
+        headers: {
+          cookie,
+          ...(values === undefined
+            ? {}
+            : {
+                origin: ORIGIN,
+                "content-type": "application/json",
+                "x-csrf-token": csrf,
+                "x-tapboard-workspace": state.enabled ? "simulation" : "live",
+                "idempotency-key": randomUUID(),
+              }),
+          ...headers,
+        },
       },
-    });
+    );
     const response = new Response();
     await router.handle(input as never, response as never);
     return response;
   };
+  const view = async () =>
+    JSON.parse((await request("/api/admin/simulation")).body) as SimulationView;
   return {
     request,
+    view,
     state,
     calls,
-    csrf,
     controller,
     logs,
     updateCookie(value: string) {
@@ -163,17 +172,22 @@ void test("Simulator requires Admin auth and projects only the public control fi
   const f = await fixture(context);
   const unauthorized = await f.request("/api/admin/simulation", undefined, { cookie: "" });
   assert.equal(unauthorized.status, 401);
-  const pageUnauthorized = await f.request("/admin/simulator", undefined, { cookie: "" });
-  assert.equal(pageUnauthorized.status, 303);
-  assert.equal(pageUnauthorized.headers.location, "/admin/login?next=%2Fadmin%2Fsimulator");
   const response = await f.request("/api/admin/simulation");
   assert.equal(response.status, 200);
   assert.equal(response.headers["cache-control"], "no-store");
   const { temperatureC, load, ...sensor } = f.state.sensors[0]!;
   assert.equal(temperatureC, 4);
   assert.equal(load, "keg");
-  // The words and units are finished here, so the page and its script always agree.
+  // The words and units are finished here, for the page to show as they are.
   assert.deepEqual(JSON.parse(response.body), {
+    pour: {
+      field: "ounces",
+      unit: "fl oz",
+      presets: [4, 12, 16],
+      custom: 8,
+      minimum: 1,
+      maximum: 64,
+    },
     enabled: true,
     revision: 1,
     changing: false,
@@ -196,126 +210,98 @@ void test("Simulator requires Admin auth and projects only the public control fi
     readAnswer: f.state.readAnswer,
   });
   assert.doesNotMatch(response.body, new RegExp(secret, "u"));
-  const page = await f.request("/admin/simulator");
-  assert.equal(page.status, 200);
-  assert.match(page.body, /<strong>Simulation<\/strong>/u);
-  assert.match(page.body, /data-workspace-revision="1"/u);
-  assert.match(page.body, /aria-current="page"[^>]*><span[^>]*>Simulation/u);
-  // One switch is the only on/off control, and it turns simulation off from this page.
-  assert.match(
-    page.body,
-    /action="\/admin\/simulation\/disable"[^>]*>[\s\S]*?<button type="submit" class="switch" role="switch" aria-checked="true"/u,
-  );
-  assert.doesNotMatch(page.body, /Exit simulation/u);
-  assert.match(page.body, /&lt;script&gt;/u);
-  assert.doesNotMatch(page.body, /<script>(?:alert|x|y)/u);
-  assert.doesNotMatch(page.body, new RegExp(secret, "u"));
-  assert.match(page.body, /action="\/admin\/simulation\/pour" method="post"/u);
-  assert.match(page.body, /name="confirm" value="yes" required/u);
-  assert.match(page.body, /target="_blank" rel="noopener"/u);
+  // A page of the other workspace learns that it changed.
+  const other = await f.request("/api/admin/simulation", undefined, {
+    "x-tapboard-workspace": "live",
+  });
+  assert.equal(other.status, 409);
+  assert.match(other.body, /workspace\.mismatch/u);
 });
 
-void test("Simulator mutations reject Origin, session, CSRF, unknown fields and oversized forms", async (context) => {
+void test("Simulator mutations reject Origin, session, CSRF, workspace, unknown fields and oversized bodies", async (context) => {
   const f = await fixture(context);
-  for (const headers of [
-    { origin: undefined },
-    { origin: "https://other.example" },
-    { origin: "null" },
-    { cookie: "" },
-  ]) {
-    const result = await f.request(
-      "/admin/simulation/pour",
-      { tapId: SENSOR_ID, ounces: "12" },
-      { ...headers, accept: "application/json" },
-    );
-    assert.equal(result.status, 403);
-    assert.match(result.body, /could not be authorized/u);
+  const pour = { tapId: SENSOR_ID, ounces: "12" };
+  for (const [headers, status] of [
+    [{ origin: undefined }, 403],
+    [{ origin: "https://other.example" }, 403],
+    [{ origin: "null" }, 403],
+    [{ cookie: "" }, 401],
+    [{ "x-csrf-token": "wrong" }, 403],
+    [{ "x-csrf-token": undefined }, 403],
+    [{ "x-tapboard-workspace": "live" }, 409],
+    [{ "idempotency-key": undefined }, 400],
+  ] as const) {
+    const result = await f.request(`${ACTIONS}/pour`, pour, headers);
+    assert.equal(result.status, status, JSON.stringify(headers));
   }
-  const invalidCsrf = await f.request(
-    "/admin/simulation/pour",
-    { _csrf: "wrong", tapId: SENSOR_ID, ounces: "12" },
-    { accept: "application/json" },
-  );
-  assert.equal(invalidCsrf.status, 403);
-  const unknown = await f.request(
-    "/admin/simulation/pour",
-    { tapId: SENSOR_ID, ounces: "12", destination: "https://other.example" },
-    { accept: "application/json" },
-  );
+  const unknown = await f.request(`${ACTIONS}/pour`, {
+    ...pour,
+    destination: "https://other.example",
+  });
   assert.equal(unknown.status, 400);
-  const duplicate = await f.request(
-    "/admin/simulation/pour",
-    `_csrf=${f.csrf}&tapId=${SENSOR_ID}&ounces=4&ounces=12`,
-    { accept: "application/json" },
-  );
-  assert.equal(duplicate.status, 400);
-  const oversized = await f.request(
-    "/admin/simulation/pour",
-    { tapId: "a".repeat(1_100), ounces: "12" },
-    { accept: "application/json" },
-  );
+  const several = await f.request(`${ACTIONS}/pour`, { ...pour, ounces: ["4", "12"] });
+  assert.ok(several.status >= 400 && several.status < 500);
+  const oversized = await f.request(`${ACTIONS}/pour`, { ...pour, tapId: "a".repeat(1_100) });
   assert.equal(oversized.status, 413);
+  for (const [path, values] of [
+    ["/api/admin/workspace", { workspace: "live" }],
+    [`${ACTIONS}/reset`, { confirm: "true" }],
+  ] as const)
+    for (const headers of [{ origin: "https://other.example" }, { "x-csrf-token": "wrong" }])
+      assert.equal((await f.request(path, values, headers)).status, 403, path);
   assert.equal(f.calls.length, 0);
 });
 
-void test("Simulator validates bounded pours and booleans while retaining no-JavaScript redirects", async (context) => {
+void test("Simulator validates bounded pours and booleans", async (context) => {
   const f = await fixture(context);
   for (const ounces of ["0", "65", "Infinity", "1e1", "12.345", "", "-1"]) {
-    const result = await f.request(
-      "/admin/simulation/pour",
-      { tapId: SENSOR_ID, ounces },
-      { accept: "application/json" },
-    );
+    const result = await f.request(`${ACTIONS}/pour`, { tapId: SENSOR_ID, ounces });
     assert.equal(result.status, 400, ounces);
   }
-  for (const [path, field] of [
+  for (const [action, field] of [
     ["sensor", "online"],
     ["noise", "enabled"],
-  ]) {
-    const result = await f.request(
-      `/admin/simulation/${path!}`,
-      { tapId: SENSOR_ID, [field!]: "yes" },
-      { accept: "application/json" },
-    );
-    assert.equal(result.status, 400);
+    ["load", "load"],
+  ] as const) {
+    const result = await f.request(`${ACTIONS}/${action}`, { tapId: SENSOR_ID, [field]: "yes" });
+    assert.equal(result.status, 400, action);
   }
   assert.equal(f.calls.length, 0);
   for (const ounces of ["1", "12", "16.25", "64"]) {
-    const result = await f.request("/admin/simulation/pour", { tapId: SENSOR_ID, ounces });
-    assert.equal(result.status, 303);
-    assert.match(String(result.headers.location), /^\/admin\/simulator\?notice=/u);
+    const result = await f.request(`${ACTIONS}/pour`, { tapId: SENSOR_ID, ounces });
+    assert.equal(result.status, 200);
+    assert.match(result.body, /Pour started/u);
+    assert.deepEqual(f.calls.at(-1), ["pour", SENSOR_ID, Number(ounces)]);
   }
-  const sensor = await f.request(
-    "/admin/simulation/sensor",
-    { tapId: SENSOR_ID, online: "false" },
-    { accept: "application/json" },
-  );
+  const sensor = await f.request(`${ACTIONS}/sensor`, { tapId: SENSOR_ID, online: "false" });
   assert.equal(sensor.status, 200);
   assert.deepEqual(f.calls.at(-1), ["online", SENSOR_ID, false]);
   f.state.changing = true;
-  const busy = await f.request(
-    "/admin/simulation/pour",
-    { tapId: SENSOR_ID, ounces: "12" },
-    { accept: "application/json" },
-  );
+  const busy = await f.request(`${ACTIONS}/pour`, { tapId: SENSOR_ID, ounces: "12" });
   assert.equal(busy.status, 409);
   f.state.changing = false;
   f.state.enabled = false;
-  const disabled = await f.request(
-    "/admin/simulation/noise",
-    { tapId: SENSOR_ID, enabled: "true" },
-    { accept: "application/json" },
-  );
+  const disabled = await f.request(`${ACTIONS}/noise`, { tapId: SENSOR_ID, enabled: "true" });
   assert.equal(disabled.status, 409);
 });
 
-void test("Workspace forms rotate session and CSRF cookies and require an explicit reset confirmation", async (context) => {
+void test("a pour that is sent again after a lost answer pours once", async (context) => {
   const f = await fixture(context);
-  const unconfirmed = await f.request("/admin/simulation/reset", {});
-  assert.match(String(unconfirmed.headers.location), /\?error=/u);
+  const key = { "idempotency-key": randomUUID() };
+  const send = () => f.request(`${ACTIONS}/pour`, { tapId: SENSOR_ID, ounces: "12" }, key);
+  const first = await send();
+  const again = await send();
+  assert.deepEqual([again.status, again.body], [first.status, first.body]);
+  assert.deepEqual(f.calls, [["pour", SENSOR_ID, 12]]);
+});
+
+void test("the workspace switch and reset rotate session and CSRF cookies, and reset needs its confirmation", async (context) => {
+  const f = await fixture(context);
+  const unconfirmed = await f.request(`${ACTIONS}/reset`, {});
+  assert.equal(unconfirmed.status, 400);
   assert.equal(f.calls.length, 0);
-  const reset = await f.request("/admin/simulation/reset", { confirm: "yes" });
-  assert.equal(reset.status, 303);
+  const reset = await f.request(`${ACTIONS}/reset`, { confirm: "true" });
+  assert.equal(reset.status, 200);
   const cookies = reset.headers["set-cookie"];
   assert.ok(cookies !== undefined && typeof cookies !== "string");
   assert.equal(cookies.length, 2);
@@ -324,18 +310,27 @@ void test("Workspace forms rotate session and CSRF cookies and require an explic
     /^tapboard_admin_session=.+; HttpOnly; Path=\/; SameSite=Strict; Secure;/u,
   );
   assert.match(cookies[1]!, /^tapboard_admin_csrf=.+; Path=\/; SameSite=Strict; Secure;/u);
-  const staleSession = await f.request("/admin/simulation/disable", {});
-  assert.match(String(staleSession.headers.location), /could%20not%20be%20authorized/u);
+  // The answer names neither token.
+  for (const cookie of cookies)
+    assert.ok(!reset.body.includes(cookie.split(";")[0]!.split("=")[1]!));
+  // Sent again after a lost answer, it finds its session gone and resets nothing.
+  assert.equal((await f.request(`${ACTIONS}/reset`, { confirm: "true" })).status, 401);
   f.updateCookie(cookies.map((cookie) => cookie.split(";")[0]).join("; "));
-  const staleForm = await f.request("/admin/simulation/disable", {});
-  assert.match(String(staleForm.headers.location), /could%20not%20be%20authorized/u);
-  const replacementCsrf = cookies[1]!.split(";")[0]!.split("=")[1]!;
-  const exit = await f.request("/admin/simulation/disable", { _csrf: replacementCsrf });
-  assert.match(String(exit.headers.location), /^\/admin\/simulator\?notice=/u);
+  const exit = { workspace: "live" };
+  assert.equal((await f.request("/api/admin/workspace", exit)).status, 403, "the old CSRF token");
+  const csrf = cookies[1]!.split(";")[0]!.split("=")[1]!;
+  const invalid = await f.request(
+    "/api/admin/workspace",
+    { workspace: "other" },
+    { "x-csrf-token": csrf },
+  );
+  assert.equal(invalid.status, 422);
+  const left = await f.request("/api/admin/workspace", exit, { "x-csrf-token": csrf });
+  assert.deepEqual([left.status, JSON.parse(left.body)], [200, exit]);
   assert.deepEqual(f.calls, [["reset"], ["enabled", false]]);
 });
 
-void test("Simulator renders accurate stopped states and enables pouring only when ready", async (context) => {
+void test("Simulator names each stopped state and allows a pour only when ready", async (context) => {
   const f = await fixture(context);
   for (const [status, label] of [
     ["ready", "Ready"],
@@ -347,15 +342,9 @@ void test("Simulator renders accurate stopped states and enables pouring only wh
     ["error", "Needs attention"],
   ]) {
     f.state.sensors[0] = { ...f.state.sensors[0]!, status: status! };
-    const result = await f.request("/admin/simulator");
-    assert.match(result.body, new RegExp(`data-sensor-status-label>${label!}<`, "u"));
-    assert.equal(/data-pour-button disabled/u.test(result.body), status !== "ready");
+    const [sensor] = (await f.view()).sensors;
+    assert.deepEqual([sensor?.statusLabel, sensor?.pourBlocked], [label, status !== "ready"]);
   }
-  f.state.enabled = false;
-  const disabled = await f.request("/admin/simulator");
-  assert.match(disabled.body, /Enable simulation/u);
-  assert.doesNotMatch(disabled.body, /class="workspace-banner"/u);
-  assert.doesNotMatch(disabled.body, /data-simulation-sensor=/u);
 });
 
 void test("Unexpected Simulator errors retain safe client messages and a diagnostic log", async (context) => {
@@ -363,37 +352,35 @@ void test("Unexpected Simulator errors retain safe client messages and a diagnos
   f.controller.pour = () => {
     throw new Error(secret);
   };
-  const result = await f.request(
-    "/admin/simulation/pour",
-    { tapId: SENSOR_ID, ounces: "12" },
-    { accept: "application/json" },
-  );
+  const result = await f.request(`${ACTIONS}/pour`, { tapId: SENSOR_ID, ounces: "12" });
   assert.equal(result.status, 500);
-  assert.match(result.body, /could not be completed/u);
   assert.equal(f.logs.length, 1);
-  assert.match(f.logs.join("\n"), /admin\.simulation:\/admin\/simulation\/pour/u);
-  assert.match(result.body, /Reference:/u);
   assert.doesNotMatch(result.body + f.logs.join("\n"), new RegExp(secret, "u"));
 });
 
 void test("Simulator shows and pours in the workspace's units", async (context) => {
   const f = await fixture(context);
-  const us = await f.request("/admin/simulator");
-  assert.match(us.body, /2\.64 gal/u);
-  assert.match(us.body, /39\.2 °F/u);
-  assert.match(us.body, /name="ounces" value="12"/u);
+  const us = await f.view();
+  assert.deepEqual(
+    [us.sensors[0]?.remainingLabel, us.sensors[0]?.temperatureLabel, us.pour.field],
+    ["2.64 gal", "39.2 °F", "ounces"],
+  );
   f.state.unitSystem = "metric";
-  const metric = await f.request("/admin/simulator");
-  assert.match(metric.body, /10\.00 L/u);
-  assert.match(metric.body, /4\.0 °C/u);
-  assert.match(metric.body, /name="milliliters" value="350"/u);
-  assert.doesNotMatch(metric.body, /name="ounces"/u);
+  const metric = await f.view();
+  assert.deepEqual(
+    [metric.sensors[0]?.remainingLabel, metric.sensors[0]?.temperatureLabel],
+    ["10.00 L", "4.0 °C"],
+  );
+  assert.deepEqual(metric.pour, {
+    field: "milliliters",
+    unit: "mL",
+    presets: [120, 350, 500],
+    custom: 250,
+    minimum: 30,
+    maximum: 1892,
+  });
   const pour = (values: Readonly<Record<string, string>>) =>
-    f.request(
-      "/admin/simulation/pour",
-      { tapId: SENSOR_ID, ...values },
-      { accept: "application/json" },
-    );
+    f.request(`${ACTIONS}/pour`, { tapId: SENSOR_ID, ...values });
   for (const values of [
     { milliliters: "29" },
     { milliliters: "1893" },

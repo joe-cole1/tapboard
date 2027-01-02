@@ -1,16 +1,17 @@
 import { readFormBody } from "../../infrastructure/http/form.ts";
-import { redirect, sendHtml } from "../../infrastructure/http/html.ts";
+import { redirect } from "../../infrastructure/http/html.ts";
 import { clientAddress } from "../../infrastructure/http/security/client-address.ts";
 import {
   clearCsrfCookie,
   clearSessionCookie,
+  CLEAR_OLD_BROWSER_COOKIE,
   parseBrowserCookie,
   parseSessionCookie,
   serializeCsrfCookie,
 } from "../../infrastructure/http/security/cookie.ts";
 import { requireMutationOrigin } from "../../infrastructure/http/security/origin.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { reportFailure } from "../../shared/diagnostics.ts";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
 import { ADMIN_THEME_COLORS, displayStylesheetHref } from "../display/palette.ts";
 import {
   adminContext,
@@ -22,35 +23,39 @@ import {
   safeReturnPath,
   signInLocation,
 } from "./admin/context.ts";
+import { registerAdminGet } from "./admin/http.ts";
+import { sendAdminShell } from "./admin/shell.ts";
+import { createPublicShell } from "./shell.ts";
 import type { RegisterAuthenticationRoutesDependencies } from "./contracts.ts";
 
 export function registerAuthenticationRoutes(
   dependencies: RegisterAuthenticationRoutesDependencies,
 ): void {
-  dependencies.router.get("/admin", (request, response) => {
-    redirect(
-      response,
-      adminContext(request, dependencies.authService) === undefined
-        ? "/admin/login"
-        : "/admin/overview",
+  for (const path of ["/admin", "/admin/overview"]) {
+    registerAdminGet(dependencies, path, (_request, response) =>
+      sendAdminShell(dependencies, response),
     );
-  });
+  }
   dependencies.router.get("/admin/login", (request, response) => {
     if (adminContext(request, dependencies.authService) !== undefined) {
       redirect(response, afterSignIn(requestUrl(request).searchParams.get("next")));
       return;
     }
+    const livePosition = dependencies.liveUpdates.position();
     const display = dependencies.displayService.getSettings();
-    const page = {
-      title: "Admin sign in",
-      path: "/admin/login",
-      siteName: display.tapboardName,
+    const shell = dependencies.publicShell ?? createPublicShell(undefined, false, false);
+    shell.send(response, 200, {
+      title: `Admin sign in · ${display.tapboardName}`,
       themeColors: ADMIN_THEME_COLORS,
-      displayStylesheetHref: displayStylesheetHref(display.theme, display.accent, display.font),
-      next: safeReturnPath(requestUrl(request).searchParams.get("next")),
-      ...pageMessage(request),
-    };
-    sendHtml(response, 200, dependencies.renderer.render("/admin/login", { page }));
+      stylesheet: displayStylesheetHref(display.theme, display.accent, display.font),
+      livePosition,
+      data: {
+        page: "login",
+        siteName: display.tapboardName,
+        next: safeReturnPath(requestUrl(request).searchParams.get("next")),
+        ...pageMessage(request),
+      },
+    });
   });
   dependencies.router.post("/admin/login", async (request, response) => {
     let next: string | undefined;
@@ -80,6 +85,7 @@ export function registerAuthenticationRoutes(
       response.setHeader("set-cookie", [
         result.cookie,
         result.browserCookie,
+        CLEAR_OLD_BROWSER_COOKIE,
         serializeCsrfCookie(result.csrfToken, result.absoluteExpiresAt, { secure }),
       ]);
       redirect(response, afterSignIn(next));

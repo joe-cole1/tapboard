@@ -1,6 +1,12 @@
-import { redirect } from "../../../infrastructure/http/html.ts";
-import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
+import { ApplicationError } from "../../../shared/errors.ts";
 import { clockTime } from "../../../shared/time-zone.ts";
+import type {
+  FilterView,
+  FormatCheck,
+  FormatPreview,
+  FormatView,
+  LiveStateView,
+} from "../../../shared/web/admin-connections.ts";
 import type { ConnectionSummary } from "../../connectors/types.ts";
 import { NO_FILTER, type DestinationFilter } from "../../outbound/filter.ts";
 import { homeAssistantYaml, PHONE_AUTOMATION_YAML } from "../../outbound/home-assistant-yaml.ts";
@@ -33,13 +39,13 @@ import type {
   ConnectionOutputsDependencies,
   RegisterConnectionOutputsDependencies,
 } from "../contracts.ts";
-import { CONNECTIONS_PATH, connectionPath } from "./connection-presentation.ts";
+import { CONNECTIONS_PATH, connectionNotFound, connectionPath } from "./connection-presentation.ts";
 import { eventLabel } from "./connection-sentences.ts";
-import { targetBoxes, targets, ticked, ticks } from "./connection-targets.ts";
-import { messageLocation } from "./context.ts";
-import { type AdminPageRequest, registerAdminFormPage, registerAdminGet } from "./http.ts";
-import { renderAdmin } from "./layout.ts";
+import { targets, targetTicks, ticked } from "./connection-targets.ts";
+import { isOn } from "./forms.ts";
+import { registerAdminGet } from "./http.ts";
 import { relativeTimeLabel } from "./presentation.ts";
+import { sendAdminShell } from "./shell.ts";
 import {
   formUnitSystem,
   measurementFromForm,
@@ -48,6 +54,7 @@ import {
   unitLabel,
   unitSystemOf,
 } from "./units.ts";
+import { registerFormAction, registerQuestion, registerView, requireRevision } from "./views.ts";
 
 type Form = Readonly<Record<string, string>>;
 
@@ -83,14 +90,6 @@ const STATE_SAMPLES = [
 ] as const satisfies readonly { readonly value: SampleName; readonly label: string }[];
 
 const FORM = { maxBytes: 65_536, maxFields: 400 } as const;
-
-function outputNotFound(): ApplicationError {
-  return new ApplicationError({
-    category: "not_found",
-    code: "connections.not_found",
-    clientMessage: "Connection not found.",
-  });
-}
 
 // --- What a connection's page says about them ---
 
@@ -212,100 +211,61 @@ export function outputRows(
 interface OutputPage {
   readonly path: string;
   readonly title: string;
-  readonly view: string;
-  /** What the page shows for these fields. */
-  readonly data: (
-    destination: OutboundDestination,
+  readonly view: (
     config: OutboundConfig,
-    form: Form,
-  ) => Readonly<Record<string, unknown>>;
-  /** The saved settings as form fields. */
-  readonly saved: (config: OutboundConfig) => Form;
+  ) => Omit<FilterView | FormatView | LiveStateView, "documentTitle" | "id" | "name" | "revision">;
   /** Throws a validation error for what can't be saved. */
   readonly settings: (form: Form, config: OutboundConfig) => OutboundSettingsInput;
-  /** For a page with a preview: fields a button fills in. */
-  readonly preview?: (form: Form) => Form;
+}
+
+/** A destination that can still be changed; the add form's address is not one. */
+function findOutput(
+  { connectionService, outboundService }: RegisterConnectionOutputsDependencies,
+  id: string,
+) {
+  const connection = connectionService.get(id);
+  const destination = outboundService?.get(id);
+  const config = destination?.currentVersion?.config;
+  if (connection.removed || destination === undefined || config === undefined)
+    throw connectionNotFound();
+  return { name: connection.name, config, revision: destination.currentVersion!.id };
 }
 
 function register(dependencies: RegisterConnectionOutputsDependencies, page: OutputPage): void {
-  const { connectionService, outboundService } = dependencies;
   const path = `${CONNECTIONS_PATH}/:id/${page.path}`;
-  const pathOf = (params: Form) => `${connectionPath(params.id ?? "")}/${page.path}`;
-  /** A destination that can still be changed; the add form's address is not one. */
-  const find = (id: string) => {
-    const connection = connectionService.get(id);
-    const destination = outboundService?.get(id);
-    const config = destination?.currentVersion?.config;
-    if (connection.removed || destination === undefined || config === undefined)
-      throw outputNotFound();
-    if (page.path === "format" && config.transport !== "webhook") throw outputNotFound();
-    return { connection, destination, config, revision: destination.currentVersion!.id };
+  const view = (id: string) => {
+    const { name, config, revision } = findOutput(dependencies, id);
+    return {
+      documentTitle: `${name} · ${page.title}`,
+      id,
+      name,
+      revision,
+      ...page.view(config),
+    };
   };
-  const render = (
-    { request, response, context }: Omit<AdminPageRequest, "params">,
-    id: string,
-    form: Form | undefined,
-    error: string | null,
-  ): void => {
-    const { connection, destination, config, revision } = find(id);
-    const base = connectionPath(id);
-    const fields = form ?? page.saved(config);
-    renderAdmin(dependencies, response, request, context, page.view, page.title, base, {
-      documentTitle: `${connection.name} · ${page.title}`,
-      breadcrumbParents: [{ label: connection.name, href: base }],
-      action: `${base}/${page.path}`,
-      back: base,
-      error,
-      revision: form?.revision ?? revision,
-      form: fields,
-      ...page.data(destination, config, fields),
-    });
-  };
-
-  registerAdminGet(dependencies, path, (request, response, context, params) =>
-    render({ request, response, context }, params.id ?? "", undefined, null),
-  );
-  registerAdminFormPage(dependencies, path, {
-    returnPath: pathOf,
-    failure: "The settings could not be saved.",
-    readFormOptions: FORM,
-    act: (form, _context, params): { readonly form: Form; readonly error: string } | null => {
-      const { destination, config, revision } = find(params.id ?? "");
-      if (form.revision !== revision)
-        return {
-          // The next save is made knowing about the change this one ran into.
-          form: { ...form, revision },
-          error:
-            "Not saved. The settings of this connection changed since you opened this page. Check them and save again.",
-        };
-      try {
-        outboundService!.updateSettings(destination.id, page.settings(form, config));
-        return null;
-      } catch (error) {
-        if (!isApplicationError(error) || !["validation", "conflict"].includes(error.category))
-          throw error;
-        return { form, error: `Not saved. ${error.clientMessage.replace(/\.?$/u, ".")}` };
-      }
-    },
-    page: (failed, request) => {
-      const id = request.params.id ?? "";
-      if (failed === null)
-        redirect(
-          request.response,
-          messageLocation(connectionPath(id), "notice", `${page.title} saved.`),
-        );
-      else render(request, id, failed.form, failed.error);
-    },
+  registerAdminGet(dependencies, path, (_request, response, _context, { id = "" }) => {
+    view(id);
+    sendAdminShell(dependencies, response);
   });
-  const { preview } = page;
-  if (preview !== undefined)
-    registerAdminFormPage(dependencies, `${path}/preview`, {
-      returnPath: pathOf,
-      failure: "The preview could not be made.",
-      readFormOptions: FORM,
-      act: preview,
-      page: (form, request) => render(request, request.params.id ?? "", form, null),
-    });
+  registerView(dependencies, `/api${path}/view`, ({ id = "" }) => view(id));
+  registerFormAction(
+    dependencies,
+    path,
+    ({ id = "" }) => `${connectionPath(id)}/${page.path}`,
+    (form, _context, { id = "" }) => {
+      const { config, revision } = findOutput(dependencies, id);
+      requireRevision(form, revision);
+      dependencies.outboundService!.updateSettings(id, page.settings(form, config));
+      return { path: connectionPath(id), notice: `${page.title} saved.` };
+    },
+    {
+      ...FORM,
+      record: ({ id = "" }) => {
+        const { revision, ...current } = view(id);
+        return { current, revision };
+      },
+    },
+  );
 }
 
 const invalid = (message: string): never => {
@@ -323,21 +283,29 @@ export function registerConnectionOutputs(
   register(dependencies, {
     path: "filter",
     title: "Filter",
-    view: "/admin/connection-filter",
-    data: (_destination, { transport }) => ({
-      ...targetBoxes(dependencies),
-      severities: SEVERITIES,
-      events: transport !== "mqtt",
-      timeZone: dependencies.displayService.getSettings().timeZone,
-    }),
-    saved: ({ filter: { tapIds, equipmentIds, minSeverity }, quietHours }) => ({
-      ...quietFields(quietHours),
-      taps: tapIds === null ? "all" : "chosen",
-      ...ticks("tap", tapIds ?? []),
-      equipment: equipmentIds === null ? "all" : "chosen",
-      ...ticks("equipment", equipmentIds ?? []),
-      minSeverity: minSeverity ?? "",
-    }),
+    view: ({ transport, filter: { tapIds, equipmentIds, minSeverity }, quietHours }) => {
+      const { taps, equipment } = targetTicks(dependencies, tapIds, equipmentIds);
+      // While they are off, the form suggests a night.
+      const { from, until, urgent } = quietHours ?? SUGGESTED_QUIET_HOURS;
+      return {
+        taps,
+        events:
+          transport === "mqtt"
+            ? null
+            : {
+                equipment,
+                severities: SEVERITIES,
+                minSeverity: minSeverity ?? "",
+                quiet: {
+                  isOn: quietHours !== null,
+                  from: timeInput(from),
+                  until: timeInput(until),
+                  isUrgentSent: urgent,
+                },
+                timeZone: dependencies.displayService.getSettings().timeZone,
+              },
+      };
+    },
     settings: (form, { transport }) => {
       const { taps, equipment } = targets(dependencies);
       const chosen = (field: "taps" | "equipment"): boolean => {
@@ -355,14 +323,13 @@ export function registerConnectionOutputs(
           equipmentIds: chosen("equipment") ? ticked(form, "equipment", equipment) : null,
           minSeverity: (severity ?? invalid("Choose which warnings it gets.")).value || null,
         },
-        quietHours:
-          form.quiet === "on"
-            ? {
-                from: minuteFromForm(form.quietFrom, "start"),
-                until: minuteFromForm(form.quietUntil, "end"),
-                urgent: form.quietUrgent === "on",
-              }
-            : null,
+        quietHours: isOn(form.quiet)
+          ? {
+              from: minuteFromForm(form.quietFrom, "start"),
+              until: minuteFromForm(form.quietUntil, "end"),
+              urgent: isOn(form.quietUrgent),
+            }
+          : null,
       };
     },
   });
@@ -370,22 +337,9 @@ export function registerConnectionOutputs(
   register(dependencies, {
     path: "format",
     title: "Message format",
-    view: "/admin/connection-format",
-    data: formatData,
-    saved: (config) => {
-      if (config.transport !== "webhook") throw outputNotFound();
-      const { payloadFormat, templates, showMysteryNames } = config;
-      const pretty = (template: string | null) =>
-        template === null ? "" : JSON.stringify(JSON.parse(template), null, 2);
-      return {
-        payloadFormat,
-        eventTemplate: pretty(templates.event),
-        stateTemplate: pretty(templates.state),
-        ...(templates.omitEmpty ? { omitEmpty: "on" } : {}),
-        ...(showMysteryNames ? { showMysteryNames: "on" } : {}),
-      };
-    },
-    settings: (form) => {
+    view: formatView,
+    settings: (form, config) => {
+      requireWebhook(config);
       const payloadFormat = validatePayloadFormat(form.payloadFormat);
       const event = readTemplate(form, "event");
       const state = readTemplate(form, "state");
@@ -398,78 +352,75 @@ export function registerConnectionOutputs(
         templates: {
           event: event.template ?? null,
           state: state.template ?? null,
-          omitEmpty: form.omitEmpty === "on",
+          omitEmpty: isOn(form.omitEmpty),
         },
-        showMysteryNames: form.showMysteryNames === "on",
-      };
-    },
-    preview: (form) => {
-      const start = STARTING_TEMPLATES.find(({ key }) => key === form.start);
-      if (start === undefined) return form;
-      const pretty = (template: object | null) =>
-        template === null ? "" : JSON.stringify(template, null, 2);
-      const { omitEmpty: _omitEmpty, ...rest } = form;
-      return {
-        ...rest,
-        payloadFormat: "template",
-        eventTemplate: pretty(start.event),
-        stateTemplate: pretty(start.state),
-        ...(start.omitEmpty ? { omitEmpty: "on" } : {}),
+        showMysteryNames: isOn(form.showMysteryNames),
       };
     },
   });
+  registerQuestion(
+    dependencies,
+    `/api${CONNECTIONS_PATH}/:id/format/actions/preview`,
+    (form, { id = "" }) => {
+      requireWebhook(findOutput(dependencies, id).config);
+      return formatCheck(form);
+    },
+    FORM,
+  );
 
   register(dependencies, {
     path: "live-state",
     title: "Live state",
-    view: "/admin/connection-live-state",
-    data: (_destination, config, form) => {
-      const system = form.units === "us" || form.units === "metric" ? form.units : unitSystemNow();
-      const homeAssistant = config.transport === "home_assistant";
-      return {
-        equipment: targetBoxes(dependencies).equipment,
-        homeAssistant,
-        units: system,
-        temperatureUnit: unitLabel("temperatureChange", system),
-        discord: config.transport === "webhook" && config.payloadFormat === "discord",
-        noTemplate: config.transport === "webhook" && noStateTemplate(config),
-        filtered: config.filter.tapIds !== null,
-        broker:
-          config.transport === "mqtt"
-            ? { topics: config.liveState === null ? [] : topicsOf(dependencies, config) }
-            : null,
-        automation: PHONE_AUTOMATION_YAML,
-        yaml: homeAssistant && config.liveState !== null ? yamlFor(dependencies, config) : null,
-      };
-    },
-    saved: (config) => {
-      const { liveState, showMysteryNames } = config;
+    view: (config) => {
+      const { filter, liveState, showMysteryNames, transport } = config;
       const values = liveState ?? DEFAULT_LIVE_STATE;
       const units = unitSystemNow();
       return {
-        ...(liveState === null ? {} : { enabled: "on" }),
-        ...ticks("equipment", values.equipmentIds),
+        isOn: liveState !== null,
+        blocked:
+          transport !== "webhook"
+            ? null
+            : config.payloadFormat === "discord"
+              ? "discord"
+              : noStateTemplate(config)
+                ? "no-template"
+                : null,
+        isFiltered: filter.tapIds !== null,
+        equipment: targetTicks(dependencies, null, values.equipmentIds).equipment.boxes,
         units,
+        temperatureUnit: unitLabel("temperatureChange", units),
         minPercent: measurementInput("percent", values.minPercent, units),
         minTemperature: measurementInput("temperatureChange", values.minTemperatureC, units),
         minGap: String(values.minGapSeconds),
         repeat: measurementInput("minutes", values.repeatSeconds * 1_000, units),
-        ...(showMysteryNames ? { showMysteryNames: "on" } : {}),
-        ...(config.transport === "mqtt"
-          ? { topicWord: config.topicWord, ...(config.discovery ? { discovery: "on" } : {}) }
-          : {}),
+        showMysteryNames: transport === "webhook" ? null : showMysteryNames,
+        broker:
+          transport === "mqtt"
+            ? {
+                topicWord: config.topicWord,
+                discovery: config.discovery,
+                topics: liveState === null ? [] : topicsOf(dependencies, config),
+              }
+            : null,
+        homeAssistant:
+          transport === "home_assistant"
+            ? {
+                automation: PHONE_AUTOMATION_YAML,
+                yaml: liveState === null ? null : yamlFor(dependencies, config),
+              }
+            : null,
       };
     },
     settings: (form, config) => {
       const others = {
         ...(config.transport === "webhook"
           ? {}
-          : { showMysteryNames: form.showMysteryNames === "on" }),
+          : { showMysteryNames: isOn(form.showMysteryNames) }),
         ...(config.transport === "mqtt"
-          ? { topicWord: (form.topicWord ?? "").trim(), discovery: form.discovery === "on" }
+          ? { topicWord: (form.topicWord ?? "").trim(), discovery: isOn(form.discovery) }
           : {}),
       };
-      if (form.enabled !== "on") return { liveState: null, ...others };
+      if (!isOn(form.enabled)) return { liveState: null, ...others };
       const units = formUnitSystem(form);
       const current = config.liveState ?? DEFAULT_LIVE_STATE;
       const within = (
@@ -524,17 +475,6 @@ export function registerConnectionOutputs(
   });
 }
 
-/** While they are off, the form suggests a night. */
-function quietFields(quiet: QuietHours | null): Form {
-  const { from, until, urgent } = quiet ?? SUGGESTED_QUIET_HOURS;
-  return {
-    ...(quiet === null ? {} : { quiet: "on" }),
-    quietFrom: timeInput(from),
-    quietUntil: timeInput(until),
-    ...(urgent ? { quietUrgent: "on" } : {}),
-  };
-}
-
 /** Where a broker gets each state. */
 function topicsOf(
   dependencies: ConnectionOutputsDependencies,
@@ -586,32 +526,82 @@ function readTemplate(
   }
 }
 
-function formatData(
-  _destination: OutboundDestination,
-  config: OutboundConfig,
-  form: Form,
-): Readonly<Record<string, unknown>> {
+function requireWebhook(config: OutboundConfig) {
+  if (config.transport !== "webhook") throw connectionNotFound();
+  return config;
+}
+
+const pretty = (template: object | null): string =>
+  template === null ? "" : JSON.stringify(template, null, 2);
+const savedTemplate = (template: string | null): string =>
+  template === null ? "" : pretty(JSON.parse(template) as object);
+
+function formatView(config: OutboundConfig): ReturnType<OutputPage["view"]> {
+  const { payloadFormat, templates, showMysteryNames, liveState } = requireWebhook(config);
+  const saved = {
+    payloadFormat,
+    showMysteryNames,
+    eventTemplate: savedTemplate(templates.event),
+    stateTemplate: savedTemplate(templates.state),
+    omitEmpty: templates.omitEmpty,
+  };
+  return {
+    ...saved,
+    formats: Object.entries(PAYLOAD_FORMAT_LABELS).map(([value, label]) => ({ value, label })),
+    starts: STARTING_TEMPLATES.map(({ key, label, note, event, state, omitEmpty }) => ({
+      key,
+      label,
+      note,
+      eventTemplate: pretty(event),
+      stateTemplate: pretty(state),
+      omitEmpty,
+    })),
+    maxTemplateKb: MAX_TEMPLATE_BYTES / 1_024,
+    fields: TEMPLATE_FIELDS.map((field) => ({
+      name: `{{${field.name}}}`,
+      meaning: field.meaning,
+      where:
+        field.in.length === 2
+          ? "Both"
+          : (field.in as readonly string[])[0] === "event"
+            ? "Events"
+            : "Live state",
+    })),
+    eventSamples: EVENT_SAMPLES,
+    stateSamples: STATE_SAMPLES,
+    isLiveStateOn: liveState !== null,
+    check: formatCheck({
+      ...saved,
+      showMysteryNames: String(showMysteryNames),
+      omitEmpty: String(templates.omitEmpty),
+    }),
+  };
+}
+
+/** What the form's format makes of made-up data. Nothing is sent. */
+function formatCheck(form: Form): FormatCheck {
   const payloadFormat = validatePayloadFormat(form.payloadFormat);
-  const showMystery = form.showMysteryNames === "on";
-  const omitEmpty = form.omitEmpty === "on";
+  const showMystery = isOn(form.showMysteryNames);
   const own = payloadFormat === "template";
   const read = { event: readTemplate(form, "event"), state: readTemplate(form, "state") };
   const templates = {
     ...NO_TEMPLATES,
     event: read.event.template ?? null,
     state: read.state.template ?? null,
-    omitEmpty,
+    omitEmpty: isOn(form.omitEmpty),
   };
   const chosen = <Name extends SampleName>(
-    options: readonly { readonly value: Name; readonly label: string }[],
+    options: readonly { readonly value: Name }[],
     name: string | undefined,
   ): Name => options.find(({ value }) => value === name)?.value ?? options[0]!.value;
-  const eventSample = chosen(EVENT_SAMPLES, form.eventSample);
-  const stateSample = chosen(STATE_SAMPLES, form.stateSample);
-  const preview = (kind: TemplateKind): string | null => {
+  const samples = {
+    event: chosen(EVENT_SAMPLES, form.eventSample),
+    state: chosen(STATE_SAMPLES, form.stateSample),
+  };
+  const message = (kind: TemplateKind): string | null => {
     if (own && templates[kind] === null) return null;
     if (kind === "state" && payloadFormat === "discord") return null;
-    const sample = sampleFor(kind === "event" ? eventSample : stateSample, showMystery);
+    const sample = sampleFor(samples[kind], showMystery);
     try {
       const body =
         "state" in sample
@@ -633,26 +623,21 @@ function formatData(
       return "This message would be too long to send.";
     }
   };
+  const preview = (kind: TemplateKind, nothing: string): FormatPreview => ({
+    problem: read[kind].problem ?? null,
+    message: message(kind),
+    nothing,
+  });
   return {
-    formats: Object.entries(PAYLOAD_FORMAT_LABELS).map(([value, label]) => ({ value, label })),
-    payloadFormat,
-    problems: { event: read.event.problem ?? null, state: read.state.problem ?? null },
-    previews: { event: preview("event"), state: preview("state") },
-    eventSamples: EVENT_SAMPLES,
-    stateSamples: STATE_SAMPLES,
-    samples: { event: eventSample, state: stateSample },
-    liveStateOn: config.liveState !== null,
-    starts: STARTING_TEMPLATES.map(({ key, label, note }) => ({ key, label, note })),
-    maxTemplateKb: MAX_TEMPLATE_BYTES / 1_024,
-    fields: TEMPLATE_FIELDS.map((field) => ({
-      name: `{{${field.name}}}`,
-      meaning: field.meaning,
-      where:
-        field.in.length === 2
-          ? "Both"
-          : (field.in as readonly string[])[0] === "event"
-            ? "Events"
-            : "Live state",
-    })),
+    event: preview(
+      "event",
+      "This connection gets no events, because the template is empty or has a mistake.",
+    ),
+    state: preview(
+      "state",
+      payloadFormat === "discord"
+        ? "Discord gets no live state."
+        : "This connection gets no live state, because the template is empty or has a mistake.",
+    ),
   };
 }

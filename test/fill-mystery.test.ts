@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,8 +26,10 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { ADMIN_CSRF_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { filledKeg } from "./fixtures/keg-room-views.ts";
+import { tapTab } from "./fixtures/tap-views.ts";
 
 const SECRET = "Zanzibar Secret Stout";
 const SECRET_STYLE = "Clandestine Imperial Stout";
@@ -142,32 +145,29 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
   const tap = taps.createTap({ tapNumber: 1 });
   const beer = fill(SECRET);
   const admin = await adminApp(context, database);
-  const page = `/admin/keg-room/fills/${beer.id}`;
   const action = `/admin/fills/${beer.id}/mystery`;
 
-  assert.match(
-    await admin.get(`/admin/taps/${tap.id}/identity`),
-    /<input[^>]*type="checkbox"[^>]*name="mystery" value="true"/u,
+  const waiting = async () =>
+    (await tapTab(admin, tap.id, "identity")).tap.assignableFills.map(({ label }) => label);
+  // The page offers the switch with the kegs it can put on; admin-tap-pages.spec.ts reads it.
+  assert.equal((await waiting()).length, 1);
+  assert.doesNotMatch((await waiting())[0]!, /mystery/u);
+  // admin-keg-room.spec.ts checks that the switch comes before the assign buttons.
+  const { inUse } = await filledKeg(admin, beer.id);
+  assert.equal(inUse?.mystery, false);
+  assert.deepEqual(
+    inUse?.emptyTaps.map(({ id }) => id),
+    [tap.id],
   );
-  const html = await admin.get(page);
-  assert.ok(
-    html.indexOf(`action="${action}"`) > 0 &&
-      html.indexOf(`action="${action}"`) < html.indexOf(`action="/admin/taps/${tap.id}/assign"`),
-    "the switch comes before the assign buttons",
-  );
-  const saved = await admin.autosave(action, {
+  const saved = await admin.act(action, {
     updatedAt: fills.getFill(beer.id).updatedAt,
     mystery: "true",
   });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.body.resource, { mystery: true });
+  assert.equal((await filledKeg(admin, beer.id)).inUse?.mystery, true);
   assert.equal(taps.getFillMystery(beer.id).enabled, true);
-  assert.match(
-    await admin.get(`/admin/taps/${tap.id}/identity`),
-    new RegExp(`${SECRET}[^<]*\\(mystery\\)</option>`, "u"),
-  );
-  assert.equal((await admin.autosave(action, { mystery: "maybe" })).status, 422);
-  // Without JavaScript the same switch posts the opposite value.
+  assert.match((await waiting())[0]!, new RegExp(`${SECRET}.*\\(mystery\\)$`, "u"));
+  assert.equal((await admin.refused(action, { mystery: "maybe" })).status, 400);
   await admin.post(action, { mystery: "false" });
   assert.equal(taps.getFillMystery(beer.id).enabled, false);
   // The assign form turns it on with the assignment.
@@ -176,7 +176,7 @@ void test("Admin offers Keep it a mystery on the assign form and on the Filled K
 });
 
 /** The real application on a database file, with everything it publishes collected. */
-async function runApplication(path: string) {
+async function runApplication(path: string, database: DatabaseConnection) {
   let resolver: MessageNamesResolver | undefined;
   const application = createApplication({
     config: {
@@ -204,13 +204,16 @@ async function runApplication(path: string) {
     headers: { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ pin: "1234" }),
   });
-  const cookies = login.headers.getSetCookie().map((value) => value.split(";", 1)[0]!);
+  const cookies = login.headers
+    .getSetCookie()
+    .filter((value) => !value.includes("Max-Age=0"))
+    .map((value) => value.split(";", 1)[0]!);
   const cookie = cookies.join("; ");
   const csrf = cookies
     .find((pair) => pair.startsWith(`${ADMIN_CSRF_COOKIE}=`))!
     .slice(ADMIN_CSRF_COOKIE.length + 1);
 
-  // What an open guest page receives, refetching after every live update as dashboard.js does.
+  // What an open guest page receives, refetching after every live update as the page does.
   const seen: string[] = [];
   const stream = new AbortController();
   const events = await fetch(`${base}/api/public/events`, { signal: stream.signal });
@@ -225,14 +228,26 @@ async function runApplication(path: string) {
   return {
     seen,
     post: async (target: string, values: Record<string, string>) => {
-      const response = await fetch(`${base}${target}`, {
+      // What the page was read from: the revision of its Tap or Filled Keg.
+      const [, table, id] = /^\/admin\/(taps|fills)\/([^/]+)\//u.exec(target)!;
+      const { updatedAt } = database
+        .prepare<[string], { updatedAt: string }>(
+          `SELECT updated_at AS updatedAt FROM ${table} WHERE id = ?`,
+        )
+        .get(id!)!;
+      const response = await fetch(`${base}/api${target.replace(/\/([^/]+)$/u, "/actions/$1")}`, {
         method: "POST",
-        redirect: "manual",
-        headers: { cookie, origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ _csrf: csrf, ...values }),
+        headers: {
+          cookie,
+          origin: ORIGIN,
+          "content-type": "application/json",
+          "x-csrf-token": csrf,
+          "x-tapboard-workspace": "live",
+          "idempotency-key": randomUUID(),
+        },
+        body: JSON.stringify({ updatedAt, ...values }),
       });
-      assert.equal(response.status, 303, target);
-      assert.match(response.headers.get("location") ?? "", /notice=/u, target);
+      assert.equal(response.status, 200, `${target} ${await response.text()}`);
     },
     /** Every public page and JSON answer, by path. */
     publicSurface: async (tapIds: readonly string[]) => {
@@ -308,7 +323,7 @@ void test("a keg assigned as a mystery never shows its name: live, moved, restar
     return sent;
   };
 
-  let app = await runApplication(path);
+  let app = await runApplication(path, database);
   try {
     // On Deck first, as a mystery: guests may know that something is coming, not what.
     await app.post(`/admin/fills/${secret.id}/mystery`, { mystery: "true" });
@@ -333,7 +348,7 @@ void test("a keg assigned as a mystery never shows its name: live, moved, restar
     await app.stop();
   }
 
-  app = await runApplication(path);
+  app = await runApplication(path, database);
   try {
     await assertHidden(app, "restarted", "Mystery Tap");
     // Off Tap and on again, without choosing anything.

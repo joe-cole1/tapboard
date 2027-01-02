@@ -22,6 +22,7 @@ export type PublicLiveEvent =
 interface AdminSseContext extends SseClientContext {
   readonly isAdmin: true;
   readonly sessionToken: string;
+  readonly sessionId: string;
 }
 
 export interface LiveUpdateServiceOptions {
@@ -31,6 +32,7 @@ export interface LiveUpdateServiceOptions {
   readonly maxQueuedEvents?: number;
   readonly maxQueuedBytes?: number;
   readonly adminRevalidateMs?: number;
+  readonly replayLimit?: number;
   /** Also told about every change, in this process. */
   readonly onPublished?: (event: PublicLiveEvent) => void;
 }
@@ -43,12 +45,20 @@ export class LiveUpdateService {
   #published = 0;
   /** The latest event of each kind and target with its number, oldest first. */
   readonly #latest = new Map<string, { readonly number: number; readonly event: SseEvent }>();
+  readonly #replayLimit: number;
+  #replayFloor = 0;
   readonly #onPublished: LiveUpdateServiceOptions["onPublished"];
   readonly #publicHub: SseHub;
+  readonly #unsubscribeSession: () => void;
+  readonly #auth: AuthService;
   readonly #adminHub: SseHub<AdminSseContext>;
+  readonly #scaleHub: SseHub<AdminSseContext & { readonly read: () => unknown }>;
+  #scaleTimer: ReturnType<typeof setInterval> | undefined;
 
   constructor(authService: AuthService, options: LiveUpdateServiceOptions = {}) {
     this.#onPublished = options.onPublished;
+    this.#auth = authService;
+    this.#replayLimit = options.replayLimit ?? 256;
     const shared = {
       heartbeatMs: options.heartbeatMs ?? 15_000,
       maxQueuedEvents: options.maxQueuedEvents ?? 64,
@@ -59,11 +69,22 @@ export class LiveUpdateService {
       ...shared,
       maxClients: options.publicMaxClients ?? 32,
     });
-    this.#adminHub = new SseHub<AdminSseContext>({
+    const admin = {
       ...shared,
       maxClients: options.adminMaxClients ?? 16,
-      authRevalidateMs: options.adminRevalidateMs ?? 60_000,
-      authRevalidate: (context) => authService.validateSession(context.sessionToken) !== undefined,
+      authRevalidateMs: options.adminRevalidateMs ?? 1_000,
+      authRevalidate: (context: AdminSseContext) =>
+        authService.validateSession(context.sessionToken) !== undefined,
+    };
+    this.#adminHub = new SseHub(admin);
+    this.#scaleHub = new SseHub<AdminSseContext & { readonly read: () => unknown }>({
+      ...admin,
+      heartbeatMs: 0,
+    });
+    this.#unsubscribeSession = authService.onSessionInvalidated((id) => {
+      const matches = (client: AdminSseContext) => id === undefined || client.sessionId === id;
+      this.#adminHub.disconnect(matches);
+      this.#scaleHub.disconnect(matches);
     });
   }
 
@@ -73,23 +94,90 @@ export class LiveUpdateService {
   }
 
   /** `since` is the position the page was rendered at; without one, only later events are sent. */
-  connectPublic(response: ServerResponse, since?: string | null): boolean {
-    return this.#publicHub.connect(response, {}, this.#missedSince(since));
+  connectPublic(
+    response: ServerResponse,
+    since?: string | null,
+    hello?: { readonly buildId: string; readonly workspace: "live" | "simulation" },
+  ): boolean {
+    const missed = this.#missedSince(since);
+    const current = this.position();
+    return this.#publicHub.connect(response, {}, [
+      ...(hello
+        ? [{ name: "hello", value: hello, ...(missed.length === 0 ? { id: current } : {}) }]
+        : []),
+      ...missed.map((event) => (event.name === "resync" ? { ...event, id: current } : event)),
+    ]);
   }
 
-  connectAdmin(response: ServerResponse, sessionToken: string, since?: string | null): boolean {
+  connectAdmin(
+    response: ServerResponse,
+    sessionToken: string,
+    since?: string | null,
+    hello?: { readonly buildId: string; readonly workspace: "live" | "simulation" },
+  ): boolean {
+    const session = this.#auth.validateSession(sessionToken);
+    if (session === undefined) return false;
+    const missed = this.#missedSince(since);
+    const current = this.position();
     return this.#adminHub.connect(
       response,
-      { isAdmin: true, sessionToken },
-      this.#missedSince(since),
+      { isAdmin: true, sessionToken, sessionId: session.id },
+      [
+        ...(hello
+          ? [{ name: "hello", value: hello, ...(missed.length === 0 ? { id: current } : {}) }]
+          : []),
+        ...missed.map((event) => (event.name === "resync" ? { ...event, id: current } : event)),
+      ],
     );
+  }
+
+  connectAdminScale(response: ServerResponse, sessionToken: string, read: () => unknown): boolean {
+    const session = this.#auth.validateSession(sessionToken);
+    if (session === undefined) return false;
+    const tick = () => ({ name: "scale.reading", value: read(), dirtyKey: "scale.reading" });
+    const connected = this.#scaleHub.connect(
+      response,
+      { isAdmin: true, sessionToken, sessionId: session.id, read },
+      [tick()],
+    );
+    if (connected) {
+      response.once("close", () => {
+        if (this.#scaleHub.stats().clients === 0) this.#stopScaleTicks();
+      });
+    }
+    if (connected && this.#scaleTimer === undefined) {
+      this.#scaleTimer = setInterval(() => {
+        if (this.#scaleHub.stats().clients === 0) {
+          this.#stopScaleTicks();
+        } else {
+          this.#scaleHub.publishEach(({ read: current }) => ({
+            name: "scale.reading",
+            value: current(),
+            dirtyKey: "scale.reading",
+          }));
+        }
+      }, 1_000);
+      this.#scaleTimer.unref();
+    }
+    return connected;
+  }
+
+  #stopScaleTicks(): void {
+    clearInterval(this.#scaleTimer);
+    this.#scaleTimer = undefined;
   }
 
   #missedSince(since: string | null | undefined): readonly SseEvent[] {
     if (since === null || since === undefined) return [];
     const [run, digits = "", ...rest] = since.split(".", 3);
     const number = /^\d{1,15}$/u.test(digits) ? Number(digits) : Infinity;
-    if (run !== this.#run || rest.length > 0 || number > this.#published) return [RESYNC];
+    if (
+      run !== this.#run ||
+      rest.length > 0 ||
+      number > this.#published ||
+      number < this.#replayFloor
+    )
+      return [RESYNC];
     return [...this.#latest.values()]
       .filter((latest) => latest.number > number)
       .map(({ event }) => event);
@@ -104,10 +192,15 @@ export class LiveUpdateService {
     this.#latest.delete(dirtyKey);
     this.#latest.set(dirtyKey, {
       number: this.#published,
-      event: { name: event.name, value: payload, dirtyKey },
+      event: { name: event.name, value: payload, dirtyKey, id: this.position() },
     });
-    this.#publicHub.publish(event.name, payload, { dirtyKey });
-    this.#adminHub.publish(event.name, payload, { dirtyKey });
+    if (this.#latest.size > this.#replayLimit) {
+      const oldest = this.#latest.entries().next().value!;
+      this.#latest.delete(oldest[0]);
+      this.#replayFloor = oldest[1].number;
+    }
+    this.#publicHub.publish(event.name, payload, { dirtyKey, id: this.position() });
+    this.#adminHub.publish(event.name, payload, { dirtyKey, id: this.position() });
   }
 
   stats(): { readonly public: SseHubStats; readonly admin: SseHubStats } {
@@ -115,12 +208,17 @@ export class LiveUpdateService {
   }
 
   stop(): void {
+    this.#unsubscribeSession();
     this.#publicHub.stop();
     this.#adminHub.stop();
+    this.#scaleHub.stop();
+    this.#stopScaleTicks();
   }
 
   disconnectAll(): void {
     this.#publicHub.disconnectAll();
     this.#adminHub.disconnectAll();
+    this.#scaleHub.disconnectAll();
+    this.#stopScaleTicks();
   }
 }

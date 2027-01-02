@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalizeJson } from "../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../infrastructure/canonical-json.ts";
 import { ApplicationError } from "../../shared/errors.ts";
 import { telemetryMetric } from "./metrics.ts";
 import type {
@@ -151,9 +151,10 @@ export function computeSemanticPayloadDigest(
     total_mass_g: null,
   };
   const others: Record<string, number> = {};
-  for (const { metric, value } of sample.readings) {
+  for (const { metric, value, deltaMl } of sample.readings) {
     const column = registeredMetric(metric).column;
-    if (column === undefined) others[metric] = value;
+    if (deltaMl !== undefined) others.dispensed_volume_delta = deltaMl;
+    else if (column === undefined) others[metric] = value;
     else legacy[column] = value;
   }
   const canonicalObject = {

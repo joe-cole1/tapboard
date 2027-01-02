@@ -4,6 +4,8 @@ import { isIP } from "node:net";
 import { requireBoundedNonemptyString, requireIntegerInRange } from "./shared/validation.ts";
 
 export interface ApplicationConfig {
+  readonly requireClientBuild?: boolean;
+  readonly viteDev?: boolean;
   readonly host: string;
   readonly port: number;
   readonly databasePath: string;
@@ -154,8 +156,14 @@ export function loadConfig(options: LoadConfigOptions = {}): ApplicationConfig {
   const trustedProxies = optionalTrustedProxies(env.TAPBOARD_TRUSTED_PROXIES);
   const secretKey = secretKeyConfiguration(env.TAPBOARD_SECRET_KEY);
 
+  const viteDev = env.NODE_ENV === "development" && env.TAPBOARD_VITE_DEV === "1";
+  if (viteDev && canonicalExternalOrigin !== "http://127.0.0.1:5173")
+    throw new TypeError("Vite development requires TAPBOARD_EXTERNAL_ORIGIN=http://127.0.0.1:5173");
+
   return {
     host,
+    ...(env.NODE_ENV === "production" ? { requireClientBuild: true } : {}),
+    ...(viteDev ? { viteDev: true } : {}),
     port,
     databasePath: resolve(baseDirectory, validatedDatabasePath),
     shutdownGraceMs,

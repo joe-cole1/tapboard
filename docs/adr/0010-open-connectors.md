@@ -1,6 +1,6 @@
 # ADR-0010: Open Connectors — Canonical Readings, Three-Layer Mapping, and Unified Connector UI
 
-- Status: Proposed (to be marked **Accepted** in PR 0 on `refactor/preact-admin`, implemented in PR 1 backend + PR 4.6 Hardware & Settings UI)
+- Status: Accepted
 - Date: 2026-12-29
 - Audited baseline: `main` @ `2f41aaee4f8e243c41935b5ea6e5463cd16d7d23` (`package.json` `1.1.0`, `CURRENT_SCHEMA_VERSION = 6`)
 - Amends: [ADR-0004](0004-canonical-telemetry-and-pour-detection.md), [ADR-0005](0005-integrations-events-and-bounded-outbox.md), [ADR-0007](0007-outbound-delivery-workers-and-discord-webhook-format.md), and [docs/telemetry-clients.md](../telemetry-clients.md)
@@ -98,7 +98,8 @@ Formalizes and locks the existing production behavior in `src/features/telemetry
 ### 5. Unified Connector UI & Automatic Migration
 
 - **Single Connector UI (PR 4.6 — Hardware & Settings):** Consolidates all inbound transports, outbound destinations, field mappings, target bindings, and Tap authority order into one consistent UI featuring:
-  - **Live Payload Inspector:** Displays the last bounded raw payload received by an inbound source (or rendered outbound preview payload) so the operator can click a field to map/bind it.
+  - **Live Payload Inspector:** Lists the fields of the last message an inbound source received, with each one's type, number and time, so the operator can click a field to map and bind it. It is not the raw payload: Tapboard keeps field names, types and numbers in memory and never a text value, so a text field shows only as "text". Home Assistant reports one value per sensor, so its sensors are found by name instead. Outbound, **Message format** previews what would be sent, from made-up data.
+  - **Which device decides:** a connection's page lists the Taps and, for each, the device that decides the level, the temperature and the pours. It saves through the same action as the Tap's Sensors tab.
   - **One-Click Test Button:** Exercises inbound polling/connection checks or sends a non-queued `connection.test` outbound probe with immediate, plain-English diagnostic output.
 - **Automatic Non-Breaking Migration (PR 1):** Existing `telemetry_sources`, `signal_mappings`, `equipment`, `tap_telemetry_authorities`, and `outbound_destinations` rows migrate forward automatically via an append-only SQLite migration (with zero credential loss and zero manual reconfiguration required). Existing `/api/v1/telemetry`, `/api/v1/webhooks`, `/api/v1/state`, and outbound event envelope `schema_version: 1` remain backward-compatible.
 
@@ -114,7 +115,7 @@ Formalizes and locks the existing production behavior in `src/features/telemetry
 
 ## Acceptance Scenarios Verification Matrix
 
-Every scenario below MUST pass via **configuration alone** (zero custom device code) and be backed by automated tests in PR 1 / PR 4.6:
+Every scenario below MUST pass via **configuration alone** (zero custom device code) and be backed by automated tests in PR 1 / PR 4.6. All eight pass. The table shows where each started, and the list after it names its tests.
 
 | Scenario                                          | Current `main` (`2f41aaee`) Status                                                                                                               | PR 1 / PR 4.6 Completion Requirement                                                                                                                                                                                          |
 | :------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -126,6 +127,15 @@ Every scenario below MUST pass via **configuration alone** (zero custom device c
 | **f. Late, duplicate, and out-of-order readings** | **Already supported** (ADR-0004 idempotency receipts + epoch watermarks)                                                                         | Lock explicit `CanonicalReading` watermark behavior and `quality: "stale"` tagging across both scale and flow paths.                                                                                                          |
 | **g. Taplist.io output**                          | **Partially supported** (secret headers + JSON templates + live state exist, but `webhook.ts` hardcodes `POST` and static URL)                   | PR 1 adds `PUT`/`PATCH` HTTP method + path-only `{{tap.number}}` URL placeholder support so Taplist.io keg-level updates work purely by configuration. Stateful multi-step catalog sync stays out of scope (HA/n8n/Node-RED). |
 | **h. Home Assistant output with custom headers**  | **Already works** (verified: `connections.ts:1488-1501`, `outbound-validation.ts:614-640`, `home-assistant.ts:61-68,612` do NOT drop HA headers) | Preserve full static + secret header support in the unified PR 4.6 Connector UI and add an explicit integration + E2E regression test asserting headers arrive on HA WebSocket upgrade and survive settings edits.            |
+
+Tests, by scenario:
+
+- **a, c:** `test/open-connectors.test.ts`, with `test/e2e/admin-connections.spec.ts` and `test/e2e/equipment.spec.ts`
+- **b:** `test/open-connectors.test.ts` and `test/e2e/json-webhook.spec.ts`
+- **d, f:** `test/open-connectors.test.ts`
+- **e:** `test/open-connectors.test.ts` and `test/e2e/admin-connections.spec.ts`
+- **g:** `test/outbound-live-state.test.ts` and `test/e2e/admin-connections.spec.ts`
+- **h:** `test/e2e/home-assistant-sensors.spec.ts`
 
 ## Consequences
 

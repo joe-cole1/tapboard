@@ -9,42 +9,47 @@ import { NO_NAMES } from "../src/features/outbound/messages.ts";
 import { NO_TEMPLATES } from "../src/features/outbound/template.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
+import type { AdminOverview } from "../src/shared/web/admin.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import {
+  addConnection,
+  addKey,
+  connectionPage,
+  saveConnection,
+} from "./fixtures/connection-views.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
+import { activityPage, equipmentList, equipmentPage } from "./fixtures/hardware-views.ts";
 
-const text = (html: string) =>
-  html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gu, " ")
-    .replace(/<[^>]*>/gu, " ")
-    .replace(/\s+/gu, " ");
 const NAME = "SECRET_CELLAR_TANK";
 
-/** The whole way a person goes, with plain forms: add a tank, map its scale, set a limit. */
+/** The whole way a person goes: add a tank, map its scale, set a limit. */
 async function cellar(context: TestContext) {
   const database = openDatabase(":memory:");
   createTapService(database).createTap({ tapNumber: 1 });
   const admin = await adminApp(context, database, {
     secretKey: Buffer.alloc(32, 7).toString("base64url"),
   });
-  const phone = await admin.post("/admin/connections/new/webhook", {
+  await addConnection(admin, "webhook", {
     label: "Phone",
     webhookUrl: "https://example.invalid/events",
-    subscription_health_transitioned: "on",
+    subscription_health_transitioned: "true",
+    enabled: "true",
   });
-  await admin.post(`${phone.split("?")[0]!}/enabled`, { enabled: "true" });
   const created = await admin.post("/admin/equipment/create", { name: NAME, kind: "co2_tank" });
   const tank = created.split("?")[0]!;
-  const added = await admin.submit("/admin/connections/new/json-webhook", {
+  const { endpointUrl, href: webhook } = await addKey(admin, "json-webhook", {
     name: "Tank scale",
     keyPlace: "address",
   });
-  const [address, webhookId] = /\/api\/v1\/webhooks\/([0-9a-f-]{36})\/[\w.-]+/u.exec(added.body)!;
-  const mapping = `/admin/connections/${webhookId}/mapping`;
-  const map = async (rows: Record<string, string>) =>
-    admin.post(mapping, {
-      revision: /name="revision" value="([^"]+)"/u.exec(await admin.get(mapping))![1]!,
+  const address = new URL(endpointUrl).pathname;
+  const mapping = `${webhook}/mapping`;
+  const map = async (rows: Record<string, string>) => {
+    const { status, said } = await saveConnection(admin, webhook, "mapping", {
       timeField: "",
       ...rows,
     });
+    assert.equal(status, 200, said);
+  };
   await map({
     row_0_field: "weight",
     row_0_is: "total_weight:kg",
@@ -52,7 +57,15 @@ async function cellar(context: TestContext) {
     row_0_offset: "-4.6",
     row_0_belongs: `equipment:${NAME}`,
   });
-  const revision = async () => /name="updatedAt" value="([^"]+)"/u.exec(await admin.get(tank))![1]!;
+  const revision = async () => (await equipmentPage(admin, tank)).updatedAt;
+  const limitsForm = async (values: Record<string, string>) => ({
+    updatedAt: await revision(),
+    units: "us",
+    low: "",
+    high: "",
+    wait: "0",
+    ...values,
+  });
   return {
     database,
     admin,
@@ -61,14 +74,8 @@ async function cellar(context: TestContext) {
     map,
     revision,
     limits: async (values: Record<string, string>) =>
-      admin.post(`${tank}/limits/total_weight`, {
-        updatedAt: await revision(),
-        units: "us",
-        low: "",
-        high: "",
-        wait: "0",
-        ...values,
-      }),
+      admin.post(`${tank}/limits/total_weight`, await limitsForm(values)),
+    limitsForm,
     send: (weight: number) => admin.request("POST", address, { body: JSON.stringify({ weight }) }),
     events: () =>
       database
@@ -80,36 +87,76 @@ async function cellar(context: TestContext) {
   };
 }
 
-void test("a tank is added, mapped, limited and warned about without JavaScript", async (context) => {
+void test("a tank is added, mapped, limited and warned about", async (context) => {
   const room = await cellar(context);
   const { admin, tank } = room;
-  assert.match(text(await admin.get(tank)), /Weight Nothing yet Never Tank scale/u);
+  const [unread] = (await equipmentPage(admin, tank)).readings;
+  assert.deepEqual(
+    [unread?.label, unread?.value, unread?.measured, unread?.connection.label],
+    ["Weight", null, null, "Tank scale"],
+  );
   await room.send(12.6);
-  assert.match(text(await admin.get("/admin/equipment")), /17\.64 lb Healthy/u);
+  const [listed] = (await equipmentList(admin)).equipment;
+  assert.deepEqual([listed?.values, listed?.badge.label], ["17.64 lb", "Healthy"]);
   assert.match(await room.limits({ low: "2" }), /\?notice=/u);
-  assert.match(await admin.get(tank), /name="low" type="number" step="any" value="2"/u);
+  assert.equal((await equipmentPage(admin, tank)).limits[0]?.low, "2");
 
   await room.send(5);
-  const page = text(await admin.get(tank));
-  assert.match(page, /Needs attention/u);
-  assert.match(page, /Weight outside its limits \(0\.88 lb\)/u);
-  assert.match(page, /Mark as seen/u);
-  assert.match(
-    text(await admin.get("/admin/overview")),
-    new RegExp(`Needs attention ${NAME} · Weight outside its limits`, "u"),
+  const page = await equipmentPage(admin, tank);
+  assert.equal(page.badge.label, "Needs attention");
+  const [warning] = page.warnings;
+  assert.deepEqual(
+    [warning?.label, warning?.value, warning?.ended, warning?.isSeen],
+    ["Weight outside its limits", "0.88 lb", null, false],
   );
-  assert.match(
-    text(await admin.get("/admin/logs")),
-    new RegExp(`${NAME}: weight warning started`, "u"),
+  const attention = async () =>
+    (JSON.parse(await admin.get("/api/admin/overview")) as AdminOverview).attention;
+  assert.deepEqual(await attention(), [
+    {
+      title: NAME,
+      href: tank,
+      badge: { label: "Needs attention", tone: "degraded" },
+      checksLabel: "Weight outside its limits",
+    },
+  ]);
+  assert.ok(
+    (await activityPage(admin)).items.some(({ sentence }) =>
+      sentence.includes(`${NAME}: weight warning started`),
+    ),
   );
 
-  const incident = /warnings\/([0-9a-f-]{36})\/acknowledge/u.exec(await admin.get(tank))![1]!;
-  await admin.post(`${tank}/warnings/${incident}/acknowledge`, {});
-  assert.match(text(await admin.get(tank)), /Not yet, marked as seen/u);
+  const seen = await admin.api(
+    "POST",
+    `/api${tank}/warnings/${warning!.id}/actions/acknowledge`,
+    {},
+  );
+  assert.equal(seen.status, 200);
+  const [acknowledged] = (await equipmentPage(admin, tank)).warnings;
+  assert.deepEqual([acknowledged?.isSeen, acknowledged?.ended], [true, null]);
 
   await room.send(12.6);
-  assert.match(text(await admin.get(tank)), /17\.64 lb/u);
-  assert.doesNotMatch(text(await admin.get("/admin/overview")), new RegExp(NAME, "u"));
+  assert.equal((await equipmentPage(admin, tank)).readings[0]?.value, "17.64 lb");
+  assert.deepEqual(await attention(), []);
+});
+
+void test("two pages can't overwrite each other's Equipment settings", async (context) => {
+  const { admin, tank, limits } = await cellar(context);
+  const { updatedAt } = await equipmentPage(admin, tank);
+  await limits({ low: "2" });
+  const { updatedAt: revision } = await equipmentPage(admin, tank);
+  for (const [action, form] of [
+    ["actions/update", { name: "Old page", kind: "other" }],
+    ["limits/actions/total_weight", { units: "us", low: "1", high: "", wait: "0" }],
+  ] as const) {
+    const { status, body } = await admin.api("POST", `/api${tank}/${action}`, {
+      updatedAt,
+      ...form,
+    });
+    assert.equal(status, 409, action);
+    assert.equal((JSON.parse(body) as { error: { revision: string } }).error.revision, revision);
+  }
+  const page = await equipmentPage(admin, tank);
+  assert.deepEqual([page.name, page.limits[0]?.low], [NAME, "2"]);
 });
 
 void test("an Equipment event carries its ID and never its name, and Discord text names it", async (context) => {
@@ -169,8 +216,11 @@ void test("guests never see Equipment, on a page or in public JSON", async (cont
     assert.equal(status, 200, path);
     assert.doesNotMatch(body, /equipment|SECRET_CELLAR|Tank scale|co2_tank/iu, path);
   }
-  const { status } = await room.admin.request("GET", "/admin/equipment");
-  assert.notEqual(status, 200);
+  for (const path of ["/admin/equipment", "/api/admin/equipment/views/list"]) {
+    const { status, body } = await room.admin.request("GET", path);
+    assert.notEqual(status, 200, path);
+    assert.doesNotMatch(body, new RegExp(NAME, "u"));
+  }
 });
 
 void test("removing Equipment waits for its mapping, and a removed one is gone", async (context) => {
@@ -178,19 +228,22 @@ void test("removing Equipment waits for its mapping, and a removed one is gone",
   const { admin, tank } = room;
   await room.limits({ low: "2" });
   await room.send(5);
-  assert.match(text(await admin.get(tank)), /Tank scale gives SECRET_CELLAR_TANK readings/u);
-  assert.match(await admin.get(tank), new RegExp(`href="${room.mapping}"`, "u"));
-  assert.match(await admin.post(`${tank}/remove`, {}), /\?error=/u);
+  const [blocker] = (await equipmentPage(admin, tank)).removeBlockers;
+  assert.match(blocker!.text, /Tank scale gives SECRET_CELLAR_TANK readings/u);
+  assert.equal(blocker!.href, room.mapping);
+  assert.equal((await admin.refused(`${tank}/remove`, {})).status, 409);
 
   await room.map({});
   assert.match(await admin.post(`${tank}/remove`, {}), /^\/admin\/equipment\?notice=/u);
   assert.equal(room.events().length, 2);
-  assert.match(text(await admin.get("/admin/equipment")), /No Equipment yet/u);
-  assert.match(text(await admin.get("/admin/logs")), new RegExp(`${NAME} removed`, "u"));
+  assert.deepEqual((await equipmentList(admin)).equipment, []);
+  assert.ok(
+    (await activityPage(admin)).items.some(({ sentence }) => sentence.includes(`${NAME} removed`)),
+  );
   // Its connection's history no longer has a name for it.
-  assert.match(
-    text(await admin.get(room.mapping.replace("/mapping", ""))),
-    /First reading for removed Equipment/u,
+  const { history } = await connectionPage(admin, room.mapping.replace("/mapping", ""));
+  assert.ok(
+    history.some(({ sentence }) => sentence.startsWith("First reading for removed Equipment")),
   );
 });
 
@@ -209,8 +262,51 @@ void test("limits follow the Units setting, and a mistake is said in words", asy
     [{ low: "-1" }, /never accepts/u],
     [{ low: "1", units: "stone" }, /Reload the page/u],
   ] as const)
-    assert.match(decodeURIComponent((await room.limits(values)).replaceAll("+", " ")), message);
+    assert.match(
+      (await room.admin.refused(`${room.tank}/limits/total_weight`, await room.limitsForm(values)))
+        .message,
+      message,
+    );
   assert.deepEqual(stored(), saved);
   await room.limits({});
   assert.deepEqual(stored(), []);
+});
+
+void test("reading a Hardware & Settings page's data never extends the Admin session", async (context) => {
+  const database = openDatabase(":memory:");
+  const admin = await adminApp(context, database, {
+    secretKey: Buffer.alloc(32, 7).toString("base64url"),
+  });
+  const webhook = await addConnection(admin, "webhook", {
+    label: "Phone",
+    webhookUrl: "https://example.invalid/events",
+  });
+  const { href: scale } = await addKey(admin, "json-webhook", {
+    name: "Scale",
+    keyPlace: "header",
+  });
+  await admin.get("/admin/system");
+  const sessions = () => database.prepare("SELECT * FROM admin_sessions").all();
+  const before = sessions();
+  assert.equal(before.length, 1);
+  context.mock.timers.enable({ apis: ["Date"], now: Date.now() + 10 * 60_000 });
+  for (const page of [
+    "/admin/equipment",
+    "/admin/equipment/new",
+    "/admin/system",
+    "/admin/logs",
+    "/admin/logs/sessions",
+    "/admin/logs/retention",
+    "/admin/connections",
+    "/admin/connections/new",
+    "/admin/connections/new/webhook",
+    webhook,
+    ...["filter", "format", "live-state"].map((part) => `${webhook}/${part}`),
+    `${scale}/mapping`,
+  ])
+    assert.equal((await admin.api("GET", adminViewPath(page)!)).status, 200, page);
+  assert.deepEqual(sessions(), before);
+  // The page itself does, so the check above can tell.
+  await admin.get("/admin/system");
+  assert.notDeepEqual(sessions(), before);
 });

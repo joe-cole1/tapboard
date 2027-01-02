@@ -1,3 +1,4 @@
+import { ApplicationError } from "../../../shared/errors.ts";
 import type { PublicHeaderView } from "../../dashboard/types.ts";
 import type { StatusBadge } from "./presentation.ts";
 import type { ConnectionReading, ConnectionSummary } from "../../connectors/types.ts";
@@ -9,6 +10,13 @@ export const CONNECTIONS_PATH = "/admin/connections";
 export function connectionPath(id: string): string {
   return `${CONNECTIONS_PATH}/${encodeURIComponent(id)}`;
 }
+
+export const connectionNotFound = (): ApplicationError =>
+  new ApplicationError({
+    category: "not_found",
+    code: "connections.not_found",
+    clientMessage: "Connection not found.",
+  });
 
 export const READING_LABELS: Readonly<Record<string, string>> = {
   total_weight: "Weight with keg",
@@ -34,6 +42,7 @@ export const SIGNAL_NOUNS: Readonly<Record<string, string>> = {
   pressure: "pressure",
   dispensed_volume: "volume poured",
   pulses: "pulse count",
+  pulses_delta: "pulse count per packet",
   flow_rate: "flow rate",
 };
 

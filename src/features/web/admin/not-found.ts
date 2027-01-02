@@ -1,67 +1,34 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { redirect, sendHtml, wantsPage } from "../../../infrastructure/http/html.ts";
+import type { ServerResponse } from "node:http";
+import { isOldForm } from "../../../infrastructure/http/form.ts";
+import { redirect, wantsPage } from "../../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
-import {
-  ADMIN_THEME_COLORS,
-  displayStylesheetHref,
-  displayThemeColors,
-} from "../../display/palette.ts";
-import { type AdminContext, adminContext, pageMessage, signInLocation } from "./context.ts";
-import { adminBreadcrumbs, adminNav } from "./layout.ts";
+import { adminContext, signInLocation } from "./context.ts";
+import { sendAdminShell, type AdminShellDependencies } from "./shell.ts";
 import { showPartyPage } from "../party-routes.ts";
-import type {
-  RenderAdminNotFoundDependencies,
-  RegisterAdminNotFoundDependencies,
-} from "../contracts.ts";
+import { sendNotFound, sendOldForm } from "../shell.ts";
+import type { RegisterAdminNotFoundDependencies } from "../contracts.ts";
 
 export function renderAdminNotFound(
-  dependencies: RenderAdminNotFoundDependencies,
+  dependencies: AdminShellDependencies,
   response: ServerResponse,
-  request: IncomingMessage,
-  context: AdminContext,
-  pathname: string,
 ): void {
-  const display = dependencies.displayService.getSettings();
-  const breadcrumbs = adminBreadcrumbs(pathname, pathname, "Page not found");
-  sendHtml(
-    response,
-    404,
-    dependencies.renderer.render("/admin/not-found", {
-      page: {
-        title: "Page not found",
-        path: pathname,
-        breadcrumbs,
-        csrfToken: context.csrfToken,
-        siteName: display.tapboardName,
-        themeColors: ADMIN_THEME_COLORS,
-        displayStylesheetHref: displayStylesheetHref(display.theme, display.accent, display.font),
-      },
-      nav: adminNav(pathname, breadcrumbs),
-      ...pageMessage(request),
-    }),
-  );
+  sendAdminShell(dependencies, response, 404, { kind: "not-found" });
 }
 
 export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDependencies): void {
   dependencies.router.setNotFoundHandler((request, response, pathname) => {
+    if (isOldForm(request, pathname)) {
+      sendOldForm(dependencies, response);
+      return;
+    }
     if (pathname.startsWith("/party/")) {
       showPartyPage(dependencies, response, 404, "Party link not found");
       return;
     }
-    if (!pathname.startsWith("/admin/")) {
+    // Only a page leads to the sign-in page. A save that did would look accepted to its sender.
+    if (!pathname.startsWith("/admin/") || request.method === "POST") {
       if (wantsPage(request, pathname)) {
-        const sharedDisplay = dependencies.dashboardService.getDisplayDefaults();
-        const { theme, accent, font } = sharedDisplay;
-        sendHtml(
-          response,
-          404,
-          dependencies.renderer.render("/public/not-found", {
-            sharedDisplay,
-            header: dependencies.dashboardService.getHeader(),
-            themeColors: displayThemeColors(theme),
-            displayStylesheetHref: displayStylesheetHref(theme, accent, font),
-          }),
-        );
+        sendNotFound(dependencies, response);
         return;
       }
       throw new ApplicationError({
@@ -77,6 +44,6 @@ export function registerAdminNotFound(dependencies: RegisterAdminNotFoundDepende
       return;
     }
 
-    renderAdminNotFound(dependencies, response, request, context, pathname);
+    renderAdminNotFound(dependencies, response);
   });
 }

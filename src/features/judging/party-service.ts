@@ -1,8 +1,9 @@
+import { vocabulary } from "../story/flavor/server-catalog.ts";
 import { randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import { axes, otherAxes } from "../tasting/answers.ts";
-import { readAnswer, tally } from "../tasting-parties/answers.ts";
-import { groupComparison } from "../tasting-parties/comparison.ts";
+import { axes, otherAxes } from "../../shared/tasting/answers.ts";
+import { readAnswer, tally } from "../../shared/tasting-parties/answers.ts";
+import { groupComparison } from "../../shared/tasting-parties/comparison.ts";
 import { PartyRepository, type Party } from "../tasting-parties/repository.ts";
 import { type TastingPartyService, validPartyToken } from "../tasting-parties/service.ts";
 import { accessExpiry, judgingGuard, revealEligible, votingClosed } from "./lifecycle.ts";
@@ -17,7 +18,12 @@ import {
   type SubmitIdentity,
 } from "./participants.ts";
 import { JudgingRepository } from "./repository.ts";
-import { classification, judgingStatistics, readJudge, readSheet } from "./scoring.ts";
+import {
+  classification,
+  judgingStatistics,
+  readJudge,
+  readSheet,
+} from "../../shared/judging/scoring.ts";
 import {
   appendSheet,
   judgingConflict,
@@ -25,13 +31,14 @@ import {
   missingJudging,
   type EvaluationSave,
 } from "./service.ts";
+import type { PartyStatus } from "../../shared/web/admin-parties.ts";
 import type {
   DiscussionRound,
   Evaluation,
   JudgingSession,
   JudgingSnapshot,
   PublishedMember,
-} from "./types.ts";
+} from "../../shared/judging/types.ts";
 
 type Context = { party: Party; session: JudgingSession; at: string };
 type PartyStart = Parameters<TastingPartyService["start"]>[0];
@@ -63,6 +70,26 @@ export class PartyJudgingService {
     this.#repo.setGuestRetention(days);
   }
 
+  /** Every party as it is now: a session whose scoring ran out is closed before it is listed. */
+  dashboard() {
+    return this.#db.withTransaction(() => {
+      for (const { id, scoring } of this.#casual.dashboard())
+        if (scoring === "open") this.#context(id);
+      return this.#casual.dashboard();
+    });
+  }
+
+  /** The BJCP judging session that still takes sheets for this keg, or for this off-tap drink. */
+  openSession(beverageId: string, fillId: string | null) {
+    return this.#db.withTransaction(
+      () =>
+        this.#repo
+          .openScoring(beverageId, fillId)
+          .find(({ id }) => this.#context(id).session.scoring === "open")?.id,
+    );
+  }
+
+  /** Starts a casual tasting party, or a BJCP judging session when the snapshot has an entry. */
   start(
     input: PartyStart,
     snapshot: JudgingSnapshot,
@@ -73,20 +100,20 @@ export class PartyJudgingService {
       if (this.#parties.get(input.id)) {
         const party = this.#parties.get(input.id)!;
         if (party.beverageId !== input.beverageId || party.participantVersion !== 2)
-          judgingConflict("Reload the tasting party setup.");
+          judgingConflict("Reload the setup page and try again.");
         return party.id;
       }
-      for (const existing of this.#repo.judgingAfterCasual(input.beverageId, input.fillId)) {
-        if (this.#context(existing.id).session.scoring === "open")
-          judgingConflict("This beverage already has a tasting party with open judging.");
-      }
-      const blind = snapshot.blind && !!snapshot.entry;
+      const judged = !!snapshot.entry;
+      if (judged && this.openSession(input.beverageId, input.fillId))
+        judgingConflict("This drink already has BJCP judging open.");
+      const blind = snapshot.blind && judged;
       const id = this.#casual.start({
         ...input,
         participantVersion: 2,
-        ...(blind
+        casual: !judged,
+        ...(judged
           ? {
-              showBeer: false,
+              showBeer: input.showBeer && !blind,
               showPredictions: false,
               showGroupImmediately: false,
               showStyle: false,
@@ -98,11 +125,11 @@ export class PartyJudgingService {
         partyId: id,
         snapshot: { ...snapshot, evaluatedAt: party.startedAt, blind },
         blind: Number(blind),
-        hostJudging: Number(hostJudging && !!snapshot.entry),
+        hostJudging: Number(hostJudging && judged),
         hostOverrideAt: null,
-        scoring: snapshot.entry ? "open" : "disabled",
+        scoring: judged ? "open" : "disabled",
         scoringClosedAt: null,
-        decision: snapshot.entry ? "pending" : "not_applicable",
+        decision: judged ? "pending" : "not_applicable",
         retentionDays,
         revokedAt: null,
         consensus: null,
@@ -118,6 +145,19 @@ export class PartyJudgingService {
 
   isUnifiedId(id: string) {
     return this.#parties.get(id)?.participantVersion === 2;
+  }
+
+  /** What changes while guests answer, for a host's page to notice that it is behind. */
+  status(id: string): PartyStatus {
+    return this.#db.withTransaction(() => {
+      if (!this.isUnifiedId(id)) return { ...this.#casual.status(id), version: null };
+      const { party, session } = this.#context(id);
+      return {
+        open: !party.endedAt,
+        count: party.totals?.responses ?? this.#parties.count(id),
+        version: session.version,
+      };
+    });
   }
 
   discussionProgress(id: string) {
@@ -227,7 +267,9 @@ export class PartyJudgingService {
 
   #save(context: Context, bump = true) {
     if (!this.#repo.saveSession(context.session, this.#stats(context), bump))
-      judgingConflict("The party changed. Review the current information.");
+      judgingConflict(
+        "Someone changed this first. Review the refreshed information and try again.",
+      );
   }
 
   #hostSheet(context: Context) {
@@ -255,6 +297,8 @@ export class PartyJudgingService {
       round,
       publication,
       casualCount,
+      // Before tastings and judging were separate, a party could have both.
+      hasCasual: session.scoring === "disabled" || !party.endedAt || casualCount > 0,
       identity: mysteryAllowsIdentity && (session.blind ? final : party.showBeer),
       flavor: this.#parties.allowsFlavor(party),
     };
@@ -321,6 +365,7 @@ export class PartyJudgingService {
         participant: p ? { receipt: p.receipt, id: p.id } : null,
         blocked: !!(credential && !p) || !!session.revokedAt,
         casualOpen: !party.endedAt && !session.revokedAt,
+        hasCasual: shown.hasCasual,
         scoring: session.scoring,
         canScore: !session.revokedAt && this.#canScore(context, evaluation),
         evaluation,
@@ -347,7 +392,7 @@ export class PartyJudgingService {
   submitCasual(code: string, identity: SubmitIdentity, fields: Readonly<Record<string, string>>) {
     return this.#db.withTransaction(() => {
       const ctx = this.#byCode(code);
-      const answer = readAnswer(fields, ctx.party.beer ? axes : otherAxes);
+      const answer = readAnswer(vocabulary, fields, ctx.party.beer ? axes : otherAxes);
       const available = () => {
         if (ctx.party.endedAt) judgingConflict("Casual voting has closed. Your draft was kept.");
       };
@@ -505,9 +550,11 @@ export class PartyJudgingService {
       return {
         session: ctx.session,
         party: ctx.party,
+        hasCasual: shown.hasCasual,
         guarded,
         host,
         hostRevision: host ? this.#repo.latest(host.id) : undefined,
+        hostSaves: host ? this.#repo.history(host.id).map(({ submissionId }) => submissionId) : [],
         canHostScore: !!ctx.session.hostJudging && this.#canScore(ctx, host),
         rows,
         participants,
@@ -541,7 +588,13 @@ export class PartyJudgingService {
         : [];
       return {
         open: !votingClosed(ctx.party, ctx.session),
+        casualOpen: !ctx.party.endedAt,
+        hasCasual: shown.hasCasual,
+        /** Nothing is left for the host to decide. */
+        isDecided:
+          (!!ctx.party.decision || shown.casualCount === 0) && ctx.session.decision !== "pending",
         entryNumber: ctx.session.snapshot.entry?.entryNumber,
+        format: ctx.session.snapshot.entry?.format,
         axes: ctx.party.beer ? axes : otherAxes,
         code: ctx.party.code,
         name: shown.identity ? ctx.session.snapshot.name : null,
@@ -640,7 +693,9 @@ export class PartyJudgingService {
 
   #version(ctx: Context, version: number) {
     if (ctx.session.version !== version)
-      judgingConflict("This party changed. Review the refreshed information and try again.");
+      judgingConflict(
+        "Someone changed this first. Review the refreshed information and try again.",
+      );
   }
 
   control(
@@ -803,7 +858,7 @@ export class PartyJudgingService {
               !shown.flavor ||
               shown.mystery
             )
-              judgingConflict("This party is not eligible for Story publication.");
+              judgingConflict("This result is not eligible for Story publication.");
             const prior = this.#repo.publication(party.beverageId);
             if (prior && prior.partyId !== id) {
               this.#repo.bumpVersion(prior.partyId);

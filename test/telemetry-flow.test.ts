@@ -6,7 +6,7 @@ import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import {
   readOpenTelemetryEpochForTap,

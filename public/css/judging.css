@@ -2,7 +2,13 @@
   .judging-form details > summary {
     cursor: pointer;
     min-block-size: 2.75rem;
-    padding-block: var(--space-2);
+    padding-block: var(--space-2-5);
+  }
+
+  /* A closed card is its summary's height, with the same room above and below. */
+  .judging-form > details {
+    margin-block: 0;
+    padding-block: var(--space-1);
   }
 
   .judging-declarations {
@@ -25,17 +31,42 @@
     overflow-wrap: anywhere;
   }
 
+  /* Clear of the focused field's ring above it and of the next field's label. */
+  .judging-form .field__error {
+    margin-block: var(--space-2);
+  }
+
   .judging-form fieldset {
     min-inline-size: 0;
   }
 
+  /* The category's name on the left of its card, and its score on the right. */
   .judging-form fieldset.judging-category {
-    padding: var(--space-3);
+    grid-template-columns: auto minmax(min-content, 1fr);
+    gap: var(--space-2) var(--space-3);
+    align-items: center;
+    padding: var(--space-4);
     border: 1px solid var(--border);
   }
 
-  .judging-category legend {
-    padding-inline: var(--space-2);
+  .judging-category > * {
+    grid-column: 1 / -1;
+  }
+
+  /* A floated legend is laid out inside its fieldset, not across the top border. */
+  .judging-category > legend {
+    float: inline-start;
+    grid-column: 1;
+    margin: 0;
+    font-size: var(--text-title);
+  }
+
+  .judging-category > details {
+    margin-block: 0;
+  }
+
+  .judging-scale {
+    display: contents;
   }
 
   .judging-points button {
@@ -68,6 +99,10 @@
     accent-color: var(--muted);
   }
 
+  .judging-scale > * {
+    grid-column: 1 / -1;
+  }
+
   .judging-scale-heading,
   .judging-scale-endpoints {
     display: flex;
@@ -76,11 +111,28 @@
     gap: var(--space-2);
   }
 
-  .judging-scale-heading {
+  .judging-scale > .judging-scale-heading {
+    grid-row: 1;
+    grid-column: 2;
+    justify-content: end;
     min-block-size: 2.75rem;
   }
 
+  .judging-scale-heading output {
+    /* On a phone a long category name wraps before this breaks inside a word. */
+    overflow-wrap: normal;
+    font-weight: var(--weight-strong);
+    text-align: end;
+  }
+
+  .judging-category[data-unanswered] .judging-scale-heading output {
+    color: var(--muted);
+    font-size: var(--text-small);
+    font-weight: inherit;
+  }
+
   .judging-scale-endpoints {
+    color: var(--muted);
     margin-inline: calc(2.75rem + var(--space-2));
     margin-block-end: var(--space-2);
     font-size: var(--text-small);
@@ -92,17 +144,21 @@
     gap: var(--space-3);
   }
 
+  /* The total and Submit stay at the bottom of the window while the sheet scrolls behind them. */
   .judging-progress {
     position: sticky;
+    z-index: 1;
     inset-block-end: 0;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
     align-items: center;
     justify-content: space-between;
-    padding: var(--space-2);
+    padding: var(--space-3) var(--space-4);
     background: var(--surface);
-    border-block-start: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: 0 calc(-1 * var(--space-2)) var(--space-4) var(--shadow-color);
   }
 
   .judging-form dialog {
@@ -129,6 +185,7 @@
     .judging-print * {
       color: black;
       background: white;
+      border-color: gray;
     }
 
     .judging-print .taste-sheet {
@@ -137,6 +194,7 @@
       padding: 0;
     }
 
+    .judging-print .workspace-banner,
     .judging-no-print {
       display: none;
     }

@@ -33,7 +33,7 @@ import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const origin = Date.parse("2026-11-19T10:00:00.000Z");
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

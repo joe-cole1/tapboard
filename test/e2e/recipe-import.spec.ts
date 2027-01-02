@@ -1,32 +1,20 @@
 import { readFileSync } from "node:fs";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { signIn } from "./helpers.ts";
 
 const BEERXML_PATH = new URL("../fixtures/recipe-files/pale-ale.beerxml.xml", import.meta.url);
 
-async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
-  const context = await browser.newContext({ javaScriptEnabled });
-  const page = await context.newPage();
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
-  return page;
-}
-
 async function newBeverage(page: Page, name: string): Promise<void> {
   await page.goto("/admin/beverages/new");
-  await page.getByRole("textbox", { name: "Name" }).fill(name);
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill(name);
   await page.getByRole("button", { name: "Add beverage" }).click();
   await page.getByRole("link", { name: "Recipe", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Import recipe file" })).toBeVisible();
 }
 
-test("without JavaScript, pasting a BeerXML file imports it into a Custom beverage", async ({
-  browser,
-}) => {
-  const page = await signIn(browser, false);
+test("pasting a BeerXML file imports it into a Custom beverage", async ({ page }) => {
+  await signIn(page);
   await newBeverage(page, "Pasted BeerXML import");
-  await expect(page.getByLabel("Recipe file", { exact: true })).toBeHidden();
   await page
     .getByRole("textbox", { name: "Recipe file contents" })
     .fill(readFileSync(BEERXML_PATH, "utf8"));
@@ -38,10 +26,10 @@ test("without JavaScript, pasting a BeerXML file imports it into a Custom bevera
   await expect(page.getByRole("button", { name: "Import recipe" })).toHaveCount(0);
 });
 
-test("with JavaScript, choosing a file fills the form, and a bad file is refused with a message", async ({
-  browser,
+test("choosing a file fills the form, and a bad file is refused with a message", async ({
+  page,
 }) => {
-  const page = await signIn(browser, true);
+  await signIn(page);
   await newBeverage(page, "Picked BeerXML import");
   await page.getByRole("textbox", { name: "Recipe file contents" }).fill("<RECIPES><RECIPE>");
   await page.getByRole("button", { name: "Import recipe" }).click();

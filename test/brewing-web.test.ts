@@ -1,3 +1,4 @@
+import { publicBootstrap } from "./fixtures/public-bootstrap.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
@@ -8,6 +9,8 @@ import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { defaultTheme } from "./fixtures/display-views.ts";
+import { beverageList, beverageTab } from "./fixtures/beverage-views.ts";
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
@@ -48,19 +51,15 @@ async function taproom(context: TestContext) {
       };
     },
     show: async (...groups: string[]) => {
-      const page = await admin.get("/admin/display/shared");
-      const revision = /bottom-line-form[\s\S]*?name="expectedRevision" value="(\d+)"/u.exec(
-        page,
-      )![1]!;
+      const { bottomLine } = await defaultTheme(admin);
       return admin.post("/admin/display/bottom-line", {
-        expectedRevision: revision,
+        updatedAt: String(bottomLine.revision),
         ...Object.fromEntries(groups.map((group) => [group, "true"])),
       });
     },
     brewing: async (id: string, values: Record<string, string>) => {
-      const page = await admin.get(`/admin/beverages/${id}`);
-      const revision = /name="brewingRevision" value="([^"]*)"/u.exec(page)![1]!;
-      return admin.post(`/admin/beverages/${id}/brewing`, { brewingRevision: revision, ...values });
+      const { revision } = (await beverageTab(admin, id, "info")).brewing;
+      return admin.post(`/admin/beverages/${id}/brewing`, { updatedAt: revision, ...values });
     },
   };
 }
@@ -69,10 +68,12 @@ const ALL = ["showOnDeck", "showConditioning", "showColdCrashing", "showFermenti
 
 void test("batches are chosen by name, several at once, with a mystery among them", async (context) => {
   const { admin, database, line, show, idOf } = await taproom(context);
-  const before = await admin.get("/admin/beverages");
-  for (const name of ["Lager Royale", "Velvet Stout", "Old Ale"]) assert.ok(before.includes(name));
+  const offered = async () =>
+    (await beverageList(admin)).coming!.candidates.map(({ name }) => name).sort();
+  assert.deepEqual(await offered(), ["Lager Royale", "Old Ale", "Velvet Stout"]);
 
-  assert.match(await admin.post("/admin/beverages/brewfather/link", {}), /error=/u);
+  const none = await admin.refused("/admin/beverages/brewfather/link", {});
+  assert.match(none.message, /at least one/u);
   assert.match(
     await admin.post("/admin/beverages/brewfather/link", {
       batch0: "fake-lager",
@@ -83,10 +84,13 @@ void test("batches are chosen by name, several at once, with a mystery among the
     }),
     /notice=3/u,
   );
-  const page = await admin.get("/admin/beverages");
-  assert.match(page, /Ready to keg[\s\S]*Old Ale[\s\S]*Fill a keg/u);
-  assert.match(page, /Lager Royale[\s\S]*Fermenting is switched off on the display/u);
-  assert.ok(!page.includes('value="fake-lager"'), "an added batch isn't offered again");
+  const { brewing, readyToKeg } = (await beverageList(admin)).coming!;
+  assert.deepEqual(readyToKeg, [{ beverageId: idOf("Old Ale"), name: "Old Ale" }]);
+  assert.match(
+    brewing.find(({ name }) => name === "Lager Royale")?.display ?? "",
+    /Fermenting is switched off on the display/u,
+  );
+  assert.deepEqual(await offered(), [], "an added batch isn't offered again");
 
   assert.deepEqual(await line(), { items: [], brewing: [] });
   await show(...ALL);
@@ -140,7 +144,11 @@ void test("hidden, mystery and switched-off batches are nowhere guests can look"
   assert.match(await brewing(idOf("Velvet Stout"), { hidden: "true" }), /notice=/u);
   for (const pattern of [...secret, /Velvet Stout/u])
     assert.doesNotMatch(await publicText(), pattern);
-  assert.match(await admin.get("/admin/beverages"), /Velvet Stout[\s\S]*Hidden from guests/u);
+  assert.match(
+    (await beverageList(admin)).coming!.brewing.find(({ name }) => name === "Velvet Stout")
+      ?.display ?? "",
+    /Hidden from guests/u,
+  );
 
   await brewing(idOf("Velvet Stout"), {});
   assert.match(await publicText(), /Velvet Stout/u);
@@ -161,36 +169,35 @@ void test("hidden, mystery and switched-off batches are nowhere guests can look"
   assert.doesNotMatch(await publicText(), new RegExp(fill!.id, "u"));
 });
 
-void test("an empty line is hidden from the first page load", async (context) => {
+void test("initial dashboard projection leaves the bottom line empty until a stage is enabled", async (context) => {
   const { admin, show, brewing } = await taproom(context);
-  const footer = async () =>
-    /<footer class="on-deck"[^>]*>/u.exec((await admin.request("GET", "/")).body)![0];
-  assert.match(await footer(), / hidden/u);
+  const bottomLine = async () => {
+    const { data } = publicBootstrap((await admin.request("GET", "/")).body);
+    assert.equal(data.page, "dashboard");
+    return data.dashboard.onDeck;
+  };
+  assert.deepEqual(await bottomLine(), { items: [], brewing: [] });
   const created = await admin.post("/admin/beverages/create", {
     name: "Garage Cider",
     beverageType: "cider",
   });
   const id = /beverages\/([0-9a-f-]{36})/u.exec(created)![1]!;
   await brewing(id, { stage: "fermenting", since: daysAgo(3).slice(0, 10) });
-  assert.match(await footer(), / hidden/u);
+  assert.deepEqual(await bottomLine(), { items: [], brewing: [] });
   await show("showFermenting");
-  assert.doesNotMatch(await footer(), / hidden/u);
-  assert.match(
-    (await admin.request("GET", "/")).body,
-    /Fermenting:[\s\S]*Garage Cider[\s\S]*, \d days/u,
-  );
+  const [stage] = (await bottomLine()).brewing;
+  assert.equal(stage?.label, "Fermenting");
+  assert.equal(stage.items[0]?.name, "Garage Cider");
+  assert.match(stage.items[0]?.days ?? "", /^\d days$/u);
 });
 
 void test("an outdated switch or brewing form is refused", async (context) => {
   const { admin, show } = await taproom(context);
   await show(...ALL);
-  const refused = await admin.autosave("/admin/display/bottom-line", {
-    expectedRevision: "1",
+  const refused = await admin.refused("/admin/display/bottom-line", {
+    updatedAt: "1",
     showOnDeck: "false",
   });
   assert.equal(refused.status, 409);
-  assert.match(
-    await admin.get("/admin/display/shared"),
-    /name="showOnDeck"\s+value="true" checked/u,
-  );
+  assert.equal((await defaultTheme(admin)).bottomLine.showOnDeck, true);
 });

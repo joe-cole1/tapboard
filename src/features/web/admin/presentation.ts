@@ -1,4 +1,5 @@
-import { ML_PER_US_FL_OZ } from "../../forecasting/forecast.ts";
+import type { ListFilter } from "../../../shared/web/admin.ts";
+import { ML_PER_US_FL_OZ } from "../../../shared/forecasting/forecast.ts";
 import { calendarDay, zonedParts } from "../../../shared/time-zone.ts";
 
 export function volume(ml: number, unit: string): string {
@@ -118,95 +119,19 @@ export function pourHistoryEntry(
   };
 }
 
-/** A status label, rendered by `views/partials/status-badge.eta`. */
+/** A status label. */
 export interface StatusBadge {
   readonly label: string;
   /** A `badge--*` variant; none for a neutral badge. */
   readonly tone?: string;
-  /** Live save replaces the label with this field of the saved resource. */
-  readonly labelField?: string;
-  /** Live save replaces the tone with this field of the saved resource. */
-  readonly toneField?: string;
 }
 
-/** The top of an Admin page, rendered by `views/partials/page-header.eta`. */
+/** The top of an Admin page. */
 export interface PageHeader {
   readonly title: string;
-  /** Live save replaces the title with this field of the saved resource. */
-  readonly titleField?: string;
-  readonly colourCue?: string;
   readonly badge?: StatusBadge;
   readonly intro?: string;
-  /** A link that ends the intro sentence. */
-  readonly introLink?: { readonly label: string; readonly href: string };
   readonly updated?: { readonly datetime: string; readonly label: string };
-}
-
-/** A linked count, rendered by `views/partials/stat-tiles.eta`. */
-export interface StatTile {
-  readonly label: string;
-  readonly value: string | number;
-  readonly href: string;
-}
-
-export interface PageLink {
-  readonly label: string;
-  readonly href: string;
-}
-
-/** Links between the pages of a list, rendered by `views/partials/pagination.eta`. */
-export interface PageNavigation {
-  readonly label: string;
-  readonly previous: PageLink | null;
-  readonly status: string | null;
-  readonly next: PageLink | null;
-}
-
-/** Previous, "Page n of m" and Next for a numbered list; null when there is nowhere to go. */
-export function numberedPageNavigation(
-  label: string,
-  page: number,
-  pageCount: number,
-  previousHref: string | null,
-  nextHref: string | null,
-): PageNavigation | null {
-  if (previousHref === null && nextHref === null) return null;
-  return {
-    label,
-    previous: previousHref === null ? null : { label: "Previous", href: previousHref },
-    status: `Page ${page} of ${pageCount}`,
-    next: nextHref === null ? null : { label: "Next", href: nextHref },
-  };
-}
-
-/** A form that saves as its fields change, rendered by `views/partials/autosave-attributes.eta`. */
-export interface AutosaveForm {
-  readonly action: string;
-  readonly mode: "blur" | "submit";
-  readonly resource: string;
-  readonly fields: string;
-  readonly statusId?: string;
-}
-
-/** A choice in a list filter; `selected` marks the one the page is showing. */
-export interface FilterOption {
-  readonly value: string;
-  readonly label: string;
-  readonly selected: boolean;
-}
-
-/** A list page's GET filter, rendered by `partials/filter-form`. */
-export interface FilterForm {
-  readonly action: string;
-  readonly label: string;
-  readonly search: { readonly value: string; readonly placeholder: string } | null;
-  readonly selects: readonly {
-    readonly name: string;
-    readonly label: string;
-    readonly options: readonly FilterOption[];
-  }[];
-  /** The unfiltered list, offered only while a search or filter is applied. */
-  readonly clearHref: string | null;
 }
 
 /**
@@ -224,11 +149,14 @@ export function filterForm(input: {
     readonly defaultValue: string;
     readonly options: readonly { readonly value: string; readonly label: string }[];
   }[];
-}): FilterForm {
+  readonly dates?: ListFilter["dates"];
+}): ListFilter {
   const selects = input.selects ?? [];
+  const dates = input.dates ?? [];
   const active =
     (input.search?.value ?? "") !== "" ||
-    selects.some((select) => select.value !== select.defaultValue);
+    selects.some((select) => select.value !== select.defaultValue) ||
+    dates.some(({ value }) => value !== "");
   return {
     action: input.action,
     label: input.label,
@@ -241,6 +169,7 @@ export function filterForm(input: {
         selected: option.value === select.value,
       })),
     })),
+    dates,
     clearHref: active ? input.action : null,
   };
 }

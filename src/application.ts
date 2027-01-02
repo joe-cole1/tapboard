@@ -24,17 +24,13 @@ import {
   type HttpServerOptions,
 } from "./infrastructure/http/server.ts";
 import { Router } from "./infrastructure/http/router.ts";
-import { registerStaticAssets } from "./infrastructure/http/static-assets.ts";
-import {
-  createRenderer,
-  type CreateRendererOptions,
-  type Renderer,
-} from "./infrastructure/rendering/renderer.ts";
+import { registerStaticAssets, registerViteAssets } from "./infrastructure/http/static-assets.ts";
 import { createAuthService } from "./features/auth/service.ts";
 import { createActivityService } from "./features/activity/index.ts";
 import { SystemService } from "./features/system/index.ts";
 import { createSecretsService } from "./features/secrets/service.ts";
 import { createKegService } from "./features/kegs/service.ts";
+import { AdminIdempotency } from "./features/admin-api/idempotency.ts";
 import { registerKegRoutes } from "./features/kegs/routes.ts";
 import { createBeverageService, type BeverageService } from "./features/beverages/service.ts";
 import { BrewingService } from "./features/beverages/brewing-service.ts";
@@ -92,9 +88,10 @@ import {
 import { LiveUpdateService, observeCommittedCalls } from "./features/live/index.ts";
 import { ConnectionService } from "./features/connectors/service.ts";
 import { startConnectivityMonitor } from "./features/dashboard/connectivity-monitor.ts";
+import { createPublicShell } from "./features/web/shell.ts";
 import { registerWebRoutes } from "./features/web/index.ts";
-import { createLogger, type Logger } from "./shared/logging.ts";
-import { reportFailure } from "./shared/diagnostics.ts";
+import { createLogger, type Logger } from "./infrastructure/logging.ts";
+import { reportFailure } from "./infrastructure/diagnostics.ts";
 import { ApplicationError } from "./shared/errors.ts";
 import { createEventEnvelope } from "./features/events/envelope.ts";
 import type { EventEnvelope, EventIdentifiers } from "./features/events/types.ts";
@@ -135,7 +132,6 @@ import type { WorkspaceRuntimeHooks } from "./features/simulation/runtime-types.
 
 type ApplicationState = "new" | "starting" | "ready" | "stopping" | "stopped" | "failed";
 type DatabaseOpener = (path: string) => DatabaseConnection;
-type RendererFactory = (options?: CreateRendererOptions) => Renderer;
 
 export interface OutboundRuntimeFactoryOptions {
   readonly database: DatabaseExecutor;
@@ -261,6 +257,12 @@ export function createDefaultOutboundRuntime(
     input: Omit<OutboundTransportSendInput, "envelope">,
   ): WebhookDestination => ({
     endpoint: input.endpoint ?? "",
+    ...(input.version.config.transport === "webhook"
+      ? {
+          method: input.version.config.webhookMethod,
+          pathTemplate: input.version.config.pathTemplate,
+        }
+      : {}),
     headers: input.headers,
     payloadFormat: input.payloadFormat ?? "standard",
     allowPrivateNetwork: input.allowPrivateNetwork === true,
@@ -361,7 +363,6 @@ export interface CreateApplicationOptions {
   readonly configOptions?: LoadConfigOptions;
   readonly logger?: Logger;
   readonly openDatabase?: DatabaseOpener;
-  readonly createRenderer?: RendererFactory;
   readonly createHttpServer?: HttpServerFactory;
   /** Inject a fake outbound runtime for deterministic tests/E2E. */
   readonly createOutboundRuntime?: OutboundRuntimeFactory;
@@ -378,7 +379,6 @@ export interface Application {
   stop(): Promise<void>;
   address(): HttpServerAddress | undefined;
   isReady(): boolean;
-  renderer(): Renderer | undefined;
 }
 
 class FoundationApplication implements Application {
@@ -386,7 +386,6 @@ class FoundationApplication implements Application {
   readonly #config: ApplicationConfig;
   readonly #logger: Logger;
   readonly #openDatabase: DatabaseOpener;
-  readonly #createRenderer: RendererFactory;
   readonly #createHttpServer: HttpServerFactory;
   readonly #createOutboundRuntime: OutboundRuntimeFactory;
   readonly #outboundTransportRouter: OutboundTransportRouter | undefined;
@@ -394,7 +393,6 @@ class FoundationApplication implements Application {
   readonly #mqttListenMs: number | undefined;
   #state: ApplicationState = "new";
   #database: DatabaseConnection | undefined;
-  #renderer: Renderer | undefined;
   #httpServer: HttpServerLifecycle | undefined;
   #beverageService: BeverageService | undefined;
   #detectorService: DetectorService | undefined;
@@ -415,7 +413,6 @@ class FoundationApplication implements Application {
     this.#config = options.config ?? loadConfig(options.configOptions);
     this.#logger = options.logger ?? createLogger();
     this.#openDatabase = options.openDatabase ?? openDatabase;
-    this.#createRenderer = options.createRenderer ?? createRenderer;
     this.#createHttpServer =
       options.createHttpServer ?? ((serverOptions) => new HttpServer(serverOptions));
     this.#createOutboundRuntime = options.createOutboundRuntime ?? createDefaultOutboundRuntime;
@@ -442,7 +439,6 @@ class FoundationApplication implements Application {
     try {
       await mkdir(dirname(this.#config.databasePath), { recursive: true });
       this.#database = this.#openDatabase(this.#config.databasePath);
-      this.#renderer = this.#createRenderer();
 
       const authService =
         this.#workspaceHooks.authService ??
@@ -672,13 +668,18 @@ class FoundationApplication implements Application {
           liveUpdates.publish({ name: "fill.updated", tapId: tap.id });
         }
       };
+      const afterCommit = this.#database.afterCommit.bind(this.#database);
+      const observeDatabaseWrites = <T extends object>(
+        service: T,
+        observers: Parameters<typeof observeCommittedCalls<T>>[1],
+      ): T => observeCommittedCalls(service, observers, afterCommit);
       const rawKegService = createKegService(this.#database, {
         onKegCorrection: (database, event) => {
           rawDetectorService.onKegCorrection(database, event);
           healthService.onKegCorrection(database, event);
         },
       });
-      const kegService = observeCommittedCalls(rawKegService, {
+      const kegService = observeDatabaseWrites(rawKegService, {
         createKeg: () => publishAllTaps("fill.updated"),
         updateKeg: () => publishAllTaps("fill.updated"),
         deleteKeg: () => {
@@ -713,7 +714,7 @@ class FoundationApplication implements Application {
         },
       });
       this.#beverageService = rawBeverageService;
-      const beverageService = observeCommittedCalls(rawBeverageService, {
+      const beverageService = observeDatabaseWrites(rawBeverageService, {
         createCustomBeverage: () => publishAllTaps("fill.updated"),
         linkBrewfatherCandidate: () => {
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
@@ -803,8 +804,10 @@ class FoundationApplication implements Application {
           liveUpdates.publish({ name: "integration_status.updated", target: "header" });
         },
       });
-      const tapService = observeCommittedCalls(rawTapService, {
+      const tapService = observeDatabaseWrites(rawTapService, {
         createTap: () => publishAllTaps("tap.updated"),
+        moveInDisplayOrder: () => liveUpdates.publish({ name: "display.updated", target: "cards" }),
+        resetDisplayOrder: () => liveUpdates.publish({ name: "display.updated", target: "cards" }),
         updateTap: () => {
           publishAllTaps("tap.updated");
           publishTapWars();
@@ -910,7 +913,7 @@ class FoundationApplication implements Application {
           outboundService.admit(database, event);
         },
       });
-      const fillService = observeCommittedCalls(rawFillService, {
+      const fillService = observeDatabaseWrites(rawFillService, {
         setFeatured: (_result, args) => {
           const fillId = args[0];
           if (typeof fillId !== "string") return;
@@ -1108,12 +1111,9 @@ class FoundationApplication implements Application {
           liveUpdates.publish({ name: "display.updated", target: "cards" }),
         updateBottomLineSettings: () =>
           liveUpdates.publish({ name: "ondeck.updated", target: "ondeck" }),
-        setTapCardOverride: (_result, args) => {
-          if (typeof args[0] === "string")
-            liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
-        },
-        clearTapCardOverride: (result, args) => {
-          if (result === true && typeof args[0] === "string")
+        autosaveTapCardOverride: (result, args) => {
+          const { changed } = result as { readonly changed: boolean };
+          if (changed && typeof args[0] === "string")
             liveUpdates.publish({ name: "tap.updated", tapId: args[0] });
         },
       });
@@ -1259,15 +1259,26 @@ class FoundationApplication implements Application {
       router.get("/healthz", readinessHandler);
       router.register("HEAD", "/healthz", readinessHandler);
 
-      registerKegRoutes({ router, kegService, authService });
-      registerBeverageRoutes({ router, beverageService, authService, logger: this.#logger });
+      const idempotency = new AdminIdempotency(
+        this.#database,
+        this.#workspaceHooks.simulation ? "simulation" : "live",
+      );
+      registerKegRoutes({ router, kegService, authService, idempotency });
+      registerBeverageRoutes({
+        router,
+        beverageService,
+        authService,
+        idempotency,
+        logger: this.#logger,
+      });
       registerFillRoutes({
         router,
         fillService,
         authService,
+        idempotency,
         showOnDeck: () => displayService.getBottomLineSettings().showOnDeck,
       });
-      registerTapRoutes({ router, tapService, authService, storyService });
+      registerTapRoutes({ router, tapService, authService, storyService, idempotency });
       registerHealthRoutes({ router, healthService, authService });
       registerTelemetryRoutes({ router, telemetryService, detectorService, authService });
       registerSignalRoutes({ router, signalService });
@@ -1280,7 +1291,19 @@ class FoundationApplication implements Application {
         kegService,
       });
       registerForecastRoutes({ router, forecastService, authService });
+      const clientBuild = registerViteAssets(
+        router,
+        fileURLToPath(new URL("../dist/client/", import.meta.url)),
+        this.#config.requireClientBuild === true,
+      );
+      const publicShell = createPublicShell(
+        clientBuild,
+        this.#config.viteDev === true,
+        this.#workspaceHooks.simulation === true,
+      );
       registerWebRoutes({
+        publicShell,
+        idempotency,
         judgingService: new JudgingService(this.#database),
         partyJudgingService,
         tastingService,
@@ -1294,7 +1317,6 @@ class FoundationApplication implements Application {
           };
         }),
         router,
-        renderer: this.#renderer,
         logger: this.#logger,
         ...(this.#config.canonicalExternalOrigin === undefined
           ? {}
@@ -1340,6 +1362,7 @@ class FoundationApplication implements Application {
         tastingPartyService,
         partyJudgingService,
         authService,
+        idempotency,
         beverageService,
         kegService,
         fillService,
@@ -1405,30 +1428,10 @@ class FoundationApplication implements Application {
           { kind: "css", file: "judging.css", path: "css/judging.css" },
           { kind: "css", file: "dashboard.css", path: "css/dashboard.css" },
           { kind: "css", file: "admin.css", path: "css/admin.css" },
+          { kind: "css", file: "admin-console.css", path: "css/admin-console.css" },
           { kind: "svg", file: "favicon.svg", path: "img/favicon.svg" },
           { kind: "js", file: "preference-bootstrap.js", path: "js/preference-bootstrap.js" },
-          { kind: "js", file: "display-preferences.js", path: "js/display-preferences.js" },
-          { kind: "js", file: "dirty-targets.js", path: "js/dirty-targets.js" },
-          { kind: "js", file: "sse.js", path: "js/sse.js" },
-          { kind: "js", file: "dashboard.js", path: "js/dashboard.js" },
-          { kind: "js", file: "tap-wars-banner.js", path: "js/tap-wars-banner.js" },
-          { kind: "js", file: "vessel-renderer.js", path: "js/vessel-renderer.js" },
-          { kind: "js", file: "vessel-fill.js", path: "js/vessel-fill.js" },
-          { kind: "js", file: "story.js", path: "js/story.js" },
-          { kind: "js", file: "admin-display.js", path: "js/admin-display.js" },
-          { kind: "js", file: "admin-preview.js", path: "js/admin-preview.js" },
-          { kind: "js", file: "admin-shell.js", path: "js/admin-shell.js" },
-          { kind: "js", file: "admin-autosave.js", path: "js/admin-autosave.js" },
-          { kind: "js", file: "admin-colour-picker.js", path: "js/admin-colour-picker.js" },
-          { kind: "js", file: "tasting.js", path: "js/tasting.js" },
-          { kind: "js", file: "tasting-party.js", path: "js/tasting-party.js" },
-          { kind: "js", file: "judging.js", path: "js/judging.js" },
-          { kind: "js", file: "judging-party.js", path: "js/judging-party.js" },
-          { kind: "js", file: "judging-print.js", path: "js/judging-print.js" },
-          { kind: "js", file: "admin-tap-wars.js", path: "js/admin-tap-wars.js" },
-          { kind: "js", file: "simulator.js", path: "js/simulator.js" },
-          { kind: "js", file: "weigh.js", path: "js/weigh.js" },
-          { kind: "js", file: "workspace.js", path: "js/workspace.js" },
+          { kind: "js", file: "public-reload.js", path: "js/public-reload.js" },
           { kind: "font", file: "outfit-6c18d579.woff2", path: "fonts/outfit-6c18d579.woff2" },
           { kind: "font", file: "inter-3100e775.woff2", path: "fonts/inter-3100e775.woff2" },
           { kind: "font", file: "roboto-1404ca34.woff2", path: "fonts/roboto-1404ca34.woff2" },
@@ -1462,6 +1465,7 @@ class FoundationApplication implements Application {
         router,
         logger: this.#logger,
         shutdownGraceMs: this.#config.shutdownGraceMs,
+        viteDev: this.#config.viteDev === true,
       });
       const address = await this.#httpServer.start(this.#config.host, this.#config.port);
       if (this.#stopRequested) {
@@ -1532,10 +1536,6 @@ class FoundationApplication implements Application {
     return this.#state === "ready" && this.#database?.isOpen === true;
   }
 
-  renderer(): Renderer | undefined {
-    return this.#renderer;
-  }
-
   async #disposeResources(): Promise<{ readonly error: unknown } | undefined> {
     // Relinquish ownership before calling any disposer, including one that
     // throws. Every acquired resource gets one attempt in dependency order.
@@ -1561,7 +1561,6 @@ class FoundationApplication implements Application {
     this.#detectorService = undefined;
     this.#httpServer = undefined;
     this.#database = undefined;
-    this.#renderer = undefined;
     let failure: { readonly error: unknown } | undefined;
     const recordFailure = (resource: string, error: unknown): void => {
       failure ??= { error };

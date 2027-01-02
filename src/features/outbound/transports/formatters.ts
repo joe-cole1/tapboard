@@ -1,4 +1,4 @@
-import { canonicalizeJson } from "../../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../../infrastructure/canonical-json.ts";
 import { serializeEventEnvelope } from "../../events/envelope.ts";
 import type {
   EventData,
@@ -28,7 +28,7 @@ import type { EventEnvelopeInput } from "../transport-types.ts";
 
 const MAX_DISCORD_CONTENT_BYTES = 1_000;
 
-function parseEnvelope(input: EventEnvelopeInput): EventEnvelope {
+export function parseEnvelope(input: EventEnvelopeInput): EventEnvelope {
   if (typeof input !== "string") return input;
   let parsed: unknown;
   try {
@@ -200,7 +200,7 @@ function eventSummary({ event_type: type, data }: EventEnvelope): string {
   return `${summaryTitle(type)}: ${summaryDetails(type, data)}`;
 }
 
-function eventNames(
+export function eventNames(
   { identifiers }: EventEnvelope,
   resolver: MessageNamesResolver | undefined,
   showMystery: boolean,

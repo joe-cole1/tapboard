@@ -8,14 +8,15 @@ import { createAuthService } from "../src/features/auth/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createDisplaySettingsService } from "../src/features/display/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
-import { ML_PER_US_FL_OZ } from "../src/features/forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../src/shared/forecasting/forecast.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { insertCompletedPourIdempotently } from "../src/features/telemetry/repositories/detector.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { ADMIN_SESSION_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
+import type { FilledKegView, PourHistoryView } from "../src/shared/web/admin-keg-room.ts";
 
 const ORIGIN = "http://tapboard.test";
 const POUR_COUNT = 30;
@@ -98,55 +99,52 @@ async function fixture(context: TestContext) {
     cookie: session,
     database,
     fillPath: `/admin/keg-room/fills/${fill.id}`,
+    viewPath: `/api/admin/fills/${fill.id}/view`,
     newestFirst: completedAt.toReversed(),
   };
 }
-
-function pourSection(html: string): string {
-  const start = html.indexOf('id="pour-history"');
-  assert.notEqual(start, -1, "the Filled Keg page has a pour history section");
-  return html.slice(start, html.indexOf("</section>", start));
-}
-
-const datetimes = (section: string) =>
-  [...section.matchAll(/<time datetime="([^"]+)"/gu)].map((match) => match[1]);
-const olderHref = (section: string) =>
-  /href="([^"]+)">Older pours</u.exec(section)?.[1]?.replaceAll("&amp;", "&");
 
 void test("the Filled Keg page pages through every pour, newest first, in readable form", async (context) => {
   const f = await fixture(context);
   const get = (path: string) =>
     fetch(`${f.base}${path}`, { headers: { cookie: f.cookie }, redirect: "manual" });
+  const pours = async (query = ""): Promise<PourHistoryView> => {
+    const response = await get(`${f.viewPath}${query}`);
+    assert.equal(response.status, 200);
+    return ((await response.json()) as FilledKegView).pours;
+  };
+  const times = ({ entries }: PourHistoryView) => entries.map(({ completedAt }) => completedAt);
 
   const unauthenticated = await fetch(`${f.base}${f.fillPath}`, { redirect: "manual" });
   assert.equal(unauthenticated.status, 303);
+  assert.equal((await fetch(`${f.base}${f.viewPath}`)).status, 401);
+  assert.equal((await get(f.fillPath)).status, 200);
 
-  const first = await get(f.fillPath);
-  assert.equal(first.status, 200);
-  const firstSection = pourSection(await first.text());
-  const firstTimes = datetimes(firstSection);
-  assert.equal(firstTimes.length, 25);
-  assert.match(firstSection, /12\.0 fl oz/u);
-  assert.match(firstSection, /Aug 1, 2026, 12:29 PM UTC/u);
-  // Visible text carries no ISO timestamps or gallon volumes; ISO stays in datetime.
-  const visible = firstSection.replace(/<[^>]*>/gu, " ");
-  assert.doesNotMatch(visible, /\d{4}-\d{2}-\d{2}T/u);
-  assert.doesNotMatch(visible, /gal\b/u);
+  // admin-keg-room.spec.ts reads the section, and the links between its pages, in the browser.
+  const first = await pours();
+  assert.equal(first.available, true);
+  assert.equal(first.isFirstPage, true);
+  assert.equal(first.cursorRejected, false);
+  assert.equal(first.entries.length, 25);
+  assert.equal(first.entries[0]!.volumeLabel, "12.0 fl oz");
+  assert.equal(first.entries[0]!.absoluteLabel, "Aug 1, 2026, 12:29 PM UTC");
+  // The labels carry no ISO timestamps or gallon volumes; ISO stays in the machine value.
+  for (const { completedAt, ...labels } of first.entries) {
+    assert.match(completedAt, /^\d{4}-\d{2}-\d{2}T/u);
+    assert.doesNotMatch(JSON.stringify(labels), /\d{4}-\d{2}-\d{2}T|gal\b/u);
+  }
 
-  const next = olderHref(firstSection);
-  assert.ok(next, "a full first page links to older pours");
-  const second = await get(next);
-  assert.equal(second.status, 200);
-  const secondSection = pourSection(await second.text());
-  assert.equal(olderHref(secondSection), undefined);
-  assert.match(secondSection, /Newest pours/u);
-  assert.deepEqual([...firstTimes, ...datetimes(secondSection)], f.newestFirst);
+  assert.ok(first.olderHref, "a full first page links to older pours");
+  const older = new URL(first.olderHref, ORIGIN);
+  assert.deepEqual([older.pathname, older.hash], [f.fillPath, "#pour-history"]);
+  const second = await pours(older.search);
+  assert.equal(second.olderHref, null);
+  assert.equal(second.isFirstPage, false);
+  assert.deepEqual([...times(first), ...times(second)], f.newestFirst);
 
-  const invalid = await get(`${f.fillPath}?pours=not-a-cursor`);
-  assert.equal(invalid.status, 200);
-  const invalidSection = pourSection(await invalid.text());
-  assert.match(invalidSection, /no longer valid/u);
-  assert.deepEqual(datetimes(invalidSection), firstTimes);
+  const invalid = await pours("?pours=not-a-cursor");
+  assert.equal(invalid.cursorRejected, true);
+  assert.deepEqual(times(invalid), times(first));
 
   const display = createDisplaySettingsService(f.database);
   const current = display.getSettings();
@@ -161,7 +159,7 @@ void test("the Filled Keg page pages through every pour, newest first, in readab
     timeZone: current.timeZone,
     expectedRevision: current.revision,
   });
-  const metricSection = pourSection(await (await get(f.fillPath)).text());
-  assert.match(metricSection, /355 mL/u);
-  assert.doesNotMatch(metricSection, /fl oz/u);
+  const metric = JSON.stringify(await pours());
+  assert.match(metric, /355 mL/u);
+  assert.doesNotMatch(metric, /fl oz/u);
 });

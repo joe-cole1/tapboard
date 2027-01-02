@@ -1,0 +1,786 @@
+import { useRef } from "preact/hooks";
+import type { TapDetailView } from "../../src/shared/web/admin-taps.ts";
+import { TapCard } from "../shared/components/TapCard.tsx";
+import {
+  ActionForm,
+  Badge,
+  danger,
+  Field,
+  secondary,
+  Breadcrumb,
+  AdminLink,
+  Toggle,
+  useAction,
+  type FormBindings,
+} from "./forms.tsx";
+import { Choice } from "../shared/components/Choice.tsx";
+import { ActivityTable, Blockers, Confirmation, Copy, Tabs } from "./parts.tsx";
+import { TapSetupFields } from "./TapForms.tsx";
+import { TapSources } from "./TapSources.tsx";
+
+const TAPS = { label: "Taps", href: "/admin/taps" };
+
+type DetailProps<Tab extends TapDetailView["tab"]> = FormBindings & {
+  view: Extract<TapDetailView, { tab: Tab }>;
+  base: string;
+  action: string;
+};
+
+export function TapDetail({ view, ...bindings }: FormBindings & { view: TapDetailView }) {
+  const { identity } = view.tap;
+  const base = `/admin/taps/${encodeURIComponent(identity.id)}`;
+  const action = `/api${base}/actions`;
+  const title =
+    view.tab === "card"
+      ? view.header.title
+      : (view.tabs.items.find(({ current }) => current)?.label ?? view.header.title);
+  return (
+    <>
+      <Breadcrumb title={title} parents={[TAPS, ...(view.breadcrumbParents ?? [])]} />
+      <header class="page-header">
+        <h1 data-tap-view>{view.header.title}</h1>
+        <Badge badge={view.header.badge} />
+      </header>
+      <Tabs tabs={view.tabs} />
+      {identity.levelPaused && (
+        <p class="warning">
+          This Tap's scale is being checked, so its level is paused.{" "}
+          <AdminLink href={base + "/scale"}>Finish the check</AdminLink>.
+        </p>
+      )}
+      {view.tab === "card" ? (
+        <CardTab view={view} base={base} action={action} {...bindings} />
+      ) : view.tab === "identity" ? (
+        <Identity view={view} base={base} action={action} {...bindings} />
+      ) : view.tab === "sensors" ? (
+        <Sensors view={view} base={base} action={action} {...bindings} />
+      ) : view.tab === "maintenance" ? (
+        <Maintenance view={view} base={base} action={action} {...bindings} />
+      ) : (
+        <History view={view} base={base} action={action} {...bindings} />
+      )}
+    </>
+  );
+}
+
+function CardTab({ view, base, action, ...bindings }: DetailProps<"card">) {
+  const { tap, taste } = view;
+  const { assignment, cardMetrics, displayDefaults, identity, publicPreview } = tap;
+  const switches = useRef<Record<string, HTMLButtonElement>>({});
+  const reset = useRef<string | undefined>(undefined);
+  const status = useAction({
+    ...bindings,
+    async saved(reply) {
+      await bindings.saved({ ...reply, path: base });
+      if (reset.current) switches.current[reset.current]?.focus();
+    },
+  });
+  return (
+    <>
+      <section aria-labelledby="public-preview-heading">
+        <div class="cluster">
+          <h2 id="public-preview-heading">Public preview</h2>
+          {taste && (
+            <AdminLink class={secondary} href={taste.href}>
+              {taste.label}
+            </AdminLink>
+          )}
+        </div>
+        <div data-tap-preview>
+          {publicPreview && displayDefaults ? (
+            <div
+              class="display-preview tap-public-preview__frame"
+              data-display-preview
+              data-preview-theme={displayDefaults.theme}
+              data-preview-accent={displayDefaults.accent}
+              data-preview-font={displayDefaults.font}
+              data-preview-unit-system={displayDefaults.unitSystem}
+              data-preview-show-serving-temperature={String(displayDefaults.showServingTemperature)}
+            >
+              <TapCard tap={publicPreview} display={displayDefaults} />
+            </div>
+          ) : (
+            <p class="muted">
+              Guests see no card for this Tap. It needs a Filled Keg and must be shown on the
+              display.
+            </p>
+          )}
+        </div>
+      </section>
+      <section aria-labelledby="public-card-heading">
+        <h2 id="public-card-heading">On the public card</h2>
+        {cardMetrics.length > 0 ? (
+          <>
+            <p class="muted">
+              Each switch saves at once. A value you change here stops following{" "}
+              <AdminLink href="/admin/display/shared">Display Studio › Default theme</AdminLink>{" "}
+              until you reset it.
+            </p>
+            <ul class="tap-card-metrics" aria-labelledby="public-card-heading">
+              {cardMetrics.map((metric) => (
+                <li class="cluster" key={metric.field}>
+                  <button
+                    type="button"
+                    class="switch"
+                    role="switch"
+                    aria-checked={metric.shown}
+                    aria-disabled={status.pending}
+                    ref={(node) => {
+                      if (node) switches.current[metric.field] = node;
+                    }}
+                    onClick={() => {
+                      reset.current = undefined;
+                      void status.submit(action + "/display", {
+                        updatedAt: identity.updatedAt,
+                        [metric.field]: metric.shown ? "hide" : "show",
+                      });
+                    }}
+                  >
+                    <span class="switch__control" aria-hidden="true" />
+                    <span>
+                      {metric.label}{" "}
+                      <small>{metric.overridden ? "This Tap only" : "Display default"}</small>
+                    </span>
+                  </button>
+                  {metric.overridden && (
+                    <button
+                      type="button"
+                      class={secondary}
+                      disabled={status.pending}
+                      aria-label={`Reset ${metric.label} to Display default`}
+                      onClick={() => {
+                        reset.current = metric.field;
+                        void status.submit(action + "/display", {
+                          updatedAt: identity.updatedAt,
+                          [metric.field]: "inherit",
+                        });
+                      }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {status.error && (
+              <p class="error" role="alert">
+                {status.error}
+              </p>
+            )}
+            <output id="card-metrics-status" class="autosave-status" aria-live="polite">
+              {status.notice ? "Saved" : ""}
+            </output>
+          </>
+        ) : (
+          <p class="muted">These settings are unavailable right now.</p>
+        )}
+      </section>
+      <section aria-labelledby="mystery-heading">
+        <h2 id="mystery-heading">Mystery Tap</h2>
+        {assignment.mystery ? (
+          <>
+            <p class="muted">
+              A Mystery Tap hides the Tap and beverage names. Guests see only the fields you reveal.
+            </p>
+            <ActionForm
+              {...bindings}
+              key={assignment.active?.fillId}
+              action={action + "/mystery"}
+              label="Save Mystery settings"
+              submitClass={secondary}
+              fields={{ updatedAt: identity.updatedAt, current: assignment.active?.fillId ?? "" }}
+              autosave
+            >
+              <Toggle name="enabled" checked={assignment.mystery.enabled}>
+                Mystery Tap
+              </Toggle>
+              <fieldset class="fieldset">
+                <legend>Reveal to guests</legend>
+                <div class="auto-grid auto-grid--xs">
+                  {assignment.revealSwitches.map((field) => (
+                    <Toggle key={field.name} name={field.name} checked={field.checked}>
+                      {field.label}
+                    </Toggle>
+                  ))}
+                </div>
+              </fieldset>
+            </ActionForm>
+          </>
+        ) : (
+          <p class="muted">Put a Filled Keg on this Tap to make it a Mystery Tap.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
+function KegLink({
+  keg,
+}: {
+  keg: { kegId: string | null; kegNumber: number | null; kegLabel: string | null };
+}) {
+  return keg.kegId ? (
+    <AdminLink href={`/admin/keg-room/kegs/${keg.kegId}`}>
+      Keg {keg.kegNumber}
+      {keg.kegLabel && ` — ${keg.kegLabel}`}
+    </AdminLink>
+  ) : (
+    <>—</>
+  );
+}
+
+function Identity({ view, base, action, ...bindings }: DetailProps<"identity">) {
+  const { tap } = view;
+  const { assignment, blockers, configuration, identity, lifecycle } = tap;
+  const active = assignment.active;
+  const fields = { updatedAt: identity.updatedAt, current: active?.fillId ?? "" };
+  const lifecycleForm = (method: "retire" | "delete") => {
+    const label = method === "retire" ? "Retire Tap" : "Delete Tap";
+    if (blockers[method].length > 0) return <Blockers items={blockers[method]} />;
+    const form = (
+      <ActionForm
+        {...bindings}
+        action={action + "/" + method}
+        fields={fields}
+        label={label}
+        submitClass={danger}
+      >
+        {method === "delete" && (
+          <Confirmation name="confirmation" value={identity.confirmationLabel} />
+        )}
+        <Field label="Reason">
+          <input name="reason" maxLength={255} />
+        </Field>
+      </ActionForm>
+    );
+    return method === "retire" ? (
+      <details class="disclosure">
+        <summary>{label}</summary>
+        {form}
+      </details>
+    ) : (
+      form
+    );
+  };
+  return (
+    <>
+      <section aria-labelledby="tap-identity-heading">
+        <h2 id="tap-identity-heading">Identity</h2>
+        <dl class="key-value-list">
+          <div>
+            <dt>First used</dt>
+            <dd>{lifecycle.firstUsedAtLabel}</dd>
+          </div>
+          <div>
+            <dt>Last updated</dt>
+            <dd>
+              <time dateTime={identity.updatedAt}>{identity.updatedAtLabel}</time>
+            </dd>
+          </div>
+        </dl>
+        <ActionForm
+          {...bindings}
+          action={action + "/update"}
+          fields={{ updatedAt: identity.updatedAt }}
+          label="Save name"
+          submitClass={secondary}
+          autosave
+        >
+          <Field label="Tap name">
+            <input name="name" maxLength={120} defaultValue={identity.name ?? ""} />
+          </Field>
+        </ActionForm>
+        {lifecycle.isRetired ? (
+          <p class="muted">
+            Retired Taps keep their number and history, so the number can't change.
+          </p>
+        ) : (
+          <ActionForm
+            {...bindings}
+            action={action + "/update"}
+            fields={fields}
+            label="Save Tap details"
+            submitClass={secondary}
+            autosave
+            acknowledge="acknowledgeTelemetryEndpointImpact"
+          >
+            <TapSetupFields
+              units={configuration.units}
+              configuration={configuration}
+              number={identity.tapNumber}
+              enabled={lifecycle.enabled}
+            />
+            <Toggle name="acknowledgeTelemetryEndpointImpact">
+              I'll update my devices if I change the number. They send readings to{" "}
+              <code class="code-text">/api/v1/telemetry/taps/{"{tapNumber}"}</code>.
+            </Toggle>
+          </ActionForm>
+        )}
+      </section>
+      <section id="assignment" aria-labelledby="assignment-heading">
+        <div class="cluster">
+          <h2 id="assignment-heading">Filled Keg</h2>
+          {assignment.actions.map((link) => (
+            <AdminLink key={link.href} class={secondary} href={link.href}>
+              {link.label}
+            </AdminLink>
+          ))}
+        </div>
+        {active ? (
+          <>
+            <table class="table">
+              <caption class="sr-only">The Filled Keg on this Tap</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Detail</th>
+                  <th scope="col">Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Beverage</th>
+                  <td>
+                    <AdminLink href={`/admin/keg-room/fills/${active.fillId}`}>
+                      {active.beverageName}
+                    </AdminLink>
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Keg</th>
+                  <td>
+                    <KegLink keg={active} />
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">On tap since</th>
+                  <td>{active.assignedAtLabel}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="tap-assignment-actions">
+              {tap.moveTargets.length > 0 && (
+                <ActionForm
+                  {...bindings}
+                  action={action + "/move"}
+                  fields={fields}
+                  label="Move"
+                  class="form tap-assignment-action"
+                  submitClass={secondary}
+                >
+                  <Field
+                    label="Move to another Tap"
+                    help="The Filled Keg keeps its pours and history."
+                  >
+                    <select name="targetTapId" required>
+                      {tap.moveTargets.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          Tap {item.tapNumber}
+                          {item.name && ` — ${item.name}`}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </ActionForm>
+              )}
+              <ActionForm
+                {...bindings}
+                action={action + "/unassign"}
+                fields={fields}
+                label="Take off tap"
+                class="form tap-assignment-action"
+                submitClass={secondary}
+              >
+                <p class="muted">Returns the Filled Keg to the Keg Room as Available.</p>
+              </ActionForm>
+              <details class="disclosure">
+                <summary>Kick keg</summary>
+                <ActionForm
+                  {...bindings}
+                  saved={(reply) => bindings.saved({ ...reply, path: base + "/identity" })}
+                  action={`/api${base}/swap`}
+                  fields={{ current: active.fillId, next: "none" }}
+                  label="Kick keg"
+                  submitClass={danger}
+                >
+                  <Toggle name="confirmKick" required>
+                    Kick this keg for good.
+                  </Toggle>
+                </ActionForm>
+              </details>
+            </div>
+          </>
+        ) : lifecycle.isRetired ? (
+          <p class="muted">A retired Tap can't pour another Filled Keg.</p>
+        ) : tap.assignableFills.length === 0 ? (
+          <p class="muted">
+            No Filled Keg is available.{" "}
+            <AdminLink href="/admin/keg-room/fills/new">Add Filled Keg</AdminLink>.
+          </p>
+        ) : (
+          <ActionForm
+            {...bindings}
+            action={action + "/assign"}
+            fields={fields}
+            label="Put on this Tap"
+          >
+            <Field label="Filled Keg">
+              <select name="fillId" required>
+                <option value="">Choose a Filled Keg</option>
+                {tap.assignableFills.map((fill) => (
+                  <option key={fill.id} value={fill.id}>
+                    {fill.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Toggle name="mystery">Keep it a mystery</Toggle>
+            <p class="muted">
+              Guests see “Mystery Tap” instead of the beer from the start. A Filled Keg marked
+              “mystery” stays one either way.
+            </p>
+          </ActionForm>
+        )}
+      </section>
+      {!lifecycle.isRetired && (
+        <section id="lifecycle">
+          <h2>Retire Tap</h2>
+          <p>
+            A retired Tap leaves the public display and keeps its number and history. Retiring can't
+            be undone.
+          </p>
+          {lifecycleForm("retire")}
+        </section>
+      )}
+      <section class="card card--danger">
+        <h2>Delete Tap</h2>
+        <p>Only a Tap that never poured can be deleted. Retire a Tap that has.</p>
+        {tap.deletionImpact ? (
+          lifecycleForm("delete")
+        ) : (
+          <p class="muted">
+            Deleting is unavailable right now.{" "}
+            <a href={base + "/identity"} target="_top">
+              Try again
+            </a>
+            .
+          </p>
+        )}
+      </section>
+      {!lifecycle.isRetired && (
+        <section>
+          <h2>Phone tag</h2>
+          <p>Write this address on an NFC tag with a tag app. Guests see this Tap's Story.</p>
+          <div class="cluster">
+            <code id="tap-tag-address">{identity.tagAddress}</code>{" "}
+            <Copy value={identity.tagAddress} />
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function Sensors({ view, base, action, ...bindings }: DetailProps<"sensors">) {
+  const { tap } = view;
+  const fields = { updatedAt: tap.identity.updatedAt };
+  const configuration = { ...fields, units: tap.unitSystem };
+  return (
+    <>
+      <section aria-labelledby="sensors-heading">
+        <div class="cluster">
+          <h2 id="sensors-heading">Sensors</h2>
+          <AdminLink class={secondary} href={base + "/scale"}>
+            Check the scale
+          </AdminLink>
+        </div>
+        <p class="muted">
+          {tap.telemetry.authoritySummary}. Latest pressure: {tap.telemetry.pressureLabel}.
+        </p>
+        {tap.detector.scale && (
+          <>
+            <p class="muted">{tap.detector.scale.summary}</p>
+            {tap.detector.scale.warnings.map((warning) => (
+              <p class="notice" key={warning}>
+                {warning}
+              </p>
+            ))}
+          </>
+        )}
+        <TapSources
+          {...bindings}
+          tapId={tap.identity.id}
+          updatedAt={tap.identity.updatedAt}
+          jobs={tap.telemetry.jobs}
+        />
+      </section>
+      <section aria-labelledby="advanced-heading">
+        <details class="disclosure">
+          <summary id="advanced-heading">
+            Advanced settings<small>Pour detection, keg level and health rules.</small>
+          </summary>
+          <h3>Pour detection</h3>
+          {tap.detector.groups.length === 0 ? (
+            <p>Pour detection settings are unavailable.</p>
+          ) : (
+            <ActionForm
+              {...bindings}
+              action={action + "/detector-config"}
+              fields={configuration}
+              label="Save pour detection"
+              submitClass={secondary}
+              autosave
+            >
+              <p class="muted">
+                Tapboard chooses these from how often the scale reports and how steady it is. A
+                value you type stays until you clear it.
+              </p>
+              {tap.detector.groups.map((group) => (
+                <fieldset class="fieldset" key={group.title}>
+                  <legend>{group.title}</legend>
+                  <p class="muted">{group.description}</p>
+                  <div class="auto-grid auto-grid--sm">
+                    {group.fields.map((field) => (
+                      <Field key={field.name} label={field.label} help={field.help}>
+                        <input
+                          name={`detector.${field.name}`}
+                          type="number"
+                          step="any"
+                          defaultValue={field.override === null ? "" : String(field.override)}
+                          placeholder={field.placeholder}
+                        />
+                      </Field>
+                    ))}
+                  </div>
+                </fieldset>
+              ))}
+            </ActionForm>
+          )}
+          <ActionForm
+            {...bindings}
+            action={action + "/rebaseline"}
+            fields={fields}
+            label="Reset keg level"
+            submitClass={secondary}
+          >
+            <small class="field__help">
+              Use this after moving the keg or adjusting the scale. The next steady reading becomes
+              the new level without counting as a pour.
+            </small>
+          </ActionForm>
+          <h3>Health rules</h3>
+          <p class="status-line">
+            <Badge badge={tap.health.overview.badge} />
+          </p>
+          {tap.health.overview.checks.length > 0 && (
+            <ul class="compact-list">
+              {tap.health.overview.checks.map((check) => (
+                <li key={check.label}>
+                  <strong>{check.label}</strong> — {check.stateLabel}
+                  {check.reasonLabel && ` · ${check.reasonLabel}`}
+                </li>
+              ))}
+            </ul>
+          )}
+          {tap.health.warnings.map((warning) => (
+            <ActionForm
+              key={warning.id}
+              {...bindings}
+              action={`/api/admin/health/incidents/${warning.id}/acknowledge`}
+              label="Acknowledge"
+              saved={() =>
+                bindings.saved({ path: base + "/sensors", notice: "Warning acknowledged." })
+              }
+              submitClass={secondary}
+            >
+              <p class="warning">
+                {warning.label} · {warning.reason}
+              </p>
+            </ActionForm>
+          ))}
+          {tap.health.sections.length === 0 ? (
+            <p>Health rules are unavailable.</p>
+          ) : (
+            <ActionForm
+              {...bindings}
+              action={action + "/health-config"}
+              fields={configuration}
+              label="Save health rules"
+              submitClass={secondary}
+              autosave
+            >
+              <p class="muted">Leave a field blank to use the default.</p>
+              {tap.health.sections.map((section) => (
+                <fieldset class="fieldset" key={section.id}>
+                  <legend>{section.title}</legend>
+                  <p class="muted">{section.description}</p>
+                  <div class="auto-grid auto-grid--sm">
+                    {section.fields.map((field) => {
+                      const name = `health.${section.id}.${field.name}`;
+                      const value = field.override === null ? "" : String(field.override);
+                      return (
+                        <Field key={name} label={field.label} help={field.help}>
+                          {typeof field.effective === "boolean" ? (
+                            <select name={name}>
+                              <Choice value="" selected={value === ""}>
+                                Default ({field.effective ? "on" : "off"})
+                              </Choice>
+                              <Choice value="true" selected={value === "true"}>
+                                On
+                              </Choice>
+                              <Choice value="false" selected={value === "false"}>
+                                Off
+                              </Choice>
+                            </select>
+                          ) : (
+                            <input
+                              name={name}
+                              type="number"
+                              step="any"
+                              defaultValue={value}
+                              placeholder={`Default: ${field.effectiveLabel}`}
+                            />
+                          )}
+                        </Field>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              ))}
+            </ActionForm>
+          )}
+        </details>
+      </section>
+    </>
+  );
+}
+
+function Maintenance({ view, action, ...bindings }: DetailProps<"maintenance">) {
+  const { records, today } = view.tap.maintenance;
+  const options = [
+    ["line_cleaned", "Line cleaned"],
+    ["sanitized", "Sanitized"],
+    ["inspection", "Inspection"],
+    ["repair", "Repair"],
+    ["other", "Other"],
+  ];
+  return (
+    <section aria-labelledby="maintenance-heading">
+      <h2 id="maintenance-heading">Line maintenance</h2>
+      {records.length > 0 ? (
+        <table class="table">
+          <caption class="sr-only">Line maintenance, newest first</caption>
+          <thead>
+            <tr>
+              <th scope="col">Done</th>
+              <th scope="col">Type</th>
+            </tr>
+          </thead>
+          <tbody>
+            {records.map((record, index) => (
+              <tr key={`${record.performedAt}:${index}`}>
+                <th scope="row">
+                  <time dateTime={record.performedAt}>{record.performedAtLabel}</time>
+                </th>
+                <td data-label="Type">{record.typeLabel}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p class="muted">No maintenance recorded yet.</p>
+      )}
+      <ActionForm {...bindings} action={action + "/maintenance"} label="Record maintenance">
+        <Field label="Maintenance type">
+          <select name="maintenanceType">
+            {options.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Day">
+          <input name="performedOn" type="date" max={today} defaultValue={today} />
+        </Field>
+        <Toggle name="allLines">For every Tap's line</Toggle>
+        <Field label="Notes">
+          <textarea name="notes" maxLength={255} />
+        </Field>
+      </ActionForm>
+    </section>
+  );
+}
+
+function History({ view, base }: DetailProps<"history">) {
+  const { fills, activity } = view.tap.history;
+  return (
+    <>
+      <section aria-labelledby="fill-history-heading">
+        <h2 id="fill-history-heading">Fill history</h2>
+        {fills.length === 0 ? (
+          <p class="muted">Nothing has been on this Tap yet.</p>
+        ) : (
+          <table class="table">
+            <caption class="sr-only">Filled Kegs on this Tap, newest first</caption>
+            <thead>
+              <tr>
+                {["Beverage", "Keg", "On tap", "Off tap", "How it ended"].map((label) => (
+                  <th scope="col" key={label}>
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {fills.map((fill) => (
+                <tr key={`${fill.fillId}:${fill.assignedAt}`}>
+                  <th scope="row">
+                    <AdminLink href={`/admin/keg-room/fills/${fill.fillId}`}>
+                      {fill.beverageName ?? "Unknown beverage"}
+                    </AdminLink>
+                  </th>
+                  <td data-label="Keg">
+                    <KegLink keg={fill} />
+                  </td>
+                  <td data-label="On tap">
+                    <time dateTime={fill.assignedAt}>{fill.assignedAtLabel}</time>
+                  </td>
+                  <td data-label="Off tap">
+                    {fill.endedAt ? <time dateTime={fill.endedAt}>{fill.endedAtLabel}</time> : "—"}
+                  </td>
+                  <td data-label="How it ended">{fill.endLabel}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <section aria-labelledby="tap-activity-heading">
+        <h2 id="tap-activity-heading">Activity</h2>
+        <p>
+          Changes to this Tap, newest first. For all changes, see the{" "}
+          <AdminLink href="/admin/logs">Activity log</AdminLink>.
+        </p>
+        {!activity ? (
+          <p>Activity is unavailable.</p>
+        ) : activity.items.length === 0 ? (
+          <p>No activity recorded for this Tap.</p>
+        ) : (
+          <ActivityTable caption="Activity for this Tap" items={activity.items} />
+        )}
+        <div class="cluster">
+          {activity?.nextHref && (
+            <AdminLink class={secondary} href={activity.nextHref}>
+              Older activity
+            </AdminLink>
+          )}
+          {activity?.hasCursor && (
+            <AdminLink class={secondary} href={base + "/history"}>
+              Latest activity
+            </AdminLink>
+          )}
+        </div>
+      </section>
+    </>
+  );
+}

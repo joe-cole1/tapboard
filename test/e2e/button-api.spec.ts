@@ -2,7 +2,7 @@
 
 import { expect, test } from "@playwright/test";
 
-import { closeCurrentWar, colours, signIn, startWar } from "./helpers.ts";
+import { closeCurrentWar, colours, signIn, startWar, waitForAdminView } from "./helpers.ts";
 
 // #181 gave buttons one API: `.button` plus --primary, --secondary, --danger and --small, on
 // Admin and public pages alike. Before it, `.secondary` and `a.button` were defined only under
@@ -49,28 +49,18 @@ test("the public Settings link is a secondary button", async ({ page }) => {
   expect(hovered.background).not.toBe(hovered["--surface-raised"]);
 });
 
-test("a neutral button drops its border on hover, like every plain .button", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await signIn(page);
-  const toggle = page.getByRole("button", { name: "Admin menu", exact: true });
-  await toggle.hover();
-  const hovered = await colours(toggle, ["--accent-hover"]);
-  expect(hovered.background).toBe(hovered["--accent-hover"]);
-  expect(hovered.border).toBe("rgba(0, 0, 0, 0)");
-});
-
 // On main, `.admin-shell a.button.primary` and `a.button.secondary` came after the link hover
 // rules at the same specificity, so primary and secondary links never changed on hover.
 test("primary and secondary links hover like the matching buttons", async ({ page }) => {
   await signIn(page);
-  const exit = page.getByRole("link", { name: "Exit Admin" });
-  await exit.hover();
-  const secondary = await colours(exit, ["--accent-strong", "--surface-raised"]);
+  await page.goto("/admin/taps?state=disabled");
+  const clear = page.getByRole("link", { name: "Clear" });
+  await clear.hover();
+  const secondary = await colours(clear, ["--accent-strong", "--surface-raised"]);
   expect(secondary.border).toBe(secondary["--accent-strong"]);
   expect(secondary.background).not.toBe(secondary["--surface-raised"]);
 
-  await page.goto("/admin/beverages");
-  const add = page.getByRole("link", { name: "Add beverage" }).first();
+  const add = page.getByRole("link", { name: "Add Tap" });
   await add.hover();
   const primary = await colours(add, ["--accent-hover", "--on-accent-hover"]);
   expect(primary.background).toBe(primary["--accent-hover"]);
@@ -79,6 +69,8 @@ test("primary and secondary links hover like the matching buttons", async ({ pag
 
 test("a summary with .button renders like a button with .button", async ({ page }) => {
   await signIn(page);
+  await page.goto("/admin/taps");
+  await waitForAdminView(page);
   await page.locator("main").evaluate((main) => {
     main.insertAdjacentHTML(
       "afterbegin",

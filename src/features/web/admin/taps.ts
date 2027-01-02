@@ -2,19 +2,14 @@ import type { HealthMaintenanceType } from "../../health/types.ts";
 import { ApplicationError } from "../../../shared/errors.ts";
 import { getVesselDescriptor } from "../../story/vessels.ts";
 import { type TapService } from "../../taps/service.ts";
-import { mergeDetectorConfig } from "../../telemetry/detector-config.ts";
+import { mergeDetectorConfig } from "../../../shared/telemetry/detector-config.ts";
 import { validateCompleteDetectorConfig } from "../../telemetry/detector-validation.ts";
 import { adminTapPageQueryFromRequest, adminTapPageHref } from "./list-query.ts";
-import { safeTapOverrideResource } from "../presenters/display.ts";
 import {
-  type AdminPageRequest,
-  type RefusedForm,
   registerAdminGet,
-  registerAdminAction,
   autosaveFieldStrings,
   requiredAutosaveField,
   validationFieldsFor,
-  type AdminAutosaveSpec,
   type AutosaveValidationFields,
 } from "./http.ts";
 import {
@@ -24,31 +19,26 @@ import {
   tapRemainingLabel,
   tapStatusBadge,
 } from "./tap-presentation.ts";
-import { renderAdmin } from "./layout.ts";
-import { filterForm, numberedPageNavigation } from "./presentation.ts";
-import { renderTapDetail, TAP_TABS, tapFormUnits, tapPagePath } from "./tap-detail.ts";
-import { inputNotes, SENSOR_FIELDS, tapInputsFromForm } from "./tap-sensors.ts";
+import { sendAdminShell } from "./shell.ts";
+import { registerAutosave, registerFormAction, registerView, type AutosaveSpec } from "./views.ts";
+import type { IncomingMessage } from "node:http";
+import { filterForm } from "./presentation.ts";
+import { TAP_TABS, tapDetailView, tapFormUnits, tapPagePath } from "./tap-detail.ts";
+import { SENSOR_FIELDS, tapInputsFromForm } from "./tap-sensors.ts";
 import { nullable, invalidForm } from "./forms.ts";
-import {
-  formUnitSystem,
-  measurementFromForm,
-  refusedUnitSystem,
-  unitSystemOf,
-  type Measurement,
-} from "./units.ts";
+import { formUnitSystem, measurementFromForm, unitSystemOf, type Measurement } from "./units.ts";
 import { actor, type AdminContext } from "./context.ts";
 import { tapCardOverrideFromForm } from "./presentation-overrides.ts";
 import { detectorOverrideFromForm, healthOverrideFromForm } from "./detector-presentation.ts";
 import type {
   RegisterTapPagesDependencies,
   RegisterTapMutationsDependencies,
-  RenderAdminDependencies,
 } from "../contracts.ts";
 
 export function registerTapPages(dependencies: RegisterTapPagesDependencies): void {
   // Keep the static create path ahead of /:id so "new" can never be treated
   // as a Tap identifier by the small path router.
-  registerAdminGet(dependencies, "/admin/taps", (request, response, context) => {
+  function list(request: IncomingMessage) {
     const query = adminTapPageQueryFromRequest(request);
     const index = fallbackAdminTapPage(dependencies.tapService, query);
     const previousPage =
@@ -104,7 +94,7 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
               },
       };
     });
-    renderAdmin(dependencies, response, request, context, "/admin/taps", "Taps", "/admin/taps", {
+    return {
       taps: rows,
       filter: filterForm({
         action: "/admin/taps",
@@ -136,13 +126,6 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
               title: "No Taps yet",
               text: "Add a Tap for each faucet you pour from.",
             },
-      pageNavigation: numberedPageNavigation(
-        "Tap pages",
-        index.page,
-        index.pageCount,
-        previousPage,
-        nextPage,
-      ),
       pagination: {
         page: index.page,
         pageCount: index.pageCount,
@@ -150,43 +133,43 @@ export function registerTapPages(dependencies: RegisterTapPagesDependencies): vo
         previousHref: previousPage,
         nextHref: nextPage,
       },
-    });
-  });
+    };
+  }
+  registerAdminGet(dependencies, "/admin/taps", (_request, response) =>
+    sendAdminShell(dependencies, response),
+  );
+  registerView(dependencies, "/api/admin/taps/views/list", (_params, request) => list(request));
 
-  registerAdminGet(dependencies, "/admin/taps/new", (request, response, context) => {
-    renderNewTap(dependencies, { request, response, context });
-  });
+  registerAdminGet(dependencies, "/admin/taps/new", (_request, response) =>
+    sendAdminShell(dependencies, response),
+  );
+  registerView(dependencies, "/api/admin/taps/views/new", () => ({
+    units: tapFormUnits(unitSystemOf(dependencies.displayService.getSettings())),
+    suggestedNumber: suggestedTapNumber(
+      dependencies.tapService.listTaps().map((tap) => tap.tapNumber),
+    ),
+  }));
 
   for (const tab of TAP_TABS) {
     registerAdminGet(
       dependencies,
       `/admin/taps/:id${tab.path}`,
-      (request, response, context, params) => {
-        renderTapDetail(dependencies, request, response, context, params, tab.id);
+      (_request, response, _context, params) => {
+        dependencies.tapService.getTap(params.id ?? "");
+        sendAdminShell(dependencies, response);
       },
+    );
+    registerView(dependencies, `/api/admin/taps/:id/view${tab.path}`, (params, request) =>
+      tapDetailView(dependencies, request, params.id!, tab.id),
     );
   }
 }
 
-function renderNewTap(
-  dependencies: RenderAdminDependencies,
-  { request, response, context }: Omit<AdminPageRequest, "params">,
-  refused?: RefusedForm,
-): void {
-  const system = refusedUnitSystem(
-    refused?.form,
-    unitSystemOf(dependencies.displayService.getSettings()),
-  );
-  renderAdmin(
-    dependencies,
-    response,
-    request,
-    context,
-    "/admin/tap-new",
-    "Add Tap",
-    "/admin/taps/new",
-    { units: tapFormUnits(system), refused },
-  );
+function suggestedTapNumber(numbers: readonly number[]): number {
+  const occupied = new Set(numbers);
+  let number = 1;
+  while (occupied.has(number)) number += 1;
+  return number;
 }
 
 /** The Tap details form's fields (everything on Identity except the name). */
@@ -238,30 +221,40 @@ function prefixedFieldStrings(
 export function registerTapMutations(dependencies: RegisterTapMutationsDependencies): void {
   type TapForm = Readonly<Record<string, string>>;
   type TapParams = Readonly<Record<string, string>>;
+  const checkRevision = (form: TapForm, params: TapParams): void => {
+    const tap = dependencies.tapService.getTap(params.id!);
+    if (
+      form.updatedAt !== tap.updatedAt ||
+      (form.current !== undefined && form.current !== (tap.activeAssignment?.fillId ?? ""))
+    ) {
+      throw new ApplicationError({
+        category: "conflict",
+        code: "tap.stale_revision",
+        clientMessage: "This Tap changed on another device. Check it, then try again.",
+      });
+    }
+  };
+  const record = (params: TapParams) => {
+    const { updatedAt } = dependencies.tapService.getTap(params.id!);
+    return { current: { updatedAt }, revision: updatedAt };
+  };
   /**
-   * Live save for a Tap settings form: runs the form post's own `save` on the posted fields,
-   * then answers with the Tap's current revision, so every live form on the Tap's page keeps
-   * the newest one. `save` may return a message to show instead of "Saved".
+   * Live save for a Tap settings form: answers with the Tap's current revision, so every live
+   * form on the Tap's page keeps the newest one. `save` may return a message to show instead of
+   * "Saved".
    */
   const tapAutosave = (
     fields: (body: Readonly<Record<string, unknown>>) => TapForm,
     save: (form: TapForm, context: AdminContext, params: TapParams) => string | void,
     validationFields: AutosaveValidationFields = validationFieldsFor([]),
-    resource: (tapId: string) => Readonly<Record<string, unknown>> = () => ({}),
-  ): AdminAutosaveSpec => ({
-    handle: (body, context, params) => {
-      const message = save(fields(body), context, params);
-      const tap = dependencies.tapService.getTap(params.id!);
-      return {
-        resource: resource(tap.id),
-        revision: tap.updatedAt,
-        ...(message ? { message } : {}),
-      };
+  ): AutosaveSpec => ({
+    validate: checkRevision,
+    handle: (form, context, params) => {
+      const message = save(fields(form), context, params);
+      const revision = dependencies.tapService.getTap(params.id!).updatedAt;
+      return { revision, ...(message ? { message } : {}) };
     },
-    current: (params) => {
-      const tap = dependencies.tapService.getTap(params.id!);
-      return { current: { updatedAt: tap.updatedAt }, revision: tap.updatedAt };
-    },
+    current: record,
     validationFields,
   });
   const updateTapDetails = (form: TapForm, context: AdminContext, params: TapParams) => {
@@ -279,14 +272,6 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
       actor(context),
     );
   };
-  // The details form's live save: the acknowledgement clears after each save, so the next
-  // number change needs it again.
-  const detailsAutosave = tapAutosave(
-    (body) => autosaveFieldStrings(body, TAP_DETAIL_FIELDS),
-    updateTapDetails,
-    validationFieldsFor([...TAP_DETAIL_FIELDS]),
-    () => ({ acknowledgeTelemetryEndpointImpact: false }),
-  );
   const saveMystery = (form: TapForm, context: AdminContext, params: TapParams) => {
     dependencies.tapService.updateAssignmentMystery(
       params.id!,
@@ -345,74 +330,61 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
     dependencies.healthService.updateTapOverride(params.id!, override, actor(context));
   };
 
-  registerAdminAction(
-    dependencies,
-    "/admin/taps/create",
-    "/admin/taps",
-    (form, context) => {
-      dependencies.tapService.createTap(
-        {
-          tapNumber: Number(form.tapNumber),
-          name: nullable(form.name),
-          enabled: form.enabled !== "false",
-          gasType: nullable(form.gasType),
-          ...servingSetupFromForm(form),
-          notes: nullable(form.notes),
-        },
-        actor(context),
-      );
-    },
-    "Tap added.",
-    {},
-    undefined,
-    (page, refused) => renderNewTap(dependencies, page, refused),
-  );
-  registerAdminAction(
+  registerFormAction(dependencies, "/admin/taps/create", "/admin/taps", (form, context) => {
+    dependencies.tapService.createTap(
+      {
+        tapNumber: Number(form.tapNumber),
+        name: nullable(form.name),
+        enabled: form.enabled !== "false",
+        gasType: nullable(form.gasType),
+        ...servingSetupFromForm(form),
+        notes: nullable(form.notes),
+      },
+      actor(context),
+    );
+    return { notice: "Tap added." };
+  });
+  registerAutosave(
     dependencies,
     "/admin/taps/:id/update",
     (params) => tapPagePath(params.id ?? "", "identity"),
-    (form, context, params) => {
-      if (isTapNameOnlyForm(form)) {
-        dependencies.tapService.autosaveName(
-          params.id!,
-          form.updatedAt!,
-          { name: nullable(form.name) },
-          actor(context),
-        );
-        return;
-      }
-      updateTapDetails(form, context, params);
-    },
-    "Tap updated.",
-    {},
     {
+      validate: checkRevision,
       // The name form saves with a revision check; the details form saves its whole form.
-      handle: (body, context, params) => {
-        if (TAP_DETAIL_FIELDS.some((field) => Object.hasOwn(body, field)))
-          return detailsAutosave.handle(body, context, params);
-        const fields = autosaveFieldStrings(body, ["updatedAt", "name"]);
+      handle: (form, context, params) => {
+        if (TAP_DETAIL_FIELDS.some((field) => Object.hasOwn(form, field))) {
+          updateTapDetails(autosaveFieldStrings(form, TAP_DETAIL_FIELDS), context, params);
+          return { revision: dependencies.tapService.getTap(params.id!).updatedAt };
+        }
+        const fields = autosaveFieldStrings(form, ["updatedAt", "name"]);
         const updated = dependencies.tapService.autosaveName(
           params.id!,
           requiredAutosaveField(fields, "updatedAt"),
           { name: nullable(fields.name) },
           actor(context),
         );
-        return {
-          resource: { name: updated.name },
-          revision: updated.updatedAt,
-        };
+        return { revision: updated.updatedAt };
       },
       current: (params) => {
-        const current = dependencies.tapService.getTap(params.id!);
-        return {
-          current: { name: current.name, updatedAt: current.updatedAt },
-          revision: current.updatedAt,
-        };
+        const {
+          tapNumber,
+          name,
+          enabled,
+          gasType,
+          servingPressureKpa,
+          lineLengthMm,
+          lineDiameterMm,
+          notes,
+          updatedAt,
+        } = dependencies.tapService.getTap(params.id!);
+        const details = { tapNumber, name, enabled, gasType, notes };
+        const line = { servingPressureKpa, lineLengthMm, lineDiameterMm };
+        return { current: { ...details, ...line, updatedAt }, revision: updatedAt };
       },
       validationFields: validationFieldsFor(["updatedAt", "name", ...TAP_DETAIL_FIELDS]),
     },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/taps/:id/assign",
     (params) => tapPagePath(params.id ?? "", "identity"),
@@ -423,15 +395,12 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Filled Keg put on the Tap.",
+    { notice: "Filled Keg put on the Tap.", validate: checkRevision, record },
   );
-  registerAdminAction(
+  registerAutosave(
     dependencies,
     "/admin/taps/:id/mystery",
     (params) => tapPagePath(params.id ?? "", "card"),
-    saveMystery,
-    "Mystery Tap settings saved.",
-    {},
     tapAutosave(
       (body) =>
         autosaveFieldStrings(body, [
@@ -451,19 +420,10 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
       saveMystery,
     ),
   );
-  registerAdminAction(
+  registerAutosave(
     dependencies,
     "/admin/taps/:id/display",
     (params) => tapPagePath(params.id ?? "", "card"),
-    (form, context, params) => {
-      dependencies.displayService.setTapCardOverride(
-        params.id!,
-        tapCardOverrideFromForm(form),
-        actor(context),
-      );
-    },
-    "Saved for this Tap.",
-    {},
     {
       handle: (body, context, params) => {
         const fields = autosaveFieldStrings(body, [
@@ -480,12 +440,7 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
           tapCardOverrideFromForm(fields),
           actor(context),
         );
-        return {
-          resource: safeTapOverrideResource(
-            dependencies.displayService.getEffectiveTapCardSettings(params.id!),
-          ),
-          revision: updated.updatedAt,
-        };
+        return { revision: updated.updatedAt };
       },
       current: (params) => {
         const current = dependencies.tapService.getTap(params.id!);
@@ -508,16 +463,16 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
       ]),
     },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/taps/:id/unassign",
     (params) => tapPagePath(params.id ?? "", "identity"),
     (_form, context, params) => {
       dependencies.tapService.unassign(params.id!, actor(context));
     },
-    "Filled Keg taken off the Tap.",
+    { notice: "Filled Keg taken off the Tap.", validate: checkRevision, record },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/taps/:id/move",
     (params) => tapPagePath(params.id ?? "", "identity"),
@@ -536,50 +491,45 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Filled Keg moved.",
+    { notice: "Filled Keg moved.", validate: checkRevision, record },
   );
-  registerAdminAction(
+  const sensorsPage = (params: TapParams) => tapPagePath(params.id ?? "", "sensors");
+  registerAutosave(
     dependencies,
     "/admin/taps/:id/authority",
-    (params) => tapPagePath(params.id ?? "", "sensors"),
-    (form, context, params) => ({ notice: saveAuthority(form, context, params) }),
-    "Sources saved.",
-    {},
+    sensorsPage,
     tapAutosave(
-      (body) => autosaveFieldStrings(body, SENSOR_FIELDS),
+      (form) => autosaveFieldStrings(form, SENSOR_FIELDS),
       saveAuthority,
       validationFieldsFor(SENSOR_FIELDS),
-      (tapId) => inputNotes(dependencies, tapId),
     ),
   );
-  registerAdminAction(
+  registerAutosave(
     dependencies,
     "/admin/taps/:id/detector-config",
-    (params) => tapPagePath(params.id ?? "", "sensors"),
-    saveDetector,
-    "Pour detection saved.",
-    {},
-    tapAutosave((body) => prefixedFieldStrings(body, "detector."), saveDetector),
+    sensorsPage,
+    tapAutosave((form) => prefixedFieldStrings(form, "detector."), saveDetector),
   );
-  registerAdminAction(
+  registerAutosave(
     dependencies,
     "/admin/taps/:id/health-config",
-    (params) => tapPagePath(params.id ?? "", "sensors"),
-    saveHealth,
-    "Health rules saved.",
-    {},
-    tapAutosave((body) => prefixedFieldStrings(body, "health."), saveHealth),
+    sensorsPage,
+    tapAutosave((form) => prefixedFieldStrings(form, "health."), saveHealth),
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/taps/:id/rebaseline",
     (params) => tapPagePath(params.id ?? "", "sensors"),
     (_form, context, params) => {
       dependencies.detectorService.manualRebaseline(params.id!, actor(context));
     },
-    "Keg level reset. The next steady reading sets the new level.",
+    {
+      notice: "Keg level reset. The next steady reading sets the new level.",
+      validate: checkRevision,
+      record,
+    },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/taps/:id/maintenance",
     (params) => tapPagePath(params.id ?? "", "maintenance"),
@@ -591,9 +541,9 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Line maintenance recorded.",
+    { notice: "Line maintenance recorded." },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/taps/:id/retire",
     (params) => tapPagePath(params.id ?? "", "identity"),
@@ -604,9 +554,9 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Tap retired.",
+    { notice: "Tap retired.", validate: checkRevision, record },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
     "/admin/taps/:id/delete",
     "/admin/taps",
@@ -641,13 +591,6 @@ export function registerTapMutations(dependencies: RegisterTapMutationsDependenc
         actor(context),
       );
     },
-    "Tap deleted.",
-  );
-}
-
-export function isTapNameOnlyForm(form: Readonly<Record<string, string>>): boolean {
-  if (form.updatedAt === undefined || form.name === undefined) return false;
-  return Object.keys(form).every(
-    (field) => field === "_csrf" || field === "updatedAt" || field === "name",
+    { notice: "Tap deleted.", validate: checkRevision, record },
   );
 }

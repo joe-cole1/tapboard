@@ -13,7 +13,7 @@ import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 const port = 4177;
 const origin = `http://127.0.0.1:${port}`;
 const previewDirectory = "/tmp/tapboard-sensory-preview";

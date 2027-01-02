@@ -1549,8 +1549,8 @@ void test("accepted hooks run before receipt finalization and failures roll back
     onAcceptedSample: (database, event) => {
       hookDatabase = database;
       receiptCountAtHook = countRows(database, "telemetry_ingest_receipts");
-      assert.equal(event.primaryMeasurement?.kind, "total_weight");
-      assert.equal(event.primaryMeasurement?.value, 15_000);
+      assert.equal(event.readings[0]?.quantity, "mass");
+      assert.equal(event.readings[0]?.value, 15_000);
       assert.equal(successful.telemetryService.getTapLatestHardwareStatus(event.tapId).length, 1);
     },
   });
@@ -2240,7 +2240,7 @@ void test("batch accepted-hook failure rolls back all items rather than committi
   const harness = createTestHarness({
     clock: () => new Date("2026-08-14T12:00:00.000Z"),
     onAcceptedSample: (_database, event) => {
-      if (event.primaryMeasurement?.value === 20_000) throw new Error("batch hook failed");
+      if (event.readings[0]?.value === 20_000) throw new Error("batch hook failed");
     },
   });
   try {

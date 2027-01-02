@@ -17,7 +17,10 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
-import { withoutTags } from "./fixtures/without-tags.ts";
+import { act, connectionPage, newConnection } from "./fixtures/connection-views.ts";
+import { filledKeg, keg } from "./fixtures/keg-room-views.ts";
+import { beverageTab } from "./fixtures/beverage-views.ts";
+import { tapTab } from "./fixtures/tap-views.ts";
 
 function seed(database: DatabaseConnection) {
   const beverages = createBeverageService(database);
@@ -35,28 +38,6 @@ function seed(database: DatabaseConnection) {
     return fills.createFill({ beverageId: beverage.beverage.id, kegId: keg.id });
   };
   return { beverages, kegs, taps, telemetry, fill };
-}
-
-/** The `<section>` whose heading has this id, or "" when the page has none. */
-function section(html: string, headingId: string): string {
-  return (
-    new RegExp(`<section[^>]*aria-labelledby="${headingId}"[\\s\\S]*?</section>`, "u").exec(
-      html,
-    )?.[0] ?? ""
-  );
-}
-
-/** Each blocker line as `{ text, href }`; every line must end in a link. */
-function blockers(html: string): { text: string; href: string }[] {
-  const list = /<ul class="blocker-list">([\s\S]*?)<\/ul>/u.exec(html)?.[1] ?? "";
-  return [...list.matchAll(/<li>([\s\S]*?)<\/li>/gu)].map(([, item]) => {
-    const link = /<a href="([^"]+)">/u.exec(item!);
-    assert.ok(link, `blocker without a link: ${item}`);
-    return {
-      text: withoutTags(item!).replaceAll("&#39;", "'").trim(),
-      href: link[1]!,
-    };
-  });
 }
 
 void test("blocker lines put the permanent reason first and always name the way forward", () => {
@@ -144,7 +125,7 @@ void test("blocker lines put the permanent reason first and always name the way 
   );
 });
 
-void test("Tap deletion and retiring show a linked blocker or the inline copy-then-type form", async (context) => {
+void test("Tap deletion and retiring are offered, or blocked with a link to the way forward", async (context) => {
   const database = openDatabase(":memory:");
   const { taps, fill } = seed(database);
   const spare = taps.createTap({ tapNumber: 1, name: "Spare" });
@@ -153,57 +134,46 @@ void test("Tap deletion and retiring show a linked blocker or the inline copy-th
   taps.assignFill(used.id, { fillId: onTap.id });
   const admin = await adminApp(context, database);
 
-  const spareHtml = await admin.get(`/admin/taps/${spare.id}/identity`);
-  assert.deepEqual(blockers(spareHtml), []);
-  const spareDelete = section(spareHtml, "tap-delete-heading");
-  assert.match(
-    spareDelete,
-    /<label for="tap-delete-[^"]+-confirmation">Type "<span [^>]*>Tap 1 — Spare<\/span>"<span class="sr-only"> to confirm<\/span><\/label>/u,
-  );
-  assert.match(
-    spareDelete,
-    /<button [^>]*data-copy-target="[^"]+"[^>]*aria-label="Copy Tap 1 — Spare"[^>]*hidden>/u,
-  );
-  assert.match(spareDelete, /action="\/admin\/taps\/[^"]+\/delete"/u);
-  assert.doesNotMatch(spareDelete, /readonly/u);
-  assert.match(section(spareHtml, "lifecycle-heading"), /<summary>Retire Tap<\/summary>/u);
+  const identity = async (id: string) => (await tapTab(admin, id, "identity")).tap;
+  const lines = (list: readonly { text: string; linkLabel: string; href: string }[]) =>
+    list.map(({ text, linkLabel, href }) => ({ text: `${text} ${linkLabel}`, href }));
+
+  // Nothing blocks a Tap that never poured, so the page offers both forms.
+  const { tap: spareTap } = await tapTab(admin, spare.id, "identity");
+  assert.deepEqual(spareTap.blockers, { retire: [], delete: [] });
+  assert.equal(spareTap.identity.confirmationLabel, "Tap 1 — Spare");
+  assert.equal(spareTap.lifecycle.isRetired, false);
 
   // A Filled Keg on tap blocks retiring (fixable: Assignment) and deleting (permanent: it has
   // served, so the alternative is retiring once the keg is off).
-  const usedHtml = await admin.get(`/admin/taps/${used.id}/identity`);
-  assert.match(
-    section(usedHtml, "assignment-heading"),
-    new RegExp(
-      `<a class="button[^"]*" href="/admin/keg-room/fills/${onTap.id}">Open Filled Keg</a>`,
-      "u",
-    ),
+  const usedTap = await identity(used.id);
+  assert.deepEqual(
+    usedTap.assignment.actions.find(({ label }) => label === "Open Filled Keg"),
+    { label: "Open Filled Keg", href: `/admin/keg-room/fills/${onTap.id}` },
   );
-  assert.deepEqual(blockers(section(usedHtml, "lifecycle-heading")), [
+  assert.deepEqual(lines(usedTap.blockers.retire), [
     {
-      text: "Tap 2 has a Filled Keg on it, so it can't be retired yet. Take it off tap →",
+      text: "Tap 2 has a Filled Keg on it, so it can't be retired yet. Take it off tap",
       href: "#assignment",
     },
   ]);
-  const usedDelete = section(usedHtml, "tap-delete-heading");
-  assert.equal(blockers(usedDelete)[0]?.href, "#assignment");
-  assert.match(blockers(usedDelete)[0]!.text, /^Tap 2 has served beer, so it can't be deleted\./u);
-  assert.doesNotMatch(usedDelete, /<form/u);
-  assert.match(usedHtml, /<section id="assignment" /u);
+  assert.equal(usedTap.blockers.delete[0]?.href, "#assignment");
+  assert.match(
+    usedTap.blockers.delete[0].text,
+    /^Tap 2 has served beer, so it can't be deleted\./u,
+  );
 
   taps.unassign(used.id);
-  const offHtml = await admin.get(`/admin/taps/${used.id}/identity`);
-  assert.deepEqual(blockers(section(offHtml, "tap-delete-heading")), [
+  assert.deepEqual(lines((await identity(used.id)).blockers.delete), [
     {
-      text: "Tap 2 has served beer, so it can't be deleted. Retire it instead →",
+      text: "Tap 2 has served beer, so it can't be deleted. Retire it instead",
       href: "#lifecycle",
     },
   ]);
-  assert.match(offHtml, /<section id="lifecycle" /u);
 
   taps.retireTap(used.id, {});
-  const retiredHtml = await admin.get(`/admin/taps/${used.id}/identity`);
   assert.equal(
-    blockers(section(retiredHtml, "tap-delete-heading"))[0]?.href,
+    (await identity(used.id)).blockers.delete[0]?.href,
     `/admin/taps/${used.id}/history`,
   );
 });
@@ -214,57 +184,43 @@ void test("Filled Keg, Keg and Beverage deletion say what else goes, in plain se
   const active = fill("Sentence Stout");
   const admin = await adminApp(context, database);
 
-  const activeHtml = await admin.get(`/admin/keg-room/fills/${active.id}`);
-  const activeDelete = section(activeHtml, "delete-filled-keg");
-  assert.deepEqual(blockers(activeDelete), [
-    {
-      text: "This Filled Keg is still in use, so it can't be deleted. Kick it first →",
-      href: "#filled-keg-lifecycle",
-    },
-  ]);
-  assert.doesNotMatch(activeDelete, /<form/u);
+  // admin-keg-room.spec.ts reads the blocker, and the missing form, on the page.
+  assert.deepEqual((await filledKeg(admin, active.id)).deletion, {
+    blockers: [
+      {
+        text: "This Filled Keg is still in use, so it can't be deleted.",
+        linkLabel: "Kick it first",
+        href: "#filled-keg-lifecycle",
+      },
+    ],
+    impact: null,
+  });
 
-  const beverageHtml = await admin.get(`/admin/beverages/${active.beverageId}/delete`);
-  const beverageDelete = section(beverageHtml, "delete-heading");
-  assert.match(beverageDelete, /This also deletes 1 Filled Keg with its pours and ratings\./u);
-  assert.doesNotMatch(beverageDelete, /fills: 1|beverages: 1/u);
-  assert.match(beverageDelete, /class="confirm-prompt__value">Sentence Stout</u);
-  assert.match(beverageDelete, /name="confirmationName"/u);
+  const beverageDelete = await beverageTab(admin, active.beverageId, "delete");
+  assert.equal(
+    beverageDelete.impact,
+    "This also deletes 1 Filled Keg with its pours and ratings. Private evaluations for this beverage are also deleted.",
+  );
+  assert.equal(beverageDelete.name, "Sentence Stout");
 
-  const kegHtml = await admin.get(`/admin/keg-room/kegs/${active.kegId}`);
-  const activeKegDelete = section(kegHtml, "delete-keg");
-  assert.deepEqual(blockers(activeKegDelete), [
+  // admin-kegs.spec.ts reads the missing form, and the link back to Keg Room, on the page.
+  assert.deepEqual((await keg(admin, active.kegId)).deletion.blockers, [
     {
-      text: "Keg 1 holds a Filled Keg that is still in use, so it can't be deleted. Open the Filled Keg →",
+      text: "Keg 1 holds a Filled Keg that is still in use, so it can't be deleted.",
+      linkLabel: "Open the Filled Keg",
       href: `/admin/keg-room/fills/${active.id}`,
     },
   ]);
-  assert.doesNotMatch(activeKegDelete, /<form/u);
-  assert.match(
-    section(kegHtml, "keg-fill-history"),
-    /<a class="button[^"]*" href="\/admin\/keg-room">Keg Room<\/a>/u,
-  );
-  assert.match(
-    section(await admin.get(`/admin/beverages/${active.beverageId}/usage`), "fill-heading"),
-    /<a class="button[^"]*" href="\/admin\/keg-room">Keg Room<\/a>/u,
-  );
 
   await admin.post(`/admin/fills/${active.id}/kick`, { confirmKick: "true" });
-  const endedDelete = section(
-    await admin.get(`/admin/keg-room/fills/${active.id}`),
-    "delete-filled-keg",
-  );
-  assert.deepEqual(blockers(endedDelete), []);
-  assert.match(endedDelete, /<summary>Delete Filled Keg<\/summary>/u);
-  assert.match(endedDelete, /class="confirm-prompt__value">Sentence Stout — Keg 1</u);
+  const ended = await filledKeg(admin, active.id);
+  assert.deepEqual(ended.deletion.blockers, []);
+  assert.equal(ended.fill.confirmationLabel, "Sentence Stout — Keg 1");
 
-  const endedKegDelete = section(
-    await admin.get(`/admin/keg-room/kegs/${active.kegId}`),
-    "delete-keg",
-  );
-  assert.deepEqual(blockers(endedKegDelete), []);
-  assert.match(endedKegDelete, /This also deletes .*1 Filled Keg with its pours and ratings\./u);
-  assert.doesNotMatch(endedKegDelete, /keg_tare_history/u);
+  const { deletion } = await keg(admin, active.kegId);
+  assert.deepEqual(deletion.blockers, []);
+  assert.match(deletion.impact, /This also deletes .*1 Filled Keg with its pours and ratings\./u);
+  assert.doesNotMatch(deletion.impact, /keg_tare_history/u);
 });
 
 void test("a scale is added on its own page and can't be removed while a Tap uses it", async (context) => {
@@ -280,36 +236,28 @@ void test("a scale is added on its own page and can't be removed while a Tap use
   });
   const admin = await adminApp(context, database);
 
-  const listHtml = await admin.get("/admin/connections");
-  assert.match(listHtml, /href="\/admin\/connections\/new">Add connection<\/a>/u);
-  assert.doesNotMatch(listHtml, /new\/scale|Key label|name="label"/u);
+  // The add form's only field is its name (admin-connections.spec.ts reads it).
+  const { kind, title, readKey } = await newConnection(admin, "scale");
+  assert.deepEqual([kind, title, readKey], ["scale", "Add scale or sensor", null]);
 
-  const newHtml = await admin.get("/admin/connections/new/scale");
-  const form = /<form[^>]*action="\/admin\/connections\/new\/scale"[\s\S]*?<\/form>/u.exec(
-    newHtml,
-  )?.[0];
-  assert.ok(form);
+  const used = await connectionPage(admin, `/admin/connections/${assigned.id}`);
   assert.deepEqual(
-    [...form.matchAll(/name="([^"]+)"/gu)].map(([, name]) => name),
-    ["_csrf", "name"],
+    used.remove!.blockers.map(({ text, linkLabel, href }) => ({
+      text: `${text} ${linkLabel}`,
+      href,
+    })),
+    [
+      {
+        text: "Tap 3 uses this, so it can't be removed. Change Tap 3's sensors",
+        href: `/admin/taps/${tap.id}/sensors`,
+      },
+    ],
   );
-  assert.match(newHtml, /href="\/admin\/connections\/new">Add connection<\/a>/u);
+  const refused = await act(admin, `/admin/connections/${assigned.id}/remove`);
+  assert.notEqual(refused.status, 200, "and the server refuses it too");
+  assert.equal((await connectionPage(admin, `/admin/connections/${assigned.id}`)).isRemoved, false);
 
-  const assignedHtml = await admin.get(`/admin/connections/${assigned.id}`);
-  assert.deepEqual(blockers(section(assignedHtml, "connection-remove-heading")), [
-    {
-      text: "Tap 3 uses this, so it can't be removed. Change Tap 3's sensors →",
-      href: `/admin/taps/${tap.id}/sensors`,
-    },
-  ]);
-  assert.doesNotMatch(assignedHtml, /\/remove"|Key label|name="label"/u);
-  assert.match(assignedHtml, /\/rotate"/u);
-
-  const spareHtml = await admin.get(`/admin/connections/${spare.id}`);
-  assert.deepEqual(blockers(spareHtml), []);
-  assert.match(
-    section(spareHtml, "connection-remove-heading"),
-    /<summary>Remove connection<\/summary>/u,
-  );
-  assert.match(spareHtml, new RegExp(`action="/admin/connections/${spare.id}/remove"`, "u"));
+  const free = await connectionPage(admin, `/admin/connections/${spare.id}`);
+  assert.deepEqual(free.remove!.blockers, []);
+  assert.equal((await act(admin, `/admin/connections/${spare.id}/remove`)).status, 200);
 });

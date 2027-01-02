@@ -7,6 +7,7 @@ type Observer = (result: unknown, args: readonly unknown[]) => void;
 export function observeCommittedCalls<T extends object>(
   service: T,
   observers: Readonly<Partial<Record<keyof T, Observer>>>,
+  afterCommit: (notify: () => void) => void = (notify) => notify(),
 ): T {
   return new Proxy(service, {
     get(target, property, receiver) {
@@ -19,11 +20,11 @@ export function observeCommittedCalls<T extends object>(
         if (result instanceof Promise) {
           const pending = result as Promise<unknown>;
           return pending.then((resolved: unknown) => {
-            observer?.(resolved, args);
+            if (observer !== undefined) afterCommit(() => observer(resolved, args));
             return resolved;
           });
         }
-        observer?.(result, args);
+        if (observer !== undefined) afterCommit(() => observer(result, args));
         return result;
       };
     },

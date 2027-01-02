@@ -8,7 +8,7 @@ import { createApplication } from "../src/application.ts";
 import { loadConfig } from "../src/config.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 for (const scenario of ["missing", "invalid", "unreadable", "available"] as const) {
   void test(`startup reports ${scenario} credential storage without exposing secrets or preventing readiness`, async (context) => {

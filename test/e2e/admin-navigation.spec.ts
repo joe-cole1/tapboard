@@ -1,17 +1,9 @@
 /// <reference lib="dom" />
 
-// #253 navigation: one menu button, the full breadcrumb, and link tabs, with and without
-// JavaScript.
+// #253 navigation: one menu button, the full breadcrumb, and link tabs.
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
-
-async function signInWithoutJavaScript(page: Page): Promise<void> {
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
-}
+import { signIn, waitForAdminView } from "./helpers.ts";
 
 /** The wide-screen breadcrumb as [label, href]; the current page has no href. */
 async function trail(page: Page): Promise<(readonly [string, string | null])[]> {
@@ -28,79 +20,39 @@ async function trail(page: Page): Promise<(readonly [string, string | null])[]> 
     );
 }
 
-test("Admin has one menu button at every width", async ({ page }) => {
-  await signIn(page);
-  for (const width of [375, 768, 1280]) {
-    await page.setViewportSize({ width, height: 800 });
-    await page.goto("/admin/taps");
-    const buttons = page.locator(".admin-header button:visible");
-    await expect(buttons).toHaveCount(1);
-    await expect(buttons).toHaveAccessibleName("Admin menu");
-    await expect(page.getByRole("button", { name: /menu/iu })).toHaveCount(1);
-    const box = (await buttons.boundingBox())!;
-    expect(box.width).toBeGreaterThanOrEqual(24);
-    expect(box.height).toBeGreaterThanOrEqual(24);
-    // It is the first thing in the header, left of the brand.
-    const brand = (await page.locator(".admin-brand").boundingBox())!;
-    expect(box.x).toBeLessThan(brand.x);
-  }
-});
-
-test("on a phone the menu button opens the drawer below the header and turns into ✕", async ({
+test("the sections always show on a wide screen, and wait behind one Menu button on a phone", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page);
-  const menu = page.getByRole("button", { name: "Admin menu", exact: true });
-  const sidebar = page.locator("[data-admin-sidebar]");
-  const openIcon = menu.locator('[data-menu-icon="open"]');
-  const closeIcon = menu.locator('[data-menu-icon="close"]');
+  await page.goto("/admin/connections");
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const sections = page.getByRole("navigation", { name: "Admin sections" });
+  for (const width of [768, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(sections).toBeVisible();
+    await expect(menu).toBeHidden();
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
   await expect(menu).toHaveAttribute("aria-expanded", "false");
-  await expect(openIcon).toBeVisible();
-  await expect(closeIcon).toBeHidden();
+  await expect(sections).toBeHidden();
+  const box = (await menu.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(24);
+  expect(box.height).toBeGreaterThanOrEqual(24);
 
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "true");
-  await expect(closeIcon).toBeVisible();
-  await expect(openIcon).toBeHidden();
-  const header = (await page.locator(".admin-header").boundingBox())!;
-  await expect(async () => {
-    const drawer = (await sidebar.boundingBox())!;
-    expect(drawer.x).toBeGreaterThanOrEqual(-1);
-    expect(drawer.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
-  }).toPass();
-
+  const header = (await page.getByRole("banner").boundingBox())!;
+  expect((await sections.boundingBox())!.y).toBeGreaterThanOrEqual(header.y + header.height - 1);
   // The same button closes it, and focus stays on the button.
   await menu.click();
   await expect(menu).toHaveAttribute("aria-expanded", "false");
   await expect(menu).toBeFocused();
-  await expect(sidebar).toHaveJSProperty("inert", true);
-
-  // The backdrop closes it too.
+  await expect(sections).toBeHidden();
+  // So does choosing a page.
   await menu.click();
-  await page.locator("[data-admin-drawer-backdrop]").click({ position: { x: 360, y: 700 } });
-  await expect(menu).toHaveAttribute("aria-expanded", "false");
-});
-
-test("without JavaScript the menu button stays hidden and the menu always renders", async ({
-  browser,
-}) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  try {
-    await signInWithoutJavaScript(page);
-    for (const width of [375, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      await page.goto("/admin/system");
-      await expect(page.locator("[data-admin-menu-toggle]")).toBeHidden();
-      const menu = page.getByRole("navigation", { name: "Admin", exact: true });
-      await expect(menu.getByRole("link", { name: "Logs", exact: true })).toBeVisible();
-      await expect(menu.getByRole("link", { name: "Simulation", exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Log out", exact: true })).toBeVisible();
-    }
-  } finally {
-    await context.close();
-  }
+  await sections.getByRole("link", { name: "Activity log" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Activity log" })).toBeVisible();
+  await expect(sections).toBeHidden();
 });
 
 test("every sub-page's breadcrumb links each ancestor, and phones link the parent", async ({
@@ -125,42 +77,70 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
     .getAttribute("href");
 
   const cases: readonly [string, readonly (readonly [string, string])[]][] = [
-    ["/admin/overview", []],
     ["/admin/taps", []],
     [tapHref!, [["Taps", "/admin/taps"]]],
     ["/admin/taps/new", [["Taps", "/admin/taps"]]],
     ["/admin/beverages/new", [["Beverages", "/admin/beverages"]]],
-    ["/admin/keg-room/kegs", [["Keg Room", "/admin/keg-room"]]],
+    ["/admin/keg-room/kegs", [["Hardware & Settings", "/admin/sections/hardware"]]],
     [
       kegHref!,
       [
-        ["Keg Room", "/admin/keg-room"],
+        ["Hardware & Settings", "/admin/sections/hardware"],
         ["Kegs", "/admin/keg-room/kegs"],
       ],
     ],
     [
       "/admin/keg-room/kegs/new",
       [
-        ["Keg Room", "/admin/keg-room"],
+        ["Hardware & Settings", "/admin/sections/hardware"],
         ["Kegs", "/admin/keg-room/kegs"],
       ],
     ],
     ["/admin/keg-room/fills/new", [["Keg Room", "/admin/keg-room"]]],
-    ["/admin/connections/default", [["Connections", "/admin/connections"]]],
-    [sourceHref!, [["Connections", "/admin/connections"]]],
+    ["/admin/connections", [["Hardware & Settings", "/admin/sections/hardware"]]],
+    [
+      "/admin/connections/default",
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Connections", "/admin/connections"],
+      ],
+    ],
+    [
+      sourceHref!,
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Connections", "/admin/connections"],
+      ],
+    ],
     [
       "/admin/connections/new/webhook",
       [
+        ["Hardware & Settings", "/admin/sections/hardware"],
         ["Connections", "/admin/connections"],
         ["Add connection", "/admin/connections/new"],
       ],
     ],
-    ["/admin/display/shared", [["Display", "/admin/display"]]],
-    ["/admin/logs/sessions", [["Logs", "/admin/logs"]]],
+    ["/admin/display/shared", [["Display Studio", "/admin/display"]]],
+    [
+      "/admin/logs/sessions",
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Activity log", "/admin/logs"],
+      ],
+    ],
+    ["/admin/system", [["Hardware & Settings", "/admin/sections/hardware"]]],
+    [
+      "/admin/equipment/new",
+      [
+        ["Hardware & Settings", "/admin/sections/hardware"],
+        ["Equipment", "/admin/equipment"],
+      ],
+    ],
     ["/admin/simulator", []],
   ];
   for (const [path, ancestors] of cases) {
     await page.goto(path);
+    await waitForAdminView(page);
     const crumbs = await trail(page);
     expect(crumbs[0], path).toEqual(["Admin", "/admin/overview"]);
     expect(crumbs.slice(1, -1), path).toEqual(ancestors);
@@ -184,34 +164,21 @@ test("every sub-page's breadcrumb links each ancestor, and phones link the paren
   }
 });
 
-test("tabs are real links that mark the current page, with and without JavaScript", async ({
-  browser,
-}) => {
-  for (const javaScriptEnabled of [true, false]) {
-    const context = await browser.newContext({ javaScriptEnabled });
-    const page = await context.newPage();
-    try {
-      if (javaScriptEnabled) await signIn(page);
-      else await signInWithoutJavaScript(page);
-      for (const [start, section, tab, url] of [
-        ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
-        ["/admin/keg-room", "Keg Room", "Kegs", /\/admin\/keg-room\/kegs$/u],
-        ["/admin/display", "Display", "This display", /\/admin\/display\/this-display$/u],
-        ["/admin/logs", "Logs", "Retention", /\/admin\/logs\/retention$/u],
-      ] as const) {
-        await page.goto(start);
-        const tabs = page.getByRole("navigation", { name: `${section} pages`, exact: true });
-        await tabs.getByRole("link", { name: tab, exact: true }).click();
-        await expect(page).toHaveURL(url);
-        const current = page
-          .getByRole("navigation", { name: `${section} pages`, exact: true })
-          .locator('[aria-current="page"]');
-        await expect(current).toHaveCount(1);
-        await expect(current).toHaveText(tab);
-      }
-    } finally {
-      await context.close();
-    }
+test("tabs are real links that mark the current page", async ({ page }) => {
+  await signIn(page);
+  for (const [start, section, tab, url] of [
+    ["/admin/keg-room", "Keg Room", "History", /\/admin\/keg-room\?state=ended$/u],
+    ["/admin/equipment", "Equipment", "Kegs", /\/admin\/keg-room\/kegs$/u],
+    ["/admin/display", "Display Studio", "This display", /\/admin\/display\/this-display$/u],
+    ["/admin/logs", "Activity log", "Retention", /\/admin\/logs\/retention$/u],
+  ] as const) {
+    await page.goto(start);
+    const tabs = page.getByRole("navigation", { name: `${section} pages`, exact: true });
+    await tabs.getByRole("link", { name: tab, exact: true }).click();
+    await expect(page).toHaveURL(url);
+    const current = tabs.locator('[aria-current="page"]');
+    await expect(current).toHaveCount(1);
+    await expect(current).toHaveText(tab);
   }
 });
 
@@ -251,3 +218,12 @@ for (const colorScheme of ["light", "dark"] as const) {
     }
   });
 }
+
+test("Log out ends the session", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/admin/system");
+  await page.getByRole("button", { name: "Log out", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/login/u);
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/admin\/login$/u);
+});

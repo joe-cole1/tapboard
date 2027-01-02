@@ -85,10 +85,11 @@ export function presentationOverridesFromForm(
       const value = form[field] ?? "";
       if (field === "fillGlass") {
         result[field] = { value: vesselFromForm(value) ?? "" };
+      } else if (["abv", "ibu", "og", "fg", "srm", "manualDensityOverride"].includes(field)) {
+        if (value.trim() === "") invalidForm("Enter a number, or use another choice.", field);
+        result[field] = { value: Number(value) };
       } else {
-        result[field] = ["abv", "ibu", "og", "fg", "srm", "manualDensityOverride"].includes(field)
-          ? { value: Number(value) }
-          : { value };
+        result[field] = { value };
       }
     }
   }

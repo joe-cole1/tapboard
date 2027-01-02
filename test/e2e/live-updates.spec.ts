@@ -1,9 +1,11 @@
 /// <reference lib="dom" />
 
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import type { AdminTapView } from "../../src/features/taps/types.ts";
-import { closeCurrentWar, startWar } from "./helpers.ts";
+import type { KegRoomView } from "../../src/shared/web/admin-keg-room.ts";
+import { adminMutationHeaders, closeCurrentWar, signInByForm, startWar } from "./helpers.ts";
 
 /** Opens a page whose live connection waits until `release`, and counts what it fetches after. */
 async function openHeld(page: Page, path: string, eventsPath = "/api/public/events") {
@@ -37,28 +39,30 @@ async function openHeld(page: Page, path: string, eventsPath = "/api/public/even
 }
 
 async function admin(page: Page) {
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
-  const csrf = await page.locator('input[name="_csrf"]').first().inputValue();
+  await signInByForm(page);
   const { taps } = (await (await page.request.get("/api/admin/taps")).json()) as {
     readonly taps: readonly AdminTapView[];
   };
-  const post = async (path: string, form: Readonly<Record<string, string>>) => {
-    const response = await page.request.post(path, {
-      headers: { origin: new URL(page.url()).origin },
-      form: { _csrf: csrf, ...form },
-      maxRedirects: 0,
+  /** Sends a form as the page of its Tap or Filled Keg does, based on the record as it is now. */
+  const post = async (
+    record: string,
+    action: string,
+    form: Readonly<Record<string, string>> = {},
+  ) => {
+    const { updatedAt } = Object.values(
+      (await (await page.request.get(record)).json()) as Record<string, { updatedAt: string }>,
+    )[0]!;
+    const response = await page.request.post(`${record}/actions/${action}`, {
+      headers: { ...(await adminMutationHeaders(page)), "idempotency-key": randomUUID() },
+      data: { updatedAt, ...form },
     });
-    expect(response.status()).toBe(303);
-    expect(response.headers().location).not.toContain("error=");
+    expect(response.status(), await response.text()).toBe(200);
   };
   return { taps, post };
 }
 
 test("a name that Mystery hides while a public page connects goes away", async ({ browser }) => {
-  const adminContext = await browser.newContext({ javaScriptEnabled: false });
+  const adminContext = await browser.newContext();
   const adminPage = await adminContext.newPage();
   const { taps, post } = await admin(adminPage);
   await closeCurrentWar(adminPage);
@@ -67,13 +71,16 @@ test("a name that Mystery hides while a public page connects goes away", async (
   const tap = taps.find((candidate) => candidate.activeAssignment?.beverageName === names[0]);
   if (tap === undefined) throw new Error("Expected the Tap War fixture Tap.");
   const setMystery = (on: boolean) =>
-    post(`/admin/taps/${tap.id}/mystery`, on ? { enabled: "true" } : {});
+    post(`/api/admin/taps/${tap.id}`, "mystery", on ? { enabled: "true" } : {});
   // An earlier spec may have taken the fixture's Filled Keg off the queue; put it back meanwhile.
-  await adminPage.goto("/admin/keg-room");
-  const row = adminPage.locator("tr[data-fill-id]").filter({ hasText: "E2E Pale Ale" });
-  const fillPath = `/admin/fills/${await row.getAttribute("data-fill-id")}`;
-  const wasOffDeck = (await row.getByRole("button", { name: "Put On Deck" }).count()) > 0;
-  if (wasOffDeck) await post(`${fillPath}/on-deck`, {});
+  const list = await adminPage.request.get("/api/admin/keg-room/views/list");
+  const queued = ((await list.json()) as KegRoomView).sections
+    .flatMap(({ fills }) => fills)
+    .find(({ beverageName }) => beverageName === "E2E Pale Ale");
+  if (queued === undefined) throw new Error("Expected the fixture's Filled Keg.");
+  const fillPath = `/api/admin/fills/${queued.id}`;
+  const wasOffDeck = queued.state === "available";
+  if (wasOffDeck) await post(fillPath, "on-deck");
   const guests = await browser.newContext();
   const { onDeck } = (await (await guests.request.get("/api/public/dashboard")).json()) as {
     readonly onDeck: { readonly items: readonly { readonly fillId: string; name: string }[] };
@@ -81,7 +88,7 @@ test("a name that Mystery hides while a public page connects goes away", async (
   const waiting = onDeck.items.find(({ name }) => name !== "Mystery beer");
   if (waiting === undefined) throw new Error("Expected a beer On Deck.");
   const setWaitingMystery = (on: boolean) =>
-    post(`/admin/fills/${waiting.fillId}/mystery`, { mystery: String(on) });
+    post(`/api/admin/fills/${waiting.fillId}`, "mystery", { mystery: String(on) });
   try {
     const dashboard = await guests.newPage();
     const board = await openHeld(dashboard, "/");
@@ -112,7 +119,7 @@ test("a name that Mystery hides while a public page connects goes away", async (
   } finally {
     await setMystery(false);
     await setWaitingMystery(false);
-    if (wasOffDeck) await post(`${fillPath}/remove-on-deck`, {});
+    if (wasOffDeck) await post(fillPath, "remove-on-deck");
     await closeCurrentWar(adminPage);
     await guests.close();
     await adminContext.close();

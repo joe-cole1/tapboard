@@ -20,6 +20,7 @@ import {
   parseCliArgs,
   parsePlaywrightJsonReport,
   parseTapSummary,
+  planE2eParts,
   planE2eRun,
   selectUnitTests,
   stripAnsi,
@@ -100,6 +101,8 @@ void test("selectUnitTests targets direct and imported tests and falls back safe
   // Shared/config/schema edits force full suite even alongside a feature file
   for (const trigger of [
     "package.json",
+    "vite.config.ts",
+    "tsconfig.client.json",
     "src/application.ts",
     "src/infrastructure/database/migrations.ts",
     "src/shared/errors.ts",
@@ -115,6 +118,37 @@ void test("selectUnitTests targets direct and imported tests and falls back safe
   }
 });
 
+void test("every browser spec runs in parts that share nothing, and chosen specs in one", () => {
+  const plan = { retryOnFailure: true, reason: "" };
+  const specs = ["test/e2e/judging.spec.ts"];
+  assert.deepEqual(
+    planE2eParts({ ...plan, mode: "targeted", specs, maxFailures: 3 }, "/l", 4176, "out"),
+    [{ suffix: "", args: ["--max-failures=3", ...specs], env: {} }],
+  );
+
+  const parts = planE2eParts({ ...plan, mode: "full", specs }, "/logs", 4176, "out");
+  assert.deepEqual(
+    parts.map(({ args }) => args),
+    parts.map((_, index) => [`--shard=${index + 1}/${parts.length}`]),
+  );
+  assert.ok(parts.length > 1);
+  // A server uses its port and the one two above it.
+  const ports = parts.flatMap(({ env }) =>
+    [0, 2].map((more) => String(Number(env.TAPBOARD_E2E_PORT) + more)),
+  );
+  const own = parts.flatMap(({ suffix, env }) => [
+    suffix,
+    env.TAPBOARD_E2E_DATABASE_PATH,
+    env.TAPBOARD_E2E_OUTPUT_DIR,
+  ]);
+  for (const values of [ports, own]) assert.equal(new Set(values).size, values.length);
+  // Two full runs at the same time each choose an output folder, and every part stays inside it.
+  assert.deepEqual(
+    parts.map(({ env }) => env.TAPBOARD_E2E_OUTPUT_DIR),
+    parts.map((_, index) => `out/part-${index + 1}`),
+  );
+});
+
 void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalation", () => {
   const allSpecs = [
     "test/e2e/judging.spec.ts",
@@ -127,7 +161,7 @@ void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalatio
     preflight: false,
     fullE2e: false,
     explicitSpecs: [],
-    changedFiles: ["views/admin/kegs.eta"],
+    changedFiles: ["client/admin/kegs.tsx"],
     allE2eSpecs: allSpecs,
   });
   assert.equal(iteration.mode, "skip");
@@ -154,23 +188,27 @@ void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalatio
   });
   assert.equal(backendPreflight.mode, "skip");
 
-  // Preflight with targeted UI change selects matching E2E spec and enables retry
-  const targetedPreflight = planE2eRun({
-    preflight: true,
-    fullE2e: false,
-    explicitSpecs: [],
-    changedFiles: ["views/admin/kegs.eta"],
-    allE2eSpecs: allSpecs,
-  });
-  assert.equal(targetedPreflight.mode, "targeted");
-  assert.deepEqual(targetedPreflight.specs, ["test/e2e/kegs-and-tags.spec.ts"]);
-  assert.equal(targetedPreflight.maxFailures, undefined);
-  assert.equal(targetedPreflight.retryOnFailure, true);
+  // Preflight with targeted UI or Preact client change selects matching E2E spec and enables retry
+  for (const uiFile of ["src/features/web/admin/kegs.ts", "client/admin/kegs.tsx"]) {
+    const targetedPreflight = planE2eRun({
+      preflight: true,
+      fullE2e: false,
+      explicitSpecs: [],
+      changedFiles: [uiFile],
+      allE2eSpecs: allSpecs,
+    });
+    assert.equal(targetedPreflight.mode, "targeted", `expected targeted E2E for ${uiFile}`);
+    assert.deepEqual(targetedPreflight.specs, ["test/e2e/kegs-and-tags.spec.ts"]);
+    assert.equal(targetedPreflight.maxFailures, undefined);
+    assert.equal(targetedPreflight.retryOnFailure, true);
+  }
 
-  // Preflight with shared layout/CSS/auth/schema/deps escalates to all specs
+  // Preflight with shared layout/CSS/auth/schema/deps/Vite/shared-client escalates to all specs
   for (const trigger of [
-    "views/layouts/admin.eta",
     "public/css/tokens.css",
+    "client/shared/mount.tsx",
+    "client/admin/main.tsx",
+    "vite.config.ts",
     "src/features/auth/pin.ts",
     "src/infrastructure/database/migrations.ts",
     "package.json",
@@ -310,11 +348,20 @@ void test("scripts/agent-check.sh runs quietly, prints errors, and enforces time
   const failLogDir = join(sandbox, "fail-logs");
   const timeoutLogDir = join(sandbox, "timeout-logs");
   try {
+    const passingTestFile = join(sandbox, "passing.test.mjs");
+    const passingSource = [
+      'import assert from "node:assert/strict";',
+      'import test from "node:test";',
+      'test("checks first invariant", () => { assert.equal(1 + 1, 2); });',
+      'test("checks second invariant", () => { assert.equal(2 + 2, 4); });',
+      "",
+    ].join("\n");
+    writeFileSync(passingTestFile, passingSource);
     const passArgs = [
       agentCheckScript,
       "--skip-static",
       "--unit",
-      "test/architecture.test.ts",
+      passingTestFile,
       "--log-dir",
       passLogDir,
     ];
@@ -322,7 +369,7 @@ void test("scripts/agent-check.sh runs quietly, prints errors, and enforces time
     assert.equal(passRun.status, 0, passRun.stdout + passRun.stderr);
     const outputLines = passRun.stdout.trim().split("\n");
     assert.ok(outputLines.length <= 15, `expected concise output, got ${outputLines.length} lines`);
-    assert.match(passRun.stdout, /unit \(targeted: 1 file\)\s+PASS\s+\(10\/10 passed/);
+    assert.match(passRun.stdout, /unit \(targeted: 1 file\)\s+PASS\s+\(2\/2 passed/);
     assert.match(passRun.stdout, /Result: PASS \(exit 0\)/);
     assert.ok(existsSync(join(passLogDir, "unit.spec.log")));
     assert.ok(existsSync(join(passLogDir, "unit.tap.log")));

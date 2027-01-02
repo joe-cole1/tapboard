@@ -6,6 +6,7 @@
  * Prints one JSON line when it is ready. An existing database is opened as it is.
  */
 import { existsSync } from "node:fs";
+import { mock } from "node:test";
 
 import { createApplication } from "../../src/application.ts";
 import { createBeverageService } from "../../src/features/beverages/service.ts";
@@ -18,7 +19,7 @@ import { DetectorService } from "../../src/features/telemetry/detector-service.t
 import { TelemetryService } from "../../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../../src/infrastructure/database/connection.ts";
-import { createLogger } from "../../src/shared/logging.ts";
+import { createLogger } from "../../src/infrastructure/logging.ts";
 
 const HOUR_MS = 3_600_000;
 const port = Number(process.argv[2]);
@@ -129,6 +130,14 @@ function seed(path: string): string {
   database.close();
   return story;
 }
+
+// The fixture's readings age only when a test advances the server clock.
+mock.timers.enable({ apis: ["Date"], now: Date.now() });
+process.on("message", (advance: unknown) => {
+  if (typeof advance !== "number") return;
+  mock.timers.setTime(Date.now() + advance);
+  process.send?.("clock advanced");
+});
 
 const story = existsSync(databasePath) ? null : seed(databasePath);
 const application = createApplication({

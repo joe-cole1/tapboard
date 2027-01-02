@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { readJudge, readSheet, scoreTotal, type JudgeProfile, type Sheet } from "./scoring.ts";
+import {
+  readJudge,
+  readSheet,
+  scoreTotal,
+  type JudgeProfile,
+  type Sheet,
+} from "../../shared/judging/scoring.ts";
 import { JudgingRepository } from "./repository.ts";
-import type { Evaluation, JudgingSnapshot, Revision } from "./types.ts";
+import type { Evaluation, JudgingSnapshot, Revision } from "../../shared/judging/types.ts";
 
 export function judgingConflict(message: string): never {
   throw new ApplicationError({
@@ -78,6 +84,10 @@ export class JudgingService {
 
   soloHistory() {
     return this.#repo.soloHistory();
+  }
+
+  isSaved(id: string) {
+    return this.#repo.evaluation(id) !== undefined;
   }
 
   solo(id: string) {

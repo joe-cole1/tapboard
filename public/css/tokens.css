@@ -1,3 +1,5 @@
+@layer tokens, base, components, features;
+
 /*
  * Cascade layers, lowest priority first. Every stylesheet puts each rule in one of them:
  *   tokens      custom properties: this file and the generated /assets/css/display.css
@@ -11,8 +13,8 @@
  * Breakpoints (media queries cannot read custom properties, so the values are repeated):
  *   40rem   phones: single-column grids and stacked rows (dashboard, story, recipe sheet, tables)
  *   48rem   small tablets: Admin, Tap Wars and story layouts stack
- *   60rem   tablets: the Admin sidebar becomes a drawer and the header stacks; wide tables
- *           stack (and, as a container query on Admin's <main>, below 48rem beside the sidebar)
+ *   60rem   tablets: the sign-in header stacks; wide tables stack (and, as a container query on
+ *           Admin's <main>, below 48rem beside the menu)
  *           (min-width: 60.0625rem starts just past it)
  *   120rem  TVs and 4K displays: type scales with the screen, columns follow the Tap count
  * Component-fit widths, used by one layout each:
@@ -20,8 +22,6 @@
  *   76rem   the simulator grid drops a column
  *   90rem   the Display editor shows its preview beside the settings
  */
-@layer tokens, base, components, features;
-
 @layer tokens {
   /*
    * Fallback only: modern_dark with the amber accent and system font. Themes, accents and
@@ -30,6 +30,10 @@
    */
   :root {
     --background: #0b0f19;
+    --glass-outline: #8ba3af;
+    --glass-bubbles: #fff4d7;
+    --glass-reflection: #ffffff;
+    --glass-rim: #c4dae4;
     --surface: #111827;
     --surface-raised: #192231;
     --surface-accent: #2d3031;
@@ -80,8 +84,6 @@
     --z-raised: 1;
     --z-raised-control: 2;
     --z-fixed: 10;
-    --z-drawer-backdrop: 19;
-    --z-drawer: 20;
     --z-skip-link: 100;
     /* Transition durations. */
     --duration-fast: 150ms;
@@ -107,7 +109,7 @@
   }
   /* Spacing is recomputed in each palette scope so it follows that scope's density. */
   :root,
-  .admin-shell,
+  .admin-palette,
   .display-preview {
     --space-1: calc(0.25rem * var(--density));
     --space-1-5: calc(0.375rem * var(--density));
@@ -154,5 +156,9 @@
   :focus-visible {
     outline: 3px solid var(--accent-strong);
     outline-offset: 3px;
+  }
+  /* A script moves the focus here when a page opens. The whole page needs no ring of its own. */
+  main:focus-visible {
+    outline: none;
   }
 }

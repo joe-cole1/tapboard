@@ -64,7 +64,7 @@ How to use it:
 
 - **Match it** for layout, order, wording, spacing and states. Compare your own screenshots at 390 px and 1280 px, light and dark, with these files before asking for review.
 - **This guide wins on behavior and numbers.** The beers in the design are made up. Every sentence and value on a real page comes from the engine.
-- **Don't copy its code.** The reference uses inline styles, which the app's Content-Security-Policy blocks, and a small client-side renderer. Build the form in Eta with classes in `public/css/`, using tokens and existing components (`page-header`, `form`, `switch`, `button`, `disclosure`, `notice`, `card`, `tag-actions`). The new parts are the step bar and the word chip. One stylesheet block draws the step bar for both the form and the Story.
+- **Don't copy its code.** The reference uses inline styles, which the app's Content-Security-Policy blocks, and a small client-side renderer. Build the form in Preact with classes in `public/css/`, using tokens and existing components (`page-header`, `form`, `switch`, `button`, `disclosure`, `notice`, `card`, `tag-actions`). The new parts are the step bar and the word chip. One stylesheet block draws the step bar for both the form and the Story.
 - On the Story, the bars use the current display theme's tokens. `4-saved.png` shows them in Admin's colors.
 - If something must differ from the design, or needs a screen it doesn't show, ask the operator. Sections 5 and 6 list what it leaves out, such as changing a saved tasting.
 
@@ -399,7 +399,7 @@ One Admin page, linked from the Beverages list, that answers: how close are the 
 
 ## 7. PR 5: style notes
 
-Tapboard uses the BJCP 2021 Beer Style Guidelines with permission. Guest party pages include the style reference, copyright credit and link to the current guidelines. See the [BJCP reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/).
+Tapboard uses the BJCP 2021 Beer Style Guidelines with permission. Guest party pages include the style reference, copyright credit and link to the current guidelines. A judging session credits the guidelines of its format: 2021 Beer, 2026 Mead or 2025 Cider. See the [BJCP reuse rules](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/).
 
 The current beer edition is [2021](https://www.bjcp.org/bjcp-style-guidelines/). Many recipes carry 2015 tags because Brewfather writes them.
 

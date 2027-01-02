@@ -4,15 +4,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Application, CreateApplicationOptions } from "../../application.ts";
 import { loadConfig, simulationDatabasePath, type ApplicationConfig } from "../../config.ts";
-import { createRenderer, type Renderer } from "../../infrastructure/rendering/renderer.ts";
 import { Router } from "../../infrastructure/http/router.ts";
 import { HttpServer, type HttpServerAddress } from "../../infrastructure/http/server.ts";
 import { sendHttpError, sendJson } from "../../infrastructure/http/error-mapper.ts";
 import { redirect, wantsPage } from "../../infrastructure/http/html.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import { createLogger, type Logger } from "../../shared/logging.ts";
+import { createLogger, type Logger } from "../../infrastructure/logging.ts";
+import { requireAdminMutation } from "../admin-api/guards.ts";
 import type { SessionMaterial } from "../auth/service.ts";
-import { displayStylesheetHref } from "../display/palette.ts";
 import { readSettings, setEnabled, bumpRevision } from "./repository.ts";
 import { seedSimulation } from "./seed.ts";
 import { SimulationRunner } from "./runner.ts";
@@ -75,7 +74,6 @@ export class WorkspaceApplication implements Application, SimulationController {
     this.#primary = factory(
       {
         ...this.#options,
-        createRenderer: () => this.#renderer(false),
         createHttpServer: (serverOptions) => {
           this.#liveRouter = serverOptions.router;
           const wrapped = {
@@ -95,52 +93,16 @@ export class WorkspaceApplication implements Application, SimulationController {
           this.#revision = settings.revision;
           registerSimulationRoutes({
             router: this.#controls,
-            renderer: this.#renderer(),
             authService: services.authService,
+            idempotency: services.idempotency,
             ...(this.#config.canonicalExternalOrigin
               ? { canonicalOrigin: this.#config.canonicalExternalOrigin }
               : {}),
             controller: this,
-            logger: this.#logger,
           });
         },
       },
     );
-  }
-
-  #renderer(simulation?: boolean): Renderer {
-    const renderer = this.#options.createRenderer?.() ?? createRenderer();
-    return {
-      render: (view, data) => {
-        const enabled = simulation ?? this.#enabled;
-        const workspace = {
-          enabled,
-          revision: this.#context.getStore()?.revision ?? this.#revision,
-          changing: this.#changing,
-        };
-        const service = enabled ? this.#simulation : this.#live;
-        const display = service?.displayService.getSettings();
-        const page = typeof data.page === "object" && data.page !== null ? data.page : {};
-        return renderer.render(view, {
-          ...data,
-          workspace,
-          page: {
-            ...(display
-              ? {
-                  siteName: display.tapboardName,
-                  displayStylesheetHref: displayStylesheetHref(
-                    display.theme,
-                    display.accent,
-                    display.font,
-                  ),
-                }
-              : {}),
-            ...page,
-            workspace,
-          },
-        });
-      },
-    };
   }
 
   start(): Promise<HttpServerAddress> {
@@ -207,11 +169,23 @@ export class WorkspaceApplication implements Application, SimulationController {
           response.setHeader("x-robots-tag", "noindex, nofollow");
           response.setHeader("referrer-policy", "same-origin");
         }
+        const adminMutation =
+          path.startsWith("/api/admin/") && request.method !== "GET" && request.method !== "HEAD";
+        if (adminMutation && path !== "/api/admin/unlock") {
+          requireAdminMutation(
+            request,
+            this.#requireLive().authService,
+            this.#config.canonicalExternalOrigin,
+            this.#enabled ? "simulation" : "live",
+            // The route decides that, because a page also asks some questions by itself.
+            false,
+          );
+        }
         if (
           path === "/api/public/workspace" ||
           path === "/api/admin/simulation" ||
-          path === "/admin/simulator" ||
-          path.startsWith("/admin/simulation/")
+          path === "/api/admin/workspace" ||
+          path.startsWith("/api/admin/simulation/")
         ) {
           await this.#controls.handle(request, response);
           return;
@@ -228,13 +202,13 @@ export class WorkspaceApplication implements Application, SimulationController {
         const simulation = this.#enabled && !machine && path !== "/healthz";
         if (
           simulation &&
-          ((path.startsWith("/admin/connections") &&
+          ((/^\/api\/admin\/connections(?:\/|$)/u.test(path) &&
             request.method !== "GET" &&
-            // These only draw the form again; saving it is refused.
-            !/^\/admin\/connections\/[^/]+\/(?:mapping\/(?:preview|load)|format\/preview)$/u.test(
+            // These only answer what the form would do; saving it is refused.
+            !/^\/api\/admin\/connections\/[^/]+\/(?:mapping\/actions\/(?:preview|load)|format\/actions\/preview)$/u.test(
               path,
             )) ||
-            path.startsWith("/admin/connections/new") ||
+            /^(?:\/api)?\/admin\/connections\/(?:views\/)?new/u.test(path) ||
             path.includes("/brewfather") ||
             path.startsWith("/api/admin/outbound"))
         ) {
@@ -247,14 +221,20 @@ export class WorkspaceApplication implements Application, SimulationController {
         const router = simulation ? this.#simulationRouter : this.#liveRouter;
         if (!router) throw unavailable("The workspace is unavailable.");
         const work = router.handle(request, response);
-        if (simulation) this.#requests.add(work);
+        if (simulation || adminMutation) this.#requests.add(work);
         try {
           await work;
         } finally {
           this.#requests.delete(work);
         }
       } catch (error) {
-        sendHttpError(error, response, this.#logger);
+        sendHttpError(
+          error,
+          response,
+          this.#logger,
+          /\/api\/(?:public|admin)(?:[/?]|$)/u.test(request.url ?? ""),
+          /\/api\/admin(?:[/?]|$)/u.test(request.url ?? ""),
+        );
       }
     });
   }
@@ -262,10 +242,8 @@ export class WorkspaceApplication implements Application, SimulationController {
   async setEnabled(enabled: boolean, sessionToken: string): Promise<SessionMaterial> {
     return this.#transition(sessionToken, async () => {
       if (enabled && !this.#simulationApp) await this.#openSimulation();
-      if (!enabled) {
-        this.#runner?.stop();
-        await this.#drain();
-      }
+      if (!enabled) this.#runner?.stop();
+      await this.#drain();
       const live = this.#requireLive();
       const material = live.database.withTransaction(() => {
         if (this.#stopping) throw unavailable("Tapboard is stopping.");
@@ -417,7 +395,6 @@ export class WorkspaceApplication implements Application, SimulationController {
       {
         ...this.#options,
         config,
-        createRenderer: () => this.#renderer(true),
         createHttpServer: (serverOptions) => {
           this.#simulationRouter = serverOptions.router;
           return {
@@ -565,8 +542,5 @@ export class WorkspaceApplication implements Application, SimulationController {
   }
   isReady(): boolean {
     return this.#primary.isReady() && (!this.#enabled || this.#simulationApp?.isReady() === true);
-  }
-  renderer(): Renderer | undefined {
-    return this.#enabled ? this.#simulationApp?.renderer() : this.#primary.renderer();
   }
 }

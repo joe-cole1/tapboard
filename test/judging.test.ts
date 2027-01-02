@@ -10,8 +10,8 @@ import {
   HISTORICAL_STYLES,
   STYLE_ALIASES,
   suggestedStyle,
-} from "../src/features/judging/catalog.ts";
-import { readEntry } from "../src/features/judging/entry.ts";
+} from "../src/shared/judging/catalog.ts";
+import { readEntry } from "../src/shared/judging/entry.ts";
 import { revealEligible } from "../src/features/judging/lifecycle.ts";
 import { PartyJudgingService } from "../src/features/judging/party-service.ts";
 import { JudgingRepository } from "../src/features/judging/repository.ts";
@@ -21,12 +21,13 @@ import {
   judgingStatistics,
   readJudge,
   readSheet,
-} from "../src/features/judging/scoring.ts";
+} from "../src/shared/judging/scoring.ts";
 import { JudgingService } from "../src/features/judging/service.ts";
-import type { JudgingSnapshot, Revision } from "../src/features/judging/types.ts";
+import type { JudgingSnapshot, Revision } from "../src/shared/judging/types.ts";
 import { PartyRepository } from "../src/features/tasting-parties/repository.ts";
 import { randomPartyToken, TastingPartyService } from "../src/features/tasting-parties/service.ts";
 import { TastingRepository } from "../src/features/tasting/repository.ts";
+import { combineWithCasual } from "./fixtures/combined-party.ts";
 import {
   openDatabase,
   snapshotDatabase,
@@ -36,7 +37,14 @@ import { MIGRATIONS } from "../src/infrastructure/database/migrations.ts";
 
 function fixture(
   t: TestContext,
-  options: { blind?: boolean; host?: boolean; days?: number; casualOnly?: boolean } = {},
+  options: {
+    blind?: boolean;
+    host?: boolean;
+    days?: number;
+    casualOnly?: boolean;
+    /** A session as it starts now. The default is a party from before, with both sections. */
+    judgedOnly?: boolean;
+  } = {},
 ) {
   const db = openDatabase(":memory:");
   t.after(() => db.close());
@@ -80,6 +88,7 @@ function fixture(
     options.host ?? false,
     options.days ?? null,
   );
+  if (!options.judgedOnly && !options.casualOnly) combineWithCasual(db, id);
   const code = parties.get(id)!.code;
   return {
     db,
@@ -100,6 +109,8 @@ function fixture(
       judging.control(id, judging.host(id).session.version, command),
   };
 }
+
+const DAY = 86_400_000;
 
 function sheetFields(displayName = "Judge", flavor = 16) {
   return {
@@ -455,7 +466,7 @@ void test("Casual can publish while blind BJCP is open and pre-publication Resto
         false,
         null,
       ),
-    /already has a tasting party/u,
+    /already has BJCP judging open/u,
   );
   f.judging.decideCasual(
     f.id,
@@ -868,4 +879,76 @@ void test("a judge can withdraw consent between discussion rounds", (t) => {
   });
   f.update({ act: "start_round" });
   assert.equal(f.judging.guest(f.code, a.sessionToken).discussion?.compared.length, 0);
+});
+
+void test("a new session is only for judging, and runs beside a casual party on the same drink", (t) => {
+  const f = fixture(t, { judgedOnly: true });
+  const judge = submit(f, "One");
+  const guest = f.judging.guest(f.code, judge.sessionToken);
+  assert.equal(guest.hasCasual, false);
+  assert.equal(guest.casualOpen, false);
+  assert.equal(guest.scoring, "open");
+  assert.throws(
+    () =>
+      f.judging.submitCasual(
+        f.code,
+        { credential: judge.sessionToken, submissionId: randomUUID() },
+        { body: "2" },
+      ),
+    /Casual voting has closed/u,
+  );
+  const start = (entry: JudgingSnapshot["entry"]) => {
+    const id = randomUUID();
+    f.judging.start(
+      { id, beverageId: f.beverage.id, fillId: null, showBeer: true, showPredictions: false },
+      { ...f.snapshot, entry },
+      false,
+      null,
+    );
+    return id;
+  };
+  assert.throws(() => start(f.snapshot.entry), /already has BJCP judging open/u);
+  const casual = start(null);
+  assert.throws(() => start(null), /already has an off-tap tasting party open/u);
+  const tasting = f.judging.guest(f.parties.get(casual)!.code, undefined);
+  assert.equal(tasting.hasCasual, true);
+  assert.equal(tasting.scoring, "disabled");
+  assert.equal(tasting.entry, null);
+
+  // Closing one leaves the other as it is.
+  f.judging.closeAll(casual);
+  assert.equal(f.judging.host(f.id).session.scoring, "open");
+  f.update({ act: "close" });
+  start(f.snapshot.entry);
+});
+
+void test("a blind session shows the drink once scoring is closed and its results are published", (t) => {
+  const f = fixture(t, { judgedOnly: true, days: 2 });
+  const judges = [submit(f, "One"), submit(f, "Two"), submit(f, "Three")];
+  const guest = () => f.judging.guest(f.code, judges[0]!.sessionToken);
+  assert.equal(guest().identity, null);
+  f.advance(DAY / 2);
+  f.update({ act: "close" });
+  assert.equal(guest().identity, null);
+  for (const { evaluation } of f.judging.host(f.id).rows)
+    f.update({ act: "approve_sheet", evaluation: evaluation.id });
+  f.update({ act: "publish_results", confirm: true });
+  assert.equal(guest().identity, "Secret American IPA");
+  assert.equal(guest().result?.count, 3);
+  // Guests keep access for the chosen days after scoring closed, not after it started.
+  f.advance(2 * DAY - 1);
+  assert.equal(guest().blocked, false);
+  f.advance(1);
+  assert.equal(guest().blocked, true);
+});
+
+void test("scoring that ran out is closed before a session is listed", (t) => {
+  const f = fixture(t, { judgedOnly: true });
+  submit(f, "One");
+  const listed = () => f.judging.dashboard().find(({ id }) => id === f.id)!;
+  assert.equal(listed().scoring, "open");
+  f.advance(DAY);
+  assert.equal(listed().scoring, "closed");
+  assert.equal(listed().judgingDecision, "pending");
+  assert.equal(f.judging.openSession(f.beverage.id, null), undefined);
 });

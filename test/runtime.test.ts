@@ -13,7 +13,7 @@ import { HttpServer } from "../src/infrastructure/http/server.ts";
 import { Router } from "../src/infrastructure/http/router.ts";
 import { runApplication, type RuntimeProcess } from "../src/main.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 
 const quietLogger = createLogger({ sink: () => undefined });
 
@@ -75,7 +75,6 @@ void test("application starts on an ephemeral port and exposes only local readin
   const address = await application.start();
   assert.equal(application.isReady(), true);
   assert.deepEqual(application.address(), address);
-  assert.ok(application.renderer());
 
   const health = await fetch(`http://127.0.0.1:${address.port}/healthz`);
   assert.equal(health.status, 200);
@@ -121,7 +120,7 @@ void test("dynamic display stylesheet enforces its exact versioned contract", as
   const address = await application.start();
   const base = `http://127.0.0.1:${address.port}`;
   const valid = await fetch(
-    `${base}/assets/css/display.css?v=6&theme=modern_dark&accent=%23fbc02d&font=system`,
+    `${base}/assets/css/display.css?v=7&theme=modern_dark&accent=%23fbc02d&font=system`,
   );
   assert.equal(valid.status, 200);
   assert.equal(valid.headers.get("content-type"), "text/css; charset=utf-8");
@@ -133,14 +132,14 @@ void test("dynamic display stylesheet enforces its exact versioned contract", as
   assert.ok(etag);
 
   const cached = await fetch(
-    `${base}/assets/css/display.css?v=6&theme=modern_dark&accent=%23fbc02d&font=system`,
+    `${base}/assets/css/display.css?v=7&theme=modern_dark&accent=%23fbc02d&font=system`,
     { headers: { "if-none-match": etag } },
   );
   assert.equal(cached.status, 304);
   assert.equal(cached.headers.get("etag"), etag);
 
   const selectedFont = await fetch(
-    `${base}/assets/css/display.css?v=6&theme=modern_dark&accent=amber&font=bungee`,
+    `${base}/assets/css/display.css?v=7&theme=modern_dark&accent=amber&font=bungee`,
   );
   assert.equal(selectedFont.status, 200);
   const selectedFontCss = await selectedFont.text();
@@ -153,10 +152,10 @@ void test("dynamic display stylesheet enforces its exact versioned contract", as
   for (const query of [
     "theme=modern_dark&accent=amber&font=system",
     "v=1&theme=modern_dark&accent=amber&font=system",
-    "v=6&v=6&theme=modern_dark&accent=amber&font=system",
-    "v=6&theme=modern_dark&accent=%23ABCDEF&font=system",
-    "v=6&theme=modern_dark&accent=%23abcdef%22%3Bbody%7Bcolor%3Ared&font=system",
-    "v=6&theme=modern_dark&accent=amber&font=system&extra=1",
+    "v=7&v=7&theme=modern_dark&accent=amber&font=system",
+    "v=7&theme=modern_dark&accent=%23ABCDEF&font=system",
+    "v=7&theme=modern_dark&accent=%23abcdef%22%3Bbody%7Bcolor%3Ared&font=system",
+    "v=7&theme=modern_dark&accent=amber&font=system&extra=1",
   ]) {
     const response = await fetch(`${base}/assets/css/display.css?${query}`);
     assert.equal(response.status, 400, query);
@@ -181,35 +180,6 @@ void test("database startup failure occurs before any HTTP server is created", a
   assert.equal(serverCreated, false);
   assert.equal(application.isReady(), false);
   await application.stop();
-});
-
-void test("renderer initialization failure closes the acquired database", async (context) => {
-  let databaseClosed = false;
-  let serverCreated = false;
-  const application = createApplication({
-    config: appConfig(makeDatabasePath(context)),
-    logger: quietLogger,
-    openDatabase: (path) => {
-      const database = openDatabase(path);
-      const close = database.close.bind(database);
-      database.close = () => {
-        databaseClosed = true;
-        close();
-      };
-      return database;
-    },
-    createRenderer: () => {
-      throw new Error("renderer unavailable");
-    },
-    createHttpServer: () => {
-      serverCreated = true;
-      throw new Error("must not create server");
-    },
-  });
-
-  await assert.rejects(application.start(), /renderer unavailable/);
-  assert.equal(databaseClosed, true);
-  assert.equal(serverCreated, false);
 });
 
 void test("graceful shutdown closes HTTP before the database", async (context) => {
@@ -430,7 +400,6 @@ void test("a shutdown signal during startup stops cleanly before readiness", asy
     },
     address: () => undefined,
     isReady: () => false,
-    renderer: () => undefined,
   };
   const listeners = new Map<string, (signal: "SIGINT" | "SIGTERM") => void>();
   const runtimeProcess: RuntimeProcess = {

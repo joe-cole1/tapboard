@@ -119,10 +119,13 @@ void test("public live events contain only the named dirty-target contract", () 
     on: () => undefined,
     off: () => undefined,
   };
-  const live = new LiveUpdateService({ authenticateSession: () => undefined } as never, {
-    heartbeatMs: 0,
-    adminRevalidateMs: 0,
-  });
+  const live = new LiveUpdateService(
+    { authenticateSession: () => undefined, onSessionInvalidated: () => () => {} } as never,
+    {
+      heartbeatMs: 0,
+      adminRevalidateMs: 0,
+    },
+  );
   assert.equal(live.connectPublic(response as never), true);
   live.publish({
     name: "telemetry.updated",
@@ -130,10 +133,13 @@ void test("public live events contain only the named dirty-target contract", () 
   });
   assert.equal(
     writes.at(-1),
-    'event: telemetry.updated\ndata: {"tapId":"00000000-0000-4000-8000-000000000001"}\n\n',
+    `id: ${live.position()}\nevent: telemetry.updated\ndata: {"tapId":"00000000-0000-4000-8000-000000000001"}\n\n`,
   );
   live.publish({ name: "tap_wars.updated", target: "tap-wars" });
-  assert.equal(writes.at(-1), 'event: tap_wars.updated\ndata: {"target":"tap-wars"}\n\n');
+  assert.equal(
+    writes.at(-1),
+    `id: ${live.position()}\nevent: tap_wars.updated\ndata: {"target":"tap-wars"}\n\n`,
+  );
   const serialized = writes.join("");
   for (const forbidden of [
     "sourceId",
@@ -167,6 +173,7 @@ void test("admin SSE revalidation is read-only and disconnects sessions after id
     let revalidationCount = 0;
     const live = new LiveUpdateService(
       {
+        onSessionInvalidated: auth.onSessionInvalidated.bind(auth),
         validateSession: (token: unknown) => {
           revalidationCount += 1;
           return auth.validateSession(token);
@@ -178,7 +185,7 @@ void test("admin SSE revalidation is read-only and disconnects sessions after id
     assert.equal(live.connectAdmin(response as never, login.session!), true);
 
     now = new Date("2026-08-13T12:06:00.000Z");
-    await waitFor(() => revalidationCount > 0);
+    await waitFor(() => revalidationCount > 1);
     assert.equal(response.ended, false);
     assert.deepEqual(
       database
@@ -231,18 +238,26 @@ void test("tap live-event coalescing retains distinct header-affecting semantics
       listeners.set(event, [...(listeners.get(event) ?? []), listener]),
     off: () => undefined,
   };
-  const live = new LiveUpdateService({ validateSession: () => undefined } as never, {
-    heartbeatMs: 0,
-    adminRevalidateMs: 0,
-  });
+  const live = new LiveUpdateService(
+    { validateSession: () => undefined, onSessionInvalidated: () => () => {} } as never,
+    {
+      heartbeatMs: 0,
+      adminRevalidateMs: 0,
+    },
+  );
   const tapId = "00000000-0000-4000-8000-000000000001";
   assert.equal(live.connectPublic(response as never), true);
   live.publish({ name: "health.updated", tapId });
+  const healthPosition = live.position();
   live.publish({ name: "fill.updated", tapId });
   writable = true;
   for (const listener of listeners.get("drain") ?? []) listener();
-  assert.ok(writes.includes(`event: health.updated\ndata: {"tapId":"${tapId}"}\n\n`));
-  assert.ok(writes.includes(`event: fill.updated\ndata: {"tapId":"${tapId}"}\n\n`));
+  assert.ok(
+    writes.includes(`id: ${healthPosition}\nevent: health.updated\ndata: {"tapId":"${tapId}"}\n\n`),
+  );
+  assert.ok(
+    writes.includes(`id: ${live.position()}\nevent: fill.updated\ndata: {"tapId":"${tapId}"}\n\n`),
+  );
   live.stop();
 });
 
@@ -261,7 +276,10 @@ function missed(live: LiveUpdateService, since: string | null | undefined): read
 
 void test("a page that connects late gets only what changed since it was rendered", () => {
   const options = { heartbeatMs: 0, adminRevalidateMs: 0 };
-  const live = new LiveUpdateService({ validateSession: () => undefined } as never, options);
+  const live = new LiveUpdateService(
+    { validateSession: () => undefined, onSessionInvalidated: () => () => {} } as never,
+    options,
+  );
   const first = "00000000-0000-4000-8000-000000000001";
   const second = "00000000-0000-4000-8000-000000000002";
   const start = live.position();
@@ -275,14 +293,15 @@ void test("a page that connects late gets only what changed since it was rendere
   // Many changes of one kind are one event, in the order of the latest.
   live.publish({ name: "ondeck.updated", target: "ondeck" });
   live.publish({ name: "tap.updated", tapId: second });
+  const secondTapPosition = live.position();
   live.publish({ name: "ondeck.updated", target: "ondeck" });
   const events = [
-    `event: tap.updated\ndata: {"tapId":"${second}"}\n\n`,
-    'event: ondeck.updated\ndata: {"target":"ondeck"}\n\n',
+    `id: ${secondTapPosition}\nevent: tap.updated\ndata: {"tapId":"${second}"}\n\n`,
+    `id: ${live.position()}\nevent: ondeck.updated\ndata: {"target":"ondeck"}\n\n`,
   ];
   assert.deepEqual(missed(live, rendered), events);
   assert.deepEqual(missed(live, start), [
-    `event: tap.updated\ndata: {"tapId":"${first}"}\n\n`,
+    `id: ${rendered}\nevent: tap.updated\ndata: {"tapId":"${first}"}\n\n`,
     ...events,
   ]);
 
@@ -294,7 +313,7 @@ void test("a page that connects late gets only what changed since it was rendere
 
 void test("a page from another run, or with an unreadable position, is told to refresh", () => {
   const options = { heartbeatMs: 0, adminRevalidateMs: 0 };
-  const auth = { validateSession: () => undefined } as never;
+  const auth = { validateSession: () => undefined, onSessionInvalidated: () => () => {} } as never;
   const before = new LiveUpdateService(auth, options);
   before.publish({ name: "tap_wars.updated", target: "tap-wars" });
   const live = new LiveUpdateService(auth, options);
@@ -310,7 +329,71 @@ void test("a page from another run, or with an unreadable position, is told to r
     `${run}.99`,
     "x".repeat(10_000),
   ])
-    assert.deepEqual(missed(live, since), ["event: resync\ndata: {}\n\n"], since.slice(0, 60));
+    assert.deepEqual(
+      missed(live, since),
+      [`id: ${live.position()}\nevent: resync\ndata: {}\n\n`],
+      since.slice(0, 60),
+    );
   before.stop();
   live.stop();
+});
+
+void test("a nested write notifies observers only after its idempotency transaction commits", () => {
+  const database = openDatabase(":memory:");
+  try {
+    const observed: string[] = [];
+    const service = observeCommittedCalls(
+      {
+        change(value: string): string {
+          return database.withTransaction(() => value);
+        },
+      },
+      { change: (value) => observed.push(String(value)) },
+      database.afterCommit.bind(database),
+    );
+    assert.throws(() =>
+      database.withTransaction(() => {
+        service.change("rolled back");
+        assert.deepEqual(observed, []);
+        throw new Error("reply could not be recorded");
+      }),
+    );
+    database.withTransaction(() => {
+      service.change("committed");
+      assert.deepEqual(observed, []);
+    });
+    assert.deepEqual(observed, ["committed"]);
+  } finally {
+    database.close();
+  }
+});
+
+void test("logout closes only the revoked session's streams and changing the PIN closes every Admin stream", async () => {
+  const database = openDatabase(":memory:");
+  const auth = createAuthService(database);
+  const live = new LiveUpdateService(auth, { heartbeatMs: 0, adminRevalidateMs: 0 });
+  try {
+    await auth.setPin("1234");
+    const first = await auth.authenticate("1234");
+    const second = await auth.authenticate("1234");
+    const firstTab = new Response();
+    const anotherTab = new Response();
+    const otherSession = new Response();
+    const publicPage = new Response();
+    assert.equal(live.connectAdmin(firstTab as never, first.session!), true);
+    assert.equal(live.connectAdmin(anotherTab as never, first.session!), true);
+    assert.equal(live.connectAdmin(otherSession as never, second.session!), true);
+    assert.equal(live.connectPublic(publicPage as never), true);
+
+    assert.equal(auth.revoke(first.session!), true);
+    assert.equal(firstTab.ended, true);
+    assert.equal(anotherTab.ended, true);
+    assert.equal(otherSession.ended, false);
+    await auth.changePin("1234", "8765");
+    assert.equal(otherSession.ended, true);
+    assert.equal(publicPage.ended, false);
+  } finally {
+    live.stop();
+    database.close();
+  }
 });

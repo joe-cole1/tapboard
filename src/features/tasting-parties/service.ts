@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 import { ApplicationError } from "../../shared/errors.ts";
-import type { RecipeFlavor, TastingAxis } from "../story/flavor/recipe-flavor.ts";
-import { axes, otherAxes } from "../tasting/answers.ts";
-import { matchStyle } from "../tasting/styles.ts";
-import type { Tasting } from "../tasting/types.ts";
+import type { RecipeFlavor, TastingAxis } from "../../shared/story/flavor/recipe-flavor.ts";
+import { axes, otherAxes } from "../../shared/tasting/answers.ts";
+import { matchStyle } from "../../shared/tasting/styles.ts";
+import type { Tasting } from "../../shared/tasting/types.ts";
 import {
   ANSWER_LIMIT,
   barAnswerCount,
@@ -13,9 +13,9 @@ import {
   resultWords,
   tally,
   type PartyAnswer,
-} from "./answers.ts";
+} from "../../shared/tasting-parties/answers.ts";
 import { PartyRepository, type Decision, type Party, type Serving } from "./repository.ts";
-import { groupComparison, type PartyGroup } from "./comparison.ts";
+import { groupComparison, type PartyGroup } from "../../shared/tasting-parties/comparison.ts";
 import { signReceipt, verifyReceipt } from "./receipt.ts";
 
 const ANSWER_RETENTION_MS = 30 * 86_400_000;
@@ -156,6 +156,8 @@ export class TastingPartyService {
     showGroupImmediately?: boolean;
     showStyle?: boolean;
     participantVersion?: 1 | 2;
+    /** False for a BJCP judging session: its casual voting is closed from the start. */
+    casual?: boolean;
   }) {
     return this.#db.withTransaction(() => {
       const now = this.#now();
@@ -171,11 +173,13 @@ export class TastingPartyService {
         (!serving || !serving.enabled || serving.beverageId !== input.beverageId)
       )
         conflict("Choose a keg that is still on tap for this drink.");
-      if (serving?.openPartyId) conflict("This Filled Keg already has a tasting party open.");
+      const casual = input.casual ?? true;
+      if (casual && serving?.openPartyId)
+        conflict("This Filled Keg already has a tasting party open.");
       const startedOffTap = input.fillId === null;
       if (startedOffTap && this.#repo.servings(input.beverageId).length)
         conflict("Choose a Tap for this drink’s tasting party.");
-      if (startedOffTap && this.#repo.openOffTapParty(input.beverageId))
+      if (casual && startedOffTap && this.#repo.openOffTapParty(input.beverageId))
         conflict("This drink already has an off-tap tasting party open.");
       const showGroupImmediately = input.showGroupImmediately ?? false;
       if (serving && violatesMystery(serving, { ...input, showGroupImmediately })) {
@@ -212,8 +216,8 @@ export class TastingPartyService {
         styleCode: matchingStyle?.code ?? null,
         predictions: { stops, words: flavor?.words.slice(0, 3).map(({ word }) => word) ?? [] },
         startedAt: now.toISOString(),
-        endedAt: null,
-        endReason: null,
+        endedAt: casual ? null : now.toISOString(),
+        endReason: casual ? null : "host",
         decidedAt: null,
         decision: null,
         totals: null,

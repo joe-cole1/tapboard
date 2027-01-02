@@ -1,6 +1,6 @@
 # ADR-0009: Vite 8, Preact 11 frontend, JSON APIs, and strict CSP
 
-- Status: Proposed (to be marked **Accepted** in PR 0 on `refactor/preact-admin`, targeting `v3.0.0`)
+- Status: Accepted
 - Date: 2026-12-29
 - Audited baseline: `main` @ `2f41aaee4f8e243c41935b5ea6e5463cd16d7d23` (`package.json` `1.1.0`, `CURRENT_SCHEMA_VERSION = 6`)
 - Supersedes (partially): [ADR-0003](0003-node-http-eta-ssr-and-sse.md) — **supersedes Eta SSR and zero-build progressive enhancement; explicitly retains `node:http` and Server-Sent Events (SSE)**
@@ -67,6 +67,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
 - HTML shell responses always send `Cache-Control: no-store`.
 - Server computes a deterministic `buildId` from the SHA-256 of Vite's `manifest.json` at startup, embeds it in bootstrap JSON, and emits it on SSE connect (`hello` event).
 - On `buildId` mismatch, clients schedule a clean `window.location.reload()` when idle (no active wizard/form edit or active weighing lock; TVs reload immediately).
+- **Admin holds (PR 4.2 follow-up):** an edited form and a paused Scale Check each hold the reload through `AdminClient.holdReload()`. While one is held, Admin closes its live stream, says that Tapboard was updated and offers **Reload now**. The reload runs when the last hold ends or the operator opens another page. Every later section uses the same hold.
 - Clients listen for `vite:preloadError` / chunk script load failures and execute a loop-guarded single hard reload (throttled via `sessionStorage` timestamp so an offline server cannot cause a reload loop).
 
 ### 4. Preserved 4-Layer CSS System, `@layer` Ordering, and Complete Production CSP
@@ -81,11 +82,13 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
     ```
   - Display Studio parent (`/admin/display*`): relaxes only `frame-src 'self'` (same-origin iframe).
   - Display Studio preview (`/admin/display/preview`): relaxes only `frame-ancestors 'self'` and sets `X-Frame-Options: SAMEORIGIN`.
-  - Development only (`NODE_ENV=development` + `TAPBOARD_VITE_DEV=1`): relaxes `script-src` / `connect-src` (`ws:`) solely for Vite HMR.
+  - Development only (`NODE_ENV=development` + `TAPBOARD_VITE_DEV=1`): adds `ws://127.0.0.1:5173` to `connect-src` for Vite HMR. Vite scripts load from the same origin.
 - **CSP-Safe Display Studio Previews (Zero Preview SSE):**
   - Multi-viewport previews (`/admin/display/preview`) open **zero** SSE connections (preserving the browser's ~6 HTTP/1.1 connection limit per origin on plain-HTTP LAN).
   - The parent Display Studio pushes live state and draft theme overrides via `postMessage`. Both parent and iframe validate `event.origin === window.location.origin` and exact `event.source` identity before accepting messages.
   - Inside the preview iframe, draft theme/palette overrides apply exclusively via CSSOM (`document.documentElement.style.setProperty(...)`) and `<link>` updates—never `<style>` tag injection.
+  - **As built (PR 4.5):** one frame shows one screen at a time: phone (390×844), tablet (1280×800) or TV (1920×1080), scaled to fit. The parent sends the guest projection and the choices that aren't saved, and the frame reads nothing from the server. `/admin/display/preview` checks the session without extending it. The palettes come from the generated stylesheet, so a draft only changes the `<link>`.
+  - **The document's CSP (PR 4.5):** the console changes pages without a load, so a document keeps the CSP of the page it was loaded at. Links from other pages therefore load Display Studio as a new document, and Display Studio reloads itself once if Back opened it in another one. The CSP stays as it is.
 - All Insights and Diagnostics charts render as pure Preact `<svg>` components inheriting CSS tokens under strict CSP.
 
 ### 5. Dedicated JSON APIs, Unified Error Contract, Security, and SSE Discipline
@@ -110,20 +113,36 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   ```
   Status codes: `400` (malformed JSON/parameters), `401` (unauthenticated / expired session), `403` (CSRF or Origin mismatch), `404` (resource not found), `409` (optimistic concurrency conflict with `{ current, revision }`, or `workspace.mismatch`, or domain state conflict), `413` (payload too large), `422` (validation failure with `{ fields }`), `429` (rate limited with `retryAfterSeconds`), `500` (unexpected internal error; never leaks stack traces or secrets).
 - **Session Expiry, CSRF Refresh, and Opaque Lock Overlay:**
-  - Admin SPA hydrates `{ authenticated, csrfToken, idleReturnMinutes, workspace, buildId }` from `GET /api/admin/session`.
+  - Admin SPA hydrates `{ authenticated, csrfToken, workspace, buildId }` from `GET /api/admin/session`.
   - All `/api/admin/*` mutations enforce session cookie + `Origin` + `X-CSRF-Token`.
   - Server tracks open Admin SSE streams by session ID and **actively closes** them on session expiry, logout, or PIN change.
   - Because `EventSource` does not expose HTTP `401`, on any SSE `onerror` the Admin client probes `GET /api/admin/session` before backing off.
   - `apiClient` coalesces concurrent `401` responses into **one** inline PIN re-unlock modal. On `403` (`csrf.invalid`), it refreshes `GET /api/admin/session` once and retries cleanly.
+  - **Session activity (PR 4.2 follow-up):** saves and opening another Admin page extend the inactivity deadline. The client reports navigation with `POST /api/admin/session`. GET views, live refreshes and the previews that a page asks for by itself never extend it, so an unattended tablet still locks.
   - When locked, the PIN overlay renders as a **fully opaque curtain** covering/unmounting Admin data (`inert` background) so guests standing near the wall tablet cannot read Mystery tap names or Admin settings.
+  - **Drafts across a lock (PR 4.2 follow-up):** the lock removes the page, and typed values wait in that tab's memory only. After the PIN they return to the same form as unsaved edits. Opening another page, switching workspace or reloading discards them. Passwords, access tokens, secret header values, API keys and PINs are never kept this way: the lock drops them, and the page says so.
+  - **BJCP scoresheets (PR 4.4 exception):** a sheet takes long to fill in, so an unfinished solo or host scoresheet and the remembered judge profile stay in the browser's `localStorage`. They survive a reload, a lock and a closed tab. A sheet is removed when it is saved or discarded, or 30 days after its last change. If two tabs left one each for the same scoresheet, the one typed over the newer revision opens, and saving or discarding it removes both. No other form stores what was typed.
+  - **This display (PR 4.5 exception):** one browser's own theme, font, accent, units, serving temperature and layout stay in its `localStorage`, under one key for Live and one for Simulation. They belong to one screen by design, hold nothing private, and are applied before the first paint.
+- **Concurrent Edits (PR 4.2 follow-up):**
+  - Every save of a setting moves the `updatedAt` revision of the record its form shows (Tap, Beverage, Filled Keg or Keg), whichever feature stores it, and a form sends the revision it was merged with. The server refuses an older one with `409`.
+  - A form merges each field three ways: what it last synced, what the server has now, and what the control holds. An untouched field follows the server. An edited field stays. When both changed the same field, the form pauses autosave, shows the other value and lets the operator save or keep the other change.
+  - A form with a list of rows (mapping fields, extra headers) keeps each row in its place when another device adds, removes or moves one, so an edit never lands on another field or header (PR 4.6).
+  - When the units change on another device, a number that was typed but not saved goes back to the saved value, and the form says so. Otherwise it would be saved in the wrong unit (PR 4.6).
+  - A refused autosave merges the newer view and retries once the fields no longer conflict. PRs 4.4–4.6 reuse `client/admin/form-fields.ts` and the shared form in `client/admin/forms.tsx`.
+  - The stale-revision `409` carries `{ current, revision }` with only the fields the form already shows. Existing `/api/admin/*` routes still accept a request without a revision, so that their clients keep working. The form actions require one.
+  - **Settings without a stored revision (PR 4.6):** default values, tasting defaults, guest access, retention, a destination's settings and Brewfather's account use the values the form shows as their revision, so no table changes.
+  - **Undo and leaving (PR 4.3):** a self-saving form offers Undo for eight seconds, as a normal save against the current revision. A page with an unsaved edit asks before it is left.
 - **Idempotency Keys on Non-Idempotent Mutations:**
   - Kick, Swap, Undo, Create Fill/Keg/Beverage/Tap, Manual Pour, Line/Keg Cleaned, and BJCP Publish require an `Idempotency-Key` header (client-generated UUID per user action). Server stores `(workspace, key, request_hash, status, response_json)` in a bounded SQLite table (short TTL, e.g., 10 min) so timed-out retries never double-kick or create duplicate fills.
+  - **Keys shown once (PR 4.6):** the table never holds a new key. The reply to the request that made it carries the key, with `cache-control: no-store`, and the stored reply says only that it exists. A retry after a lost reply makes no second key and says to replace the first. The page holds the key in memory, so a reload, a lock or leaving drops it. It is in no address, log or Activity entry.
+  - **Requests that carry a secret (PR 4.6):** `request_hash` is an HMAC whose random key lives only in the process, because a plain hash of a short secret can be reversed. After a restart such a retry is refused.
+  - **The Admin PIN (PR 4.6):** changing it has a route of its own, which stores neither its request nor its reply. Wrong current PINs count toward the sign-in limit.
 - **Live / Simulation Workspace Isolation:**
   - Switching workspace aborts all in-flight `AbortController` fetches, closes and reconnects SSE, and resets the `@preact/signals` store.
   - Every `/api/admin/*` mutation includes `X-Tapboard-Workspace: live | simulation`. Server rejects any mismatch with `409 Conflict` (`workspace.mismatch`).
 - **SSE Connection Budget:**
   - At most **1** persistent `/api/admin/events` stream per Admin tab.
-  - The dedicated live scale tick stream (`/api/admin/scales/events`) opens **only** while Weighing or Live Scale Diagnostics views are mounted and closes immediately on unmount.
+  - The dedicated live scale tick stream (`/api/admin/scales/events`) opens **only** while Weighing or Live Scale Diagnostics views are mounted and closes immediately on unmount. It reopens by itself after an error, or after ten seconds without a tick (the server ticks every second), so a server restart never leaves an old weight on screen.
   - Preview iframes open **0** SSE streams.
 
 ### 6. Physical `src/shared/` Purity & Three-Way TypeScript 7 Split
@@ -146,7 +165,7 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - Local HMR runs Node on `:3000` with `NODE_ENV=development TAPBOARD_VITE_DEV=1 TAPBOARD_EXTERNAL_ORIGIN=http://127.0.0.1:5173`, and Vite on `:5173` serving `/@vite/*`, `/client/*`, `/src/shared/*`, `/node_modules/*` while proxying **all other routes** (`/`, `/admin/*`, `/taps/*`, `/party/*`, `/t/*`, `/k/*`, `/api/*`, `/assets/*`, `/healthz`) to `http://127.0.0.1:3000` with `changeOrigin: false`. This preserves `Origin`, cookies, HTML shell bootstrap JSON, and HMR without importing `vite` into `src/`.
   - `Dockerfile.dev` builds the client bundle during image build so single-port `:3000` workflows (`tapboard-dev rebuild`) remain identical.
 - **3-Stage Distroless Production `Dockerfile` & Manifest Allowlist:**
-  1. `client-builder` (`node:24-trixie-slim`): `npm ci` + `npm run build:client` → emits `/assets/app/*` + `manifest.json`.
+  1. `client-builder` (`node:24-trixie-slim`): `npm ci --ignore-scripts` + `npm run build:client` → emits `/assets/app/*` + `manifest.json`.
   2. `server-deps` (`node:24-trixie-slim`): `npm ci --omit=dev --ignore-scripts` (zero Vite/Preact/build tools in runtime `node_modules`; verified against `better-sqlite3@13.2.0` which ships Node-API `prebuilds/linux-x64.node` and `prebuilds/linux-arm64.node` directly in its npm tarball—proven on every PR by CI's `production-container` and `production-container-arm64` jobs).
   3. `runtime` (`gcr.io/distroless/nodejs24-debian13:nonroot`): root-owned read-only `/app`, `USER 1000:1000`, writable `/app/data` only.
   - At startup, Node reads `manifest.json` and registers every emitted chunk into `src/infrastructure/http/static-assets.ts` with `Cache-Control: public, max-age=31536000, immutable`.
@@ -158,14 +177,14 @@ Long-lived TV and wall-tablet browsers stay open for weeks across releases:
   - Full keyboard operability, Escape-to-close dialogs/overlays, `prefers-reduced-motion` compliance, and `≥ 48px` minimum touch targets on wall-tablet controls.
 - **CI-Enforced Total JS Bundle Budgets (`scripts/check-bundle-size.ts`):**
   - `client/public` initial load (gzipped total JS): **≤ 45 KB target / 50 KB hard cap**.
-  - `client/admin` core initial load (gzipped total JS, excluding lazy-loaded studios): **≤ 85 KB target / 100 KB hard cap**. Heavy 3.x studios (Pour-Replay Diagnostics, Display Studio, Insights) code-split via dynamic `import()`.
+  - `client/admin` core initial load (gzipped total JS, excluding lazy-loaded studios): **≤ 85 KB target / 100 KB hard cap**. Display Studio, Connections, Equipment, System, the Activity log and Simulation load by dynamic `import()` when they are opened, and so will the heavy 3.x studios (Pour-Replay Diagnostics, Insights).
 
 ## Consequences
 
 - **Unified UI stack & zero-duplication math:** Eliminates Eta, vanilla DOM reconciliation (`public/js/dashboard.js`), and split SSR/client state; Pour-Replay diagnostics and forecasting execute the exact server `src/shared/` modules in the browser.
 - **Preserved backend & security invariants:** `node:http`, SSE, SQLite ownership, distroless read-only containers, strict production CSP, static asset allowlisting, and Mystery/BJCP privacy boundaries remain intact.
 - **Accepted trade-offs:**
-  - **JavaScript is required on every page**—Public Tapboard, Brew Story, Guest Tasting / BJCP Party, Admin Login, NFC Tag views, and Admin Console—with **no** no-JS fallbacks (explicit owner decision).
+  - **JavaScript is required on every page**—Public Tapboard, Brew Story, Guest Tasting / BJCP Party, Admin Login, NFC Tag views, the BJCP print sheet, and Admin Console—with **no** no-JS fallbacks (explicit owner decision).
   - Adds a Vite 8 build step to CI, `Dockerfile`, and `npm run test:e2e`, plus maintaining the 3-way `tsconfig` boundary and bundle-size guardrail.
 
 ---

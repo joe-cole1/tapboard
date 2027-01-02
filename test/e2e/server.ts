@@ -12,7 +12,7 @@ import { DetectorService } from "../../src/features/telemetry/detector-service.t
 import { TelemetryService } from "../../src/features/telemetry/service.ts";
 import { validateExternalTelemetryPayload } from "../../src/features/telemetry/telemetry-validation.ts";
 import { openDatabase } from "../../src/infrastructure/database/connection.ts";
-import { createLogger } from "../../src/shared/logging.ts";
+import { createLogger } from "../../src/infrastructure/logging.ts";
 import { startFakeBroker, toFakeBroker } from "../fixtures/fake-broker.ts";
 import { startFakeHomeAssistant } from "../fixtures/fake-home-assistant.ts";
 
@@ -51,6 +51,27 @@ beverages.setBrewfatherAccount({
   apiKey: "PRIVATE_BREWFATHER_API_KEY",
 });
 beverages.setBrewfatherSyncEnabled(false);
+// Batches from an earlier sync: one is added as a beverage, and one waits to be.
+for (const [id, batch] of [
+  ["fixture-lager", "Fixture Linked Lager"],
+  ["fixture-bock", "Fixture Waiting Bock"],
+] as const)
+  database
+    .prepare(
+      `INSERT INTO brewfather_candidate_cache
+       (id, account_id, source_batch_id, batch_name, status, raw_summary_json,
+        summary_fingerprint, synced_at)
+       VALUES (?, 'default', ?, ?, 'Completed', ?, ?, ?)`,
+    )
+    .run(
+      crypto.randomUUID(),
+      id,
+      batch,
+      '{"beverageType":"beer","style":"Munich Helles","measuredAbv":4.8}',
+      id.padEnd(64, "0"),
+      "2026-08-15T12:00:00.000Z",
+    );
+beverages.linkBrewfatherCandidate({ sourceBatchId: "fixture-lager" });
 
 const beverage = beverages.createCustomBeverage({
   name: "E2E Pale Ale",
@@ -322,6 +343,7 @@ const application = createApplication({
   config: {
     host: "127.0.0.1",
     port,
+    requireClientBuild: true,
     databasePath,
     shutdownGraceMs: 2_000,
     canonicalExternalOrigin: origin,

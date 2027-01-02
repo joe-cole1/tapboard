@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createDisplaySettingsService } from "../src/features/display/service.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import {
   measurementFromForm,
   measurementInput,
@@ -19,6 +19,9 @@ import {
   type DatabaseConnection,
 } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { retentionPage, systemPage } from "./fixtures/hardware-views.ts";
+import { keg as kegPage, newKeg } from "./fixtures/keg-room-views.ts";
+import { newTap, tapTab } from "./fixtures/tap-views.ts";
 
 const PSI = 6.894757293168;
 
@@ -80,27 +83,11 @@ function useUnits(database: DatabaseConnection, unitSystem: "us" | "metric"): vo
   display.updateSettings(input);
 }
 
-/** The value and hidden `units` of the form that holds `name`. */
-function field(html: string, name: string): { value: string; units: string } {
-  const form = (html.match(/<form[\s\S]*?<\/form>/gu) ?? []).find((candidate) =>
-    candidate.includes(`name="${name}"`),
-  );
-  assert.ok(form, name);
-  const input = new RegExp(`<input[^>]*name="${name.replaceAll(".", "\\.")}"[^>]*>`, "u").exec(
-    form,
-  )?.[0];
-  assert.ok(input, name);
-  return {
-    value: /\bvalue="([^"]*)"/u.exec(input)?.[1] ?? "",
-    units: /name="units" value="([^"]*)"/u.exec(form)?.[1] ?? "",
-  };
-}
-
 void test("Keg forms ask in the chosen units and never shift a value they did not change", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const kegs = createKegService(database);
-  assert.match(await admin.get("/admin/keg-room/kegs/new"), /Capacity \(gal\)/u);
+  assert.deepEqual((await newKeg(admin)).units, { system: "us", capacity: "gal", weight: "lb" });
   await admin.post("/admin/kegs/create", {
     kegNumber: "6",
     capacityMl: "5",
@@ -112,26 +99,24 @@ void test("Keg forms ask in the chosen units and never shift a value they did no
   assert.equal(keg.currentTareG, 4_082);
 
   const other = kegs.createKeg({ kegNumber: 7, capacityMl: 19_000, currentTareG: 4_123 });
-  const page = `/admin/keg-room/kegs/${other.id}`;
   for (const units of ["us", "metric"] as const) {
     useUnits(database, units);
-    const html = await admin.get(page);
-    const capacity = field(html, "capacityMl");
-    const tare = field(html, "currentTareG");
+    const shown = await kegPage(admin, other.id);
+    const { capacity, emptyWeight } = shown.keg;
     assert.deepEqual(
-      [capacity.value, tare.value, capacity.units],
+      [capacity, emptyWeight, shown.units.system],
       units === "us" ? ["5.02", "9.09", "us"] : ["19", "4.123", "metric"],
     );
     // A new Keg number saves the whole form; the capacity it shows is rounded, the stored one is not.
     await admin.post(`/admin/kegs/${other.id}/update`, {
       kegNumber: units === "us" ? "8" : "9",
-      capacityMl: capacity.value,
+      capacityMl: capacity,
       isActive: "true",
       units,
     });
     assert.equal(kegs.getKeg(other.id).keg.capacityMl, 19_000);
-    const saved = await admin.autosave(`/admin/kegs/${other.id}/update`, {
-      currentTareG: tare.value,
+    const saved = await admin.act(`/admin/kegs/${other.id}/update`, {
+      currentTareG: emptyWeight,
       reason: "",
       units,
     });
@@ -147,21 +132,19 @@ void test("Keg forms ask in the chosen units and never shift a value they did no
   });
   assert.equal(kegs.getKeg(other.id).keg.capacityMl, 18_927);
   // A form that does not say what its numbers mean saves nothing.
-  const unnamed = await admin.post(`/admin/kegs/${other.id}/update`, { capacityMl: "19" });
-  assert.match(unnamed, /error=/u);
+  const unnamed = await admin.refused(`/admin/kegs/${other.id}/update`, { capacityMl: "19" });
+  assert.ok(unnamed.fields?.units);
   assert.equal(kegs.getKeg(other.id).keg.capacityMl, 18_927);
   useUnits(database, "us");
-  const history = await admin.get(page);
-  assert.doesNotMatch(history, /\d g\b/u);
+  assert.doesNotMatch(JSON.stringify(await kegPage(admin, other.id)), /\d g\b/u);
 });
 
 void test("Tap forms ask for psi, feet and inches, and store kPa and mm", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const taps = createTapService(database);
-  const blank = await admin.get("/admin/taps/new");
-  for (const label of ["Serving pressure (psi)", "Line length (ft)", "Line diameter (in)"])
-    assert.ok(blank.includes(label), label);
+  const units = { system: "us", pressure: "psi", lineLength: "ft", lineDiameter: "in" };
+  assert.deepEqual((await newTap(admin)).units, units);
   await admin.post("/admin/taps/create", {
     tapNumber: "1",
     enabled: "true",
@@ -173,12 +156,13 @@ void test("Tap forms ask for psi, feet and inches, and store kPa and mm", async 
   const tap = taps.listTaps()[0]!;
   assert.deepEqual([tap.servingPressureKpa, tap.lineLengthMm], [12 * PSI, 3_048]);
   assert.ok(Math.abs(tap.lineDiameterMm! - 4.7625) < 1e-9);
-  const html = await admin.get(`/admin/taps/${tap.id}/identity`);
+  const { configuration } = (await tapTab(admin, tap.id, "identity")).tap;
+  assert.deepEqual(configuration.units, units);
   assert.deepEqual(
-    ["servingPressureKpa", "lineLengthMm", "lineDiameterMm"].map((name) => field(html, name).value),
+    [configuration.servingPressure, configuration.lineLength, configuration.lineDiameter],
     ["12", "10", "0.1875"],
   );
-  const saved = await admin.autosave(`/admin/taps/${tap.id}/update`, {
+  const saved = await admin.act(`/admin/taps/${tap.id}/update`, {
     tapNumber: "1",
     enabled: "true",
     gasType: "CO2",
@@ -200,10 +184,14 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const tap = createTapService(database).createTap({ tapNumber: 1 });
-  const sensors = `/admin/taps/${tap.id}/sensors`;
-  const html = await admin.get(sensors);
-  assert.doesNotMatch(html, /\((?:ms|mL|kPa|°C)\)| ms\b|\d mL\b|kPa/u);
-  assert.match(html, /placeholder="Automatic: 1 fl oz"/u);
+  const sensors = async () => (await tapTab(admin, tap.id, "sensors")).tap;
+  const before = await sensors();
+  assert.doesNotMatch(JSON.stringify(before), /\((?:ms|mL|kPa|°C)\)| ms\b|\d mL\b|kPa/u);
+  const detector = before.detector.groups.flatMap(({ fields }) => fields);
+  assert.equal(
+    detector.find(({ name }) => name === "minimumPourMl")?.placeholder,
+    "Automatic: 1 fl oz",
+  );
   await admin.post(`/admin/taps/${tap.id}/detector-config`, {
     "detector.minimumPourMl": "2",
     "detector.quietPeriodMs": "4.5",
@@ -216,7 +204,15 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
     "health.low_keg.fixedThresholdMl": "64",
     units: "us",
   });
-  const saved = await admin.get(sensors);
+  const saved = await sensors();
+  const fields = [
+    ...saved.detector.groups.flatMap((group) =>
+      group.fields.map(({ name, override }) => ({ name: `detector.${name}`, override })),
+    ),
+    ...saved.health.sections.flatMap((group) =>
+      group.fields.map(({ name, override }) => ({ name: `health.${group.id}.${name}`, override })),
+    ),
+  ];
   const names = {
     "detector.minimumPourMl": "2",
     "detector.quietPeriodMs": "4.5",
@@ -225,7 +221,8 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
     "health.serving_pressure.normalMin": "8",
     "health.low_keg.fixedThresholdMl": "64",
   };
-  for (const [name, value] of Object.entries(names)) assert.equal(field(saved, name).value, value);
+  for (const [name, value] of Object.entries(names))
+    assert.equal(String(fields.find((field) => field.name === name)?.override), value, name);
   const rows = database
     .prepare<[], { minimum_pour_ml: number; quiet_period_ms: number }>(
       "SELECT minimum_pour_ml, quiet_period_ms FROM detector_tap_overrides",
@@ -238,23 +235,23 @@ void test("pour detection and health rules use fl oz, seconds, minutes, °F and 
 void test("System asks for the serving size in fl oz, and Retention for hours", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const system = await admin.get("/admin/system");
-  assert.match(system, /Default serving size \(fl oz\)/u);
-  assert.equal(field(system, "servingSizeMl").value, "12");
-  const kept = await admin.autosave("/admin/system/calculation", {
+  const { calculation } = await systemPage(admin);
+  assert.deepEqual([calculation.servingUnit, calculation.servingSize], ["fl oz", "12"]);
+  const kept = await admin.act("/admin/system/calculation", {
+    updatedAt: calculation.revision,
     fallbackFg: "1.012",
     servingSizeMl: "12",
     units: "us",
   });
   assert.equal(kept.status, 200);
-  assert.deepEqual(kept.body.resource, { fallbackFg: 1.012, servingSizeMl: "12" });
+  const after = (await systemPage(admin)).calculation;
+  assert.deepEqual([after.fallbackFg, after.servingSize], ["1.012", "12"]);
   const stored = database
     .prepare<[], { serving_size_ml: number }>("SELECT serving_size_ml FROM forecast_settings")
     .get();
   assert.equal(stored?.serving_size_ml, 354.88235475);
 
-  const retention = await admin.get("/admin/logs/retention");
-  assert.doesNotMatch(retention, /\(seconds\)/u);
+  const retention = await retentionPage(admin);
   const values = Object.fromEntries(
     [
       "activityDays",
@@ -264,15 +261,19 @@ void test("System asks for the serving size in fl oz, and Retention for hours", 
       "hourlyRollupDays",
       "dailyRollupDays",
       "outboxDays",
-    ].map((name) => [name, field(retention, name).value]),
+    ].map((name) => [name, String(retention.values[name])]),
   );
   assert.deepEqual(
     [values.rawSeconds, values.receiptSeconds, values.reconnectSeconds],
     ["6", "6", "6"],
   );
-  const saved = await admin.autosave("/admin/logs/retention", { ...values, rawSeconds: "1.5" });
+  const saved = await admin.act("/admin/logs/retention", {
+    ...values,
+    updatedAt: retention.revision,
+    rawSeconds: "1.5",
+  });
   assert.equal(saved.status, 200);
-  assert.equal((saved.body.resource as Record<string, unknown>).rawSeconds, "1.5");
+  assert.equal((await retentionPage(admin)).values.rawSeconds, "1.5");
   const settings = database
     .prepare<[], { raw_retention_seconds: number }>(
       "SELECT raw_retention_seconds FROM telemetry_settings",

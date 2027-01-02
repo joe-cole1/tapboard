@@ -1,4 +1,4 @@
-import { ML_PER_US_FL_OZ } from "../../forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../../../shared/forecasting/forecast.ts";
 import { invalidForm } from "./forms.ts";
 
 /** The Units setting on System. Tapboard always stores metric values. */
@@ -114,14 +114,6 @@ export function measurementFromForm(
     return current;
   const stored = MEASUREMENTS[kind][system].toStored(raw.trim() === "" ? Number.NaN : Number(raw));
   return WHOLE.has(kind) ? Math.round(stored) : stored;
-}
-
-/** The units a form comes back in after it was refused: the ones its numbers were typed in. */
-export function refusedUnitSystem(
-  form: Readonly<Record<string, string>> | undefined,
-  current: UnitSystem,
-): UnitSystem {
-  return form?.units === "us" || form?.units === "metric" ? form.units : current;
 }
 
 /**

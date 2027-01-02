@@ -1,7 +1,7 @@
 # Tapboard repository instructions
 
 Tapboard is a self-hosted taproom display for one homebrewing household. It uses Node 24, SQLite,
-and server-rendered HTML. It shows what is on tap, detects pours from keg-scale telemetry, syncs
+and a Vite-built Preact frontend. It shows what is on tap, detects pours from keg-scale telemetry, syncs
 recipes from Brewfather, computes deterministic flavor guidance, and raises health incidents that
 can be delivered to any configured destination.
 
@@ -45,7 +45,7 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
 - Within `src/features/<feature>/`, `service.ts` owns behavior and `repository.ts` or
   `repositories/` owns all SQL. Use `*-validation.ts`, `types.ts`, and `routes.ts` for the rest.
 - `telemetry/` receives `/api/v1/telemetry` (contract in `openapi/telemetry-v1.json`).
-  `telemetry/detector.ts` is the pure pour detector for pours, forecasts and `health/` incidents.
+  `src/shared/telemetry/detector.ts` is the pure pour detector for pours, forecasts and `health/` incidents.
 - `signals/` maps a device's JSON to `telemetry/` readings. Inputs include `/api/v1/webhooks`
   (contract in `openapi/json-webhook-v1.json`), device addresses (`polling.ts`), Home Assistant
   sensors (`home-assistant.ts`) and MQTT topics (`mqtt.ts`).
@@ -56,11 +56,12 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
   the outbox and keeps it in memory.
 - `connectors/` registers connection kinds, their status words, Test and history. Each kind's own
   feature still owns its settings and secrets.
-- `beverages/brewfather/` handles Brewfather. `story/flavor/` houses pure flavor functions.
+- `beverages/brewfather/` handles Brewfather. `src/shared/story/flavor/` houses pure flavor functions.
   Follow `.claude/skills/flavor-catalog/SKILL.md` to add or update a catalog ingredient from a
   name and data sheet.
-- `src/features/web/` and `views/` handle server-rendered Admin and public pages (Eta). Use
-  `public/js/` only for progressive enhancement. Pages must work without JavaScript.
+- Build new frontends in `client/public/` and `client/admin/` using Preact and JSON APIs.
+  JavaScript is required for every page except the two plain ones in `src/features/web/shell.ts`.
+  `public/js/` holds only what runs before the client.
 - `src/infrastructure/database/` houses the SQLite connection and append-only migrations.
 - `src/features/simulation/` houses the built-in sample workspace on a second database. Keep it
   working as the main development tool while hardware is unavailable.
@@ -89,8 +90,8 @@ shipping. Read `docs/history/rebuild/` and `docs/adr/` for design history and pr
 - Make deliberate, backward-compatible changes to `/api/v1/telemetry`, `/api/v1/state`,
   `/api/public/*` and the outbound event envelope (`schema_version` 1).
 - Keep the CSP in `src/infrastructure/http/security/headers.ts`. Use same-origin script and CSS
-  files and preserve `script-src 'self'` and `style-src 'self'`. Templates must have no inline
-  scripts, inline event handlers, `style` attributes or `<style>` elements.
+  files and preserve `script-src 'self'` and `style-src 'self'`. HTML that the server writes
+  must have no inline scripts, inline event handlers, `style` attributes or `<style>` elements.
 - Run `npm run check:css`. Define only selectors used by markup, give markup classes a
   stylesheet definition and keep each selector unique within its at-rule context. Put rules
   in declared cascade layers. Use palette roles and tokens for color, with literals reserved
@@ -113,14 +114,14 @@ to a version, use the full identifier. Do not use bare `v3`, `v4` or `v5` labels
 
 | Layer                   | Standard and examples                                                                                   | Scope                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| App release             | SemVer `vX.Y.Z`, such as `v3.0.0`, and descriptive branches, such as `refactor/preact-admin`            | Git tags, Docker image tags, changelog                |
+| App release             | SemVer `vX.Y.Z`, such as `v3.0.0`, and descriptive branches, such as `fix/keg-weighing`                 | Git tags, Docker image tags, changelog                |
 | Sensory / flavor engine | `flavor-vN`, such as `flavor-v4` or the current `flavor-v5`. It advances independently of app releases. | Engine code, telemetry and prediction metadata, specs |
 | Specs and ADRs          | Topic-prefixed revisions (`-rN`), such as `bjcp-judging-r4`, or sequential ADRs, such as `ADR-0009`     | `docs/specs/`, `docs/adr/` and named guides           |
 | Database schema         | Monotonic integer with append-only migrations                                                           | `CURRENT_SCHEMA_VERSION` and `migrations.ts`          |
 
 Refer to the engine as `flavor-vN`, even when an existing metadata field uses a historical
 wire value. The current `flavor-v5` implementation in
-[`recipe-flavor.ts`](src/features/story/flavor/recipe-flavor.ts) exposes
+[`recipe-flavor.ts`](src/shared/story/flavor/recipe-flavor.ts) exposes
 `modelVersion: "recipe-flavor-5"`. Keep that value compatible in existing projections. When
 adding engine-version metadata to a new contract, use the explicit `flavor-vN` identifier.
 `flavor-v5-implementation` names the topic guide. A spec's draft revision stays independent
@@ -132,19 +133,17 @@ of the algorithm it describes.
   [locked BJCP release defaults](docs/development.md#locked-bjcp-release-defaults-bjcp-judging-r4)
   and [judging release handoff](docs/development.md#bjcp-judging-release-handoff).
 
-## Pre-Refactor Guardrails
+## Frontend and connections
 
-These apply to `main` through the BJCP release and subsequent `flavor-vN` iterations.
-`refactor/preact-admin` is the planned Vite 8 and Preact 11 cutover.
-
-- Keep pure calculation and validation modules free of `node:*` and SQLite imports,
-  including `flavor-vN` sensory math, BJCP scoring and aggregation, `detector.ts`,
-  `forecast.ts` and `weighing.ts`. Keep I/O and persistence at the service or adapter
-  boundary. Pure modules should be portable to `src/shared/`.
-- Keep Eta under `views/` and vanilla JavaScript under `public/js/` functional,
-  progressively enhanced and test-passing until the cutover replaces them. Spend
-  effort on backend services, append-only SQLite migrations, clean JSON contracts
-  for `/api/public/*` and Admin data, and automated tests.
+- Follow [ADR-0009](docs/adr/0009-vite-preact-frontend-and-json-api.md),
+  [ADR-0010](docs/adr/0010-open-connectors.md) and the [roadmap](docs/v3-preact-roadmap.md).
+- Keep browser-shareable math, contracts and validation in `src/shared/`. Shared imports stay
+  within that directory. Client code uses `client/`, `src/shared/` and the approved Preact stack.
+  Keep storage, filesystem, entropy and network I/O in server services and adapters.
+- Follow Transport → Mapping → Binding for Open Connectors. Keep the existing telemetry,
+  webhook, read API and outbound envelope contracts compatible.
+- The [parity matrix](docs/v3-admin-parity-matrix.md) records what the Admin of `v3.0.0` took over
+  from `v1.2.0`, and what the operator dropped.
 
 ## Keep it simple
 
@@ -165,8 +164,13 @@ These apply to `main` through the BJCP release and subsequent `flavor-vN` iterat
 
 - Test pure calculations, data transformations, HTTP behavior, telemetry and event contracts,
   and privacy guarantees. Avoid asserting incidental markup or class names.
-- Never delete, skip, or weaken a test to make a change pass. Change a test only when behavior
-  intentionally changes, and say so in the PR.
+- Never delete, skip, or weaken a test to make a change pass. Change what a test expects only when
+  behavior intentionally changes, and say so in the PR.
+- Remove or merge a test only when another test covers the same rule. In the PR, name the covering
+  test by file and title, and show that it fails when the rule is broken in a scratch copy. This
+  holds for every kind of test.
+- When approved work removes a rule itself, its test goes with it. Name the rule in the PR.
+- Ask the operator before removing any other test.
 - Every bug fix gets a regression test that fails without the fix.
 - When a form carries a record ID and revision, derive both from the same record. Submit the
   rendered form in a regression test with a newer record excluded by the selection filter, and

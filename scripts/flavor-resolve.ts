@@ -1,9 +1,9 @@
+import { resolveIngredient } from "../src/features/story/flavor/server-catalog.ts";
 import { parseArgs } from "node:util";
 import type {
   BrewingIngredient,
   BrewingIngredientRole,
-} from "../src/features/beverages/brewing-types.ts";
-import { resolveIngredient } from "../src/features/story/flavor/catalog.ts";
+} from "../src/shared/beverages/brewing-types.ts";
 
 // Shows how the flavor catalog resolves one ingredient, e.g.
 // node scripts/flavor-resolve.ts yeasts "Hefeweizen IV" --maker "White Labs" --code WLP380 --type Wheat

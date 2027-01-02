@@ -6,13 +6,11 @@ import {
   readDisplaySettings,
   readTapCardDisplayOverride,
   readTapCardDisplaySettings,
-  deleteTapCardDisplayOverride,
   resolveTapCardDisplaySettings,
   updateBottomLineSettings,
   updateDisplaySettings,
   updateTapCardDisplaySettings,
   upsertTapCardDisplayOverride,
-  type TapCardDisplayOverrideUpdateResult,
 } from "./repository.ts";
 import type {
   BottomLineSettings,
@@ -20,7 +18,7 @@ import type {
   EffectiveTapCardDisplaySettings,
   TapCardDisplayOverride,
   TapCardDisplaySettings,
-} from "./types.ts";
+} from "../../shared/display/types.ts";
 import {
   validateBottomLineSettingsInput,
   validateTapCardDisplayOverridePatch,
@@ -45,12 +43,6 @@ export interface DisplaySettingsService {
   getBottomLineSettings(): BottomLineSettings;
   updateBottomLineSettings(input: unknown, actor?: DisplayActorOptions): BottomLineSettings;
   getTapCardOverride(tapId: unknown): TapCardDisplayOverride | undefined;
-  setTapCardOverride(
-    tapId: unknown,
-    input: unknown,
-    actor?: DisplayActorOptions,
-  ): TapCardDisplayOverride | undefined;
-  clearTapCardOverride(tapId: unknown, actor?: DisplayActorOptions): boolean;
   getEffectiveTapCardSettings(tapId: unknown): EffectiveTapCardDisplaySettings;
   autosaveTapCardOverride(
     tapId: unknown,
@@ -236,25 +228,6 @@ export function createDisplaySettingsService(database: DatabaseExecutor): Displa
     getTapCardOverride(tapIdValue) {
       return readTapCardDisplayOverride(database, validateTapCardId(tapIdValue));
     },
-    setTapCardOverride(tapIdValue, input, actor = {}) {
-      const tapId = requireTap(database, tapIdValue);
-      const patch = validateTapCardDisplayOverridePatch(input);
-      return database.withTransaction(() => {
-        const current = readTapCardDisplayOverride(database, tapId);
-        const merged = mergeTapCardOverride(current, patch);
-        const at = timestamp(actor.now);
-        const result: TapCardDisplayOverrideUpdateResult = upsertTapCardDisplayOverride(
-          database,
-          tapId,
-          merged,
-          at,
-        );
-        if (result.changed) {
-          logTapCardActivity(database, tapId, { tap_id: tapId }, actor, at);
-        }
-        return result.current;
-      });
-    },
     autosaveTapCardOverride(tapIdValue, expectedUpdatedAt, input, actor = {}) {
       const tapId = requireTap(database, tapIdValue);
       const patch = validateTapCardDisplayOverridePatch(input);
@@ -264,41 +237,18 @@ export function createDisplaySettingsService(database: DatabaseExecutor): Displa
         if (currentTap.updatedAt !== expectedUpdatedAt) {
           conflict();
         }
-        const currentOverride = readTapCardDisplayOverride(database, tapId);
-        const merged = mergeTapCardOverride(currentOverride, patch);
-        const unchanged =
-          currentOverride?.showAbv === merged.showAbv &&
-          currentOverride?.showIbu === merged.showIbu &&
-          currentOverride?.showOg === merged.showOg &&
-          currentOverride?.showFg === merged.showFg &&
-          currentOverride?.showSrm === merged.showSrm;
-        if (unchanged) {
-          return {
-            current: resolveTapCardDisplaySettings(database, tapId),
-            updatedAt: currentTap.updatedAt,
-            changed: false,
-          };
-        }
+        const merged = mergeTapCardOverride(readTapCardDisplayOverride(database, tapId), patch);
         const at = timestamp(actor.now);
-        if (!touchTapIfUpdatedAt(database, tapId, expectedUpdatedAt, at)) conflict();
-        const result = upsertTapCardDisplayOverride(database, tapId, merged, at);
-        if (result.changed) logTapCardActivity(database, tapId, { tap_id: tapId }, actor, at);
+        const { changed } = upsertTapCardDisplayOverride(database, tapId, merged, at);
+        if (changed) {
+          if (!touchTapIfUpdatedAt(database, tapId, expectedUpdatedAt, at)) conflict();
+          logTapCardActivity(database, tapId, { tap_id: tapId }, actor, at);
+        }
         return {
           current: resolveTapCardDisplaySettings(database, tapId),
-          updatedAt: at,
-          changed: true,
+          updatedAt: changed ? at : currentTap.updatedAt,
+          changed,
         };
-      });
-    },
-    clearTapCardOverride(tapIdValue, actor = {}) {
-      const tapId = requireTap(database, tapIdValue);
-      return database.withTransaction(() => {
-        const current = readTapCardDisplayOverride(database, tapId);
-        if (current === undefined) return false;
-        const at = timestamp(actor.now);
-        deleteTapCardDisplayOverride(database, tapId);
-        logTapCardActivity(database, tapId, { tap_id: tapId, cleared: true }, actor, at);
-        return true;
       });
     },
     getEffectiveTapCardSettings(tapIdValue) {

@@ -1,19 +1,17 @@
 /// <reference lib="dom" />
 
 // #253 Tap detail and Tap Wars: public-card switches with a reset beside the preview, one
-// Advanced settings disclosure, and a Tap Wars matchup preview before a war starts, each with
-// and without JavaScript.
+// Advanced settings disclosure, and a Tap Wars matchup preview before a war starts.
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
 import { closeCurrentWar } from "./helpers.ts";
+import { signInByForm, signIn as signInPage } from "./helpers.ts";
 
 async function signIn(browser: Browser, javaScriptEnabled: boolean): Promise<Page> {
   const context = await browser.newContext({ javaScriptEnabled });
   const page = await context.newPage();
-  await page.goto("/admin/login");
-  await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  if (javaScriptEnabled) await signInPage(page);
+  else await signInByForm(page);
   return page;
 }
 
@@ -23,62 +21,54 @@ async function openTap(page: Page, tapNumber: number): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 })).toContainText(`Tap ${tapNumber}`);
 }
 
-for (const javaScriptEnabled of [true, false]) {
-  test(`a public-card switch saves an override and its reset clears it (JavaScript ${
-    javaScriptEnabled ? "on" : "off"
-  })`, async ({ browser }) => {
-    const page = await signIn(browser, javaScriptEnabled);
-    await openTap(page, 5);
-    const abv = page
-      .getByRole("list", { name: "On the public card" })
-      .getByRole("switch", { name: /^ABV /u });
-    const reset = page.getByRole("button", { name: "Reset ABV to Display default" });
-    const styleLine = page.locator('[data-display-preview] [data-field="style-line"]');
-    const status = page.locator("#card-metrics-status");
-    await expect(abv).toHaveAttribute("aria-checked", "true");
-    await expect(abv).toContainText("Display default");
-    await expect(reset).toBeHidden();
-    await expect(styleLine).toContainText("%");
-    // With JavaScript the switch saves in place: no navigation, no jump to the top.
-    await page.setViewportSize({ width: 1280, height: 500 });
-    await abv.scrollIntoViewIfNeeded();
-    const scrollBefore = await page.evaluate(() => window.scrollY);
-    const urlBefore = page.url();
-    try {
-      await abv.click();
-      if (javaScriptEnabled) {
-        await expect(status).toHaveText("Saved");
-        expect(page.url()).toBe(urlBefore);
-        expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
-      } else await expect(page).toHaveURL(/\?notice=/u);
-      await expect(abv).toHaveAttribute("aria-checked", "false");
-      await expect(abv).toContainText("This Tap only");
-      await expect(styleLine).not.toContainText("%");
-      await expect(reset).toBeVisible();
-      const box = (await reset.boundingBox())!;
-      expect(box.width).toBeGreaterThanOrEqual(24);
-      expect(box.height).toBeGreaterThanOrEqual(24);
-    } finally {
-      if (await reset.isVisible()) await reset.click();
-    }
-    await expect(abv).toHaveAttribute("aria-checked", "true");
-    await expect(abv).toContainText("Display default");
-    await expect(reset).toBeHidden();
-    await expect(styleLine).toContainText("%");
-    if (javaScriptEnabled) {
-      // Focus moves from the vanished reset to its switch, and a reload shows the saved state.
-      await expect(abv).toBeFocused();
-      await page.reload();
-      await expect(abv).toHaveAttribute("aria-checked", "true");
-    }
-    await page.context().close();
-  });
-}
-
-test("the Tap page is five tabs that work without JavaScript, each with open everyday forms", async ({
+test("a public-card switch saves an override and its reset clears it in place", async ({
   browser,
 }) => {
-  const page = await signIn(browser, false);
+  const page = await signIn(browser, true);
+  await openTap(page, 5);
+  const abv = page
+    .getByRole("list", { name: "On the public card" })
+    .getByRole("switch", { name: /^ABV /u });
+  const reset = page.getByRole("button", { name: "Reset ABV to Display default" });
+  const styleLine = page.locator('[data-display-preview] [data-field="style-line"]');
+  const status = page.locator("#card-metrics-status");
+  await expect(abv).toHaveAttribute("aria-checked", "true");
+  await expect(abv).toContainText("Display default");
+  await expect(reset).toBeHidden();
+  await expect(styleLine).toContainText("%");
+  // With JavaScript the switch saves in place: no navigation, no jump to the top.
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await abv.scrollIntoViewIfNeeded();
+  const scrollBefore = await page.evaluate(() => window.scrollY);
+  const urlBefore = page.url();
+  try {
+    await abv.click();
+    await expect(status).toHaveText("Saved");
+    expect(page.url()).toBe(urlBefore);
+    expect(await page.evaluate(() => window.scrollY)).toBe(scrollBefore);
+    await expect(abv).toHaveAttribute("aria-checked", "false");
+    await expect(abv).toContainText("This Tap only");
+    await expect(styleLine).not.toContainText("%");
+    await expect(reset).toBeVisible();
+    const box = (await reset.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(24);
+    expect(box.height).toBeGreaterThanOrEqual(24);
+  } finally {
+    if (await reset.isVisible()) await reset.click();
+  }
+  await expect(abv).toHaveAttribute("aria-checked", "true");
+  await expect(abv).toContainText("Display default");
+  await expect(reset).toBeHidden();
+  await expect(styleLine).toContainText("%");
+  // Focus moves from the vanished reset to its switch, and a reload shows the saved state.
+  await expect(abv).toBeFocused();
+  await page.reload();
+  await expect(abv).toHaveAttribute("aria-checked", "true");
+  await page.context().close();
+});
+
+test("the Tap page is five tabs with open everyday forms", async ({ browser }) => {
+  const page = await signIn(browser, true);
   await openTap(page, 5);
   const tabs = page.getByRole("navigation", { name: /pages$/u }).getByRole("link");
   await expect(tabs).toHaveText(["Public card", "Identity", "Sensors", "Maintenance", "History"]);
@@ -152,7 +142,6 @@ test("Tap Wars previews the chosen matchup as the selects change", async ({ brow
   await page.goto("/admin/tap-wars");
   const guest = page.locator("[data-tap-wars-guest-preview]");
   const start = page.getByRole("button", { name: "Start Tap War" });
-  await expect(page.getByRole("button", { name: "Update preview" })).toBeHidden();
   await expect(start).toBeDisabled();
   await choosePair(page);
   await expect(guest).toBeVisible();
@@ -171,18 +160,19 @@ test("Tap Wars previews the chosen matchup as the selects change", async ({ brow
   await page.context().close();
 });
 
-test("without JavaScript, Update preview reloads with the pair and no CSRF token in the URL", async ({
+test("a link to Tap Wars with two Taps opens with that pair chosen and previewed", async ({
   browser,
 }) => {
-  const page = await signIn(browser, false);
+  const page = await signIn(browser, true);
   await closeCurrentWar(page);
   await page.goto("/admin/tap-wars");
   const start = page.getByRole("button", { name: "Start Tap War" });
   await expect(start).toBeDisabled();
   await choosePair(page);
-  await page.getByRole("button", { name: "Update preview" }).click();
-  await expect(page).toHaveURL(/[?&]side1=[^&]+&side2=[^&]+$/u);
-  expect(page.url()).not.toContain("_csrf");
+  const [side1, side2] = await page
+    .locator("[data-tap-wars-selector]")
+    .evaluateAll((selects) => selects.map((select) => (select as HTMLSelectElement).value));
+  await page.goto(`/admin/tap-wars?side1=${side1!}&side2=${side2!}`);
   const guest = page.locator("[data-tap-wars-guest-preview]");
   await expect(guest.locator('[data-tap-wars-tap="1"]')).toHaveText("Tap 4");
   await expect(guest.locator('[data-tap-wars-tap="2"]')).toHaveText("Tap 5");

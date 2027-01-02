@@ -11,11 +11,7 @@ import {
   resolveDisplayPaletteRoles,
   validateStylesheetParams,
 } from "../src/features/display/palette.ts";
-import {
-  DISPLAY_ACCENTS,
-  DISPLAY_THEMES,
-  type DisplayFont,
-} from "../src/features/display/types.ts";
+import { DISPLAY_ACCENTS, DISPLAY_THEMES, type DisplayFont } from "../src/shared/display/types.ts";
 
 void test("display stylesheet params accept only bounded themes, accents, and preview fonts", () => {
   assert.deepEqual(validateStylesheetParams("light_minimal", "#abcdef", "all"), {
@@ -28,7 +24,7 @@ void test("display stylesheet params accept only bounded themes, accents, and pr
   assert.equal(validateStylesheetParams("light_minimal", "amber", "comic-sans"), undefined);
   assert.equal(
     displayStylesheetHref("light_minimal", "#abcdef", "system"),
-    "/assets/css/display.css?v=6&theme=light_minimal&accent=%23abcdef&font=system",
+    "/assets/css/display.css?v=7&theme=light_minimal&accent=%23abcdef&font=system",
   );
 });
 
@@ -201,7 +197,7 @@ void test("the theme accent uses each theme's own colour and Monochrome stays gr
   // Admin shares the display's accent colour.
   assert.match(
     generateDisplayStylesheet("cyberpunk", "theme", "system").css,
-    /\.admin-shell\{[^}]*--accent:#ff007f;/u,
+    /\.admin-palette\{[^}]*--accent:#ff007f;/u,
   );
 
   const monochrome = root(generateDisplayStylesheet("monochrome", "theme", "system").css);
@@ -229,7 +225,7 @@ void test("Tap Wars sides are pure white and black on Monochrome, and accent and
   assert.equal(root.get("--tap-wars-side-2"), root.get("--secondary"));
   // Admin keeps its own palette: the Monochrome override does not leak into it.
   const admin = paletteBlocks(generateDisplayStylesheet("monochrome", "theme", "system").css).find(
-    ([scope]) => scope.startsWith(".admin-shell"),
+    ([scope]) => scope.startsWith(".admin-palette"),
   )![1];
   assert.equal(admin.get("--tap-wars-side-1"), admin.get("--accent"));
   assert.equal(admin.get("--tap-wars-side-2"), admin.get("--secondary"));
@@ -251,9 +247,9 @@ void test("the auto theme is Modern Dark by default and Light Minimal under a li
 
 void test("Admin gets its own generated light and dark palettes, independent of the public theme", () => {
   const css = generateDisplayStylesheet("cyberpunk", "amber", "bungee").css;
-  const dark = css.match(/\.admin-shell\{([^}]+)\}/u)?.[1] ?? "";
+  const dark = css.match(/\.admin-palette\{([^}]+)\}/u)?.[1] ?? "";
   const light =
-    css.match(/@media \(prefers-color-scheme:light\)\{\.admin-shell\{([^}]+)\}\}/u)?.[1] ?? "";
+    css.match(/@media \(prefers-color-scheme:light\)\{\.admin-palette\{([^}]+)\}\}/u)?.[1] ?? "";
   assert.match(dark, /--background:#0d1726;/u);
   assert.match(dark, /color-scheme:dark;/u);
   assert.match(light, /--background:#f4f7fb;/u);
@@ -262,6 +258,10 @@ void test("Admin gets its own generated light and dark palettes, independent of 
     assert.match(block, /--font-family:system-ui,-apple-system,"Segoe UI",sans-serif;/u);
     assert.match(block, /--radius-md:\.75rem;/u);
   }
+  // They differ in color only, so the browser tests measure the layout in one of them.
+  const withoutColors = (block: string): string =>
+    block.replaceAll(/#[0-9a-f]+|rgba\([^)]*\)|color-scheme:\w+/gu, "color");
+  assert.equal(withoutColors(light), withoutColors(dark));
   // Regression: amber derived for a dark public theme used to land on Admin's white surface.
   const readable = light.match(/--accent-readable:(#[0-9a-f]{6})/u)?.[1];
   assert.ok(readable);
@@ -302,7 +302,7 @@ void test("theme body, muted, and secondary roles are readable on both surfaces"
 
 /** Every palette block one stylesheet emits: the public :root block(s) and both Admin schemes. */
 function paletteBlocks(css: string): ReadonlyArray<readonly [string, Map<string, string>]> {
-  const blocks = [...css.matchAll(/(:root|\.admin-shell)\{([^}]+)\}/gu)];
+  const blocks = [...css.matchAll(/(:root|\.admin-palette)\{([^}]+)\}/gu)];
   assert.ok(blocks.length >= 3, "expected public and both Admin palette blocks");
   return blocks.map(([, selector, body], index) => [
     `${selector}#${index}`,

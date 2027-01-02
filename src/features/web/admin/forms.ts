@@ -12,6 +12,9 @@ export function nullableNumber(value: string | undefined): number | null | undef
   return value === undefined ? undefined : value === "" ? null : Number(value);
 }
 
+/** Whether a switch or a box was on. A console switch posts `true`, and a plain box `on`. */
+export const isOn = (value: string | undefined): boolean => value === "true" || value === "on";
+
 export function invalidForm(message: string, field?: string): never {
   throw new ApplicationError({
     category: "validation",

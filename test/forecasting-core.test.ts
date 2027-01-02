@@ -6,9 +6,9 @@ import {
   estimateWords,
   forecastFill,
   ML_PER_US_FL_OZ,
-} from "../src/features/forecasting/forecast.ts";
-import { toPublicForecastProjection } from "../src/features/forecasting/projections.ts";
-import type { ForecastInput, OnTapPeriod } from "../src/features/forecasting/types.ts";
+} from "../src/shared/forecasting/forecast.ts";
+import { toPublicForecastProjection } from "../src/shared/forecasting/projections.ts";
+import type { ForecastInput, OnTapPeriod } from "../src/shared/forecasting/types.ts";
 
 const start = "2026-01-01T12:00:00.000Z";
 const now = "2026-01-15T12:00:00.000Z";
@@ -449,7 +449,7 @@ void test("public projection excludes IDs, telemetry provenance, aggregates, and
 });
 
 void test("forecast output is stable across process restarts and host timezones", () => {
-  const moduleUrl = new URL("../src/features/forecasting/forecast.ts", import.meta.url).href;
+  const moduleUrl = new URL("../src/shared/forecasting/forecast.ts", import.meta.url).href;
   const script = `
     import { forecastFill, ML_PER_US_FL_OZ } from ${JSON.stringify(moduleUrl)};
     const fillId = "b3c2970c-10aa-4f2d-b677-e8f7cc830556";

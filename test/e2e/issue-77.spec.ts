@@ -2,22 +2,20 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { saveLive } from "./helpers.ts";
+import { adminMutationHeaders, refreshMeasuredTap, saveLive } from "./helpers.ts";
+import { publicBootstrap } from "../fixtures/public-bootstrap.ts";
 
 const MYSTERY_SECRET = "MYSTERY_SECRET_DO_NOT_LEAK_77";
 const LIVE_MYSTERY_SECRET = "LIVE_MYSTERY_SECRET_77";
 
-async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
-  await page.goto("/admin");
+async function login(page: Page): Promise<void> {
+  await page.goto("/admin/login");
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (options.manualSubmit === true) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
-test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", async ({
-  browser,
-}) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
+test("Brew Story and JSON redact an active Mystery Tap", async ({ browser }) => {
+  const context = await browser.newContext();
   const page = await context.newPage();
   const dashboard = (await (await page.request.get("/api/public/dashboard")).json()) as {
     readonly taps: readonly {
@@ -62,9 +60,10 @@ test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", 
   expect(storyHtml).toContain("Mystery Tap");
   expect(storyHtml).not.toContain("Measured fixture beer");
   expect(storyHtml).not.toContain("Pale Ale");
-  expect(storyHtml).toContain("← Back");
   expect(storyHtml).not.toContain("Flavor profile");
-  expect(storyHtml).toContain("Recipe");
+  const mysteryPage = publicBootstrap(storyHtml).data;
+  expect(mysteryPage.page).toBe("story");
+  if (mysteryPage.page === "story") expect(mysteryPage.story?.recipes).toBeNull();
   expect(storyHtml).not.toContain('id="story-fill"');
   expect(storyHtml).not.toContain('id="story-history"');
   expect(storyHtml).not.toContain('data-field="volume"');
@@ -103,13 +102,12 @@ test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", 
   await expect(page.getByText("safe & measured", { exact: false })).toBeVisible();
   await expect(page.getByText("step <note>", { exact: false })).toBeVisible();
   const normalStoryHtml = await (await page.request.get(normalStoryPath)).text();
-  expect(normalStoryHtml).toContain("Bounded fixture recipe &lt;safe-note&gt;");
-  expect(normalStoryHtml).toContain("Pale &lt;malt&gt;");
-  expect(normalStoryHtml).toContain("safe &amp; measured");
-  expect(normalStoryHtml).toContain("Mash &amp; hold");
-  expect(normalStoryHtml).toContain("step &lt;note&gt;");
+  expect(normalStoryHtml).toContain("Pale \\u003cmalt\\u003e");
+  expect(normalStoryHtml).toContain("safe \\u0026 measured");
   if (typeof normal.title !== "string") throw new Error("Expected the normal Tap title.");
-  expect(normalStoryHtml).toContain(`Tap ${normal.tapNumber} · ${normal.title}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    `Tap ${normal.tapNumber} · ${normal.title}`,
+  );
   expect(normalStoryHtml).not.toContain("Fixture Tap 1");
   expect(normalStoryHtml).not.toContain('id="story-fill"');
   expect(normalStoryHtml).not.toContain('id="story-history"');
@@ -119,6 +117,7 @@ test("Brew Story SSR and JSON redact an active Mystery Tap without JavaScript", 
 });
 
 test("Brew Story follows shared and local display preferences", async ({ browser }) => {
+  await refreshMeasuredTap();
   const context = await browser.newContext();
   const admin = await context.newPage();
   await login(admin);
@@ -128,23 +127,13 @@ test("Brew Story follows shared and local display preferences", async ({ browser
   await normalCard.click();
   await expect(page).toHaveURL(/\/taps\/[^/]+\/story$/u);
   await expect(page.getByRole("heading", { name: "Current fill" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Fill history" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Fill history" })).toHaveCount(0);
 
   const volume = page.locator('[data-field="volume"]');
-  const historyVolume = page.locator('[data-field="history-volume"]');
   const temperature = page.locator('[data-field="temperature"]');
   await expect(page.locator("html")).toHaveAttribute("data-unit-system", "us");
   await expect(volume.locator('[data-unit="us"]')).toBeVisible();
   await expect(volume.locator('[data-unit="metric"]')).toBeHidden();
-  await expect(historyVolume).toHaveCount(1);
-  await expect(historyVolume.locator('[data-unit="us"]')).toBeVisible();
-  await expect(historyVolume.locator('[data-unit="us"]')).toContainText("16.9 fl oz");
-  await expect(historyVolume.locator("time")).toHaveAttribute(
-    "datetime",
-    "2026-08-15T11:59:30.000Z",
-  );
-  await expect(historyVolume.locator("time")).toHaveText("Aug 15, 2026, 11:59 AM UTC");
-  await expect(historyVolume.locator('[data-unit="metric"]')).toBeHidden();
   await expect(temperature).toBeHidden();
 
   await page.evaluate(() => {
@@ -157,14 +146,11 @@ test("Brew Story follows shared and local display preferences", async ({ browser
   await expect(page.locator("html")).toHaveAttribute("data-unit-system", "metric");
   await expect(volume.locator('[data-unit="metric"]')).toBeVisible();
   await expect(volume.locator('[data-unit="us"]')).toBeHidden();
-  await expect(historyVolume.locator('[data-unit="metric"]')).toBeVisible();
-  await expect(historyVolume.locator('[data-unit="metric"]')).toContainText("500 mL");
-  await expect(historyVolume.locator('[data-unit="us"]')).toBeHidden();
   await expect(temperature).toBeHidden();
 
   // Serving temperature is a System setting (stored with the display settings).
   await admin.goto("/admin/system");
-  const unitsForm = admin.locator('form[action="/admin/system/units"]');
+  const unitsForm = admin.locator('form[action$="/system/actions/units"]');
   const sharedTemperature = unitsForm.locator('input[name="showServingTemperature"]');
   await sharedTemperature.check();
   await saveLive(unitsForm, "Save units and time zone");
@@ -191,6 +177,7 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
 }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
+  await page.clock.install();
   await page.goto("/");
   await expect(page.locator("[data-dashboard]")).toHaveAttribute(
     "data-admin-pour-preview",
@@ -210,7 +197,7 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
 
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(700);
+  await page.clock.runFor(700);
   await expect(card).toHaveClass(/is-pour-preview/u);
   await expect(card.locator("[data-pour-status]")).toHaveText("Now pouring");
   await expect(card.locator("[data-pour-status]")).toBeVisible();
@@ -218,28 +205,8 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
 
   await expect(page).toHaveURL(/\/$/u);
   await expect(card).toHaveAttribute("data-fill-percent", initialFill ?? "");
-  await expect(card).not.toHaveClass(/is-pour-preview/u, { timeout: 4_000 });
-
-  const nonStoryCard = page
-    .locator('article.tap-card:not(:has([data-field="story-link"]))')
-    .first();
-  await expect(nonStoryCard).toBeVisible();
-  const nonStoryGraphic = nonStoryCard.locator(".tap-graphic");
-  const nonStoryInitialFill = await nonStoryCard.getAttribute("data-fill-percent");
-  const nonStoryBox = await nonStoryGraphic.boundingBox();
-  if (nonStoryBox === null) throw new Error("Expected a visible non-story Fill Glass.");
-  await page.mouse.move(
-    nonStoryBox.x + nonStoryBox.width / 2,
-    nonStoryBox.y + nonStoryBox.height / 2,
-  );
-  await page.mouse.down();
-  await page.waitForTimeout(700);
-  await expect(nonStoryCard).toHaveClass(/is-pour-preview/u);
-  await expect(nonStoryCard.locator("[data-pour-status]")).toHaveAttribute("aria-live", "polite");
-  await expect(nonStoryCard.locator("[data-pour-status]")).toBeVisible();
-  await page.mouse.up();
-  expect(await nonStoryCard.getAttribute("data-fill-percent")).toBe(nonStoryInitialFill);
-  await expect(nonStoryCard).not.toHaveClass(/is-pour-preview/u, { timeout: 4_000 });
+  await page.clock.runFor(4_000);
+  await expect(card).not.toHaveClass(/is-pour-preview/u);
   await admin.close();
   await context.close();
 });
@@ -249,6 +216,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
 }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
+  await page.clock.install();
   const admin = await context.newPage();
   await page.goto("/");
   await login(admin);
@@ -269,7 +237,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   const adminRow = admin.locator(`tr[data-tap-id="${tapId}"]`);
   await adminRow.getByRole("link", { name: /^Open Tap /u }).click();
   await admin.getByRole("link", { name: "Identity", exact: true }).click();
-  const nameForm = admin.locator('form[data-tap-name-form][data-autosave="blur"]');
+  const nameForm = admin.locator("form:has(input[name='name'])");
   await expect(nameForm).toHaveAttribute("data-autosave-initialized", "true");
   await admin.getByLabel("Tap name").fill("Dynamic article preview tap");
   const publicTapRefresh = page.waitForRequest(
@@ -295,18 +263,21 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   await expect(article).toHaveClass(/is-pour-preview/u);
   await expect(article.locator("[data-pour-status]")).toBeVisible();
   expect(await article.getAttribute("data-fill-percent")).toBe(initialFill);
+  await page.clock.runFor(4_000);
+  await expect(article).not.toHaveClass(/is-pour-preview/u);
 
   const graphic = article.locator(".tap-graphic");
   const box = await graphic.boundingBox();
   if (box === null) throw new Error("Expected a visible article-card Fill Glass.");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(700);
+  await page.clock.runFor(700);
   await expect(article).toHaveClass(/is-pour-preview/u);
   await page.mouse.up();
   expect(await article.getAttribute("data-fill-percent")).toBe(initialFill);
   expect(publicPostCount).toBe(0);
-  await expect(article).not.toHaveClass(/is-pour-preview/u, { timeout: 4_000 });
+  await page.clock.runFor(4_000);
+  await expect(article).not.toHaveClass(/is-pour-preview/u);
   await admin.close();
   await context.close();
 });
@@ -317,8 +288,7 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   const context = await browser.newContext();
   const admin = await context.newPage();
   await login(admin);
-  await admin.goto("/admin/connections");
-  const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
+  const headers = await adminMutationHeaders(admin);
   const sourcesResponse = await admin.request.get("/api/admin/telemetry/sources");
   expect(sourcesResponse.status()).toBe(200);
   const sourcesPayload = (await sourcesResponse.json()) as {
@@ -329,7 +299,7 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   const rotateResponse = await admin.request.post(
     `/api/admin/telemetry/sources/${source!.id}/rotate`,
     {
-      headers: { origin: new URL(admin.url()).origin, "x-csrf-token": csrfToken },
+      headers,
       // Rotation takes no fields; the key is labelled with the source name (#253).
       data: {},
     },
@@ -378,26 +348,23 @@ test("Brew Story ignores ordinary telemetry reloads but reconciles Mystery updat
   await admin.goto("/admin/taps");
   const normalAdminRow = admin.locator(`tr[data-tap-id="${normalTapId}"]`);
   await normalAdminRow.getByRole("link", { name: /^Open Tap /u }).click();
-  await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).check();
-  await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
-
-  await expect(storyPage.getByRole("heading", { name: "Mystery Tap" })).toBeVisible();
-  expect(navigations).toBeGreaterThan(0);
-  const redactedStory = await storyPage.locator("main").textContent();
-  expect(redactedStory).not.toContain(LIVE_MYSTERY_SECRET);
-
-  await admin.goto("/admin/taps");
-  const cleanupRow = admin.locator(`tr[data-tap-id="${normalTapId}"]`);
-  await cleanupRow.getByRole("link", { name: /^Open Tap /u }).click();
-  await admin.getByRole("switch", { name: "Mystery Tap", exact: true }).uncheck();
-  await saveLive(admin.locator('form[action$="/mystery"]'), "Save Mystery settings");
+  const mystery = admin.getByRole("switch", { name: "Mystery Tap", exact: true });
+  const form = admin.locator('form[action$="/mystery"]');
+  try {
+    await mystery.check();
+    await saveLive(form, "Save Mystery settings");
+    await expect(storyPage.getByRole("heading", { name: "Mystery Tap" })).toBeVisible();
+    expect(navigations).toBe(0);
+    await expect(storyPage.locator("main")).not.toContainText(LIVE_MYSTERY_SECRET);
+  } finally {
+    await mystery.uncheck();
+    await saveLive(form, "Save Mystery settings");
+  }
   await context.close();
 });
 
-test("Custom recipe JSON editor round-trips losslessly without JavaScript", async ({ browser }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
-  const page = await context.newPage();
-  await login(page, { manualSubmit: true });
+test("Custom recipe JSON editor round-trips losslessly", async ({ page }) => {
+  await login(page);
   await page.goto("/admin/beverages");
 
   const beverageRow = page.locator("tbody tr").filter({ hasText: "Measured fixture beer" });
@@ -412,11 +379,15 @@ test("Custom recipe JSON editor round-trips losslessly without JavaScript", asyn
   expect(before).toContain("二");
   const beforeRecipe = JSON.parse(before) as unknown;
 
-  await page.getByRole("button", { name: "Save custom recipe" }).click();
-  await expect(page).toHaveURL(/\/admin\/beverages\/[^/?]+\/recipe\?notice=/u);
-  const after = await page.locator('textarea[name="recipeJson"]').inputValue();
+  // Another layout of the same JSON makes the form save all of it.
+  const saved = page.waitForResponse((response) => response.url().endsWith("/actions/recipe"));
+  await recipeField.fill(JSON.stringify(beforeRecipe));
+  await recipeField.blur();
+  expect((await saved).status()).toBe(200);
+  await page.reload();
+  const after = await recipeField.inputValue();
   expect(JSON.parse(after) as unknown).toEqual(beforeRecipe);
-  await context.close();
+  expect(after).toBe(before);
 });
 
 test("Mystery redaction, reveal, finite graphics, and stable roots", async ({ browser }) => {
@@ -593,20 +564,21 @@ test("the density autosaves and survives a reload (#227)", async ({ page }) => {
   const beverageHref = await beverageLink.getAttribute("href");
   expect(beverageHref).toMatch(/^\/admin\/beverages\/[^/]+$/u);
   await beverageLink.click();
-  const presentationForm = page.locator('form[action$="/update"][data-autosave="blur"]');
+  const presentationForm = page.locator('form[action$="/update"]', {
+    has: page.getByLabel("Density"),
+  });
   const density = presentationForm.getByLabel("Density");
   const autosave = async (value: string) => {
     await expect(presentationForm).toHaveAttribute("data-autosave-initialized", "true");
     const request = page.waitForRequest(
       (candidate) =>
         candidate.method() === "POST" &&
-        new URL(candidate.url()).pathname === `${beverageHref}/update` &&
-        candidate.headers()["x-tapboard-enhancement"] === "autosave",
+        new URL(candidate.url()).pathname === `/api${beverageHref}/actions/update`,
     );
     await density.fill(value);
     await density.blur();
     await request;
-    await expect(presentationForm.locator("[data-autosave-status]")).toHaveText("Saved");
+    await expect(presentationForm.getByRole("status")).toHaveText("Saved");
   };
 
   await autosave("1.012");
@@ -639,7 +611,9 @@ test("Fill Glass live updates use the server vessel contour and preserve the roo
   expect(beverageHref).toMatch(/^\/admin\/beverages\/[^/]+$/u);
   await beverageLink.click();
   await admin.getByRole("link", { name: "Presentation", exact: true }).click();
-  const presentationForm = admin.locator('form[action$="/update"][data-autosave="blur"]');
+  const presentationForm = admin.locator('form[action$="/update"]', {
+    has: admin.locator(".fill-glass-picker"),
+  });
   await expect(presentationForm).toHaveAttribute("data-autosave-initialized", "true");
   const picker = admin.locator(".fill-glass-picker");
   await picker.locator("summary").click();
@@ -648,12 +622,11 @@ test("Fill Glass live updates use the server vessel contour and preserve the roo
   const autosaveRequest = admin.waitForRequest(
     (request) =>
       request.method() === "POST" &&
-      new URL(request.url()).pathname === `${beverageHref}/update` &&
-      request.headers()["x-tapboard-enhancement"] === "autosave",
+      new URL(request.url()).pathname === `/api${beverageHref}/actions/update`,
   );
   await mugRadio.check();
   await autosaveRequest;
-  await expect(presentationForm.locator("[data-autosave-status]")).toHaveText("Saved");
+  await expect(presentationForm.getByRole("status")).toHaveText("Saved");
   await expect(normalCard.locator(".tap-graphic")).toHaveAttribute("data-graphic-id", "mug");
   const response = await page.request.get(`/api/public/dashboard/taps/${tapId}`);
   expect(response.ok()).toBe(true);

@@ -3,7 +3,7 @@ import {
   type VesselGeometryDescriptor,
   type VesselId,
   type VesselResolution,
-} from "./types.ts";
+} from "../../shared/story/types.ts";
 
 type AnyRecord = Record<string, unknown>;
 

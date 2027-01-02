@@ -3,20 +3,21 @@
 import { expect, test } from "@playwright/test";
 import type { PublicHeaderView } from "../../src/features/dashboard/types.ts";
 import type { AdminTapView } from "../../src/features/taps/types.ts";
+import type { AdminSession } from "../../src/shared/web/admin.ts";
+import { signInByForm } from "./helpers.ts";
 
 test("integration status refreshes stay out of the public header while Admin and the JSON keep them", async ({
   browser,
   page,
 }) => {
-  const adminContext = await browser.newContext({ javaScriptEnabled: false });
+  const adminContext = await browser.newContext();
   const admin = await adminContext.newPage();
   let restoreTap: (() => Promise<void>) | undefined;
   try {
-    await admin.goto("/admin/login");
-    await admin.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await admin.getByRole("button", { name: "Sign in" }).click();
-    await expect(admin).toHaveURL(/\/admin\/overview$/u);
-    const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
+    await signInByForm(admin);
+    const { csrfToken } = (await (
+      await admin.request.get("/api/admin/session")
+    ).json()) as AdminSession;
     const tapsResponse = await admin.request.get("/api/admin/taps");
     expect(tapsResponse.ok()).toBe(true);
     const { taps } = (await tapsResponse.json()) as { readonly taps: readonly AdminTapView[] };
@@ -24,7 +25,11 @@ test("integration status refreshes stay out of the public header while Admin and
     if (tap === undefined) throw new Error("Expected an enabled fixture tap.");
     const updateTapName = async (name: string | null): Promise<void> => {
       const response = await admin.request.patch(`/api/admin/taps/${tap.id}`, {
-        headers: { origin: new URL(admin.url()).origin, "x-csrf-token": csrfToken },
+        headers: {
+          origin: new URL(admin.url()).origin,
+          "x-csrf-token": csrfToken,
+          "x-tapboard-workspace": "live",
+        },
         data: { name },
       });
       expect(response.status()).toBe(200);

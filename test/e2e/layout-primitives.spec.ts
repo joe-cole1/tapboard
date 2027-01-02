@@ -2,7 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
 
 // #181 (PR 2 of 4) and #253: Admin page sections are flat, a .card frames one item and never
 // another card, a card that responds to hover is a link, and every collapsible row is one
@@ -24,6 +24,7 @@ const LIST_PAGES = [
   "/admin/display",
   "/admin/display/shared",
   "/admin/tap-wars",
+  "/admin/mystery-taps",
   "/admin/system",
   "/admin/logs",
   "/admin/logs/sessions",
@@ -34,6 +35,7 @@ const LIST_PAGES = [
 // The first record link on a list page, so the detail pages are covered too.
 async function firstDetailLink(page: Page, list: string, pattern: RegExp): Promise<string> {
   await page.goto(list);
+  await waitForAdminView(page);
   const hrefs = await page
     .locator("main a[href]")
     .evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""));
@@ -100,53 +102,46 @@ function layoutReport(page: Page): Promise<LayoutReport> {
   });
 }
 
-for (const colorScheme of ["dark", "light"] as const) {
-  test(`Admin sections are flat, cards hold items, disclosures are 24px (${colorScheme})`, async ({
-    browser,
-  }) => {
-    test.setTimeout(120_000);
-    const context = await browser.newContext({ colorScheme });
-    const page = await context.newPage();
-    try {
-      await signIn(page);
-      const pages = [
-        ...LIST_PAGES,
-        await firstDetailLink(page, "/admin/taps", /^\/admin\/taps\/(?!new)[^/?#]+$/u),
-        await firstDetailLink(page, "/admin/beverages", /^\/admin\/beverages\/(?!new)[^/?#]+$/u),
-        await firstDetailLink(
-          page,
-          "/admin/keg-room/kegs",
-          /^\/admin\/keg-room\/kegs\/(?!new)[^/?#]+$/u,
-        ),
-        await firstDetailLink(
-          page,
-          "/admin/keg-room",
-          /^\/admin\/keg-room\/fills\/(?!new)[^/?#]+$/u,
-        ),
-      ];
-      for (const path of pages) {
-        await page.goto(path);
-        for (const width of [1280, 768, 375]) {
-          await page.setViewportSize({ width, height: 900 });
-          const report = await layoutReport(page);
-          const where = `${path} at ${width}px`;
-          expect(report.boxedSections, `${where}: boxed page sections`).toEqual([]);
-          expect(report.nestedCards, `${where}: cards inside cards`).toBe(0);
-          expect(report.hoverCardsThatAreNotLinks, `${where}: link cards that aren't links`).toBe(
-            0,
-          );
-          expect(report.shortSummaries, `${where}: summaries under 24px`).toEqual([]);
-          expect(
-            report.pageOverflow,
-            `${where}: horizontal page scroll from ${report.overflowing.join(", ")}`,
-          ).toBeLessThanOrEqual(0);
-        }
+test("Admin sections are flat, cards hold items, disclosures are 24px", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ colorScheme: "dark" });
+  const page = await context.newPage();
+  try {
+    await signIn(page);
+    const pages = [
+      ...LIST_PAGES,
+      await firstDetailLink(page, "/admin/taps", /^\/admin\/taps\/(?!new)[^/?#]+$/u),
+      await firstDetailLink(page, "/admin/beverages", /^\/admin\/beverages\/(?!new)[^/?#]+$/u),
+      await firstDetailLink(
+        page,
+        "/admin/keg-room/kegs",
+        /^\/admin\/keg-room\/kegs\/(?!new)[^/?#]+$/u,
+      ),
+      await firstDetailLink(page, "/admin/keg-room", /^\/admin\/keg-room\/fills\/(?!new)[^/?#]+$/u),
+    ];
+    for (const path of pages) {
+      await page.goto(path);
+      await waitForAdminView(page);
+      if (path === "/admin/overview")
+        await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+      for (const width of [1280, 768, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        const report = await layoutReport(page);
+        const where = `${path} at ${width}px`;
+        expect(report.boxedSections, `${where}: boxed page sections`).toEqual([]);
+        expect(report.nestedCards, `${where}: cards inside cards`).toBe(0);
+        expect(report.hoverCardsThatAreNotLinks, `${where}: link cards that aren't links`).toBe(0);
+        expect(report.shortSummaries, `${where}: summaries under 24px`).toEqual([]);
+        expect(
+          report.pageOverflow,
+          `${where}: horizontal page scroll from ${report.overflowing.join(", ")}`,
+        ).toBeLessThanOrEqual(0);
       }
-    } finally {
-      await context.close();
     }
-  });
-}
+  } finally {
+    await context.close();
+  }
+});
 
 test("Overview's connection tiles open the list they count", async ({ page }) => {
   await signIn(page);

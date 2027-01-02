@@ -1,9 +1,9 @@
-import { TASTING_AXES, type TastingAxis } from "../story/flavor/recipe-flavor.ts";
+import { TASTING_AXES, type TastingAxis } from "../../shared/story/flavor/recipe-flavor.ts";
 import type { PublicStoryService } from "../story/service.ts";
-import type { PartyAnswer } from "../tasting-parties/answers.ts";
-import type { PartyGroup } from "../tasting-parties/comparison.ts";
+import type { PartyAnswer } from "../../shared/tasting-parties/answers.ts";
+import type { PartyGroup } from "../../shared/tasting-parties/comparison.ts";
 import type { PartyDrinkIdentity } from "../tasting-parties/service.ts";
-import { matchStyle, styleBar } from "../tasting/styles.ts";
+import { matchStyle, styleBar } from "../../shared/tasting/styles.ts";
 
 type BeerStyle = NonNullable<ReturnType<typeof matchStyle>>;
 

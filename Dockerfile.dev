@@ -12,8 +12,13 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY src/ ./src/
-COPY views/ ./views/
 COPY public/ ./public/
+# Named one by one: a wildcard makes the WSL builder read all of the folder, and it fails on the
+# links in node_modules.
+COPY tsconfig.json tsconfig.base.json tsconfig.client.json tsconfig.server.json \
+    tsconfig.shared.json vite.config.ts ./
+COPY client/ ./client/
+RUN npm run build:client && chmod -R u=rwX,go=rX /app/dist
 
 RUN mkdir -p /app/data \
     && chown node:node /app/data

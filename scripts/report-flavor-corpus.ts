@@ -1,11 +1,8 @@
+import { predictRecipeFlavor } from "../src/features/story/flavor/server-catalog.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { format } from "prettier";
-import {
-  recipeFlavor,
-  TASTING_AXES,
-  type TastingAxis,
-} from "../src/features/story/flavor/recipe-flavor.ts";
+import { TASTING_AXES, type TastingAxis } from "../src/shared/story/flavor/recipe-flavor.ts";
 import { corpus, evaluateFixture, corpusReport } from "../test/fixtures/flavor/corpus.ts";
 
 const output = resolve(process.argv[2] ?? "docs/reports/flavor-corpus.json");
@@ -19,7 +16,7 @@ const comparison = (["batches", "recipes"] as const).flatMap((group) =>
       input,
       group === "batches" ? "batch" : "recipe",
     );
-    const { axes, words, unknownDoseWords } = recipeFlavor(inputs);
+    const { axes, words, unknownDoseWords } = predictRecipeFlavor(inputs);
     const before = calculation.descriptors.map((d) => d.label);
     const after = words.map((w) => w.word);
     return { caseId, axes, before, after, unknownDoseWords };

@@ -3,16 +3,19 @@ import { ApplicationError } from "../../../shared/errors.ts";
 import type { TapActorOptions } from "../../taps/types.ts";
 import { tapWarPercentages } from "../../tap-wars/service.ts";
 import type { EligibilityReason, TapWar } from "../../tap-wars/types.ts";
-import {
-  registerAdminGet,
-  registerAdminAction,
-  autosaveFieldStrings,
-  validationFieldsFor,
-} from "./http.ts";
-import { renderAdmin } from "./layout.ts";
+import type {
+  AdminTapWar,
+  AdminTapWars,
+  ShownTapWar,
+  TapWarMysterySwitch,
+  TapWarsView,
+} from "../../../shared/web/admin-tap-wars.ts";
+import { registerAdminGet, validationFieldsFor } from "./http.ts";
+import { sendAdminShell } from "./shell.ts";
+import { registerAutosave, registerFormAction, registerView } from "./views.ts";
 import { timestampLabel } from "./presentation.ts";
 import { invalidForm } from "./forms.ts";
-import { adminContext, actor, requestUrl, type AdminContext } from "./context.ts";
+import { adminContext, actor, requestUrl } from "./context.ts";
 import type {
   RegisterTapWarsPagesDependencies,
   RegisterAdminTapWarsApiDependencies,
@@ -21,53 +24,48 @@ import type {
   TapWarMysteryDependencies,
 } from "../contracts.ts";
 
+const TAP_WARS = "/admin/tap-wars";
+
 export function registerTapWarsPages(dependencies: RegisterTapWarsPagesDependencies): void {
-  registerAdminGet(dependencies, "/admin/tap-wars", (request, response, context) => {
-    const livePosition = dependencies.liveUpdates.position();
-    const data = adminTapWarsPageData(dependencies);
-    // Without JavaScript, the preview button reloads the page with the chosen pair (a GET form,
-    // so the CSRF token never enters the URL). Only eligible assignments are kept.
-    const query = requestUrl(request).searchParams;
-    const eligibleIds = new Set(
-      (data.eligible as readonly { readonly assignmentId: string }[]).map(
-        (item) => item.assignmentId,
-      ),
-    );
-    const chosen = (name: string) => {
-      const value = query.get(name) ?? "";
-      return eligibleIds.has(value) ? value : "";
-    };
-    const side1 = data.current === null ? chosen("side1") : "";
-    const side2 = data.current === null ? chosen("side2") : "";
-    const banner =
-      side1 === "" || side2 === ""
-        ? null
-        : dependencies.publicTapWarsService.previewMatchup(side1, side2);
-    renderAdmin(
-      dependencies,
-      response,
-      request,
-      context,
-      "/admin/tap-wars",
-      "Tap Wars",
-      "/admin/tap-wars",
-      {
-        tapWars: {
-          ...data,
-          matchup: { side1, side2, duplicate: side1 !== "" && side1 === side2, banner },
-          guestBanner: data.current === null ? (banner ?? data.publicVisible) : data.publicVisible,
-        },
-        livePosition,
-        // The "What guests see" preview renders the public banner partial.
-        includeDashboardStyles: true,
-      },
-    );
-  });
+  registerAdminGet(dependencies, TAP_WARS, (_request, response) =>
+    sendAdminShell(dependencies, response),
+  );
+  registerView(dependencies, "/api/admin/tap-wars/view", (_params, request) =>
+    tapWarsView(dependencies, requestUrl(request).searchParams),
+  );
+}
+
+/** The page, with the banner that the two Taps chosen in the address would open with. */
+function tapWarsView(
+  dependencies: AdminTapWarsPageDataDependencies,
+  query: URLSearchParams,
+): TapWarsView {
+  const data = adminTapWarsPageData(dependencies);
+  const chosen = (name: string) => {
+    const value = query.get(name) ?? "";
+    // Only a Tap that can still take part is kept.
+    return data.current === null && data.eligible.some((item) => item.assignmentId === value)
+      ? value
+      : "";
+  };
+  const side1 = chosen("side1");
+  const side2 = chosen("side2");
+  return {
+    ...data,
+    matchup: {
+      side1,
+      side2,
+      banner:
+        side1 === "" || side2 === ""
+          ? null
+          : dependencies.publicTapWarsService.previewMatchup(side1, side2),
+    },
+  };
 }
 
 export function registerAdminTapWarsApi(dependencies: RegisterAdminTapWarsApiDependencies): void {
   dependencies.router.get("/api/admin/tap-wars", (request, response) => {
-    if (adminContext(request, dependencies.authService) === undefined) {
+    if (adminContext(request, dependencies.authService, false) === undefined) {
       sendJson(response, 401, {
         error: { code: "auth.unauthorized", message: "Authentication is required." },
       });
@@ -78,12 +76,13 @@ export function registerAdminTapWarsApi(dependencies: RegisterAdminTapWarsApiDep
 }
 
 export function registerTapWarsMutations(dependencies: RegisterTapWarsMutationsDependencies): void {
-  registerAdminAction(
+  const { tapWarsService } = dependencies;
+  registerFormAction(
     dependencies,
-    "/admin/tap-wars/start",
-    "/admin/tap-wars",
+    `${TAP_WARS}/start`,
+    TAP_WARS,
     (form, context) => {
-      dependencies.tapWarsService.start(
+      tapWarsService.start(
         {
           competitor1AssignmentId: form.competitor1AssignmentId,
           competitor2AssignmentId: form.competitor2AssignmentId,
@@ -91,72 +90,53 @@ export function registerTapWarsMutations(dependencies: RegisterTapWarsMutationsD
         actor(context),
       );
     },
-    "Tap War started.",
+    { notice: "Tap War started." },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
-    "/admin/tap-wars/:id/resume",
-    "/admin/tap-wars",
+    `${TAP_WARS}/:id/resume`,
+    TAP_WARS,
     (_form, context, params) => {
-      dependencies.tapWarsService.resume(params.id!, actor(context));
+      tapWarsService.resume(params.id!, actor(context));
     },
-    "Tap War resumed.",
+    { notice: "Tap War resumed." },
   );
-  registerAdminAction(
+  registerFormAction(
     dependencies,
-    "/admin/tap-wars/:id/stop",
-    "/admin/tap-wars",
+    `${TAP_WARS}/:id/stop`,
+    TAP_WARS,
     (_form, context, params) => {
-      dependencies.tapWarsService.stop(params.id!, actor(context));
+      tapWarsService.stop(params.id!, actor(context));
     },
-    "Tap War stopped.",
+    { notice: "Tap War stopped." },
   );
-  /** Saves the switch and returns what the page announces. */
-  const saveMystery = (
-    form: Readonly<Record<string, string>>,
-    context: AdminContext,
-    params: Readonly<Record<string, string>>,
-  ): { readonly enabled: boolean; readonly notice: string } => {
-    if (form.enabled !== "true" && form.enabled !== "false") {
-      invalidForm("Choose whether Mystery Tap is on or off.", "enabled");
-    }
-    const enabled = form.enabled === "true";
-    setTapWarMystery(dependencies, params.id!, enabled, actor(context));
-    return {
-      enabled,
-      notice: enabled
-        ? "Mystery Tap is on for both Tap War Taps."
-        : "Mystery Tap is off for both Tap War Taps.",
-    };
-  };
-  registerAdminAction(
-    dependencies,
-    "/admin/tap-wars/:id/mystery",
-    "/admin/tap-wars",
-    (form, context, params) => ({ notice: saveMystery(form, context, params).notice }),
-    "Saved.",
-    {},
-    {
-      // A Tap War keeps no revision; the service checks the war is still current instead.
-      handle: (body, context, params) => {
-        const saved = saveMystery(autosaveFieldStrings(body, ["enabled"]), context, params);
-        return { resource: { enabled: saved.enabled }, message: saved.notice };
-      },
-      current: () => {
-        const sides = tapWarMysteryState(dependencies);
-        return { current: sides === null ? null : mysterySwitchView(sides) };
-      },
-      validationFields: validationFieldsFor(["enabled"]),
+  registerAutosave(dependencies, `${TAP_WARS}/:id/mystery`, TAP_WARS, {
+    // A Tap War keeps no revision; the service checks the war is still current instead.
+    handle: ({ enabled }, context, params) => {
+      if (enabled !== "true" && enabled !== "false")
+        invalidForm("Choose whether Mystery Tap is on or off.", "enabled");
+      setTapWarMystery(dependencies, params.id!, enabled === "true", actor(context));
+      return {
+        message:
+          enabled === "true"
+            ? "Mystery Tap is on for both Tap War Taps."
+            : "Mystery Tap is off for both Tap War Taps.",
+      };
     },
-  );
-  registerAdminAction(
+    current: () => {
+      const sides = tapWarMysteryState(dependencies);
+      return { current: sides === null ? null : mysterySwitchView(sides) };
+    },
+    validationFields: validationFieldsFor(["enabled"]),
+  });
+  registerFormAction(
     dependencies,
-    "/admin/tap-wars/:id/dismiss",
-    "/admin/tap-wars",
+    `${TAP_WARS}/:id/dismiss`,
+    TAP_WARS,
     (_form, context, params) => {
-      dependencies.tapWarsService.dismissPublicResult(params.id!, actor(context));
+      tapWarsService.dismissPublicResult(params.id!, actor(context));
     },
-    "Result hidden from guests.",
+    { notice: "Result hidden from guests." },
   );
 }
 
@@ -186,7 +166,7 @@ function mysterySides(
 }
 
 /** What the Admin switch shows: on only when both sides are Mystery Taps. */
-function mysterySwitchView(sides: readonly TapWarMysterySide[]): Readonly<Record<string, unknown>> {
+function mysterySwitchView(sides: readonly TapWarMysterySide[]): TapWarMysterySwitch {
   const blocked = sides.find((side) => !side.changeable);
   const enabledSides = sides.filter((side) => side.enabled);
   return {
@@ -260,11 +240,7 @@ export function tapWarUnavailabilityLabel(reason: EligibilityReason | null): str
   }
 }
 
-export function adminTapWarView(
-  war: TapWar | undefined,
-  timeZone: string,
-): Readonly<Record<string, unknown>> | null {
-  if (war === undefined) return null;
+export function adminTapWarView(war: TapWar, timeZone: string): AdminTapWar {
   const [first, second] = war.competitors;
   const firstVotes = war.status === "completed" ? (first.finalVoteCount ?? 0) : first.voteCount;
   const secondVotes = war.status === "completed" ? (second.finalVoteCount ?? 0) : second.voteCount;
@@ -333,37 +309,38 @@ export function adminTapWarView(
 }
 
 /** Each side's title on the public Tapboard while this war is the one guests see. */
-function withPublicTitles(
-  war: Readonly<Record<string, unknown>> | null,
-  publicVisible: ReturnType<AdminTapWarsPageDataDependencies["publicTapWarsService"]["getVisible"]>,
-): Readonly<Record<string, unknown>> | null {
-  if (war === null) return null;
-  const visible = publicVisible !== null && publicVisible.id === war.id ? publicVisible : null;
+function shownTapWar(
+  war: TapWar | undefined,
+  timeZone: string,
+  publicVisible: AdminTapWars["publicVisible"],
+): ShownTapWar | null {
+  if (war === undefined) return null;
+  const visible = publicVisible?.id === war.id ? publicVisible : null;
+  const view = adminTapWarView(war, timeZone);
   return {
-    ...war,
-    competitors: (war.competitors as readonly { readonly side: 1 | 2 }[]).map((side) => ({
+    ...view,
+    competitors: view.competitors.map((side) => ({
       ...side,
       publicTitle: (side.side === 1 ? visible?.side1 : visible?.side2)?.title || "Mystery Tap",
     })),
   };
 }
 
-export function adminTapWarsPageData(
-  dependencies: AdminTapWarsPageDataDependencies,
-): Readonly<Record<string, unknown>> {
+export function adminTapWarsPageData(dependencies: AdminTapWarsPageDataDependencies): AdminTapWars {
   const rawCurrent = dependencies.tapWarsService.getCurrentUnfinished();
   const publicVisible = dependencies.publicTapWarsService.getVisible();
   const { timeZone } = dependencies.displayService.getSettings();
   return {
-    current: withPublicTitles(adminTapWarView(rawCurrent, timeZone), publicVisible),
-    published: withPublicTitles(
-      adminTapWarView(dependencies.tapWarsService.getPublishedResult(), timeZone),
+    current: shownTapWar(rawCurrent, timeZone, publicVisible),
+    published: shownTapWar(
+      dependencies.tapWarsService.getPublishedResult(),
+      timeZone,
       publicVisible,
     ),
     publicVisible,
     history: dependencies.tapWarsService
       .listCompletedHistory()
-      .map((completed) => adminTapWarView(completed, timeZone)!),
+      .map((completed) => adminTapWarView(completed, timeZone)),
     eligible: dependencies.tapWarsService.listEligibleParticipants().map((participant) => ({
       assignmentId: participant.assignmentId,
       tapId: participant.tapId,

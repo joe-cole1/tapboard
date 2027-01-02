@@ -1,4 +1,4 @@
-import { ApplicationError, isApplicationError } from "../../../shared/errors.ts";
+import { ApplicationError } from "../../../shared/errors.ts";
 import { hasMapping, type ConnectionSummary, type ConnectorId } from "../../connectors/types.ts";
 import {
   checkMapping,
@@ -18,13 +18,21 @@ import { fieldTopic, shortField, type TopicMessage } from "../../signals/mqtt.ts
 import {
   canonicalPath,
   readField,
+  type MessageField,
   type MessageFields,
   type MessageFieldType,
 } from "../../signals/message.ts";
 import type { MappingChoices } from "../../signals/service.ts";
 import { MAX_TAP_INPUTS } from "../../telemetry/types.ts";
 import type { HomeAssistantEntity } from "../../outbound/transports/home-assistant.ts";
-import { redirect } from "../../../infrastructure/http/html.ts";
+import type {
+  LatestView,
+  LoadedMapping,
+  MappingCheck,
+  MappingFormRow,
+  MappingView,
+  ReceivedField,
+} from "../../../shared/web/admin-connections.ts";
 import type {
   RegisterConnectionMappingDependencies,
   RegisterConnectionPagesDependencies,
@@ -32,6 +40,7 @@ import type {
 import {
   choiceList,
   CONNECTIONS_PATH,
+  connectionNotFound,
   connectionPath,
   ORDINALS,
   READING_LABELS,
@@ -40,11 +49,13 @@ import {
   SIGNAL_NOUNS,
 } from "./connection-presentation.ts";
 import { problemSentence } from "./connection-sentences.ts";
-import { actor, messageLocation } from "./context.ts";
-import { type AdminPageRequest, registerAdminFormPage, registerAdminGet } from "./http.ts";
-import { renderAdmin } from "./layout.ts";
+import { actor } from "./context.ts";
+import { invalidForm } from "./forms.ts";
+import { registerAdminGet } from "./http.ts";
 import { relativeTimeLabel, timestampLabel } from "./presentation.ts";
+import { sendAdminShell } from "./shell.ts";
 import { unitSystemOf, type UnitSystem } from "./units.ts";
+import { registerFormAction, registerQuestion, registerView, requireRevision } from "./views.ts";
 
 const METRIC_LABELS: Readonly<Record<string, string>> = {
   total_weight: READING_LABELS.total_weight!,
@@ -53,7 +64,8 @@ const METRIC_LABELS: Readonly<Record<string, string>> = {
   temperature: "Temperature",
   pressure: "Pressure",
   dispensed_volume: "Volume poured so far",
-  pulses: "Pulses counted so far",
+  pulses: "Pulses so far",
+  pulses_delta: "Pulses per packet",
   flow_rate: "Flow rate",
 };
 
@@ -109,14 +121,14 @@ const TYPE_LABELS: Readonly<Record<MessageFieldType, string>> = {
   empty: "Empty",
 };
 
-/** What a field is and its unit are one choice, so the page needs no script to match them. */
+/** What a field is and its unit are one choice, so they always match. */
 const METRIC_CHOICES = Object.entries(MAPPED_METRICS).map(([metric, { units }]) => ({
   label: METRIC_LABELS[metric]!,
   options: Object.keys(units).map((unit) => ({
     value: `${metric}:${unit}`,
     label:
-      metric === "pulses"
-        ? `Pulses so far, scale is ${UNIT_LABELS[unit]!} per pulse`
+      metric === "pulses" || metric === "pulses_delta"
+        ? `${METRIC_LABELS[metric]!}, scale is ${UNIT_LABELS[unit]!} per pulse`
         : `${METRIC_LABELS[metric]!}, ${UNIT_LABELS[unit]!}`,
   })),
 }));
@@ -139,8 +151,7 @@ const DEVICE_WORDS: MappingWords = {
   intro:
     "Choose what each field of the device's message is, and which Tap or Equipment it belongs to.",
   previews: "The previews use the last message. Fields left as Not used are ignored.",
-  nothing:
-    "Send one message from the device and reload this page to pick from its fields, or type them.",
+  nothing: "Send one message from the device to pick from its fields, or type them.",
 };
 const HOME_ASSISTANT_WORDS: MappingWords = {
   noun: "Sensor",
@@ -181,7 +192,7 @@ export function mappingDetail(
   dependencies: RegisterConnectionPagesDependencies,
   connection: ConnectionSummary,
   now: Date,
-): Record<string, unknown> {
+): LatestView {
   const { signalService, homeAssistantSensors, mqttSensors } = dependencies;
   const homeAssistant = connection.connectorId === "home-assistant";
   const mqtt = connection.connectorId === "mqtt";
@@ -212,9 +223,11 @@ export function mappingDetail(
   const missing = results.filter((result) => result?.state === "missing").length;
   const unmatched = message !== undefined && missing === input.rows.length;
   return {
-    mappingHref: `${connectionPath(connection.id)}/mapping`,
     noun: words.noun,
-    mappingLabel: input.rows.length === 0 ? words.first : "Edit mapping",
+    mapping: {
+      label: input.rows.length === 0 ? words.first : "Edit mapping",
+      href: `${connectionPath(connection.id)}/mapping`,
+    },
     nothingYet: mqtt
       ? "No topics chosen yet. A broker can give a Tap or Equipment its weight, temperature or pressure, and a Tap its flow."
       : homeAssistant
@@ -222,7 +235,7 @@ export function mappingDetail(
         : connection.connectorId === "json-polling"
           ? "No answer yet."
           : "No messages yet.",
-    mapped: input.rows.length > 0,
+    isMapped: input.rows.length > 0,
     received: message === undefined || homeAssistant ? null : time(message.at),
     missing:
       message === undefined || missing === 0 || unmatched || homeAssistant
@@ -269,21 +282,11 @@ export function mappingDetail(
 
 // --- Edit mapping ---
 
-interface FormRow {
-  readonly field: string;
-  readonly is: string;
-  readonly scale: string;
-  readonly offset: string;
-  /** `tap:1`, or `equipment:` and its name. */
-  readonly belongs: string;
-}
-
 const byLabel = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
-const EMPTY_ROWS = 2;
 /** Five fields and an answer a row, plus the ones around them; escaping can triple a field name. */
 const MAPPING_FORM = { maxBytes: 65_536, maxFields: 6 * MAX_MAPPING_ROWS + 10 };
 
-function rowsFromForm(form: Readonly<Record<string, string>>): readonly FormRow[] {
+function rowsFromForm(form: Readonly<Record<string, string>>): readonly MappingFormRow[] {
   return Array.from({ length: MAX_MAPPING_ROWS }, (_, index) => index)
     .filter((index) => form[`row_${index}_field`] !== undefined)
     .map((index) => ({
@@ -298,13 +301,17 @@ function rowsFromForm(form: Readonly<Record<string, string>>): readonly FormRow[
 const TAP = "tap:";
 const EQUIPMENT = "equipment:";
 
-const draftRow = ({ is, belongs, ...row }: FormRow) => {
+const draftRow = ({ is, belongs, ...row }: MappingFormRow) => {
   const [metric = "", unit = ""] = is.split(":");
   return {
     ...row,
     metric,
     unit,
-    tap: belongs.startsWith(TAP) ? belongs.slice(TAP.length) : "",
+    tap: belongs.startsWith(TAP)
+      ? belongs.slice(TAP.length)
+      : belongs.startsWith("line:") || belongs === "unbound"
+        ? belongs
+        : "",
     equipment: belongs.startsWith(EQUIPMENT) ? belongs.slice(EQUIPMENT.length) : "",
   };
 };
@@ -315,24 +322,21 @@ const formRow = ({
   tap,
   equipment,
   ...row
-}: MappingDraft["rows"][number]): FormRow => ({
+}: MappingDraft["rows"][number]): MappingFormRow => ({
   ...row,
   is: `${metric}:${unit}`,
-  belongs: equipment === "" ? `${TAP}${tap}` : `${EQUIPMENT}${equipment}`,
+  belongs:
+    equipment !== ""
+      ? `${EQUIPMENT}${equipment}`
+      : tap.startsWith("line:") || tap === "unbound"
+        ? tap
+        : `${TAP}${tap}`,
 });
 
+/** The mapping as the form has it, saved or not. */
 interface MappingForm {
   readonly timeField: string;
-  readonly rows: readonly FormRow[];
-  readonly revision: string;
-  /** The JSON view's text, when it isn't simply the mapping in the form. */
-  readonly json?: string;
-  /** What the operator chose for each job another connection has, by its key. */
-  readonly taken?: MappingChoices["taken"];
-  /** Why the last thing asked for wasn't done. */
-  readonly error?: string;
-  /** The filter to find topics with. */
-  readonly topicFilter?: string;
+  readonly rows: readonly MappingFormRow[];
 }
 
 /** What a mapping can choose from, and what each field says now. */
@@ -352,6 +356,7 @@ function unitWarning(row: MappingRow, unit: string | undefined): string {
   return unit === undefined ||
     unit === "" ||
     row.metric === "pulses" ||
+    row.metric === "pulses_delta" ||
     row.scale !== 1 ||
     HOME_ASSISTANT_UNITS[unit] === row.unit
     ? ""
@@ -359,7 +364,7 @@ function unitWarning(row: MappingRow, unit: string | undefined): string {
 }
 
 function rowPreview(
-  row: FormRow,
+  row: MappingFormRow,
   { fields, entities, storedTopics }: Offered,
   targets: MappingTargets,
   unitSystem: UnitSystem,
@@ -398,8 +403,6 @@ export function registerConnectionMapping(
     tapService,
   } = dependencies;
   const mappingPath = `${CONNECTIONS_PATH}/:id/mapping`;
-  const pathOf = (params: Readonly<Record<string, string>>) =>
-    `${connectionPath(params.id ?? "")}/mapping`;
 
   const activeTaps = () =>
     tapService
@@ -423,12 +426,7 @@ export function registerConnectionMapping(
   /** The connection, if it can still be mapped. */
   const mappable = (id: string): ConnectionSummary => {
     const connection = connectionService.get(id);
-    if (!hasMapping(connection.connectorId) || connection.removed)
-      throw new ApplicationError({
-        category: "not_found",
-        code: "connections.not_found",
-        clientMessage: "Connection not found.",
-      });
+    if (!hasMapping(connection.connectorId) || connection.removed) throw connectionNotFound();
     return connection;
   };
 
@@ -449,7 +447,7 @@ export function registerConnectionMapping(
     new Map(heard(id).flatMap(({ fields }) => [...fields]));
 
   const savedForm = (id: string): MappingForm => {
-    const { timeField, rows, revision } = homeAssistantSensors.getInput(id);
+    const { timeField, rows } = homeAssistantSensors.getInput(id);
     return {
       timeField: timeField ?? "",
       rows: rows.map((row) => ({
@@ -457,31 +455,14 @@ export function registerConnectionMapping(
         is: `${row.metric}:${row.unit}`,
         scale: String(row.scale),
         offset: String(row.offset),
-        belongs: "equipment" in row ? `${EQUIPMENT}${row.equipment}` : `${TAP}${row.tapNumber}`,
+        belongs:
+          "equipment" in row
+            ? `${EQUIPMENT}${row.equipment}`
+            : "unbound" in row
+              ? "unbound"
+              : `${row.line ? "line:" : TAP}${row.tapNumber}`,
       })),
-      revision,
     };
-  };
-
-  /** Adds ready rows for the numbers the last message has and the mapping doesn't use yet. */
-  const withSuggestions = (id: string, form: MappingForm): MappingForm => {
-    const used = new Set(
-      [form.timeField, ...form.rows.map((row) => row.field)].map((field) => canonicalPath(field)),
-    );
-    const belongs = firstTarget(targetsNow());
-    const ready = [
-      ...(isMqtt(id) ? topicFields(id) : (signalService.lastMessage(id)?.fields ?? [])),
-    ]
-      .filter(([field, { type }]) => type === "number" && !used.has(field))
-      .slice(0, Math.max(0, MAX_MAPPING_ROWS - EMPTY_ROWS - form.rows.length))
-      .map(([field]) => ({
-        field: isMqtt(id) ? shortField(field) : field,
-        is: "",
-        scale: "",
-        offset: "",
-        belongs,
-      }));
-    return { ...form, rows: [...form.rows, ...ready] };
   };
 
   const offered = async (id: string): Promise<Offered> => {
@@ -502,7 +483,7 @@ export function registerConnectionMapping(
   };
 
   /** Unused rows are dropped, so a problem is moved back to the row the operator sees. */
-  const check = (id: string, { timeField, rows }: Pick<MappingForm, "timeField" | "rows">) => {
+  const checked = (id: string, { timeField, rows }: MappingForm) => {
     const used = [...rows.entries()].filter(([, row]) => row.is !== "");
     const { mapping, problems } = checkMapping(
       { timeField, rows: used.map(([, row]) => draftRow(row)) },
@@ -530,61 +511,28 @@ export function registerConnectionMapping(
     };
   };
 
-  const render = async (
-    page: Omit<AdminPageRequest, "params">,
-    id: string,
-    form: MappingForm,
-  ): Promise<void> => {
-    mappable(id);
-    const offer = await offered(id);
-    // It may have been removed while Home Assistant answered.
-    const connection = mappable(id);
-    const { fields, entities } = offer;
-    const words = wordsFor(connection.connectorId);
-    const mqtt = connection.connectorId === "mqtt";
-    const found = mqtt ? mqttSensors.found(id) : undefined;
+  /** What the form would do, with what the last message says. */
+  const check = (id: string, form: MappingForm, offer: Offered): MappingCheck => {
+    const { fields } = offer;
     const { timeZone, ...settings } = dependencies.displayService.getSettings();
     const unitSystem = unitSystemOf(settings);
     const targets = targetsNow();
-    const { mapping, problems } = check(id, form);
-    const empty = { field: "", is: "", scale: "", offset: "", belongs: firstTarget(targets) };
-    const rows = [
-      ...form.rows,
-      ...Array.from(
-        {
-          length: Math.min(
-            Math.max(0, EMPTY_ROWS - form.rows.filter((row) => row.field.trim() === "").length),
-            MAX_MAPPING_ROWS - form.rows.length,
-          ),
-        },
-        () => empty,
-      ),
-    ];
-    const timePath = canonicalPath(form.timeField);
-    const time = timePath === null ? undefined : fields?.get(timePath);
-    const taken = mapping === undefined ? [] : signalService.takenRoles(id, mapping);
+    const { mapping, problems } = checked(id, form);
     const problemsFor = (row: number | null) =>
       problems.filter((problem) => problem.row === row).map((problem) => problem.message);
-    const title =
-      homeAssistantSensors.getInput(id).rows.length === 0 ? words.first : "Edit mapping";
-    renderAdmin(
-      dependencies,
-      page.response,
-      page.request,
-      page.context,
-      "/admin/connection-mapping",
-      title,
-      connectionPath(id),
-      {
-        documentTitle: `${connection.name} · ${title}`,
-        breadcrumbParents: [{ label: connection.name, href: connectionPath(id) }],
-        action: `${connectionPath(id)}/mapping`,
-        back: connectionPath(id),
-        error: form.error ?? null,
-        revision: form.revision,
-        timeField: form.timeField,
-        timeProblems: problemsFor(null),
-        timePreview:
+    const timePath = canonicalPath(form.timeField);
+    const time = timePath === null ? undefined : fields?.get(timePath);
+    return {
+      rows: form.rows.map((row, index) => {
+        const found = problemsFor(index);
+        return {
+          problems: found,
+          preview: found.length > 0 ? "" : rowPreview(row, offer, targets, unitSystem),
+        };
+      }),
+      time: {
+        problems: problemsFor(null),
+        preview:
           timePath === null || fields === undefined
             ? ""
             : time === undefined || time.type === "empty"
@@ -592,80 +540,129 @@ export function registerConnectionMapping(
               : time.timeMs === null
                 ? "Tapboard can't read this as a time, so it would refuse the message."
                 : `Reads as ${timestampLabel(new Date(time.timeMs).toISOString(), timeZone)}`,
-        rows: rows.map((row, index) => ({
-          ...row,
-          index,
-          problems: problemsFor(index),
-          preview: problemsFor(index).length > 0 ? "" : rowPreview(row, offer, targets, unitSystem),
-        })),
-        choices: METRIC_CHOICES,
-        belongs: [
-          {
-            label: "Taps",
-            options: [...targets.tapNumbers].map((tap) => ({
-              value: `${TAP}${tap}`,
-              label: `Tap ${tap}`,
-            })),
-          },
-          {
-            label: "Equipment",
-            options: [...targets.equipmentNames].map((name) => ({
-              value: `${EQUIPMENT}${name}`,
-              label: name,
-            })),
-          },
-        ].filter(({ options }) => options.length > 0),
-        homeAssistant: entities !== undefined,
-        words,
-        finder: mqtt
-          ? {
-              filter: form.topicFilter ?? "",
-              found:
-                found?.map(({ topic, stored, fields: said }) => ({
-                  topic,
-                  stored,
-                  fields: [...said].map(([field, { type, number }]) => ({
-                    field: shortField(field),
-                    // Text could be private; numbers are what the page is for.
-                    says: type === "number" ? String(number) : TYPE_LABELS[type],
-                  })),
-                })) ?? null,
-            }
-          : null,
-        fieldNames:
-          entities === undefined
-            ? [...(fields?.keys() ?? [])].map((field) => ({
-                value: mqtt ? shortField(field) : field,
-                label: "",
-              }))
-            : [...entities.values()]
-                .filter(canGiveNumbers)
-                .map((entity) => ({ value: entity.id, label: entityLabel(entity) }))
-                .sort((left, right) => byLabel.compare(left.label, right.label)),
-        hasMessage: fields !== undefined,
-        taken: taken.map(({ key, tapNumber, role, sourceNames }) => ({
+      },
+      taken: (mapping === undefined ? [] : signalService.takenRoles(id, mapping)).map(
+        ({ key, tapNumber, role, sourceNames }) => ({
           name: `taken_${key}`,
           text: `Tap ${tapNumber} gets its ${ROLE_LABELS[role]} from ${choiceList(sourceNames)} now.`,
-          answer: form.taken?.[key] ?? "",
           answers: [
             ...(sourceNames.length < MAX_TAP_INPUTS
               ? [{ value: "add", label: `Add this as ${ORDINALS[sourceNames.length]!} choice` }]
               : []),
             { value: "instead", label: "Use this one instead" },
           ],
-        })),
-        jsonOpen: form.json !== undefined,
-        json: form.json ?? (mapping === undefined ? "" : mappingFile(mapping)),
-      },
-    );
+        }),
+      ),
+      json: mapping === undefined ? "" : mappingFile(mapping),
+    };
   };
 
-  registerAdminGet(dependencies, mappingPath, async (request, response, context, params) => {
-    const id = params.id ?? "";
-    mappable(id);
-    await render({ request, response, context }, id, withSuggestions(id, savedForm(id)));
-  });
+  /** Names, types, numbers and times. Text could be private, and nothing here uses it. */
+  const receivedFields = (id: string, timeZone: string): MappingView["received"] => {
+    const shown = (
+      name: string,
+      { type, number, timeMs }: MessageField,
+      note: string | null,
+    ): ReceivedField => ({
+      field: name,
+      type: TYPE_LABELS[type],
+      value:
+        type === "number"
+          ? String(number)
+          : type === "time" && timeMs !== null
+            ? timestampLabel(new Date(timeMs).toISOString(), timeZone)
+            : "",
+      note,
+      use: type === "time" ? "time" : type === "text" ? null : "value",
+    });
+    if (isMqtt(id))
+      return {
+        at: null,
+        fields: heard(id).flatMap(({ topic, stored, fields }) => {
+          const note = stored ? "Stored by the broker, not counted" : null;
+          return fields.size === 0
+            ? [{ field: topic, type: "Nothing in it", value: "", note, use: null }]
+            : [...fields].map(([field, said]) => shown(shortField(field), said, note));
+        }),
+      };
+    const message = signalService.lastMessage(id);
+    return {
+      at:
+        message === undefined
+          ? null
+          : {
+              datetime: message.at,
+              label: relativeTimeLabel(message.at, new Date().toISOString(), timeZone),
+            },
+      fields: [...(message?.fields ?? [])].map(([field, said]) => shown(field, said, null)),
+    };
+  };
 
+  const mappingView = async (id: string): Promise<MappingView> => {
+    mappable(id);
+    const offer = await offered(id);
+    // It may have been removed while Home Assistant answered.
+    const { name, connectorId } = mappable(id);
+    const { fields, entities } = offer;
+    const { first, ...words } = wordsFor(connectorId);
+    const targets = targetsNow();
+    const taps = [...targets.tapNumbers];
+    const form = savedForm(id);
+    const title = form.rows.length === 0 ? first : "Edit mapping";
+    return {
+      documentTitle: `${name} · ${title}`,
+      id,
+      name,
+      title,
+      words,
+      revision: homeAssistantSensors.getInput(id).revision,
+      rows: form.rows,
+      maxRows: MAX_MAPPING_ROWS,
+      firstTarget: firstTarget(targets),
+      choices: METRIC_CHOICES,
+      belongs: [
+        {
+          label: "Taps",
+          options: taps.map((tap) => ({ value: `${TAP}${tap}`, label: `Tap ${tap}` })),
+        },
+        {
+          label: "Lines",
+          options: taps.map((tap) => ({ value: `line:${tap}`, label: `Tap ${tap} line` })),
+        },
+        {
+          label: "Equipment",
+          options: [...targets.equipmentNames].map((equipment) => ({
+            value: `${EQUIPMENT}${equipment}`,
+            label: equipment,
+          })),
+        },
+        { label: "Discovery", options: [{ value: "unbound", label: "Unbound" }] },
+      ].filter(({ options }) => options.length > 0),
+      timeField: entities === undefined ? form.timeField : null,
+      fieldNames:
+        entities === undefined
+          ? [...(fields?.keys() ?? [])].map((field) => ({
+              value: isMqtt(id) ? shortField(field) : field,
+              label: "",
+            }))
+          : [...entities.values()]
+              .filter(canGiveNumbers)
+              .map((entity) => ({ value: entity.id, label: entityLabel(entity) }))
+              .sort((left, right) => byLabel.compare(left.label, right.label)),
+      hasMessage: fields !== undefined,
+      received:
+        entities === undefined
+          ? receivedFields(id, dependencies.displayService.getSettings().timeZone)
+          : null,
+      canFindTopics: isMqtt(id),
+      check: check(id, form, offer),
+    };
+  };
+
+  registerAdminGet(dependencies, mappingPath, (_request, response, _context, { id = "" }) => {
+    mappable(id);
+    sendAdminShell(dependencies, response);
+  });
   registerAdminGet(dependencies, `${mappingPath}.json`, (_request, response, _context, params) => {
     mappable(params.id ?? "");
     const { timeField, rows } = homeAssistantSensors.getInput(params.id ?? "");
@@ -677,128 +674,90 @@ export function registerConnectionMapping(
     response.end(mappingFile({ timeField, rows }));
   });
 
+  const api = `/api${mappingPath}`;
+  registerView(dependencies, `${api}/view`, ({ id = "" }) => mappingView(id));
+
   const posted = (form: Readonly<Record<string, string>>): MappingForm => ({
     timeField: form.timeField ?? "",
     rows: rowsFromForm(form),
-    revision: form.revision ?? "",
-    topicFilter: form.topicFilter ?? "",
-    taken: Object.fromEntries(
-      Object.entries(form).flatMap(([name, answer]) =>
-        name.startsWith("taken_") && (answer === "add" || answer === "instead")
-          ? [[name.slice("taken_".length), answer]]
-          : [],
-      ),
-    ),
   });
-
-  registerAdminFormPage(dependencies, `${mappingPath}/preview`, {
-    returnPath: pathOf,
-    failure: "The mapping could not be previewed.",
-    readFormOptions: MAPPING_FORM,
-    act: posted,
-    page: (form, page) => render(page, page.params.id ?? "", form),
+  registerQuestion(
+    dependencies,
+    `${api}/actions/preview`,
+    async (form, { id = "" }) => {
+      mappable(id);
+      const offer = await offered(id);
+      mappable(id);
+      return check(id, posted(form), offer);
+    },
+    MAPPING_FORM,
+  );
+  registerQuestion(dependencies, `${api}/actions/find`, async (form, { id = "" }) => {
+    if (mappable(id).connectorId !== "mqtt") throw connectionNotFound();
+    const result = await mqttSensors.findTopics(id, (form.topicFilter ?? "").trim());
+    switch (result.outcome) {
+      case "changed":
+        return { error: "The settings changed meanwhile. Try again." };
+      case "problem":
+        return { error: `Nothing found. ${problemSentence(result.code)}.` };
+      default:
+        return mqttSensors.found(id)?.length
+          ? { notice: "Choose a field above to map it." }
+          : {
+              error:
+                "Nothing arrived. Check the topic, or try again when the device sends something.",
+            };
+    }
   });
-
-  registerAdminFormPage(dependencies, `${mappingPath}/find`, {
-    returnPath: pathOf,
-    failure: "The topics could not be found.",
-    readFormOptions: MAPPING_FORM,
-    act: (values, _context, params): MappingForm => {
-      if (mappable(params.id ?? "").connectorId !== "mqtt")
+  registerQuestion(
+    dependencies,
+    `${api}/actions/load`,
+    (form, { id = "" }): LoadedMapping => {
+      mappable(id);
+      const { timeField, rows } = parseMappingFile(form.mapping ?? "");
+      if (timeField !== "" && isHomeAssistant(id))
         throw new ApplicationError({
-          category: "not_found",
-          code: "connections.not_found",
-          clientMessage: "Connection not found.",
+          category: "validation",
+          code: "signals.time_not_supported",
+          clientMessage:
+            "Home Assistant's values are always the current ones, so leave out time_field.",
         });
-      return posted(values);
+      return { timeField, rows: rows.map(formRow) };
     },
-    page: async (form, page) => {
-      const id = page.params.id ?? "";
-      // What was found takes the place of the empty rows.
-      const usedRows = form.rows.filter(({ field, is }) => field.trim() !== "" || is !== "");
-      let error: string | undefined;
-      try {
-        const result = await mqttSensors.findTopics(id, (form.topicFilter ?? "").trim());
-        if (result.outcome === "changed") error = "The settings changed meanwhile. Try again.";
-        if (result.outcome === "problem") error = `Nothing found. ${problemSentence(result.code)}.`;
-      } catch (thrown) {
-        if (!isApplicationError(thrown)) throw thrown;
-        error = thrown.clientMessage;
-      }
-      const next =
-        error === undefined ? withSuggestions(id, { ...form, rows: usedRows }) : { ...form, error };
-      await render(page, id, next);
-    },
-  });
+    MAPPING_FORM,
+  );
 
-  registerAdminFormPage(dependencies, `${mappingPath}/load`, {
-    returnPath: pathOf,
-    failure: "The mapping could not be loaded.",
-    readFormOptions: MAPPING_FORM,
-    act: (form, _context, params): MappingForm => {
-      const id = params.id ?? "";
-      const json = form.mapping ?? "";
-      try {
-        const draft = parseMappingFile(json);
-        if (draft.timeField !== "" && isHomeAssistant(id))
-          throw new ApplicationError({
-            category: "validation",
-            code: "signals.time_not_supported",
-            clientMessage:
-              "Home Assistant's values are always the current ones, so leave out time_field.",
-          });
-        return withSuggestions(id, {
-          timeField: draft.timeField,
-          rows: draft.rows.map(formRow),
-          revision: homeAssistantSensors.getInput(id).revision,
-          json,
-        });
-      } catch (error) {
-        if (!isApplicationError(error) || error.category !== "validation") throw error;
-        return {
-          ...savedForm(id),
-          json,
-          error: `Not loaded. ${error.clientMessage}`,
-        };
-      }
-    },
-    page: (form, page) => render(page, page.params.id ?? "", form),
-  });
-
-  registerAdminFormPage(dependencies, mappingPath, {
-    returnPath: pathOf,
-    failure: "The mapping could not be saved.",
-    readFormOptions: MAPPING_FORM,
-    act: (values, context, params): MappingForm | null => {
-      const id = params.id ?? "";
-      const form = posted(values);
+  registerFormAction(
+    dependencies,
+    mappingPath,
+    ({ id = "" }) => `${connectionPath(id)}/mapping`,
+    (form, context, { id = "" }) => {
       const connection = mappable(id);
-      const { mapping } = check(id, form);
+      requireRevision(form, homeAssistantSensors.getInput(id).revision);
+      const { mapping } = checked(id, posted(form));
       if (mapping === undefined)
-        return { ...form, error: "Not saved. Fix what is marked below and save again." };
-      try {
-        const choices = { revision: form.revision, taken: form.taken ?? {} };
-        if (connection.connectorId === "home-assistant")
-          homeAssistantSensors.saveMapping(connection, mapping, choices, actor(context));
-        else if (connection.connectorId === "mqtt")
-          mqttSensors.saveMapping(connection, mapping, choices, actor(context));
-        else signalService.saveMapping(id, mapping, choices, actor(context));
-        return null;
-      } catch (error) {
-        if (!isApplicationError(error) || error.category !== "conflict") throw error;
-        return {
-          ...form,
-          // The next save is made knowing about the change this one ran into.
-          revision: homeAssistantSensors.getInput(id).revision,
-          error: `Not saved. ${error.clientMessage}`,
-        };
-      }
+        return invalidForm("Not saved. Fix what is marked and save again.");
+      const taken: MappingChoices["taken"] = Object.fromEntries(
+        Object.entries(form).flatMap(([name, answer]) =>
+          name.startsWith("taken_") && (answer === "add" || answer === "instead")
+            ? [[name.slice("taken_".length), answer]]
+            : [],
+        ),
+      );
+      const choices = { revision: form.updatedAt ?? "", taken };
+      if (connection.connectorId === "home-assistant")
+        homeAssistantSensors.saveMapping(connection, mapping, choices, actor(context));
+      else if (connection.connectorId === "mqtt")
+        mqttSensors.saveMapping(connection, mapping, choices, actor(context));
+      else signalService.saveMapping(id, mapping, choices, actor(context));
+      return { path: connectionPath(id), notice: "Mapping saved." };
     },
-    page: async (form, page) => {
-      const id = page.params.id ?? "";
-      if (form === null)
-        redirect(page.response, messageLocation(connectionPath(id), "notice", "Mapping saved."));
-      else await render(page, id, form);
+    {
+      ...MAPPING_FORM,
+      record: ({ id = "" }) => ({
+        current: savedForm(id),
+        revision: homeAssistantSensors.getInput(id).revision,
+      }),
     },
-  });
+  );
 }

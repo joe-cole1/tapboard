@@ -10,6 +10,7 @@ import {
   findFillById,
   listOnDeckFills,
   reorderOnDeck,
+  updateFillUpdatedAt,
   updateOnDeckOrder,
 } from "../fills/repository.ts";
 import {
@@ -31,12 +32,15 @@ import {
   listAdminTapViews,
   listAdminTapPage,
   listPublicTapViews,
+  listTapDisplayOrder,
   listTapFillHistory,
   registerTapFirstUse,
   updateTap,
+  touchTap,
   touchTapIfUpdatedAt,
   updateTapName,
   upsertFillMysteryConfig,
+  writeTapDisplayOrder,
 } from "./repository.ts";
 import {
   validateAssignTapInput,
@@ -250,7 +254,7 @@ export class TapService {
             category: "validation",
             code: "validation.telemetry_impact_acknowledgement_required",
             clientMessage:
-              "Changing tap number alters the telemetry endpoint path (/api/v1/telemetry/taps/{tapNumber}). Set acknowledgeTelemetryEndpointImpact to true to confirm.",
+              "A new Tap number changes the address its devices send readings to. Confirm that your devices will use the new one.",
             details: {
               field: "acknowledgeTelemetryEndpointImpact",
               currentTapNumber: existing.tapNumber,
@@ -423,6 +427,47 @@ export class TapService {
     return listAdminTapViews(this.#database);
   }
 
+  /** The order in which guests see the Taps. Everything else lists them by number. */
+  getDisplayOrder(): { readonly tapIds: readonly string[]; readonly isCustom: boolean } {
+    const rows = listTapDisplayOrder(this.#database);
+    return {
+      tapIds: rows.map(({ id }) => id),
+      isCustom: rows.some((row) => row.display_order !== null),
+    };
+  }
+
+  /** Moves a Tap one place among all that aren't retired, so a hidden one keeps its place. */
+  moveInDisplayOrder(tapId: string, step: -1 | 1, options: TapActorOptions = {}): void {
+    this.#database.withTransaction(() => {
+      const tapIds = [...this.getDisplayOrder().tapIds];
+      const index = tapIds.indexOf(tapId);
+      const other = tapIds[index + step];
+      if (index < 0 || other === undefined) return;
+      tapIds[index + step] = tapId;
+      tapIds[index] = other;
+      this.#writeDisplayOrder(tapIds, options);
+    });
+  }
+
+  /** Shows the Taps by number again. */
+  resetDisplayOrder(options: TapActorOptions = {}): void {
+    this.#database.withTransaction(() => this.#writeDisplayOrder([], options));
+  }
+
+  #writeDisplayOrder(tapIds: readonly string[], options: TapActorOptions): void {
+    writeTapDisplayOrder(this.#database, tapIds);
+    appendActivity(this.#database, {
+      category: "domain",
+      action: "entity_changed",
+      actorType: options.actorType ?? "admin",
+      ...(options.actorId !== undefined ? { actorId: options.actorId } : {}),
+      ...(options.sessionId !== undefined ? { sessionId: options.sessionId } : {}),
+      entityType: "tap",
+      details: { change: "display_order_changed" },
+      occurredAt: timestamp(options.now ?? this.#now),
+    });
+  }
+
   /** The newest 50 Fills this Tap has served, the current one first. */
   listFillHistory(tapId: unknown): readonly TapFillHistoryEntry[] {
     return listTapFillHistory(this.#database, this.getTap(tapId).id, 50);
@@ -477,13 +522,16 @@ export class TapService {
     if (sameMysteryConfig(current, config)) return { config: current, changed: false };
     if (config.enabled) upsertFillMysteryConfig(this.#database, fillId, config, nowIso);
     else deleteFillMysteryConfig(this.#database, fillId);
+    // The Filled Keg's own page shows this setting, so it moves the Filled Keg's revision.
+    updateFillUpdatedAt(this.#database, fillId, nowIso);
     if (config.enabled && !current.enabled)
       assertSynchronousCompletion(
         this.#extensionPort.onFillBecameMystery?.(this.#database, fillId),
         "Tap assignment extensions",
       );
     const assignment = findActiveAssignmentByFillId(this.#database, fillId);
-    if (assignment)
+    if (assignment) {
+      touchTap(this.#database, assignment.tapId, nowIso);
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentMysteryChanged?.(this.#database, {
           assignmentId: assignment.id,
@@ -492,6 +540,7 @@ export class TapService {
         }),
         "Tap assignment extensions",
       );
+    }
     return { config, changed: true };
   }
 
@@ -683,6 +732,7 @@ export class TapService {
         this.#saveMystery(fill.id, { ...DEFAULT_MYSTERY_CONFIG, enabled: true }, nowIso);
       insertAssignmentLifecycle(this.#database, lifecycle);
       registerTapFirstUse(this.#database, validatedTapId, nowIso);
+      touchTap(this.#database, validatedTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentOpened(this.#database, {
@@ -749,6 +799,7 @@ export class TapService {
       }
 
       closeAssignmentLifecycle(this.#database, activeAssignment.id, nowIso, "unassigned");
+      touchTap(this.#database, validatedTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentClosed(this.#database, {
@@ -881,6 +932,7 @@ export class TapService {
       }
 
       closeAssignmentLifecycle(this.#database, sourceAssignment.id, nowIso, "moved");
+      touchTap(this.#database, sourceTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentClosed(this.#database, {
@@ -906,6 +958,7 @@ export class TapService {
 
       insertAssignmentLifecycle(this.#database, newLifecycle);
       registerTapFirstUse(this.#database, validated.targetTapId, nowIso);
+      touchTap(this.#database, validated.targetTapId, nowIso);
 
       assertSynchronousCompletion(
         this.#extensionPort.onAssignmentOpened(this.#database, {
@@ -1183,6 +1236,7 @@ export class TapService {
         const assignment = findActiveAssignmentByFillId(database, fillId);
         if (assignment === undefined) return undefined;
         closeAssignmentLifecycle(database, assignment.id, endedAt, "fill_ended");
+        touchTap(database, assignment.tapId, endedAt);
         assertSynchronousCompletion(
           this.#extensionPort.onAssignmentClosed(database, {
             assignmentId: assignment.id,

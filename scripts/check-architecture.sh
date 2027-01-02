@@ -4,6 +4,8 @@ set -euo pipefail
 # Living architecture rules; docs/architecture.md ("Architecture enforcement")
 # describes each one. The checker reports the violated rule and path.
 
+checker_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 if [[ -n "${TAPBOARD_ARCHITECTURE_ROOT:-}" ]]; then
   repository_root="$TAPBOARD_ARCHITECTURE_ROOT"
 else
@@ -56,6 +58,7 @@ sqlite_candidates=()
 crypto_candidates=()
 activity_files=()
 public_files=()
+browser_boundary_files=()
 
 while IFS= read -r file; do
   if [[ "$file" =~ ^src/.*\.(js|mjs|cjs|ts|mts|cts)$ ]]; then
@@ -78,6 +81,10 @@ while IFS= read -r file; do
     fi
   elif [[ "$file" =~ ^public/.*\.(js|mjs|cjs|ts|mts|cts)$ ]]; then
     public_files+=("$file")
+  fi
+
+  if [[ "$file" =~ ^(src/shared|client)/.*\.([cm]?[jt]s|[jt]sx)$ ]]; then
+    browser_boundary_files+=("$file")
   fi
 done < <(active_repository_files)
 
@@ -128,6 +135,15 @@ done < <(batch_grep_files -El '\b(createCipheriv|createDecipheriv)\b' ${crypto_c
 while IFS= read -r activity_file; do
   [[ -n "$activity_file" ]] && report "[activity-outbox] Activity must not depend on events or outbox: $activity_file"
 done < <(batch_grep_files -Eil "(from|import)[[:space:]]*(\()?[[:space:]]*['\"][^'\"]*/(events|outbox)/" ${activity_files[@]+"${activity_files[@]}"})
+
+# Verifying every import edge enforces both boundaries over the entire dependency graph.
+if ! node "$checker_directory/check-browser-imports.ts" < <(
+  if ((${#browser_boundary_files[@]} > 0)); then
+    printf '%s\n' "${browser_boundary_files[@]}"
+  fi
+); then
+  violations=$((violations + 1))
+fi
 
 if ((violations > 0)); then
   printf '%d architecture violation(s) found.\n' "$violations" >&2

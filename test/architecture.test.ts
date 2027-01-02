@@ -62,7 +62,8 @@ void test("code that respects every ownership boundary passes", () => {
     "src/features/activity/operations.ts":
       'import { insertActivity } from "./repository.ts";\nvoid insertActivity;\n',
     "src/features/activity/repository.ts": "export function insertActivity(): void {}\n",
-    "public/dashboard.js": 'import "./config.ts";\nimport "../src/shared/errors.ts";\nexport {};\n',
+    "public/js/page.js":
+      'import "./config.ts";\nimport "../../src/shared/errors.ts";\nexport {};\n',
     "public/config.ts": "export {};\n",
     "src/shared/errors.ts": "export {};\n",
   });
@@ -75,20 +76,20 @@ const violations = [
   {
     name: "infrastructure import from browser source",
     rule: "browser-server",
-    path: "public/dashboard.js",
-    contents: 'import "../src/infrastructure/database/connection.ts";\n',
+    path: "public/js/page.js",
+    contents: 'import "../../src/infrastructure/database/connection.ts";\n',
   },
   {
     name: "application import from browser source",
     rule: "browser-server",
-    path: "public/dashboard.js",
-    contents: 'import "../src/application.ts";\n',
+    path: "public/js/page.js",
+    contents: 'import "../../src/application.ts";\n',
   },
   {
     name: "config import from browser source",
     rule: "browser-server",
-    path: "public/dashboard.js",
-    contents: 'import "../src/config.ts";\n',
+    path: "public/js/page.js",
+    contents: 'import "../../src/config.ts";\n',
   },
   {
     name: "raw SQL outside repository ownership",
@@ -131,3 +132,22 @@ for (const violation of violations) {
     assert.match(result.output, new RegExp(violation.path.replaceAll("/", "\\/")));
   });
 }
+
+void test("client boundaries are enforced through re-exports, types and dynamic imports", () => {
+  const result = runFixture({
+    "client/entry.tsx": 'import "../../src/shared/bridge.ts";',
+    "src/shared/bridge.ts": 'export type { Content } from\n "../features/story/types.ts";',
+    "src/shared/dynamic.ts": "const load = (path: string) => import(path);",
+    "client/types.ts": 'export type Stats = import("node:fs").Stats;',
+    "client/compat.ts": 'import "preact/compat";',
+  });
+  assert.notEqual(result.status, 0, result.output);
+  for (const path of [
+    "src/shared/bridge.ts",
+    "src/shared/dynamic.ts",
+    "client/types.ts",
+    "client/compat.ts",
+  ]) {
+    assert.ok(result.output.includes(path), result.output);
+  }
+});

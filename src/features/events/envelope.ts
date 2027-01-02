@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { canonicalizeJson } from "../../shared/canonical-json.ts";
+import { canonicalizeJson } from "../../infrastructure/canonical-json.ts";
 import { EQUIPMENT_CHECK_IDS, HEALTH_CHECK_IDS } from "../health/types.ts";
 import {
   getEventDefinition,

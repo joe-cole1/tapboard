@@ -1,17 +1,21 @@
 import { readBrewingInputs } from "../beverages/brewing-inputs.ts";
-import type { BrewingInputs, BrewingIngredient, BrewingStep } from "../beverages/brewing-types.ts";
+import type {
+  BrewingInputs,
+  BrewingIngredient,
+  BrewingStep,
+} from "../../shared/beverages/brewing-types.ts";
 import type {
   PublicRecipeSheet,
   PublicRecipeSheetIngredient,
   PublicRecipeSheetStep,
-} from "./types.ts";
+} from "../../shared/story/types.ts";
 import type {
   PublicRecipeIngredient,
   PublicRecipeProjection,
   PublicRecipeStep,
   RecipeProjectionKind,
   SafeRecipeProvenance,
-} from "./types.ts";
+} from "../../shared/story/types.ts";
 
 export const MAX_PUBLIC_RECIPE_INGREDIENTS = 50;
 export const MAX_PUBLIC_RECIPE_STEPS = 30;

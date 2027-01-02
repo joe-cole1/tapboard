@@ -3,7 +3,7 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 
 import { Router } from "../src/infrastructure/http/router.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { ApplicationError } from "../src/shared/errors.ts";
 import { registerWebRoutes } from "../src/features/web/routes.ts";
 

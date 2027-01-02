@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 
+import type { FilledKegView } from "../src/shared/web/admin-keg-room.ts";
 import { createApplication } from "../src/application.ts";
 import { createAuthService } from "../src/features/auth/service.ts";
 import { createBeverageService } from "../src/features/beverages/service.ts";
@@ -10,7 +11,7 @@ import { validateUpdateDisplaySettingsInput } from "../src/features/display/disp
 import { readDisplaySettings } from "../src/features/display/repository.ts";
 import { createDisplaySettingsService } from "../src/features/display/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
-import { ML_PER_US_FL_OZ } from "../src/features/forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../src/shared/forecasting/forecast.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
 import { createTapService } from "../src/features/taps/service.ts";
 import { DetectorService } from "../src/features/telemetry/detector-service.ts";
@@ -19,9 +20,12 @@ import { timestampLabel } from "../src/features/web/admin/presentation.ts";
 import { timeZoneGroups } from "../src/features/web/admin/system.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { ADMIN_SESSION_COOKIE } from "../src/infrastructure/http/security/cookie.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { isTimeZone } from "../src/shared/time-zone.ts";
+import type { ActivityView } from "../src/shared/web/admin-system.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { systemPage } from "./fixtures/hardware-views.ts";
+import { defaultTheme } from "./fixtures/display-views.ts";
 
 const NEW_YORK = "America/New_York";
 const ORIGIN = "http://tapboard.test";
@@ -132,58 +136,57 @@ void test("a Fill created without a date is dated today in the display time zone
   }
 });
 
-const inputValue = (html: string, name: string) =>
-  new RegExp(`name="${name}" value="([^"]*)"`, "u").exec(html)?.[1] ?? "";
-
-void test("System › Units and readouts saves the time zone live and without JavaScript", async (context) => {
+void test("System › Units and time zone saves the time zone live", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
-  const system = await admin.get("/admin/system");
-  assert.match(system, /data-autosave-fields="unitSystem,showServingTemperature,timeZone"/u);
-  assert.match(
-    system,
-    /<select name="timeZone">\s*<optgroup label="UTC">\s*<option value="UTC" selected>UTC<\/option>/u,
+  const { units } = await systemPage(admin);
+  assert.deepEqual(units.timeZones[0], {
+    label: "UTC",
+    options: [{ value: "UTC", label: "UTC", selected: true }],
+  });
+  assert.deepEqual(
+    units.timeZones
+      .find(({ label }) => label === "America")
+      ?.options.find(({ value }) => value === NEW_YORK),
+    { value: NEW_YORK, label: "New York", selected: false },
   );
-  assert.match(system, /<optgroup label="America">/u);
-  assert.match(system, /<option value="America\/New_York">New York<\/option>/u);
-  assert.match(system, /data-autosave-fallback>Save units and time zone</u);
 
-  const saved = await admin.autosave("/admin/system/units", {
-    expectedDisplayRevision: inputValue(system, "expectedDisplayRevision"),
+  const saved = await admin.act("/admin/system/units", {
+    updatedAt: String(units.revision),
     unitSystem: "us",
     showServingTemperature: "false",
     timeZone: NEW_YORK,
   });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.body.resource, {
-    unitSystem: "us",
-    showServingTemperature: false,
-    timeZone: NEW_YORK,
-  });
+  const stored = readDisplaySettings(database);
+  assert.deepEqual([stored.unitSystem, stored.showServingTemperature], ["us", false]);
   assert.equal(readDisplaySettings(database).timeZone, NEW_YORK);
 
-  const rejected = await admin.autosave("/admin/system/units", {
-    expectedDisplayRevision: String(saved.body.revision),
+  const rejected = await admin.refused("/admin/system/units", {
+    updatedAt: String(saved.body.revision),
     unitSystem: "us",
     showServingTemperature: "false",
     timeZone: "Mars/Base",
   });
-  assert.equal(rejected.status, 422);
+  assert.equal(rejected.status, 400);
   assert.equal(readDisplaySettings(database).timeZone, NEW_YORK);
 
   // A page from before the field existed posts no zone and keeps the saved one.
-  const older = await admin.autosave("/admin/system/units", {
-    expectedDisplayRevision: String(saved.body.revision),
+  const older = await admin.act("/admin/system/units", {
+    updatedAt: String(saved.body.revision),
     unitSystem: "metric",
     showServingTemperature: "false",
   });
   assert.equal(older.status, 200);
   assert.equal(readDisplaySettings(database).timeZone, NEW_YORK);
 
-  const page = await admin.get("/admin/system");
-  assert.match(page, /<option value="America\/New_York" selected>New York<\/option>/u);
+  const page = (await systemPage(admin)).units;
+  assert.deepEqual(
+    page.timeZones.flatMap(({ options }) => options).filter(({ selected }) => selected),
+    [{ value: NEW_YORK, label: "New York", selected: true }],
+  );
   await admin.post("/admin/system/units", {
-    expectedDisplayRevision: inputValue(page, "expectedDisplayRevision"),
+    updatedAt: String(page.revision),
     unitSystem: "metric",
     timeZone: "Europe/Berlin",
   });
@@ -191,9 +194,9 @@ void test("System › Units and readouts saves the time zone live and without Ja
   assert.equal(readDisplaySettings(database).unitSystem, "metric");
 
   // A Default theme save, which posts no zone, keeps it.
-  const theme = await admin.get("/admin/display/shared");
+  const { look } = await defaultTheme(admin);
   await admin.post("/admin/display/shared", {
-    expectedRevision: inputValue(theme, "expectedRevision"),
+    updatedAt: String(look.revision),
     tapboardName: "Zone Board",
     theme: "warm_pub",
     font: "system",
@@ -286,36 +289,41 @@ async function fixture(context: TestContext, timeZone: string) {
   };
   return {
     tapId: tap.id,
-    fillPath: `/admin/keg-room/fills/${fill.id}`,
+    fillPath: `/api/admin/fills/${fill.id}/view`,
     admin: (path: string) => read(path, { cookie }),
     visitor: (path: string) => read(path),
   };
 }
 
-void test("Admin pages and the Admin Story sections show dates in the display time zone", async (context) => {
+void test("Admin fill, log and Tap History pages show dates in the display time zone", async (context) => {
   const f = await fixture(context, NEW_YORK);
   const fillPage = await f.admin(f.fillPath);
-  assert.match(
-    fillPage,
-    /datetime="2026-11-21T04:30:00\.000Z">Nov 20, 2026, 11:30 PM EST<\/time>/u,
+  const pours = (JSON.parse(fillPage) as FilledKegView).pours.entries;
+  assert.deepEqual(
+    pours
+      .filter(({ completedAt }) => completedAt === "2026-11-21T04:30:00.000Z")
+      .map(({ absoluteLabel }) => absoluteLabel),
+    ["Nov 20, 2026, 11:30 PM EST"],
   );
   assert.doesNotMatch(fillPage, /Times are UTC/u);
 
-  const logs = await f.admin("/admin/logs");
-  assert.match(logs, /<th scope="col">Time<\/th>/u);
-  assert.match(logs, /, \d{1,2}:\d{2} [AP]M EST<\/time>/u);
-  assert.doesNotMatch(logs, /[AP]M UTC</u);
+  const logs = JSON.parse(await f.admin("/api/admin/logs/views/activity")) as ActivityView;
+  assert.ok(logs.items.some((item) => /, \d{1,2}:\d{2} [AP]M EST$/u.test(item.occurredAtLabel)));
+  assert.ok(!logs.items.some((item) => item.occurredAtLabel.endsWith("UTC")));
 
-  const history = await f.admin(`/admin/taps/${f.tapId}/history`);
-  assert.match(history, /<th scope="col">Time<\/th>/u);
-  assert.match(history, /[AP]M EST</u);
-
-  const story = await f.admin(`/taps/${f.tapId}/story`);
-  assert.match(story, /<dt>Assigned<\/dt><dd><time datetime="[^"]+">[^<]+ EST<\/time>/u);
-  assert.match(
-    story,
-    /<time datetime="2026-11-21T04:30:00\.000Z">Nov 20, 2026, 11:30 PM EST<\/time>/u,
+  const history = JSON.parse(
+    await f.admin(`/api/admin/taps/${f.tapId}/view/history`),
+  ) as import("../src/shared/web/admin-taps.ts").TapDetailView;
+  assert.equal(history.tab, "history");
+  assert.ok(history.tap.history.activity?.items.length);
+  assert.ok(
+    history.tap.history.activity.items.some((item) => /[AP]M EST$/u.test(item.occurredAtLabel)),
   );
+
+  const storyPath = `/taps/${f.tapId}/story`;
+  const story = await f.admin(storyPath);
+  assert.equal(story, await f.visitor(storyPath));
+  assert.doesNotMatch(story, /2026-11-21T04:30:00|"history"|America\/New_York/u);
 });
 
 void test("public pages and JSON never reveal the display time zone", async (context) => {

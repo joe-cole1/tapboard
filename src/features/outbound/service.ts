@@ -47,7 +47,7 @@ import {
   validateDestinationLabel,
   validateHeaderSecretValue,
   validateHomeAssistantToken,
-  parseOutboundUrl,
+  parseOutboundWebhookUrl,
   validateSubscriptions,
   withoutEvents,
 } from "./outbound-validation.ts";
@@ -1078,6 +1078,7 @@ export class OutboundService implements OutboundAdmissionPort {
       change.showMysteryNames !== undefined ||
       change.liveState !== undefined ||
       change.quietHours !== undefined ||
+      change.webhookMethod !== undefined ||
       change.templates !== undefined ||
       change.staticHeaders !== undefined ||
       change.secretHeaders !== undefined;
@@ -1087,55 +1088,69 @@ export class OutboundService implements OutboundAdmissionPort {
     let endpoint: string | undefined;
     if (transport === "webhook") {
       if (change.webhookUrl !== undefined) {
-        endpoint = parseOutboundUrl(change.webhookUrl, "webhookUrl").url;
+        endpoint = parseOutboundWebhookUrl(change.webhookUrl).url;
       } else if (currentConfig.transport === "webhook" && currentConfig.endpointConfigured) {
         endpoint = this.#revealSecret(currentVersion.id, WEBHOOK_ENDPOINT_SLOT);
       }
     }
-    const config = normalizeDestinationConfig({
-      transport,
-      ...(change.baseUrl !== undefined
-        ? { baseUrl: change.baseUrl }
-        : currentConfig.transport === "home_assistant"
-          ? { baseUrl: currentConfig.baseUrl }
+    const config = normalizeDestinationConfig(
+      {
+        transport,
+        ...(change.baseUrl !== undefined
+          ? { baseUrl: change.baseUrl }
+          : currentConfig.transport === "home_assistant"
+            ? { baseUrl: currentConfig.baseUrl }
+            : {}),
+        ...(change.webhookUrl !== undefined
+          ? { webhookUrl: change.webhookUrl }
+          : endpoint !== undefined
+            ? { webhookUrl: endpoint }
+            : {}),
+        ...(change.webhookMethod !== undefined
+          ? { webhookMethod: change.webhookMethod }
+          : currentConfig.transport === "webhook"
+            ? { webhookMethod: currentConfig.webhookMethod }
+            : {}),
+        ...(change.payloadFormat !== undefined
+          ? { payloadFormat: change.payloadFormat }
+          : currentConfig.transport === "webhook"
+            ? { payloadFormat: currentConfig.payloadFormat }
+            : {}),
+        ...(change.allowPrivateNetwork !== undefined
+          ? { allowPrivateNetwork: change.allowPrivateNetwork }
+          : currentConfig.transport !== "home_assistant"
+            ? { allowPrivateNetwork: currentConfig.allowPrivateNetwork }
+            : {}),
+        ...(currentConfig.transport === "mqtt"
+          ? {
+              brokerUrl: change.brokerUrl ?? currentConfig.brokerUrl,
+              username: change.username === undefined ? currentConfig.username : change.username,
+              topicWord: change.topicWord ?? currentConfig.topicWord,
+              discovery: change.discovery ?? currentConfig.discovery,
+            }
           : {}),
-      ...(change.webhookUrl !== undefined
-        ? { webhookUrl: change.webhookUrl }
-        : endpoint !== undefined
-          ? { webhookUrl: endpoint }
-          : {}),
-      ...(change.payloadFormat !== undefined
-        ? { payloadFormat: change.payloadFormat }
-        : currentConfig.transport === "webhook"
-          ? { payloadFormat: currentConfig.payloadFormat }
-          : {}),
-      ...(change.allowPrivateNetwork !== undefined
-        ? { allowPrivateNetwork: change.allowPrivateNetwork }
-        : currentConfig.transport !== "home_assistant"
-          ? { allowPrivateNetwork: currentConfig.allowPrivateNetwork }
-          : {}),
-      ...(currentConfig.transport === "mqtt"
-        ? {
-            brokerUrl: change.brokerUrl ?? currentConfig.brokerUrl,
-            username: change.username === undefined ? currentConfig.username : change.username,
-            topicWord: change.topicWord ?? currentConfig.topicWord,
-            discovery: change.discovery ?? currentConfig.discovery,
-          }
-        : {}),
-      ...(change.templates !== undefined
-        ? { templates: change.templates }
-        : currentConfig.transport === "webhook"
-          ? { templates: currentConfig.templates }
-          : {}),
-      filter: change.filter === undefined ? currentConfig.filter : change.filter,
-      showMysteryNames: change.showMysteryNames ?? currentConfig.showMysteryNames,
-      liveState: change.liveState === undefined ? currentConfig.liveState : change.liveState,
-      quietHours: change.quietHours === undefined ? currentConfig.quietHours : change.quietHours,
-      staticHeaders: change.staticHeaders ?? currentConfig.staticHeaders,
-      secretHeaders:
-        change.secretHeaders ??
-        currentConfig.secretHeaders.map((header) => ({ name: header.name, slot: header.slot })),
-    });
+        ...(change.templates !== undefined
+          ? { templates: change.templates }
+          : currentConfig.transport === "webhook"
+            ? { templates: currentConfig.templates }
+            : {}),
+        filter: change.filter === undefined ? currentConfig.filter : change.filter,
+        showMysteryNames: change.showMysteryNames ?? currentConfig.showMysteryNames,
+        liveState: change.liveState === undefined ? currentConfig.liveState : change.liveState,
+        quietHours: change.quietHours === undefined ? currentConfig.quietHours : change.quietHours,
+        staticHeaders: change.staticHeaders ?? currentConfig.staticHeaders,
+        secretHeaders:
+          change.secretHeaders ??
+          currentConfig.secretHeaders.map((header) => ({ name: header.name, slot: header.slot })),
+      },
+      {
+        // Braces in legacy static addresses retain their original meaning after a settings edit.
+        storedStaticAddress:
+          change.webhookUrl === undefined &&
+          currentConfig.transport === "webhook" &&
+          !currentConfig.pathTemplate,
+      },
+    );
     const currentJson = readCurrentDestinationVersion(this.#database, id)?.configJson ?? "{}";
     const connectionChanged =
       connectionPart(config.configJson) !== connectionPart(currentJson) ||

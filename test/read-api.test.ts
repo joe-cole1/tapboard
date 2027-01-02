@@ -13,6 +13,8 @@ import { createTapService } from "../src/features/taps/service.ts";
 import { TelemetryService } from "../src/features/telemetry/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import { act, addKey, connectionList, connectionPage } from "./fixtures/connection-views.ts";
+import { adminViewPath } from "./fixtures/admin-views.ts";
 import { equipmentFor } from "./fixtures/equipment.ts";
 
 const START = Date.parse("2026-12-25T18:00:00.000Z");
@@ -364,56 +366,58 @@ void test("a change from an older page is refused, and names are unique", async 
 
 void test("a read key is added, changed, replaced and removed in Admin", async (context) => {
   const t = await taproom(context);
-  const shown = await t.admin.submit("/admin/connections/new/read-key", {
+  const shown = await addKey(t.admin, "read-key", {
     name: "Kitchen display",
     taps: "chosen",
-    [`tap_${t.made[0]!.id}`]: "on",
-    [`equipment_${t.tank.id}`]: "on",
+    [`tap_${t.made[0]!.id}`]: "true",
+    [`equipment_${t.tank.id}`]: "true",
   });
-  assert.equal(shown.status, 200, shown.location);
-  const token = /tbk_[A-Za-z0-9_-]{60}/u.exec(shown.body)![0];
-  assert.match(shown.body, /GET http:\/\/127\.0\.0\.1:3000\/api\/v1\/state/u);
+  const token = shown.key;
+  assert.match(token, /^tbk_[A-Za-z0-9_-]{60}$/u);
+  assert.equal(shown.endpointUrl, "http://127.0.0.1:3000/api/v1/state");
   const { id } = t.keys.list()[0]!;
   const path = `/admin/connections/${id}`;
+  assert.equal(shown.href, path);
   const names = async (key = token) =>
     statesOf((await t.get(key)).body).map((state) =>
       state.target === "tap" ? state.tap.number : state.equipment.name,
     );
-  const before = await t.admin.get(path);
-  assert.match(before, /Not used yet\./u);
-  assert.doesNotMatch(before, /Test connection/u);
-  assert.equal(before.includes(token), false, "the key is shown once");
+  const before = await connectionPage(t.admin, path);
+  assert.equal(before.statusNote, "Not used yet.");
+  assert.equal(before.canTest, false);
+  assert.equal(JSON.stringify(before).includes(token), false, "the key is shown once");
   assert.deepEqual(await names(), [1, "CO₂ tank"]);
-  assert.match(await t.admin.get(path), /Last used [^<]+\.[\s\S]*Answered with the current state/u);
+  const used = await connectionPage(t.admin, path);
+  assert.match(used.statusNote, /^Last used .+\.$/u);
+  assert.match(used.history[0]!.sentence, /Answered with the current state/u);
   assert.match(
-    await t.admin.get("/admin/connections"),
+    (await connectionList(t.admin)).connections[0]!.about,
     /Read key · Reads the current state, for 1 Tap/u,
   );
 
-  const revision = t.keys.get(id).updatedAt;
-  const saved = await t.admin.post(`${path}/scope`, {
+  const updatedAt = t.keys.get(id).updatedAt;
+  const saved = await act(t.admin, `${path}/scope`, {
     name: "Bar display",
     taps: "all",
-    showMysteryNames: "on",
-    revision,
+    showMysteryNames: "true",
+    updatedAt,
   });
-  assert.match(saved, /notice=/u);
+  assert.equal(saved.status, 200, saved.said);
   assert.deepEqual(await names(), [1, 2, 3]);
   assert.match((await t.get(token)).text, /Secret Stout/u);
-  const stale = await t.admin.post(`${path}/scope`, { name: "Old", taps: "all", revision });
-  assert.match(decodeURIComponent(stale), /error=.*changed.since/u);
+  const stale = await act(t.admin, `${path}/scope`, { name: "Old", taps: "all", updatedAt });
+  assert.equal(stale.status, 409);
+  assert.match(stale.said, /changed.since/u);
   assert.equal(t.keys.get(id).name, "Bar display");
 
-  const replaced = await t.admin.submit(`${path}/rotate`, {});
-  const next = /tbk_[A-Za-z0-9_-]{60}/u.exec(replaced.body)![0];
+  const next = (await act(t.admin, `${path}/rotate`)).key!.key;
   assert.equal((await t.get(token)).status, 401);
   assert.deepEqual(await names(next), [1, 2, 3]);
-  await t.admin.post(`${path}/remove`, {});
+  assert.equal((await act(t.admin, `${path}/remove`)).status, 200);
   assert.equal((await t.get(next)).status, 401);
-  const removed = await t.admin.get(path);
-  assert.match(removed, /Removed\./u);
-  assert.doesNotMatch(removed, /Replace key/u);
-  const activity = await t.admin.get("/admin/logs");
+  const removed = await connectionPage(t.admin, path);
+  assert.deepEqual([removed.statusNote, removed.access], ["Removed.", null]);
+  const activity = await t.admin.get(adminViewPath("/admin/logs")!);
   for (const sentence of [
     "Bar display added as a key",
     "Bar display settings changed",

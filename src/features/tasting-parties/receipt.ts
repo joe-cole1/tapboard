@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { PartyAnswer } from "./answers.ts";
+import type { PartyAnswer } from "../../shared/tasting-parties/answers.ts";
 
 const SIGNATURE_LENGTH = 43;
 const MAX_RECEIPT_LENGTH = 1024;

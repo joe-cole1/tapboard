@@ -1,53 +1,37 @@
 /// <reference lib="dom" />
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
 
-import { saveLive } from "./helpers.ts";
+import { refreshMeasuredTap, saveLive } from "./helpers.ts";
+import { adminMutationHeaders, signInByForm, waitForAdminView } from "./helpers.ts";
 
 async function login(page: Page, options: { readonly manualSubmit?: boolean } = {}): Promise<void> {
-  await page.goto("/admin");
+  if (options.manualSubmit) return signInByForm(page);
+  await page.goto("/admin/login");
   await expect(page).toHaveURL(/\/admin\/login$/u);
   await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-  if (options.manualSubmit === true) await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/admin\/overview$/u);
+  await expect(page).toHaveURL(/\/admin$/u);
 }
 
-async function openTapNameForm(page: Page, waitForAutosave = true): Promise<Locator> {
-  const form = page.locator("form[data-tap-name-form]");
-  // The name lives on the Tap page's Identity tab.
+async function openTapNameForm(page: Page): Promise<Locator> {
+  const form = page.locator("form:has(input[name='name'])");
   if ((await form.count()) === 0)
     await page.getByRole("link", { name: "Identity", exact: true }).click();
-  if (waitForAutosave) {
-    await expect(form).toHaveAttribute("data-autosave-initialized", "true");
-  }
+  await expect(form).toHaveAttribute("data-autosave-initialized", "true");
   return form;
-}
-
-async function saveTapName(
-  page: Page,
-  name: string,
-  options: { readonly waitForAutosave?: boolean } = {},
-): Promise<void> {
-  const waitForAutosave = options.waitForAutosave ?? true;
-  const form = await openTapNameForm(page, waitForAutosave);
-  await form.getByLabel("Tap name").fill(name);
-  await saveLive(form, "Save name");
-  if (waitForAutosave) {
-    await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
-  }
 }
 
 async function saveSharedTapboardName(page: Page, name: string): Promise<void> {
   await page.goto("/admin/display/shared");
-  const form = page.locator("form[data-shared-display-form]");
+  const form = page.locator('form[action$="/display/actions/shared"]');
   await form.getByLabel("Tapboard name").fill(name);
   await saveLive(form, "Save default theme");
 }
 
-test("authoritative SSR works without JavaScript and keeps private APIs protected", async ({
+test("public bootstrap renders through the compiled client and keeps private APIs protected", async ({
   browser,
 }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false });
+  const context = await browser.newContext();
   const page = await context.newPage();
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);
@@ -105,45 +89,27 @@ test("authoritative SSR works without JavaScript and keeps private APIs protecte
   await context.close();
 });
 
-test("Admin login, navigation, and a normal HTTP mutation work without JavaScript", async ({
-  browser,
-}) => {
+test("every Admin address asks for JavaScript, which the console needs", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await login(page, { manualSubmit: true });
-  for (const [route, activeHref] of [
-    ["overview", "/admin/overview"],
-    ["integrations", "/admin/connections"],
-    ["beverages", "/admin/beverages"],
-    ["kegs", "/admin/keg-room"],
-    ["fills", "/admin/keg-room"],
-    ["taps", "/admin/taps"],
-    ["tap-wars", "/admin/tap-wars"],
-    ["display", "/admin/display"],
-    ["system", "/admin/system"],
-    ["logs", "/admin/logs"],
-    ["simulator", "/admin/simulator"],
-  ] as const) {
-    await page.goto(route === "kegs" ? "/admin/kegs" : `/admin/${route}`);
-    await expect(page.locator('nav[aria-label="Admin"] a[aria-current="page"]')).toHaveAttribute(
-      "href",
-      activeHref,
-    );
-    await expect(page.locator("main h1")).toBeVisible();
+  // Also the old addresses.
+  for (const route of [
+    "taps",
+    "beverages",
+    "fills",
+    "kegs",
+    "tap-wars",
+    "mystery-taps",
+    "display",
+    "equipment",
+    "system",
+    "logs",
+    "simulator",
+  ]) {
+    await page.goto(`/admin/${route}`);
+    await expect(page.getByText("Enable JavaScript to use Tapboard.")).toBeVisible();
   }
-  await page.goto("/admin/connections");
-  await expect(page.getByText("PRIVATE_BREWFATHER_API_KEY")).toHaveCount(0);
-  await expect(page.getByText("PRIVATE_BREWFATHER_USER")).toHaveCount(0);
-  await expect(page.locator("body")).not.toContainText("tbk_");
-  await page.goto("/admin/taps");
-  const firstTap = page.getByRole("table", { name: "Taps" }).locator("tbody tr").first();
-  await firstTap.getByRole("link", { name: /^Open Tap /u }).click();
-  await saveTapName(page, "Normal form Tap", { waitForAutosave: false });
-  await expect(page.getByRole("heading", { name: /Normal form Tap/u })).toBeVisible();
-  await page.getByRole("button", { name: "Log out" }).click();
-  await expect(page).toHaveURL(/\/admin\/login\?notice=/u);
-  await page.goto("/admin/overview");
-  await expect(page).toHaveURL(/\/admin\/login$/u);
   await context.close();
 });
 
@@ -155,6 +121,7 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
   await login(page);
 
   // What needs attention comes first, and only when something does.
+  await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
   const attention = page.locator("#attention-heading");
   if (await attention.count()) {
     const taps = (await page.locator("#tap-summary-heading").boundingBox())!;
@@ -162,10 +129,11 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
   }
 
   await page.goto("/admin/keg-room");
+  await waitForAdminView(page);
   expect(await page.getByRole("table", { name: /Filled Kegs$/u }).count()).toBeGreaterThanOrEqual(
     2,
   );
-  const referenceAction = page.getByRole("link", { name: "Put on a Tap", exact: true }).first();
+  const referenceAction = page.getByRole("link", { name: /^Put on a Tap /u }).first();
   await expect(referenceAction).toBeVisible();
   const referenceHeight = await referenceAction.evaluate(
     (node) => node.getBoundingClientRect().height,
@@ -222,34 +190,10 @@ test("annotated Admin surfaces share compact tables, controls, and human labels"
   await context.close();
 });
 
-test("mobile Admin navigation is modal while open and Beverage rows have a safe full-row click target", async ({
-  browser,
-}) => {
+test("Beverage rows have a safe full-row click target", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   await login(page);
-
-  const sidebar = page.locator("[data-admin-sidebar]");
-  await expect(sidebar).toHaveJSProperty("inert", true);
-  await expect(sidebar).toHaveAttribute("aria-hidden", "true");
-
-  const menu = page.getByRole("button", { name: "Admin menu", exact: true });
-  await menu.click();
-  await expect(sidebar).toHaveJSProperty("inert", false);
-  await expect(sidebar).not.toHaveAttribute("aria-hidden", "true");
-  await expect(page.locator("main")).toHaveJSProperty("inert", true);
-  await expect(menu).toHaveAttribute("aria-expanded", "true");
-  await expect(sidebar.getByRole("link", { name: "Overview" })).toBeFocused();
-  // The menu button stays in the trap as the drawer's close control; focus then wraps to the
-  // drawer's last control, Log out, which sits under the navigation.
-  await page.keyboard.press("Shift+Tab");
-  await expect(menu).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("button", { name: "Log out", exact: true })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(sidebar).toHaveJSProperty("inert", true);
-  await expect(page.locator("main")).toHaveJSProperty("inert", false);
-
   await page.setViewportSize({ width: 1180, height: 900 });
   await page.goto("/admin/beverages");
   const firstRow = page.locator("tr[data-row-href]").first();
@@ -263,6 +207,7 @@ test("mobile Admin navigation is modal while open and Beverage rows have a safe 
 test("targeted updates preserve the graphic node and On Deck updates do not rebuild the grid", async ({
   browser,
 }) => {
+  await refreshMeasuredTap();
   const context = await browser.newContext();
   const publicPage = await context.newPage();
   await publicPage.goto("/");
@@ -330,12 +275,14 @@ test("targeted updates preserve the graphic node and On Deck updates do not rebu
   } else {
     const fillId = await fillRow.getAttribute("data-fill-id");
     expect(fillId).not.toBeNull();
-    const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
     const response = await admin.request.post(
-      `/admin/fills/${encodeURIComponent(fillId!)}/remove-on-deck`,
+      `/api/admin/fills/${encodeURIComponent(fillId!)}/actions/remove-on-deck`,
       {
-        form: { _csrf: csrfToken },
-        headers: { Origin: new URL(admin.url()).origin },
+        headers: {
+          ...(await adminMutationHeaders(admin)),
+          "idempotency-key": crypto.randomUUID(),
+        },
+        data: {},
       },
     );
     expect(response.ok()).toBe(true);
@@ -360,14 +307,14 @@ test("targeted updates preserve the graphic node and On Deck updates do not rebu
   // account starts with sync off, so turn it on and back off, leaving it as it was.
   const sync = admin.getByRole("switch", { name: "Turned on" });
   const syncStatus = admin
-    .locator('form[action="/admin/connections/default/enabled"]')
+    .locator('form[action$="/default/actions/enabled"]')
     .locator("[data-autosave-status]");
-  await expect(sync).toHaveAttribute("aria-checked", "false");
+  await expect(sync).not.toBeChecked();
   await sync.click();
-  await expect(sync).toHaveAttribute("aria-checked", "true");
+  await expect(sync).toBeChecked();
   await headerRefresh;
   await sync.click();
-  await expect(sync).toHaveAttribute("aria-checked", "false");
+  await expect(sync).not.toBeChecked();
   await expect(syncStatus).toHaveAttribute("data-autosave-state", "saved");
   expect(
     await publicPage.evaluate(
@@ -568,7 +515,7 @@ test("On Deck overflow can pause and resume while the control remains focused", 
   await expect(toggle).toBeHidden();
 });
 
-test("a missed event is reconciled from the authoritative dashboard on reconnect", async ({
+test("an unavailable replay is reconciled from the authoritative dashboard on reconnect", async ({
   browser,
 }) => {
   const context = await browser.newContext();
@@ -608,6 +555,11 @@ test("a missed event is reconciled from the authoritative dashboard on reconnect
     await route.fulfill({ response: snapshot });
   });
   await publicPage.unroute("**/api/public/events*");
+  await publicPage.route("**/api/public/events*", (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set("since", "retired-server.0");
+    return route.continue({ url: url.href });
+  });
   await expect.poll(() => interceptedReconnectSnapshot, { timeout: 10_000 }).toBe(true);
   await expect.poll(() => reconnectSnapshotAttempts, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
   await expect(publicBrand).toHaveText("Reconnect Handoff Tapboard", { timeout: 10_000 });
@@ -628,6 +580,7 @@ test("a missed event is reconciled from the authoritative dashboard on reconnect
 test("local display preferences are prepaint, strict, persistent, resettable, and cross-tab", async ({
   browser,
 }) => {
+  await refreshMeasuredTap();
   const context = await browser.newContext();
   await context.addInitScript(() => {
     if (location.hostname === "127.0.0.1") {
@@ -638,54 +591,50 @@ test("local display preferences are prepaint, strict, persistent, resettable, an
           overrides: { theme: "warm_pub", layoutMode: "scroll", unitSystem: "metric" },
         }),
       );
-      requestAnimationFrame(() => {
+      const firstCard = new MutationObserver(() => {
         const remaining = document.querySelector(
           '[data-tap-number="1"] [data-field="remaining-readout"]',
         );
-        const temperature = document.querySelector(
-          '[data-tap-number="1"] [data-field="temperature"]',
+        const metric = document.querySelector(
+          '[data-tap-number="1"] [data-field="temperature"] [data-unit="metric"]',
         );
-        (
-          window as unknown as {
-            firstFrameTheme: string | undefined;
-            firstFrameUnits: readonly [string, string, string, string] | undefined;
-          }
-        ).firstFrameTheme = document.documentElement.dataset.theme;
-        (
-          window as unknown as {
-            firstFrameUnits: readonly [string, string, string, string] | undefined;
-          }
-        ).firstFrameUnits = [
-          remaining!.textContent,
-          temperature!.querySelector('[data-unit="metric"]')!.textContent,
-          getComputedStyle(temperature!.querySelector('[data-unit="metric"]')!).display,
-          getComputedStyle(temperature!.querySelector('[data-unit="us"]')!).display,
-        ];
+        const us = document.querySelector(
+          '[data-tap-number="1"] [data-field="temperature"] [data-unit="us"]',
+        );
+        if (!remaining || !metric || !us) return;
+        firstCard.disconnect();
+        Reflect.set(window, "firstFrameUnits", [
+          remaining.textContent,
+          metric.textContent,
+          getComputedStyle(metric).display,
+          getComputedStyle(us).display,
+        ]);
       });
+      firstCard.observe(document, { childList: true, subtree: true });
     }
   });
   const first = await context.newPage();
-  await first.route("**/assets/js/dashboard.js", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    await route.continue();
-  });
-  await first.goto("/", { waitUntil: "commit" });
+  // Hold the production entry so the test can check the prepaint bootstrap independently.
+  const entry = "**/assets/app/public-*.js";
+  const gate = Promise.withResolvers<void>();
+  await first.route(
+    entry,
+    async (route) => {
+      await gate.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await first.goto("/", { waitUntil: "commit" });
+    await expect(first.locator("html")).toHaveAttribute("data-theme", "warm_pub");
+    await expect(first.locator("html")).toHaveAttribute("data-unit-system", "metric");
+    await expect(first.locator("[data-tap-grid]")).toHaveCount(0);
+  } finally {
+    gate.resolve();
+  }
   await expect
-    .poll(() =>
-      first.evaluate(() => (window as unknown as { firstFrameTheme?: string }).firstFrameTheme),
-    )
-    .toBe("warm_pub");
-  await expect
-    .poll(() =>
-      first.evaluate(
-        () =>
-          (
-            window as unknown as {
-              firstFrameUnits?: readonly [string, string, string, string];
-            }
-          ).firstFrameUnits,
-      ),
-    )
+    .poll(() => first.evaluate((): unknown => Reflect.get(window, "firstFrameUnits")))
     .toEqual(["63% remaining", "4.0 °C", "inline", "none"]);
   await expect(first.locator("html")).toHaveAttribute("data-theme", "warm_pub");
   await expect(first.locator("html")).toHaveAttribute("data-unit-system", "metric");
@@ -762,7 +711,7 @@ test("shared changes update inherited fields but retain explicit local overrides
   await admin.getByLabel("Tapboard name").fill("Shared renamed Tapboard");
   await admin.getByText("Cyberpunk", { exact: true }).click();
   await admin.getByText("Blue", { exact: true }).click();
-  await saveLive(admin.locator("form[data-shared-display-form]"), "Save default theme");
+  await saveLive(admin.locator('form[action$="/display/actions/shared"]'), "Save default theme");
   await expect(display.locator("html")).toHaveAttribute("data-theme", "warm_pub");
   await expect(display.locator("html")).toHaveAttribute("data-accent", "blue");
   await expect(display.locator(".public-header h1")).toHaveText("Shared renamed Tapboard");
@@ -810,6 +759,7 @@ test("six cards remain collision-free at supported display sizes and more than s
   await page.getByLabel("Tap number").fill("7");
   await page.getByLabel("Name").fill("Seventh Tap");
   await page.getByRole("button", { name: "Add Tap" }).click();
+  await expect(page.getByText("Tap added.")).toBeVisible();
   await page.goto("/");
   await expect(page.locator("[data-tap-id]")).toHaveCount(7);
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -977,11 +927,11 @@ test("failed targeted updates recover through bounded snapshots and preserve car
   const tap2Id = await tap2.getAttribute("data-tap-id");
   expect(tap2Id).not.toBeNull();
   await admin.goto(`/admin/taps/${tap2Id!}/identity`);
-  await admin.locator('select[name="enabled"]').selectOption("false");
   const notPublic = publicPage.waitForResponse(
     (response) =>
       response.url().endsWith(`/api/public/dashboard/taps/${tap2Id}`) && response.status() === 404,
   );
+  await admin.locator('select[name="enabled"]').selectOption("false");
   await saveLive(
     admin.locator('form[action$="/update"]').filter({ has: admin.getByLabel("On the display") }),
     "Save Tap details",
@@ -1018,9 +968,6 @@ test("targeted tap updates leave every card's bubble animation running", async (
     return bubbles.length;
   });
   expect(captured).toBeGreaterThanOrEqual(24);
-  // patchTap always rewrites the card's accessible name, so this marks when the patch landed.
-  await publicTap1.evaluate((node) => node.setAttribute("aria-label", "before targeted update"));
-
   const admin = await context.newPage();
   await login(admin);
   await admin.goto("/admin/taps");
@@ -1030,10 +977,18 @@ test("targeted tap updates leave every card's bubble animation running", async (
     .click();
   const form = await openTapNameForm(admin);
   const originalName = await form.getByLabel("Tap name").inputValue();
+  // The card doesn't show the Tap's own name, so its new data gets a title to wait for.
+  await publicPage.route(`**/api/public/dashboard/taps/${tap1Id}`, async (route) => {
+    const response = await route.fetch();
+    const tap = (await response.json()) as object;
+    await route.fulfill({ response, json: { ...tap, title: "Bubble continuity Tap" } });
+  });
+  const refreshed = publicPage.waitForResponse(`**/api/public/dashboard/taps/${tap1Id}`);
   await form.getByLabel("Tap name").fill("Bubble continuity Tap");
   await saveLive(form, "Save name");
   await expect(form.locator("[data-autosave-status]")).toHaveText("Saved");
-  await expect(publicTap1).not.toHaveAttribute("aria-label", "before targeted update");
+  expect((await refreshed).ok()).toBe(true);
+  await expect(publicTap1.getByRole("heading")).toHaveText("Bubble continuity Tap");
 
   // Moving a card in the DOM cancels its CSS animations, so the bubbles would jump back.
   expect(
@@ -1056,25 +1011,30 @@ test("this display's local choices keep every font card and reset to the shared 
 }) => {
   await login(page);
   await page.goto("/admin/display/this-display");
-  const link = page.locator("link[data-display-stylesheet]");
-  const params = async () =>
+  // The console keeps its own look. The preview is the page guests get in this browser.
+  const params = async (page: Page | FrameLocator) =>
     Object.fromEntries(
-      new URL((await link.getAttribute("href")) ?? "", "http://tapboard.local").searchParams,
+      new URL(
+        (await page.locator("link[data-display-stylesheet]").getAttribute("href")) ?? "",
+        "http://tapboard.local",
+      ).searchParams,
     );
-  const shared = await params();
-  expect(shared.font).toBe("all");
+  await expect.poll(async () => (await params(page)).font).toBe("all");
+  const console = await params(page);
+  const preview = page.frameLocator("[data-display-frame]");
+  await expect(preview.locator("[data-tap-id]").first()).toBeVisible();
+  const shared = await params(preview);
   const theme = shared.theme === "warm_pub" ? "cyberpunk" : "warm_pub";
 
   // The radios are visually hidden; choose by clicking the card, as a person does.
   await page.locator(`label:has(> input[name="theme"][value="${theme}"])`).click();
   await page.locator('label:has(> input[name="font"][value="rye"])').click();
   await expect(page.locator(`input[name="theme"][value="${theme}"]`)).toBeChecked();
-  await expect.poll(params).toMatchObject({ theme, font: "all" });
+  await expect.poll(() => params(preview)).toMatchObject({ theme, font: "rye" });
+  expect(await params(page)).toEqual(console);
 
   await page.getByRole("button", { name: "Reset to default theme" }).click();
-  await expect.poll(params).toMatchObject({
-    theme: shared.theme,
-    accent: shared.accent,
-    font: "all",
-  });
+  await expect(page.locator('input[name="theme"][value=""]')).toBeChecked();
+  await expect.poll(() => params(preview)).toEqual(shared);
+  expect(await params(page)).toEqual(console);
 });

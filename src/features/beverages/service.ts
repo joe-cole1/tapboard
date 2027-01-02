@@ -1,5 +1,5 @@
-import { reportFailure } from "../../shared/diagnostics.ts";
-import type { Logger } from "../../shared/logging.ts";
+import { reportFailure } from "../../infrastructure/diagnostics.ts";
+import type { Logger } from "../../infrastructure/logging.ts";
 import { describeBrewfatherFailure } from "./brewfather/diagnostics.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readBrewingInputs } from "./brewing-inputs.ts";
@@ -71,7 +71,6 @@ import {
 import { BrewfatherSyncCoordinator, type SyncOptions, type SyncResult } from "./brewfather/sync.ts";
 import { BrewfatherError } from "./brewfather/adapter.ts";
 import {
-  BEVERAGE_SENSORY_AXES,
   DEFAULT_BREWFATHER_ACCOUNT_ID,
   type Beverage,
   type BeverageActorOptions,
@@ -82,7 +81,6 @@ import {
   type BeverageUsage,
   type BeverageCurrentFill,
   type DeleteBeverageInput,
-  type BeverageSensoryOverrides,
   type BeverageSettings,
   type BeverageSourceRecipeSnapshot,
   type BrewfatherAccount,
@@ -104,6 +102,10 @@ import {
   type UpdateCustomBeverageInput,
   type UpdatePresentationOverridesInput,
 } from "./types.ts";
+import {
+  BEVERAGE_SENSORY_AXES,
+  type BeverageSensoryOverrides,
+} from "../../shared/beverages/types.ts";
 
 export interface BeverageDetailResult {
   readonly beverage: Beverage;
@@ -1311,6 +1313,7 @@ export class BeverageService {
         details: { change: "recipe_imported" },
         occurredAt: now,
       });
+      touchBeverage(this.#database, beverageId, now);
       return saved;
     });
   }

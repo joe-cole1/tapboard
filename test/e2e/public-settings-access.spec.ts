@@ -2,7 +2,9 @@
 
 import { expect, test as base } from "@playwright/test";
 import type { PublicDashboardView } from "../../src/features/dashboard/types.ts";
+import type { AdminSession } from "../../src/shared/web/admin.ts";
 import { colours } from "./helpers.ts";
+import { signInByForm } from "./helpers.ts";
 
 interface TapVisibility {
   readonly tapIds: readonly string[];
@@ -14,11 +16,10 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
     const context = await browser.newContext({ javaScriptEnabled: false });
     const admin = await context.newPage();
     try {
-      await admin.goto("/admin/login");
-      await admin.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-      await admin.getByRole("button", { name: "Sign in" }).click();
-      await expect(admin).toHaveURL(/\/admin\/overview$/u);
-      const csrfToken = await admin.locator('input[name="_csrf"]').first().inputValue();
+      await signInByForm(admin);
+      const session = (await (
+        await admin.request.get("/api/admin/session")
+      ).json()) as AdminSession;
       const response = await admin.request.get("/api/public/dashboard");
       expect(response.ok()).toBe(true);
       const dashboard = (await response.json()) as PublicDashboardView;
@@ -27,7 +28,11 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
       const changed = new Set<string>();
       const update = async (tapId: string, enabled: boolean): Promise<void> => {
         const updated = await admin.request.patch(`/api/admin/taps/${tapId}`, {
-          headers: { origin: new URL(admin.url()).origin, "x-csrf-token": csrfToken },
+          headers: {
+            origin: new URL(admin.url()).origin,
+            "x-csrf-token": session.csrfToken,
+            "x-tapboard-workspace": session.workspace,
+          },
           data: { enabled },
         });
         expect(updated.status()).toBe(200);
@@ -60,12 +65,11 @@ const test = base.extend<{ tapVisibility: TapVisibility }>({
   },
 });
 
-test("mobile Settings reaches PIN, System and simulation controls from an empty dashboard without JavaScript", async ({
+test("mobile Settings reaches PIN, System and simulation controls from an empty dashboard", async ({
   browser,
   tapVisibility,
 }) => {
   const context = await browser.newContext({
-    javaScriptEnabled: false,
     viewport: { width: 390, height: 844 },
   });
   const page = await context.newPage();
@@ -108,11 +112,11 @@ test("mobile Settings reaches PIN, System and simulation controls from an empty 
     // Settings opens System, so signing in leads there.
     await expect(page).toHaveURL(/\/admin\/login\?next=%2Fadmin%2Fsystem$/u);
     await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/admin\/system$/u);
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page
-      .getByRole("navigation", { name: "Admin", exact: true })
-      .getByRole("link", { name: "Simulation", exact: true })
+      .getByRole("navigation", { name: "Admin sections" })
+      .getByRole("link", { name: "Sandbox", exact: true })
       .click();
     await expect(page).toHaveURL(/\/admin\/simulator$/u);
     await expect(page.getByRole("switch", { name: "Enable simulation" })).toBeVisible();
@@ -175,10 +179,12 @@ test("reconnect reveals empty guidance after tap removals missed by the public d
   for (const tapId of tapVisibility.tapIds) await tapVisibility.setEnabled(tapId, false);
   await expect(cards).toHaveCount(tapVisibility.tapIds.length);
 
-  const refreshed = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/public/dashboard" && response.status() === 200,
-  );
+  const refreshed = page.waitForResponse((response) => {
+    const path = new URL(response.url()).pathname;
+    return (
+      path === `/api/public/dashboard/taps/${tapVisibility.tapIds[0]}` && response.status() === 404
+    );
+  });
   await page.unroute("**/api/public/events*");
   await refreshed;
   await expect(cards).toHaveCount(0);

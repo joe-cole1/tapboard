@@ -1,5 +1,10 @@
 # Telemetry clients and bridges
 
+[ADR-0010](adr/0010-open-connectors.md) defines the Open Connectors migration for
+`v3.0.0`. Its Transport → Mapping → Binding model feeds canonical readings while preserving
+the existing device-facing contracts described here. The [roadmap](v3-preact-roadmap.md)
+schedules the backend changes in PR 1 and the unified Admin editor in PR 4.6.
+
 Any device that can make an HTTPS (or LAN HTTP) request can report to Tapboard: a keg scale, a
 temperature probe, an ESP32 sketch, Home Assistant, or a small script. Tapboard loads no device
 code. There are five ways in:
@@ -23,9 +28,10 @@ code. There are five ways in:
    choose where the device puts its key. The next page shows the address and the key **once**, with a
    `curl` and an ESPHome example.
 2. Point the device at the address and let it send one message.
-3. On the connection's page choose **Edit mapping**. The number fields of the last message are listed;
-   choose what each one is, and the Tap or [Equipment](#equipment) it belongs to. The preview shows what
-   the last message becomes. Saving also makes this connection the Tap's sensor for those readings. When
+3. On the connection's page choose **Edit mapping**. **Last message** lists its fields with
+   their type, number and time. Choose **Map** beside one, then what it is, and the Tap or
+   [Equipment](#equipment) it belongs to. The preview follows what you choose and shows what the last
+   message becomes. Saving also makes this connection the Tap's sensor for those readings. When
    another connection has that job, you choose between adding this one as second choice and using it
    instead.
 
@@ -95,10 +101,17 @@ loaded into the form, where you check and save it:
 }
 ```
 
-Every row has either `tap`, a number, or `equipment`, a name that exists in Admin. `time_field`, `scale`
-and `offset` are optional. The two extra metrics are `pulses`, with the units of
-`dispensed_volume`, and `flow_rate`, with `l_min`, `ml_min`, `ml_s`, `us_gal_min` or `us_fl_oz_s`. Any
-other setting is refused, and a mapping never holds a key, a formula or a condition.
+Choose one target per row. Use `tap` for a Tap number, `line` for temperature or pressure at that
+Tap's serving line, `equipment` for a name that exists in Admin, or `unbound: true` to keep the
+converted reading available for discovery. Unmapped and unbound channels retain only their
+latest in-memory snapshots within a per-source and total limit. They don't write telemetry
+history or affect pours.
+
+`time_field`, `scale` and `offset` are optional. Use `pulses` for a cumulative count or
+`pulses_delta` for pulses since the previous packet. Set `scale` to the volume per pulse and
+choose the volume unit. Give delta packets a device timestamp so retries can be recognized,
+and start the stream with a zero baseline. `flow_rate` accepts `l_min`, `ml_min`, `ml_s`,
+`us_gal_min` or `us_fl_oz_s`. A mapping file never holds keys, formulas or conditions.
 
 ## JSON addresses
 
@@ -126,7 +139,7 @@ events to Home Assistant also reads from it.
 1. In Admin, open **Connections** and your Home Assistant connection, or add one with its address and a
    long-lived access token. A user who isn't an administrator is enough for reading; sending events needs
    an administrator's token. A connection can have every event switched off and only read.
-2. Under **Latest data**, choose **Choose sensors**. Type part of a sensor's name and pick it, choose what
+2. Under **What it gives**, choose **Choose sensors**. Type part of a sensor's name and pick it, choose what
    it is and its unit, and the Tap or Equipment. The preview shows its value now, and says so when Home Assistant's unit
    is another one.
 
@@ -150,7 +163,7 @@ signs in to one you already run, such as Mosquitto.
    (`mqtts://broker.lan:8883`, or `mqtt://broker.lan:1883` without encryption) and, if it needs them, a
    user name and password. Turn on **Allow private network address** for a broker on your home network
    or VPN.
-2. Under **Latest data**, choose **Choose topics**. Enter a topic under **Find topics**, such as `scale/#`,
+2. Under **What it gives**, choose **Choose topics**. Enter a topic under **Find topics**, such as `scale/#`,
    and Tapboard listens for 10 seconds and lists what arrived with its numbers. Choose what each one
    is, as for a [JSON webhook](#json-webhooks). You can also type a topic yourself: `scale/keg-1` when the
    device sends only a number, or `scale/keg-1.weight` for a field of its JSON.

@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
-import { signIn } from "./helpers.ts";
+import { signIn, waitForAdminView } from "./helpers.ts";
+import { signIn as signInPage } from "./helpers.ts";
 
 const BEERXML = readFileSync(
   new URL("../fixtures/recipe-files/pale-ale.beerxml.xml", import.meta.url),
@@ -29,13 +30,14 @@ async function layout(page: Page) {
 /** Turns the groups on that are named, and the others off, and waits for each save. */
 async function show(page: Page, groups: readonly string[]): Promise<void> {
   await page.goto("/admin/display/shared");
+  await waitForAdminView(page);
   for (const group of ["On Deck", "Conditioning", "Cold crashing", "Fermenting"]) {
     const control = page.getByRole("switch", { name: group, exact: true });
     if ((await control.isChecked()) === groups.includes(group)) continue;
     const saved = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
-        response.url().endsWith("/admin/display/bottom-line"),
+        response.url().endsWith("/api/admin/display/actions/bottom-line"),
     );
     await control.click();
     expect((await saved).ok()).toBe(true);
@@ -95,8 +97,8 @@ test("the bottom line shows what is brewing, keeps its height, and gives its spa
       await dashboard.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
 
-    // Without JavaScript the server's page says the same.
-    const plain = await browser.newContext({ javaScriptEnabled: false });
+    // A fresh display starts with the same projected bottom line.
+    const plain = await browser.newContext();
     const page2 = await plain.newPage();
     await page2.goto("/");
     await expect(line(page2)).toContainText(`${NAMES.cold_crashing}, since today`);
@@ -128,49 +130,36 @@ test("the bottom line shows what is brewing, keeps its height, and gives its spa
   }
 });
 
-for (const javaScriptEnabled of [true, false])
-  test(`recipes in a file become beverages, JavaScript ${javaScriptEnabled ? "on" : "off"}`, async ({
-    browser,
-  }) => {
-    const suffix = javaScriptEnabled ? "scripted" : "plain";
-    const recipe = /<RECIPE>[\s\S]*<\/RECIPE>/u.exec(BEERXML)![0];
-    const named = (name: string) => recipe.replace("Fixture Pale Ale", name);
-    const file = `<RECIPES>${named(`Amber ${suffix}`)}${named("")}${named(`Bitter ${suffix}`)}</RECIPES>`;
-    const context = await browser.newContext({ javaScriptEnabled });
-    const page = await context.newPage();
-    await page.goto("/admin/login");
-    await page.getByRole("textbox", { name: "Admin PIN" }).fill("1234");
-    if (!javaScriptEnabled) await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/admin\/overview$/u);
+test("recipes in a file become beverages", async ({ page }) => {
+  const recipe = /<RECIPE>[\s\S]*<\/RECIPE>/u.exec(BEERXML)![0];
+  const named = (name: string) => recipe.replace("Fixture Pale Ale", name);
+  const file = `<RECIPES>${named("Amber in a file")}${named("")}${named("Bitter in a file")}</RECIPES>`;
+  await signInPage(page);
 
-    const read = async () => {
-      await page.goto("/admin/beverages");
-      await page.getByRole("link", { name: "Add from a file" }).click();
-      if (javaScriptEnabled)
-        await page.getByLabel("Recipe file", { exact: true }).setInputFiles({
-          name: "recipes.xml",
-          mimeType: "text/xml",
-          buffer: Buffer.from(file),
-        });
-      if (javaScriptEnabled)
-        await expect(page.getByRole("textbox", { name: "Recipe file contents" })).toHaveValue(file);
-      else await page.getByRole("textbox", { name: "Recipe file contents" }).fill(file);
-      await page.getByRole("button", { name: "Read file" }).click();
-      await expect(page.getByRole("heading", { name: "Choose recipes" })).toBeVisible();
-    };
-    await read();
-    await expect(page.getByText("This recipe has no name.")).toBeVisible();
-    await page.getByRole("checkbox", { name: `Bitter ${suffix}` }).uncheck();
-    await page.getByRole("button", { name: "Add chosen recipes" }).click();
-    // The only one that was added opens; the unticked one was left out.
-    await expect(page.getByRole("heading", { name: `Amber ${suffix}`, level: 1 })).toBeVisible();
+  const read = async () => {
+    await page.goto("/admin/beverages");
+    await page.getByRole("link", { name: "Add from a file" }).click();
+    await page.getByLabel("Recipe file", { exact: true }).setInputFiles({
+      name: "recipes.xml",
+      mimeType: "text/xml",
+      buffer: Buffer.from(file),
+    });
+    await expect(page.getByRole("textbox", { name: "Recipe file contents" })).toHaveValue(file);
+    await page.getByRole("button", { name: "Read file" }).click();
+    await expect(page.getByRole("heading", { name: "Choose recipes" })).toBeVisible();
+  };
+  await read();
+  await expect(page.getByText("This recipe has no name.")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Bitter in a file" }).uncheck();
+  await page.getByRole("button", { name: "Add chosen recipes" }).click();
+  // The only one that was added opens; the unticked one was left out.
+  await expect(page.getByRole("heading", { name: "Amber in a file", level: 1 })).toBeVisible();
 
-    await read();
-    await expect(page.getByRole("checkbox", { name: `Amber ${suffix}` })).not.toBeChecked();
-    await expect(page.getByText(`Already added as Amber ${suffix}`)).toBeVisible();
-    await expect(page.getByRole("checkbox", { name: `Bitter ${suffix}` })).toBeChecked();
-    await context.close();
-  });
+  await read();
+  await expect(page.getByRole("checkbox", { name: "Amber in a file" })).not.toBeChecked();
+  await expect(page.getByText("Already added as Amber in a file")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Bitter in a file" })).toBeChecked();
+});
 
 test("a wall screen reads well: a long line moves without rushing the browser, and text ends in …", async ({
   page,

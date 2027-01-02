@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import {
   advanceFlow,
   reduceFlow,
   waitingFlowState,
-} from "../src/features/telemetry/flow-detector.ts";
+} from "../src/shared/telemetry/flow-detector.ts";
 
 const SECOND = 1_000;
 const ML_PER_SECOND = 40;

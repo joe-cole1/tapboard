@@ -4,211 +4,202 @@ import test from "node:test";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
+import {
+  act,
+  addConnection,
+  connectionPage,
+  connectionRevision,
+  saveConnection,
+  statusOf,
+} from "./fixtures/connection-views.ts";
 
 const SECRET_KEY = Buffer.alloc(32, 7).toString("base64url");
 const ENDPOINT = "https://hooks.example.invalid/private-path-sentinel";
 
-/** The `<form>` that posts to `action`, or "" when the page has none. */
-function form(html: string, action: string): string {
-  return new RegExp(`<form[^>]*action="${action}"[\\s\\S]*?</form>`, "u").exec(html)?.[0] ?? "";
-}
-
-function inputValue(html: string, name: string): string {
-  const match = new RegExp(`name="${name}"[^>]*value="([^"]*)"`, "u").exec(html);
-  assert.ok(match, `input ${name}`);
-  return match[1]!;
-}
-
-void test("Outbound destination: settings and switches save live, endpoint and headers stay explicit", async (context) => {
+void test("a destination's settings and switches save live, and a secret header without a value stops it", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database, { secretKey: SECRET_KEY });
-  await admin.post("/admin/connections/new/webhook", {
+  const page = await addConnection(admin, "webhook", {
     label: "Receiver",
     webhookUrl: ENDPOINT,
     enabled: "on",
     subscription_pour_completed: "on",
   });
-  const { id } = database
-    .prepare<[], { readonly id: string }>("SELECT id FROM outbound_destinations")
-    .get()!;
-  const base = `/admin/connections/${id}`;
-  const page = await admin.get(base);
-  assert.equal(page.includes("private-path-sentinel"), false);
+  const view = () => connectionPage(admin, page);
+  const save = (action: string, values: Record<string, string>) =>
+    saveConnection(admin, page, action, values);
+  assert.doesNotMatch(JSON.stringify(await view()), /private-path-sentinel/u);
+  assert.equal((await view()).destination!.isRequired, false);
 
-  const settingsForm = form(page, `${base}/settings`);
-  assert.match(settingsForm, /data-autosave="blur"/u);
-  assert.match(settingsForm, /data-autosave-fallback/u);
-  assert.doesNotMatch(settingsForm, /name="(webhookUrl|url|token|static_header_0_value)"/u);
-  for (const explicit of ["endpoint", "headers"]) {
-    const html = form(page, `${base}/${explicit}`);
-    assert.ok(html, explicit);
-    assert.doesNotMatch(html, /data-autosave/u, explicit);
-  }
-  assert.match(form(page, `${base}/enabled`), /data-autosave="submit"/u);
-  assert.match(form(page, `${base}/required`), /role="switch" aria-checked="false"/u);
-  assert.doesNotMatch(page, /Make required|>Disable<|>Enable</u);
-
-  const saved = await admin.autosave(`${base}/settings`, {
-    updatedAt: inputValue(settingsForm, "updatedAt"),
+  const saved = await save("settings", {
     label: "Renamed receiver",
-    subscription_fill_assigned: "on",
+    subscription_fill_assigned: "true",
     subscription_pour_completed: "false",
     allowPrivateNetwork: "false",
   });
-  assert.equal(saved.status, 200);
-  const resource = saved.body.resource as Record<string, unknown>;
-  assert.equal(resource.label, "Renamed receiver");
-  assert.equal(resource.subscription_fill_assigned, true);
-  assert.equal(resource.subscription_pour_completed, false);
-  assert.equal(resource.allowPrivateNetwork, false);
-  assert.equal(JSON.stringify(saved.body).includes("private-path-sentinel"), false);
-  assert.match(await admin.get(base), /<h1[^>]*>Renamed receiver</u);
+  assert.deepEqual([saved.status, saved.path], [200, page]);
+  assert.equal(saved.raw.includes("private-path-sentinel"), false);
+  const renamed = await view();
+  assert.equal(renamed.name, "Renamed receiver");
+  assert.equal(saved.revision, renamed.destination!.revision);
+  assert.deepEqual(
+    renamed.destination!.events.filter(({ checked }) => checked).map(({ name }) => name),
+    ["subscription_fill_assigned"],
+  );
+  assert.equal(renamed.destination!.allowPrivateNetwork, false);
 
-  const invalid = await admin.autosave(`${base}/settings`, { label: "" });
-  assert.equal(invalid.status, 422);
-  assert.ok((invalid.body.fields as Record<string, string>).label);
+  const invalid = await save("settings", { label: "" });
+  assert.equal(invalid.status, 400);
+  assert.ok(invalid.fields?.label);
 
-  const off = await admin.autosave(`${base}/enabled`, { enabled: "false" });
-  assert.equal(off.status, 200);
-  assert.deepEqual(off.body.resource, {
-    enabled: false,
-    statusLabel: "Off",
-    statusClass: "muted",
-    statusNote: "Turned off.",
-  });
-  const on = await admin.autosave(`${base}/enabled`, { enabled: "true" });
-  assert.equal((on.body.resource as Record<string, unknown>).enabled, true);
-  assert.equal((on.body.resource as Record<string, unknown>).statusNote, "Nothing sent yet.");
-  assert.equal((await admin.autosave(`${base}/enabled`, { enabled: "maybe" })).status, 422);
+  assert.equal((await save("enabled", { enabled: "false" })).said, "Turned off.");
+  assert.equal(await statusOf(admin, page), "Off: Turned off.");
+  assert.equal((await save("enabled", { enabled: "true" })).said, "Turned on.");
+  assert.equal(
+    (await view()).statusNote,
+    "Nothing sent yet.",
+    "and the page says so without a reload",
+  );
+  const maybe = await save("enabled", { enabled: "maybe" });
+  assert.equal(maybe.status, 400);
+  assert.equal((await view()).power!.isOn, true);
 
-  const required = await admin.autosave(`${base}/required`, { required: "true" });
-  assert.deepEqual(required.body.resource, { required: true });
+  assert.equal((await save("required", { required: "true" })).status, 200);
+  assert.equal((await view()).destination!.isRequired, true);
 
   // A secret header with no value yet pauses delivery, and the switch says why it can't resume.
-  assert.match(
-    await admin.post(`${base}/headers`, { secret_header_0_name: "Authorization" }),
-    /notice=/u,
-  );
-  const blocked = await admin.autosave(`${base}/enabled`, { enabled: "true" });
-  assert.equal(blocked.status, 422);
-  assert.match(String(blocked.body.message), /secret header requires a value/u);
+  assert.equal((await save("headers", { secret_header_0_name: "Authorization" })).status, 200);
+  const blocked = await save("enabled", { enabled: "true" });
+  assert.notEqual(blocked.status, 200);
+  assert.match(blocked.said, /secret header requires a value/u);
 
-  // Without JavaScript every form posts and lands back on the page.
-  assert.match(
-    await admin.post(`${base}/settings`, { label: "Posted", subscription_keg_low: "on" }),
-    /notice=/u,
+  assert.equal(
+    (await save("endpoint", { url: "https://hooks.example.invalid/second" })).status,
+    200,
   );
-  assert.match(
-    await admin.post(`${base}/endpoint`, { url: "https://hooks.example.invalid/second" }),
-    /notice=/u,
-  );
-  assert.match(await admin.post(`${base}/required`, { required: "false" }), /notice=/u);
-  const after = await admin.get(base);
-  assert.match(after, /<h1[^>]*>Posted</u);
-  assert.match(form(after, `${base}/required`), /aria-checked="false"/u);
+  assert.equal((await save("required", { required: "false" })).status, 200);
+  assert.equal((await view()).destination!.isRequired, false);
 });
 
-void test("Brewfather: the sync switch saves live and the account form keeps it", async (context) => {
+void test("a save from an outdated page changes nothing, on every form of a destination", async (context) => {
+  const database = openDatabase(":memory:");
+  const admin = await adminApp(context, database, { secretKey: SECRET_KEY });
+  const page = await addConnection(admin, "webhook", {
+    label: "Receiver",
+    webhookUrl: ENDPOINT,
+    static_header_0_name: "X-Kept",
+    static_header_0_value: "yes",
+    secret_header_0_name: "X-Key",
+    secret_header_0_value: "PRIVATE-HEADER",
+  });
+  const { revision } = (await connectionPage(admin, page)).destination!;
+  await saveConnection(admin, page, "settings", { label: "Newer" });
+  const now = (await connectionPage(admin, page)).destination!.revision;
+  for (const [action, values] of [
+    ["settings", { label: "Old page" }],
+    ["endpoint", { url: "https://elsewhere.example.invalid/hook" }],
+    ["headers", { static_header_0_name: "X-Old", static_header_0_value: "page" }],
+    ["enabled", { enabled: "true" }],
+    ["required", { required: "true" }],
+  ] as const) {
+    const refused = await act(admin, `${page}/${action}`, { updatedAt: revision, ...values });
+    assert.equal(refused.status, 409, action);
+    const { error } = JSON.parse(refused.raw) as {
+      error: { revision: string; current: Record<string, unknown> };
+    };
+    assert.equal(error.revision, now, action);
+    if (action === "endpoint" || action === "headers") {
+      assert.equal(error.current.label, "Newer", action);
+      assert.deepEqual(error.current.staticHeaders, [{ name: "X-Kept", value: "yes" }], action);
+      assert.deepEqual(error.current.secretHeaders, ["X-Key"], action);
+    }
+    assert.doesNotMatch(refused.raw, /PRIVATE|private-path-sentinel/u, action);
+  }
+  const { name, power, destination } = await connectionPage(admin, page);
+  assert.deepEqual(
+    [name, power!.isOn, destination!.isRequired, destination!.staticHeaders],
+    ["Newer", false, false, [{ name: "X-Kept", value: "yes" }]],
+  );
+});
+
+void test("Brewfather: the switch saves live and the account form keeps it", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const status = () => createBeverageService(database).getBrewfatherStatus().account;
+  const page = "/admin/connections/default";
+  const account = (userId: string) =>
+    act(admin, "/admin/connections/brewfather/account", {
+      userId,
+      updatedAt: status()?.updatedAt ?? "",
+    });
 
-  const before = await admin.autosave("/admin/connections/default/enabled", {
-    enabled: "true",
-  });
-  assert.equal(before.status, 404, "there is no account to switch yet");
-
-  await admin.post("/admin/connections/brewfather/account", { userId: "brewer-one" });
-  assert.equal(status()?.enabled, true);
-  const page = await admin.get("/admin/connections/default");
-  const switchForm = form(page, "/admin/connections/default/enabled");
-  assert.match(switchForm, /data-autosave="submit"/u);
-  assert.match(switchForm, /aria-checked="true"/u);
-  const account = form(page, "/admin/connections/brewfather/account");
-  assert.doesNotMatch(account, /name="enabled"/u);
-  assert.equal(page.includes("brewer-one"), false, "the User ID is never shown");
-
-  const off = await admin.autosave("/admin/connections/default/enabled", {
-    updatedAt: inputValue(switchForm, "updatedAt"),
-    enabled: "false",
-  });
-  assert.equal(off.status, 200);
-  assert.deepEqual(off.body.resource, {
-    enabled: false,
-    statusLabel: "Off",
-    statusClass: "muted",
-    statusNote: "Turned off.",
-  });
-  assert.equal(status()?.enabled, false);
   assert.equal(
-    (await admin.autosave("/admin/connections/default/enabled", { enabled: "maybe" })).status,
-    422,
+    (await act(admin, `${page}/enabled`, { enabled: "true", updatedAt: "" })).status,
+    404,
+    "there is no account to switch yet",
   );
 
+  const added = await account("brewer-one");
+  assert.deepEqual([added.status, added.path], [200, page]);
+  assert.equal(status()?.enabled, true);
+  const view = await connectionPage(admin, page);
+  assert.equal(view.power?.isOn, true);
+  assert.equal(JSON.stringify(view).includes("brewer-one"), false, "the User ID is never shown");
+
+  assert.equal((await saveConnection(admin, page, "enabled", { enabled: "false" })).status, 200);
+  assert.equal(await statusOf(admin, page), "Off: Turned off.");
+  assert.equal(status()?.enabled, false);
+  assert.equal((await saveConnection(admin, page, "enabled", { enabled: "maybe" })).status, 400);
+
   // Saving the account again keeps sync off.
-  await admin.post("/admin/connections/brewfather/account", { userId: "brewer-two" });
+  assert.equal((await account("brewer-two")).status, 200);
   assert.equal(status()?.userId, "brewer-two");
   assert.equal(status()?.enabled, false);
 });
 
-void test("Brewfather: the account form and sync switch keep the discovery statuses, and Batch discovery saves live and by form", async (context) => {
+void test("Brewfather: the account form and the switch keep the batch statuses, which save live", async (context) => {
   const database = openDatabase(":memory:");
   const admin = await adminApp(context, database);
   const beverages = () => createBeverageService(database);
-
-  const beforeConfig = await admin.get("/admin/connections/new/brewfather");
-  assert.doesNotMatch(beforeConfig, /Batch statuses/u);
+  const saved = () => beverages().getBrewfatherStatus().account?.discoveryStatuses;
+  const page = "/admin/connections/default";
 
   beverages().setBrewfatherAccount({ userId: "brewer-one" });
   beverages().setBrewfatherDiscoveryStatuses(["Fermenting"]);
+  // Once there is an account, its add page leads to it.
+  assert.deepEqual(JSON.parse(await admin.get("/api/admin/connections/views/new/brewfather")), {
+    moved: page,
+  });
 
-  await admin.post("/admin/connections/brewfather/account", { userId: "brewer-two" });
-  assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, ["Fermenting"]);
-  await admin.post("/admin/connections/default/enabled", { enabled: "false" });
-  assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, ["Fermenting"]);
+  const changed = await act(admin, "/admin/connections/brewfather/account", {
+    userId: "brewer-two",
+    updatedAt: await connectionRevision(admin, page, "account"),
+  });
+  assert.equal(changed.status, 200, changed.said);
+  assert.deepEqual(saved(), ["Fermenting"]);
+  await saveConnection(admin, page, "enabled", { enabled: "false" });
+  assert.deepEqual(saved(), ["Fermenting"]);
   assert.equal(beverages().getBrewfatherStatus().account?.enabled, false);
 
-  const configuredPage = await admin.get("/admin/connections/default");
-  assert.match(configuredPage, /Batch statuses/u);
-  const discoveryForm = form(configuredPage, "/admin/connections/brewfather/discovery-statuses");
-  assert.match(discoveryForm, /data-autosave="blur"/u);
-  assert.match(discoveryForm, /name="status_fermenting"[^>]*checked/u);
+  const statuses = async () => {
+    const { brewfather } = await connectionPage(admin, page);
+    return {
+      revision: brewfather!.revision,
+      checked: brewfather!.statuses.filter(({ checked }) => checked).map(({ label }) => label),
+    };
+  };
+  assert.deepEqual((await statuses()).checked, ["Fermenting"]);
+  const old = (await statuses()).revision;
+  const save = (values: Record<string, string>, updatedAt: string) =>
+    act(admin, "/admin/connections/brewfather/discovery-statuses", { updatedAt, ...values });
+  const updated = await save({ status_brewing: "true", status_conditioning: "true" }, old);
+  assert.equal(updated.status, 200, updated.said);
+  assert.deepEqual(saved(), ["Brewing", "Conditioning"]);
+  const stale = await save({ status_archived: "true" }, old);
+  assert.equal(stale.status, 409);
+  assert.deepEqual(saved(), ["Brewing", "Conditioning"]);
 
-  // Live save updates statuses and accepts an empty selection.
-  const updated = await admin.autosave("/admin/connections/brewfather/discovery-statuses", {
-    status_planning: "false",
-    status_brewing: "on",
-    status_fermenting: "false",
-    status_conditioning: "on",
-    status_completed: "false",
-    status_archived: "false",
-  });
-  assert.equal(updated.status, 200);
-  assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, [
-    "Brewing",
-    "Conditioning",
-  ]);
-
-  const cleared = await admin.autosave("/admin/connections/brewfather/discovery-statuses", {
-    status_planning: "false",
-    status_brewing: "false",
-    status_fermenting: "false",
-    status_conditioning: "false",
-    status_completed: "false",
-    status_archived: "false",
-  });
-  assert.equal(cleared.status, 200);
-  assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, []);
-
-  // Plain no-JS form post saves checked statuses and clears when none are checked.
-  await admin.post("/admin/connections/brewfather/discovery-statuses", {
-    status_completed: "on",
-    status_archived: "on",
-  });
-  assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, [
-    "Completed",
-    "Archived",
-  ]);
-  await admin.post("/admin/connections/brewfather/discovery-statuses", {});
-  assert.deepEqual(beverages().getBrewfatherStatus().account?.discoveryStatuses, []);
+  // An empty selection is a choice too.
+  assert.equal((await save({}, (await statuses()).revision)).status, 200);
+  assert.deepEqual(saved(), []);
 });

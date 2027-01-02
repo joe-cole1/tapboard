@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { Logger } from "../../shared/logging.ts";
+import type { Logger } from "../logging.ts";
 import type { Router } from "./router.ts";
 import { applySecurityHeaders } from "./security/headers.ts";
 
@@ -15,6 +15,7 @@ export interface HttpServerOptions {
   readonly router: Pick<Router, "handle">;
   readonly logger: Logger;
   readonly shutdownGraceMs: number;
+  readonly viteDev?: boolean;
   readonly createNodeServer?: typeof createServer;
 }
 
@@ -31,7 +32,7 @@ export class HttpServer {
     this.#shutdownGraceMs = options.shutdownGraceMs;
     const serverFactory = options.createNodeServer ?? createServer;
     this.#server = serverFactory((request, response) => {
-      applySecurityHeaders(response);
+      applySecurityHeaders(response, request.url, options.viteDev);
       void options.router.handle(request, response).catch((error: unknown) => {
         this.#logger.error("HTTP router failed outside centralized error handling", { error });
         response.destroy();

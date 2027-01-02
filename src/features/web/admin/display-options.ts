@@ -11,32 +11,12 @@ import {
   type DisplayAccent,
   type DisplayFont,
   type DisplayTheme,
-} from "../../display/types.ts";
-
-/** The colours one mini tap card in a theme card is drawn with (SVG fill attributes). */
-export interface ThemeCardScene {
-  readonly background: string;
-  readonly surface: string;
-  readonly border: string;
-  readonly text: string;
-  readonly muted: string;
-  readonly accent: string;
-  readonly secondary: string;
-}
-
-export interface ThemeCardOption {
-  readonly value: DisplayTheme;
-  readonly label: string;
-  /** Font class for the theme name: the theme's heading font, or system. */
-  readonly font: DisplayFont;
-  /** One scene, or a dark and a light scene for Auto. */
-  readonly scenes: readonly ThemeCardScene[];
-}
-
-export interface DisplayChoice<Value extends string> {
-  readonly value: Value;
-  readonly label: string;
-}
+} from "../../../shared/display/types.ts";
+import type {
+  DisplayChoice,
+  ThemeCardOption,
+  ThemeCardScene,
+} from "../../../shared/web/admin-display.ts";
 
 const THEME_LABELS: Readonly<Record<DisplayTheme, string>> = {
   modern_dark: "Modern Dark",

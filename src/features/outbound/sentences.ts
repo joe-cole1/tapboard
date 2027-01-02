@@ -9,7 +9,7 @@ import type {
   KegLowData,
   PourCompletedData,
 } from "../events/types.ts";
-import { ML_PER_US_FL_OZ } from "../forecasting/forecast.ts";
+import { ML_PER_US_FL_OZ } from "../../shared/forecasting/forecast.ts";
 import type { EquipmentCheckId, HealthCheckId } from "../health/types.ts";
 import type { MessageNames } from "./messages.ts";
 

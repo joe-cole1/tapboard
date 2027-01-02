@@ -1,7 +1,7 @@
 import type { DatabaseExecutor } from "./connection.ts";
 
 /** The number of migrations. Raise it with each one that is appended. */
-export const CURRENT_SCHEMA_VERSION = 8;
+export const CURRENT_SCHEMA_VERSION = 11;
 
 export interface MigrationDefinition {
   readonly version: number;
@@ -2537,6 +2537,70 @@ UPDATE judging_story_publications SET snapshot_version = 1;
 UPDATE judging_discussion_rounds SET
   ended_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), end_reason = 'host'
   WHERE ended_at IS NULL;
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 9,
+    name: "open-connector-signal-bindings",
+    apply(database): undefined {
+      database.execute(`
+CREATE TABLE signal_mappings_next (
+  connection_id TEXT NOT NULL REFERENCES signal_inputs(connection_id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 31),
+  field TEXT NOT NULL CHECK (length(CAST(field AS BLOB)) BETWEEN 1 AND 256),
+  metric TEXT NOT NULL CHECK (length(metric) BETWEEN 1 AND 64),
+  unit TEXT NOT NULL CHECK (length(unit) BETWEEN 1 AND 32),
+  scale REAL NOT NULL CHECK (scale <> 0),
+  value_offset REAL NOT NULL,
+  tap_id TEXT REFERENCES taps(id) ON DELETE CASCADE,
+  equipment_id TEXT REFERENCES equipment(id) ON DELETE RESTRICT,
+  line INTEGER NOT NULL DEFAULT 0 CHECK (line IN (0, 1)),
+  PRIMARY KEY (connection_id, position),
+  CHECK (tap_id IS NULL OR equipment_id IS NULL),
+  CHECK (line = 0 OR (tap_id IS NOT NULL AND metric IN ('temperature', 'pressure')))
+);
+
+INSERT INTO signal_mappings_next
+  (connection_id, position, field, metric, unit, scale, value_offset, tap_id, equipment_id)
+SELECT connection_id, position, field, metric, unit, scale, value_offset, tap_id, equipment_id
+FROM signal_mappings;
+
+DROP TABLE signal_mappings;
+ALTER TABLE signal_mappings_next RENAME TO signal_mappings;
+CREATE INDEX idx_signal_mappings_tap ON signal_mappings(tap_id);
+CREATE INDEX idx_signal_mappings_equipment ON signal_mappings(equipment_id);
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 10,
+    name: "admin-idempotency",
+    apply(database): undefined {
+      database.execute(`
+CREATE TABLE admin_idempotency (
+  workspace TEXT NOT NULL CHECK (workspace IN ('live', 'simulation')),
+  key TEXT NOT NULL CHECK (length(key) = 36),
+  request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
+  status INTEGER NOT NULL CHECK (status BETWEEN 200 AND 299),
+  response_json TEXT NOT NULL CHECK (length(CAST(response_json AS BLOB)) <= 262144),
+  expires_at INTEGER NOT NULL,
+  PRIMARY KEY (workspace, key)
+);
+CREATE INDEX idx_admin_idempotency_expiry ON admin_idempotency(expires_at);
+`);
+      return undefined;
+    },
+  },
+  {
+    version: 11,
+    name: "tap-display-order",
+    apply(database): undefined {
+      // Without a place of its own, a Tap follows those that have one, by number.
+      database.execute(`
+ALTER TABLE taps ADD COLUMN display_order INTEGER CHECK (display_order IS NULL OR display_order >= 1);
 `);
       return undefined;
     },

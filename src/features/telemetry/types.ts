@@ -1,3 +1,4 @@
+import type { CanonicalReading } from "../../shared/telemetry/reading.ts";
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
 
 export const TELEMETRY_NORMALIZATION_VERSION = 1;
@@ -332,6 +333,9 @@ export interface UpdateTelemetrySettingsInput {
 export interface NormalizedTelemetryReading {
   readonly metric: string;
   readonly value: number;
+  readonly canonical?: CanonicalReading;
+  /** Delta packets deduplicate by the packet's volume, before accumulation. */
+  readonly deltaMl?: number;
 }
 
 export interface NormalizedTelemetrySample {
@@ -414,14 +418,7 @@ export interface AcceptedSampleEvent {
   readonly measuredAt: string;
   readonly receivedAt: string;
   readonly normalizationVersion: 1;
-  /** The sample's level reading; null for a sample that carries only other readings. */
-  readonly primaryMeasurement: {
-    readonly kind: TelemetryPrimaryKind;
-    readonly value: number;
-  } | null;
-  readonly temperatureC: number | null;
-  /** The sample's flow-meter counter in ml; null when it carries none. */
-  readonly dispensedVolumeMl: number | null;
+  readonly readings: readonly CanonicalReading[];
   readonly capturedAssignmentId: string | null;
   readonly capturedFillId: string | null;
 }

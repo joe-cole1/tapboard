@@ -7,12 +7,12 @@ import {
   type DisplayAccent,
   type DisplayFont,
   type DisplayTheme,
-} from "./types.ts";
+} from "../../shared/display/types.ts";
 
 export type DisplayStylesheetFont = DisplayFont | "all";
 // Bump whenever the generated CSS changes shape, so browsers never pair a cached
 // stylesheet with newer static CSS.
-export const DISPLAY_STYLESHEET_VERSION = "6" as const;
+export const DISPLAY_STYLESHEET_VERSION = "7" as const;
 
 type FontWeight = number | `${number} ${number}`;
 
@@ -589,7 +589,7 @@ export function generateDisplayStylesheet(
   // Admin keeps its own grounds but shares the display's accent colour.
   const adminAccent = resolveAccent(accent, palettes[0]!) as DisplayAccent;
   const adminBlock = (scheme: "dark" | "light"): string =>
-    `.admin-shell{${paletteDeclarations(
+    `.admin-palette{${paletteDeclarations(
       ADMIN_PALETTES[scheme],
       resolveDisplayPaletteRoles(ADMIN_PALETTES[scheme], adminAccent),
       fontFamily("system"),

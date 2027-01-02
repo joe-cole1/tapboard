@@ -1,3 +1,10 @@
+import { EquipmentService } from "../src/features/equipment/service.ts";
+import { createHealthService } from "../src/features/health/service.ts";
+import { createMachineKeyService } from "../src/features/machine-keys/service.ts";
+import { createOutboundService } from "../src/features/outbound/service.ts";
+import { createSecretsService } from "../src/features/secrets/service.ts";
+import { insertSignalInput, readSignalInput } from "../src/features/signals/repository.ts";
+import { TelemetryService } from "../src/features/telemetry/service.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -194,6 +201,7 @@ void test("a new database holds the whole current schema", (context) => {
         .all(),
       [
         { type: "index", name: "idx_activity_log_occurred_at" },
+        { type: "index", name: "idx_admin_idempotency_expiry" },
         { type: "index", name: "idx_beverage_source_recipe_snapshots_beverage" },
         { type: "index", name: "idx_beverage_source_recipe_snapshots_linked" },
         { type: "index", name: "idx_beverage_tastings_fill" },
@@ -271,6 +279,7 @@ void test("a new database holds the whole current schema", (context) => {
         { type: "table", name: "activity_log" },
         { type: "table", name: "activity_retention" },
         { type: "table", name: "admin_credentials" },
+        { type: "table", name: "admin_idempotency" },
         { type: "table", name: "admin_sessions" },
         { type: "table", name: "auth_session_settings" },
         { type: "table", name: "beverage_brewing" },
@@ -444,6 +453,9 @@ void test("a new database holds the whole current schema", (context) => {
         { version: 6, name: "tasting-visibility-and-off-tap-parties" },
         { version: 7, name: "activities-and-judging" },
         { version: 8, name: "independent-judging-publications" },
+        { version: 9, name: "open-connector-signal-bindings" },
+        { version: 10, name: "admin-idempotency" },
+        { version: 11, name: "tap-display-order" },
       ],
     );
     assert.match(ledger[0]!.applied_at, /^\d{4}-\d{2}-\d{2}T.*Z$/u);
@@ -468,7 +480,7 @@ void test("an in-memory database bootstraps the same schema", () => {
           "SELECT type, name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'",
         )
         .all().length,
-      233,
+      235,
     );
     assert.equal(
       database
@@ -2677,4 +2689,102 @@ void test("migration 5 preserves schema 4 parties and answers with the new optio
   } finally {
     upgraded.close();
   }
+});
+
+void test("ADR-0010 upgrades schema 8 bindings, authorities, and credentials in place", (context) => {
+  const path = makeDatabasePath(context);
+  const key = Buffer.alloc(32, 30).toString("base64url");
+  const old = openDatabase(path, { migrations: MIGRATIONS.slice(0, 8) });
+  seedTap(old);
+  const telemetry = (database: DatabaseConnection) =>
+    new TelemetryService({
+      database,
+      machineKeyService: createMachineKeyService(database),
+    });
+  const outbound = (database: DatabaseConnection) => {
+    const secrets = createSecretsService(database, { rootKey: key });
+    return { service: createOutboundService(database, { secrets }), secrets };
+  };
+  const { source, initialToken } = telemetry(old).createSource(
+    { name: "Legacy webhook" },
+    {},
+    "json-webhook",
+  );
+  insertSignalInput(old, source.id, false, timestamp);
+  old
+    .prepare(
+      `INSERT INTO signal_mappings
+      (connection_id, position, field, metric, unit, scale, value_offset, tap_id)
+     VALUES (?, 0, 'weight', 'total_weight', 'kg', 2, 1, ?)`,
+    )
+    .run(source.id, ids.tap);
+  telemetry(old).setTapInputs(ids.tap, { level: [source.id], flow: [], condition: [] });
+  const tank = new EquipmentService({
+    database: old,
+    healthService: createHealthService(old),
+    telemetryService: telemetry(old),
+  }).create({ name: "Legacy tank", kind: "co2_tank" });
+  old
+    .prepare(
+      `INSERT INTO signal_mappings
+      (connection_id, position, field, metric, unit, scale, value_offset, equipment_id)
+     VALUES (?, 1, 'tank', 'pressure', 'psi', 1, 0, ?)`,
+    )
+    .run(source.id, tank.id);
+  const endpoint = "https://hooks.example.test/legacy-private-path?key={{literal}}";
+  const oldOutbound = outbound(old);
+  const hook = oldOutbound.service.create({
+    label: "Legacy hook",
+    transport: "webhook",
+    webhookUrl: "https://hooks.example.test/legacy-private-path",
+    secretHeaders: [{ name: "X-Receiver-Key", slot: "legacy_key", value: "fixture-key" }],
+  });
+  const oldVersion = hook.currentVersion!.id;
+  oldOutbound.secrets.upsert("outbound", oldVersion, "endpoint", endpoint);
+  const matches = telemetry(old).getTapInputs(ids.tap);
+  old.close();
+
+  const upgraded = openDatabase(path);
+  try {
+    assert.equal(upgraded.pragma("user_version", { simple: true }), CURRENT_SCHEMA_VERSION);
+    assert.deepEqual(upgraded.pragma("foreign_key_check"), []);
+    assert.equal(
+      telemetry(upgraded).authenticateSourceToken(initialToken, "json-webhook")?.id,
+      source.id,
+    );
+    assert.deepEqual(readSignalInput(upgraded, source.id)?.rows, [
+      {
+        field: "weight",
+        metric: "total_weight",
+        unit: "kg",
+        scale: 2,
+        offset: 1,
+        tapId: ids.tap,
+        tapNumber: 1,
+      },
+      {
+        field: "tank",
+        metric: "pressure",
+        unit: "psi",
+        scale: 1,
+        offset: 0,
+        equipmentId: tank.id,
+        equipment: tank.name,
+      },
+    ]);
+    assert.deepEqual(telemetry(upgraded).getTapInputs(ids.tap), matches);
+    const { service, secrets } = outbound(upgraded);
+    const config = service.get(hook.id)?.currentVersion?.config;
+    assert.ok(config?.transport === "webhook");
+    assert.equal(config.webhookMethod, "POST");
+    assert.equal(secrets.revealPrivileged("outbound", oldVersion, "endpoint"), endpoint);
+    assert.equal(secrets.revealPrivileged("outbound", hook.id, "legacy_key"), "fixture-key");
+    const edited = service.updateSettings(hook.id, { webhookMethod: "PUT" }).currentVersion!;
+    assert.ok(edited.config.transport === "webhook");
+    assert.equal(edited.config.pathTemplate, false);
+    assert.equal(secrets.revealPrivileged("outbound", edited.id, "endpoint"), endpoint);
+  } finally {
+    upgraded.close();
+  }
+  openDatabase(path).close();
 });

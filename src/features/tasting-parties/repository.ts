@@ -1,5 +1,9 @@
 import type { DatabaseExecutor } from "../../infrastructure/database/connection.ts";
-import type { PartyAnswer, PartyPredictions, PartyTotals } from "./answers.ts";
+import type {
+  PartyAnswer,
+  PartyPredictions,
+  PartyTotals,
+} from "../../shared/tasting-parties/answers.ts";
 
 export type EndReason = "host" | "unavailable" | "mystery" | "timeout";
 export type Decision = "approved" | "rejected" | "expired";
@@ -222,8 +226,9 @@ export class PartyRepository {
       .prepare(
         `INSERT INTO tasting_parties
        (id, code, fill_id, beverage_id, beer, show_predictions, show_beer, predictions, started_at,
-        show_group_immediately, bjcp_style_code, started_off_tap, participant_version)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        show_group_immediately, bjcp_style_code, started_off_tap, participant_version,
+        ended_at, end_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         party.id,
@@ -239,6 +244,8 @@ export class PartyRepository {
         party.styleCode,
         Number(party.startedOffTap),
         party.participantVersion,
+        party.endedAt,
+        party.endReason,
       );
   }
 

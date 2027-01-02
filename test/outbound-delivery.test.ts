@@ -20,10 +20,10 @@ import {
 } from "../src/features/outbound/transports/webhook.ts";
 import type { TransportAttemptResult } from "../src/features/outbound/transport-types.ts";
 import type { OutboundTransportRouter } from "../src/features/outbound/types.ts";
-import type { DnsLookupAddress } from "../src/shared/network-address.ts";
+import type { DnsLookupAddress } from "../src/infrastructure/network-address.ts";
 import { createSecretsService } from "../src/features/secrets/service.ts";
 import { isApplicationError } from "../src/shared/errors.ts";
-import { createLogger } from "../src/shared/logging.ts";
+import { createLogger } from "../src/infrastructure/logging.ts";
 import { startFakeHomeAssistant } from "./fixtures/fake-home-assistant.ts";
 
 const START = Date.parse("2026-08-17T12:00:00.000Z");
@@ -439,6 +439,7 @@ void test("Home Assistant receives the headers saved for it, and one connection 
       token: "fake-ha-token",
       ...HEADERS,
     });
+    service.updateSettings(destinationId(1), { subscriptions: ["pour.completed"] });
     service.admit(database, pour(eventId(1), new Date().toISOString()));
     service.admit(database, pour(eventId(2), new Date().toISOString()));
   });

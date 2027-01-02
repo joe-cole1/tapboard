@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
-import { DEFAULT_DETECTOR_CONFIG } from "../src/features/telemetry/detector-config.ts";
+import { DEFAULT_DETECTOR_CONFIG } from "../src/shared/telemetry/detector-config.ts";
 import * as detector from "../src/features/telemetry/repositories/detector.ts";
 import { createForecastService } from "../src/features/forecasting/service.ts";
 import { decodeForecastHistoryCursor } from "../src/features/forecasting/forecast-validation.ts";

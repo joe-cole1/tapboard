@@ -2,7 +2,9 @@
 
 import { expect, test, type Page } from "@playwright/test";
 
+import type { EquipmentView } from "../../src/shared/web/admin-equipment.ts";
 import {
+  waitForAdminView,
   addAddress,
   addBroker,
   addEquipment,
@@ -39,6 +41,7 @@ const HEADING_PAGES = [
   "/admin/keg-room/kegs/new",
   "/admin/keg-room/fills/new",
   "/admin/tap-wars",
+  "/admin/mystery-taps",
   "/admin/connections/default",
   "/admin/connections/new",
   "/admin/connections/new/webhook",
@@ -118,27 +121,22 @@ function brokenCells(page: Page): Promise<string[]> {
   });
 }
 
-for (const width of [768, 1024, 1280]) {
-  test(`Admin tables keep their words whole at ${width}px`, async ({ page }) => {
-    await signIn(page);
-    await page.setViewportSize({ width, height: 900 });
-    for (const path of [...TABLE_PAGES, ...(await mappedPages(page))]) {
-      await page.goto(path);
-      expect.soft(await brokenCells(page), `${path} at ${width}px`).toEqual([]);
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect.soft(overflow, `${path} at ${width}px scrolls sideways`).toBeLessThanOrEqual(0);
-    }
-  });
-}
-
-test("every Admin section heading has the same size", async ({ page }) => {
+test("Admin tables keep their words whole, and section headings have one size", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
   await signIn(page);
-  await page.setViewportSize({ width: 1280, height: 900 });
+  const mapped = await mappedPages(page);
   const sizes = new Map<string, string[]>();
-  for (const path of [...HEADING_PAGES, ...(await mappedPages(page))]) {
+  for (const path of [...HEADING_PAGES, ...mapped]) {
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(path);
+    await waitForAdminView(page);
+    if (path === "/admin/overview")
+      await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+    // The fixture has no ended Filled Keg, unless another spec ended one.
+    if (TABLE_PAGES.includes(path) && !path.endsWith("state=ended"))
+      await expect(page.locator("main table tbody tr").first(), path).toBeVisible();
     const headings = await page.locator("main h2:not(.sr-only)").evaluateAll((nodes) =>
       nodes
         // A public card previewed in Admin, or a dialog, keeps its own look.
@@ -147,8 +145,60 @@ test("every Admin section heading has the same size", async ({ page }) => {
     );
     for (const [size, text] of headings)
       sizes.set(size, [...(sizes.get(size) ?? []), `${path}: ${text}`]);
+    for (const width of [1280, 1024, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect.soft(await brokenCells(page), `${path} at ${width}px`).toEqual([]);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect.soft(overflow, `${path} at ${width}px scrolls sideways`).toBeLessThanOrEqual(0);
+    }
   }
   expect([...sizes.keys()], JSON.stringify([...sizes], null, 1)).toHaveLength(1);
+});
+
+test("Equipment's warnings keep their words whole beside the menu", async ({ page }) => {
+  await signIn(page);
+  const { path } = await addEquipment(page, `Warned keezer ${Date.now()}`);
+  const time = { datetime: "2026-12-28T22:45:00.000Z", label: "Dec 28, 2026, 10:45 PM" };
+  const warnings: EquipmentView["warnings"] = [
+    {
+      id: "1",
+      label: "Temperature too high",
+      value: "50.5 °F",
+      started: time,
+      ended: time,
+      isSeen: false,
+    },
+    {
+      id: "2",
+      label: "Temperature too low",
+      value: "28.1 °F",
+      started: time,
+      ended: null,
+      isSeen: true,
+    },
+    {
+      id: "3",
+      label: "Temperature readings stopped",
+      value: null,
+      started: time,
+      ended: null,
+      isSeen: false,
+    },
+  ];
+  await page.route(`**/api${path}/view`, async (route) => {
+    const response = await route.fetch();
+    const view = (await response.json()) as EquipmentView;
+    await route.fulfill({ response, json: { ...view, warnings } });
+  });
+  for (const width of [768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(path);
+    await expect(page.getByRole("table", { name: "Warnings, newest first" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Mark as seen" })).toBeVisible();
+    expect.soft(await brokenCells(page), `at ${width}px`).toEqual([]);
+  }
 });
 
 test("System's status badge sits beside its button", async ({ page }) => {
@@ -156,7 +206,7 @@ test("System's status badge sits beside its button", async ({ page }) => {
   for (const width of [1280, 1024, 768]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/admin/system");
-    const row = page.locator(".header-row").filter({ has: page.locator("#system-status-heading") });
+    const row = page.locator(".header-row").filter({ has: page.locator("#system-status") });
     const badge = (await row.locator(".badge").boundingBox())!;
     const button = (await row.locator(".button").boundingBox())!;
     const middle = (box: { y: number; height: number }): number => box.y + box.height / 2;
@@ -173,5 +223,19 @@ test("the sign-in card ends under its button", async ({ page }) => {
     const button = (await page.getByRole("button", { name: "Sign in" }).boundingBox())!;
     const below = card.y + card.height - (button.y + button.height);
     expect(below, `space under the button at ${height}px`).toBeLessThan(48);
+  }
+});
+
+test("the sign-in page's header runs across the top, with the card under it", async ({ page }) => {
+  for (const width of [375, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/admin/login");
+    const card = (await page.locator("main").boundingBox())!;
+    const header = (await page.getByRole("banner").boundingBox())!;
+    expect(header.width, `at ${width}px`).toBeGreaterThanOrEqual(width - 1);
+    expect(header.height, `at ${width}px`).toBeLessThan(160);
+    expect(card.y, `at ${width}px`).toBeGreaterThanOrEqual(header.y + header.height);
+    // The card sits in the middle.
+    expect(Math.abs(card.x + card.width / 2 - width / 2), `at ${width}px`).toBeLessThan(2);
   }
 });

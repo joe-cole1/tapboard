@@ -1,4 +1,4 @@
-import type { BrewingIngredientRole } from "../../src/features/beverages/brewing-types.ts";
+import type { BrewingIngredientRole } from "../../src/shared/beverages/brewing-types.ts";
 import { IGNORED_PHRASES, LEXICON, type LexiconTerm } from "./lexicon.ts";
 
 export interface ExtractedWord {
