@@ -30,8 +30,7 @@ test("two hosts run one tasting party, and a decision made elsewhere never chang
   browser,
   context,
 }) => {
-  // It waits for three refreshes, five seconds apart.
-  test.setTimeout(60_000);
+  await page.clock.install();
   await signIn(page);
   const name = "Two Hosts Tripel";
   const id = await createBeverageFixture(page, { name });
@@ -64,11 +63,13 @@ test("two hosts run one tasting party, and a decision made elsewhere never chang
     for (const [index, body] of ["1", "1", "3", "3"].entries())
       await answer(browser, link, { body, ...(index < 3 ? { roast: "2" } : {}) });
     // Both pages follow the guests without a reload.
+    await page.clock.runFor(5_000);
     for (const host of [page, other])
       await expect(host.locator(".party-count strong")).toHaveText("4", { timeout: 15_000 });
 
     await other.getByRole("button", { name: "End voting" }).click();
     await expect(other.getByText("Voting closed.", { exact: true })).toBeVisible();
+    await page.clock.runFor(5_000);
     await expect(main.getByText("Voting is closed. 4 answers received.")).toBeVisible({
       timeout: 15_000,
     });
@@ -82,6 +83,7 @@ test("two hosts run one tasting party, and a decision made elsewhere never chang
     await other.getByRole("button", { name: "Approve tasting" }).click();
     await expect(other.getByText("Tasting approved.", { exact: true })).toBeVisible();
     const newer = main.getByText("This party changed while you were reviewing it.");
+    await page.clock.runFor(5_000);
     await expect(newer).toBeVisible({ timeout: 15_000 });
     await expect(pick.getByRole("radio").first()).toBeChecked();
     await expect(main.getByRole("button", { name: "Approve tasting" })).toBeVisible();
@@ -148,8 +150,7 @@ test("the presentation fills the screen, follows the guests and shows only the a
   browser,
   context,
 }) => {
-  // It waits for three refreshes, five seconds apart.
-  test.setTimeout(60_000);
+  await page.clock.install();
   await signIn(page);
   const name = "Presented Porter";
   const id = await createBeverageFixture(page, { name });
@@ -165,17 +166,20 @@ test("the presentation fills the screen, follows the guests and shows only the a
     await expect(page.getByRole("img", { name: "Scan to join the tasting party" })).toBeVisible();
     await expect(page.getByText("0 participants · 0 answers")).toBeVisible();
     for (const body of ["1", "1", "1"]) await answer(browser, link, { body });
+    await page.clock.runFor(5_000);
     await expect(page.getByText("3 participants · 3 answers")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole("heading", { name: "Party result" })).toHaveCount(0);
 
     const host = await context.newPage();
     await host.goto(party);
     await host.getByRole("button", { name: "End voting" }).click();
+    await page.clock.runFor(5_000);
     await expect(page.getByText("The host is reviewing the result.")).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByRole("img")).toHaveCount(0);
     await host.getByRole("button", { name: "Approve tasting" }).click();
+    await page.clock.runFor(5_000);
     await expect(page.getByRole("heading", { name: "Party result" })).toBeVisible({
       timeout: 15_000,
     });

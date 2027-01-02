@@ -12,6 +12,7 @@ import {
   adminMutationHeaders,
   createTapFixture,
   enterSimulation,
+  holdLiveSignal,
   logOut,
   mapField,
   resetSimulation,
@@ -162,6 +163,7 @@ test("a new scale's sample command is accepted, and sends no keg level", async (
 });
 
 test("a new version of Tapboard never reloads the page while a key shows", async ({ page }) => {
+  await page.clock.install();
   await signIn(page);
   const { path } = await addWebhook(page, "Waits for the copy");
   await page.evaluate(() => {
@@ -195,11 +197,12 @@ test("a new version of Tapboard never reloads the page while a key shows", async
   const key = await shown.innerText();
   await page.evaluate(() => sessionStorage.removeItem("tapboard:public-reload"));
   // The client asks for the reload every five seconds.
-  await page.waitForTimeout(6_000);
+  await page.clock.runFor(6_000);
   expect(await isSame()).toBe(true);
   await expect(shown).toHaveText(key);
   await page.unroute("**/api/admin/session");
   await page.getByRole("button", { name: "Open Waits for the copy" }).click();
+  await page.clock.runFor(6_000);
   await expect.poll(isSame, { timeout: 12_000 }).toBe(false);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Waits for the copy");
   await removeConnection(page, path);
@@ -212,6 +215,7 @@ test("two devices share a connection's settings, Undo takes a save back, and a s
   test.setTimeout(90_000);
   await signIn(page);
   leaveFreely(page);
+  const signal = await holdLiveSignal(page);
   const path = await addReceiver(page, "Shared receiver");
   const other = await secondDevice(browser);
   const fixture = await createTapFixture(page, 9193);
@@ -233,6 +237,7 @@ test("two devices share a connection's settings, Undo takes a save back, and a s
     await theirs.fill("Theirs");
     await theirs.blur();
     await expect(other.getByRole("heading", { level: 1 })).toHaveText("Theirs");
+    await signal();
     await expect(
       page.getByRole("alert").filter({ hasText: "changed on another device" }),
     ).toContainText("Theirs", { timeout: 25_000 });
@@ -241,7 +246,8 @@ test("two devices share a connection's settings, Undo takes a save back, and a s
     // Turning it off and on again elsewhere still counts as a change for the page that waits.
     const power = other.getByRole("switch", { name: "Turned on" });
     await power.click();
-    await expect(power).not.toBeChecked();
+    await expect(other.getByText("Turned off.").first()).toBeVisible();
+    await signal();
     await expect(page.getByRole("switch", { name: "Turned on" })).not.toBeChecked({
       timeout: 25_000,
     });
@@ -279,6 +285,7 @@ test("an unfinished edit stays with its row when another device removes the row 
   test.setTimeout(90_000);
   await signIn(page);
   leaveFreely(page);
+  const signal = await holdLiveSignal(page);
   const fixture = await createTapFixture(page, 9211);
   const { path, send } = await addWebhook(page, "Moving rows");
   const receiver = await addReceiver(page, "Moving headers");
@@ -312,6 +319,7 @@ test("an unfinished edit stays with its row when another device removes the row 
     await row(other, 1).getByLabel("Field", { exact: true }).fill("");
     await other.getByRole("button", { name: "Save mapping" }).click();
     await expect(other.getByText("Mapping saved.")).toBeVisible();
+    await signal();
     await expect(row(page, 1).getByLabel("Field", { exact: true })).toHaveValue("", {
       timeout: 25_000,
     });
@@ -319,6 +327,7 @@ test("an unfinished edit stays with its row when another device removes the row 
     await expect(weight.getByRole("textbox", { name: "Offset" })).toHaveValue("2");
     // A message that arrives is previewed with what the form holds now.
     await send({ temp: 4.1, weight: 13 });
+    await signal();
     await expect(weight.getByText("13 → ")).toBeVisible({ timeout: 25_000 });
     await page.getByRole("button", { name: "Save mapping" }).click();
     await expect(page.getByText("Mapping saved.")).toBeVisible();
@@ -347,6 +356,7 @@ test("an unfinished edit stays with its row when another device removes the row 
     await theirs.locator('[name="secret_header_0_name"]').fill("");
     await theirs.getByRole("button", { name: "Save headers" }).click();
     await expect(other.getByText("Headers saved.")).toBeVisible();
+    await signal();
     await expect(mine.locator('[name="secret_header_0_name"]')).toHaveValue("", {
       timeout: 25_000,
     });
@@ -368,6 +378,7 @@ test("an unfinished edit stays with its row when another device removes the row 
 test("a mapping edited as JSON outlasts a lock and a new build, and asks before it is left", async ({
   page,
 }) => {
+  await page.clock.install();
   await signIn(page);
   const { path, send } = await addWebhook(page, "Edited as JSON");
   await send({ temp: 4.1 });
@@ -415,7 +426,7 @@ test("a mapping edited as JSON outlasts a lock and a new build, and asks before 
   await load.click();
   await expect(page.getByText(/Tapboard was updated/u)).toBeVisible();
   // The client asks for the reload every five seconds.
-  await page.waitForTimeout(6_000);
+  await page.clock.runFor(6_000);
   expect(await page.evaluate(() => "sameDocument" in window)).toBe(true);
   expect(asked).toHaveLength(1);
   await expect(json).toHaveValue(edited);

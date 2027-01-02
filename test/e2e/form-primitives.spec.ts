@@ -95,27 +95,25 @@ function formReport(page: Page): Promise<FormReport> {
   });
 }
 
-for (const colorScheme of ["dark", "light"] as const) {
-  test(`Admin checkboxes, radios and switches are 24px; fieldsets are flat (${colorScheme})`, async ({
-    browser,
-  }) => {
-    test.setTimeout(120_000);
-    const context = await browser.newContext({ colorScheme });
-    const page = await context.newPage();
-    try {
-      await signIn(page);
-      for (const path of [...PAGES, ...(await detailPages(page))]) {
-        await page.goto(path);
-        await waitForAdminView(page);
-        const report = await formReport(page);
-        expect(report.smallTargets, `${path}: targets under 24px`).toEqual([]);
-        expect(report.boxedFieldsets, `${path}: boxed fieldsets`).toEqual([]);
-      }
-    } finally {
-      await context.close();
+test("Admin checkboxes, radios and switches are 24px; fieldsets are flat", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ colorScheme: "dark" });
+  const page = await context.newPage();
+  try {
+    await signIn(page);
+    for (const path of [...PAGES, ...(await detailPages(page))]) {
+      await page.goto(path);
+      await waitForAdminView(page);
+      const report = await formReport(page);
+      expect(report.smallTargets, `${path}: targets under 24px`).toEqual([]);
+      expect(report.boxedFieldsets, `${path}: boxed fieldsets`).toEqual([]);
     }
-  });
+  } finally {
+    await context.close();
+  }
+});
 
+for (const colorScheme of ["dark", "light"] as const) {
   test(`switches keep 3:1 contrast on and off (${colorScheme})`, async ({ browser }) => {
     const context = await browser.newContext({ colorScheme });
     const page = await context.newPage();

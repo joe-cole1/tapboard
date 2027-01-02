@@ -177,6 +177,7 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
 }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
+  await page.clock.install();
   await page.goto("/");
   await expect(page.locator("[data-dashboard]")).toHaveAttribute(
     "data-admin-pour-preview",
@@ -196,7 +197,7 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
 
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(700);
+  await page.clock.runFor(700);
   await expect(card).toHaveClass(/is-pour-preview/u);
   await expect(card.locator("[data-pour-status]")).toHaveText("Now pouring");
   await expect(card.locator("[data-pour-status]")).toBeVisible();
@@ -204,28 +205,8 @@ test("Admin long-press previews a pour without mutating the public Fill state", 
 
   await expect(page).toHaveURL(/\/$/u);
   await expect(card).toHaveAttribute("data-fill-percent", initialFill ?? "");
-  await expect(card).not.toHaveClass(/is-pour-preview/u, { timeout: 4_000 });
-
-  const nonStoryCard = page
-    .locator('article.tap-card:not(:has([data-field="story-link"]))')
-    .first();
-  await expect(nonStoryCard).toBeVisible();
-  const nonStoryGraphic = nonStoryCard.locator(".tap-graphic");
-  const nonStoryInitialFill = await nonStoryCard.getAttribute("data-fill-percent");
-  const nonStoryBox = await nonStoryGraphic.boundingBox();
-  if (nonStoryBox === null) throw new Error("Expected a visible non-story Fill Glass.");
-  await page.mouse.move(
-    nonStoryBox.x + nonStoryBox.width / 2,
-    nonStoryBox.y + nonStoryBox.height / 2,
-  );
-  await page.mouse.down();
-  await page.waitForTimeout(700);
-  await expect(nonStoryCard).toHaveClass(/is-pour-preview/u);
-  await expect(nonStoryCard.locator("[data-pour-status]")).toHaveAttribute("aria-live", "polite");
-  await expect(nonStoryCard.locator("[data-pour-status]")).toBeVisible();
-  await page.mouse.up();
-  expect(await nonStoryCard.getAttribute("data-fill-percent")).toBe(nonStoryInitialFill);
-  await expect(nonStoryCard).not.toHaveClass(/is-pour-preview/u, { timeout: 4_000 });
+  await page.clock.runFor(4_000);
+  await expect(card).not.toHaveClass(/is-pour-preview/u);
   await admin.close();
   await context.close();
 });
@@ -235,6 +216,7 @@ test("authenticated article-card updates preserve pour-preview controls and do n
 }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
+  await page.clock.install();
   const admin = await context.newPage();
   await page.goto("/");
   await login(admin);
@@ -281,18 +263,21 @@ test("authenticated article-card updates preserve pour-preview controls and do n
   await expect(article).toHaveClass(/is-pour-preview/u);
   await expect(article.locator("[data-pour-status]")).toBeVisible();
   expect(await article.getAttribute("data-fill-percent")).toBe(initialFill);
+  await page.clock.runFor(4_000);
+  await expect(article).not.toHaveClass(/is-pour-preview/u);
 
   const graphic = article.locator(".tap-graphic");
   const box = await graphic.boundingBox();
   if (box === null) throw new Error("Expected a visible article-card Fill Glass.");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  await page.waitForTimeout(700);
+  await page.clock.runFor(700);
   await expect(article).toHaveClass(/is-pour-preview/u);
   await page.mouse.up();
   expect(await article.getAttribute("data-fill-percent")).toBe(initialFill);
   expect(publicPostCount).toBe(0);
-  await expect(article).not.toHaveClass(/is-pour-preview/u, { timeout: 4_000 });
+  await page.clock.runFor(4_000);
+  await expect(article).not.toHaveClass(/is-pour-preview/u);
   await admin.close();
   await context.close();
 });

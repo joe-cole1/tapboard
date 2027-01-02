@@ -20,6 +20,7 @@ import {
   parseCliArgs,
   parsePlaywrightJsonReport,
   parseTapSummary,
+  planE2eParts,
   planE2eRun,
   selectUnitTests,
   stripAnsi,
@@ -115,6 +116,37 @@ void test("selectUnitTests targets direct and imported tests and falls back safe
     assert.equal(escalated.mode, "full", `expected full fallback for ${trigger}`);
     assert.deepEqual(escalated.files, allTests);
   }
+});
+
+void test("every browser spec runs in parts that share nothing, and chosen specs in one", () => {
+  const plan = { retryOnFailure: true, reason: "" };
+  const specs = ["test/e2e/judging.spec.ts"];
+  assert.deepEqual(
+    planE2eParts({ ...plan, mode: "targeted", specs, maxFailures: 3 }, "/l", 4176, "out"),
+    [{ suffix: "", args: ["--max-failures=3", ...specs], env: {} }],
+  );
+
+  const parts = planE2eParts({ ...plan, mode: "full", specs }, "/logs", 4176, "out");
+  assert.deepEqual(
+    parts.map(({ args }) => args),
+    parts.map((_, index) => [`--shard=${index + 1}/${parts.length}`]),
+  );
+  assert.ok(parts.length > 1);
+  // A server uses its port and the one two above it.
+  const ports = parts.flatMap(({ env }) =>
+    [0, 2].map((more) => String(Number(env.TAPBOARD_E2E_PORT) + more)),
+  );
+  const own = parts.flatMap(({ suffix, env }) => [
+    suffix,
+    env.TAPBOARD_E2E_DATABASE_PATH,
+    env.TAPBOARD_E2E_OUTPUT_DIR,
+  ]);
+  for (const values of [ports, own]) assert.equal(new Set(values).size, values.length);
+  // Two full runs at the same time each choose an output folder, and every part stays inside it.
+  assert.deepEqual(
+    parts.map(({ env }) => env.TAPBOARD_E2E_OUTPUT_DIR),
+    parts.map((_, index) => `out/part-${index + 1}`),
+  );
 });
 
 void test("planE2eRun implements 3-tier targeting, fail-fast, and auto-escalation", () => {

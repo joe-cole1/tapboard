@@ -57,7 +57,8 @@ Use one UUID version 4 `Idempotency-Key` per create, remove, kick, swap, cleanin
 | `bash scripts/agent-check.sh`                | Quiet iteration check: parallel static gates, client bundle check, and git-diff targeted unit tests (falls back to all unit tests on shared changes). |
 | `bash scripts/agent-check.sh --e2e <spec>`   | Quiet UI/route iteration check: static gates, bundle check, unit tests, and specified Playwright spec(s) with `--max-failures=3`.                     |
 | `bash scripts/agent-check.sh --preflight`    | Quiet pre-PR gate: static gates, bundle check, whitespace, full unit suite, and relevant E2E specs (auto-escalates on shared changes, with 1 retry).  |
-| `npm run check`                              | The full gate: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, client bundle budgets and unit tests. CI runs the same gate.   |
+| `npm run check`                              | The full gate: `npm run check:static`, then the unit tests. CI runs the same checks side by side.                                                     |
+| `npm run check:static`                       | The gate without the unit tests: Prettier check, oxlint, `tsc --noEmit`, the architecture and CSS rules, and client bundle budgets.                   |
 | `npm test`                                   | The `node:test` unit suite only (`test/*.test.ts`).                                                                                                   |
 | `node --test test/<name>.test.ts`            | One test file.                                                                                                                                        |
 | `npm run check:architecture`                 | The architecture rules only (`scripts/check-architecture.sh`).                                                                                        |
@@ -68,7 +69,7 @@ Use one UUID version 4 `Idempotency-Key` per create, remove, kick, swap, cleanin
 | `npm run test:e2e -- --last-failed`          | Reruns only the browser specs that failed last time.                                                                                                  |
 | `bash scripts/check-production-container.sh` | Builds the production image and checks it in a disposable Compose project; needs Docker. A local image name checks that image.                        |
 
-`npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--fix` to run `npm run format` (Prettier `--write`) before checking, and `--full-e2e` with `--preflight` to force all Playwright specs.
+`npm run check:agent` is an alias for `bash scripts/agent-check.sh`. It captures verbose logs in a temporary directory under `/tmp/tapboard-check-*`, prints a short summary on pass, and emits actionable failure excerpts directly to stdout on failure. Pass `--fix` to run `npm run format` (Prettier `--write`) before checking, and `--full-e2e` with `--preflight` to force all Playwright specs. A run of all browser specs uses three parts at the same time, each with its own server, database and output folder (`part-1` to `part-3` in `test-results/`, or in `TAPBOARD_E2E_OUTPUT_DIR`). Chosen specs run in one part.
 
 The browser suite needs Chromium. Install Playwright's build once:
 
@@ -76,7 +77,9 @@ The browser suite needs Chromium. Install Playwright's build once:
 npx playwright install chromium
 ```
 
-Two runs at the same time need their own port, output folder and fixture database: `TAPBOARD_E2E_PORT`, `TAPBOARD_E2E_OUTPUT_DIR` and `TAPBOARD_E2E_DATABASE_PATH`.
+Don't let a browser test wait for real time. To wait for the next live signal, hold it with `holdLiveSignal(page)` from `test/e2e/helpers.ts` and send it from the test. For a timer in the page, use Playwright's `page.clock`.
+
+Two runs at the same time need their own port, output folder and fixture database: `TAPBOARD_E2E_PORT`, `TAPBOARD_E2E_OUTPUT_DIR` and `TAPBOARD_E2E_DATABASE_PATH`. A run of all browser specs through `agent-check.sh` has its own databases already, and its parts use the port given, the ones 10 and 20 above it, and the port two above each.
 
 To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHROMIUM_PATH` to its executable.
 
@@ -89,7 +92,16 @@ To use an existing Chromium instead, skip the install and set `TAPBOARD_E2E_CHRO
 
 `scripts/check-production-container.sh` uses only its own uniquely named project, containers, and volume and removes only what it created; it never touches development or production data.
 
-CI (`.github/workflows/rebuild-guardrails.yml`) runs these jobs on every pull request: `check` (the gate plus a changed-line whitespace check), `e2e` (the browser suite; failed specs are rerun once and the first run's traces are uploaded as the `e2e-first-run` artifact), `production-container`, and `production-container-arm64`, the same check on an ARM runner. A ruleset requires the first three and requires the pull request to be up to date with `main`; a pull request that falls behind waits for `gh pr update-branch <number>` and a passing rerun.
+CI (`.github/workflows/rebuild-guardrails.yml`) runs these jobs on every pull request:
+
+- `static`: `npm run check:static` and a changed-line whitespace check.
+- `unit-part`, three times: a third of the unit tests each.
+- `check`: passes only when `static` and every `unit-part` passed.
+- `e2e-part`, three times: a third of the browser specs each. Failed specs are rerun once, and the first run's traces are uploaded as `e2e-first-run-<part>`.
+- `e2e`: passes only when every `e2e-part` passed.
+- `production-container`, and `production-container-arm64`, the same check on an ARM runner.
+
+GitHub counts a skipped required job as passed, so `check` and `e2e` always run and look at every result themselves. `test/ci-workflow.test.ts` keeps it that way. A ruleset requires `check`, `e2e` and `production-container`, and requires the pull request to be up to date with `main`; a pull request that falls behind waits for `gh pr update-branch <number>` and a passing rerun.
 
 Flavor tools: `node scripts/flavor-resolve.ts <fermentables|hops|yeasts|miscs> "<name>" [--maker M] [--code C] [--type T] [--form F] [--color SRM]` shows how one ingredient resolves, and `node scripts/report-flavor-corpus.ts [output-path]` regenerates the offline corpus report (default `docs/reports/flavor-corpus.json`). The file remains the flavor-v4 report, using the archived engine in `test/fixtures/flavor`. Run the tasting web tests for restart, duplicate submissions and full form limits. Use a disposable database for migration checks. Standard output also compares flavor-v5, with counts in stop order 0–4 then null and each changed word list by fixture ID. [The catalog sources](flavor-catalog-sources.md#adding-or-updating-an-ingredient) explain how to add an ingredient.
 

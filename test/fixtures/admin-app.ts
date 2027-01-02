@@ -57,6 +57,25 @@ interface ActionReply {
       };
 }
 
+/** Everything the database holds, as one text, bytes included, except the tables named. */
+export function storedRows(database: DatabaseConnection, except: readonly string[] = []): string {
+  const tables = database
+    .prepare<[], { name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all();
+  const readable = (value: unknown) => (Buffer.isBuffer(value) ? value.toString("latin1") : value);
+  return JSON.stringify(
+    tables
+      .filter(({ name }) => !except.includes(name))
+      .map(({ name }) => [
+        name,
+        database
+          .prepare<[], Record<string, unknown>>(`SELECT * FROM "${name}"`)
+          .all()
+          .map((row) => Object.values(row).map(readable)),
+      ]),
+  );
+}
+
 export async function adminApp(
   context: TestContext,
   database: DatabaseConnection,
@@ -142,7 +161,11 @@ export async function adminApp(
     );
     const response = new CapturedResponse();
     await route.handle(input as unknown as IncomingMessage, response as unknown as ServerResponse);
-    return { status: response.status, body: response.chunks.join("") };
+    return {
+      status: response.status,
+      body: response.chunks.join(""),
+      headers: response.headers,
+    };
   }
   /** What a page that was just opened sends along: the revision of its record. */
   function revision(path: string): { updatedAt?: string } {

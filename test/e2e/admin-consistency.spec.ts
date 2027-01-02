@@ -121,26 +121,41 @@ function brokenCells(page: Page): Promise<string[]> {
   });
 }
 
-for (const width of [768, 1024, 1280]) {
-  test(`Admin tables keep their words whole at ${width}px`, async ({ page }) => {
-    await signIn(page);
-    await page.setViewportSize({ width, height: 900 });
-    for (const path of [...TABLE_PAGES, ...(await mappedPages(page))]) {
-      await page.goto(path);
-      await waitForAdminView(page);
-      if (path === "/admin/overview")
-        await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
-      // The fixture has no ended Filled Keg, unless another spec ended one.
-      if (TABLE_PAGES.includes(path) && !path.endsWith("state=ended"))
-        await expect(page.locator("main table tbody tr").first(), path).toBeVisible();
+test("Admin tables keep their words whole, and section headings have one size", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await signIn(page);
+  const mapped = await mappedPages(page);
+  const sizes = new Map<string, string[]>();
+  for (const path of [...HEADING_PAGES, ...mapped]) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(path);
+    await waitForAdminView(page);
+    if (path === "/admin/overview")
+      await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
+    // The fixture has no ended Filled Keg, unless another spec ended one.
+    if (TABLE_PAGES.includes(path) && !path.endsWith("state=ended"))
+      await expect(page.locator("main table tbody tr").first(), path).toBeVisible();
+    const headings = await page.locator("main h2:not(.sr-only)").evaluateAll((nodes) =>
+      nodes
+        // A public card previewed in Admin, or a dialog, keeps its own look.
+        .filter((node) => node.checkVisibility() && !node.closest(".tap-card, dialog, .preview"))
+        .map((node) => [getComputedStyle(node).fontSize, node.textContent.trim()] as const),
+    );
+    for (const [size, text] of headings)
+      sizes.set(size, [...(sizes.get(size) ?? []), `${path}: ${text}`]);
+    for (const width of [1280, 1024, 768]) {
+      await page.setViewportSize({ width, height: 900 });
       expect.soft(await brokenCells(page), `${path} at ${width}px`).toEqual([]);
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect.soft(overflow, `${path} at ${width}px scrolls sideways`).toBeLessThanOrEqual(0);
     }
-  });
-}
+  }
+  expect([...sizes.keys()], JSON.stringify([...sizes], null, 1)).toHaveLength(1);
+});
 
 test("Equipment's warnings keep their words whole beside the menu", async ({ page }) => {
   await signIn(page);
@@ -184,28 +199,6 @@ test("Equipment's warnings keep their words whole beside the menu", async ({ pag
     await expect(page.getByRole("button", { name: "Mark as seen" })).toBeVisible();
     expect.soft(await brokenCells(page), `at ${width}px`).toEqual([]);
   }
-});
-
-test("every Admin section heading has the same size", async ({ page }) => {
-  test.setTimeout(60_000);
-  await signIn(page);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const sizes = new Map<string, string[]>();
-  for (const path of [...HEADING_PAGES, ...(await mappedPages(page))]) {
-    await page.goto(path);
-    await waitForAdminView(page);
-    if (path === "/admin/overview")
-      await expect(page.getByRole("heading", { name: "On tap" })).toBeVisible();
-    const headings = await page.locator("main h2:not(.sr-only)").evaluateAll((nodes) =>
-      nodes
-        // A public card previewed in Admin, or a dialog, keeps its own look.
-        .filter((node) => node.checkVisibility() && !node.closest(".tap-card, dialog, .preview"))
-        .map((node) => [getComputedStyle(node).fontSize, node.textContent.trim()] as const),
-    );
-    for (const [size, text] of headings)
-      sizes.set(size, [...(sizes.get(size) ?? []), `${path}: ${text}`]);
-  }
-  expect([...sizes.keys()], JSON.stringify([...sizes], null, 1)).toHaveLength(1);
 });
 
 test("System's status badge sits beside its button", async ({ page }) => {

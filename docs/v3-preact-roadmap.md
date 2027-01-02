@@ -36,7 +36,7 @@ If you were asked to start or continue `ADR-0009` / `ADR-0010` / `v3.0.0`:
 | **PR 4.6** | Admin Section: `Hardware & Settings`           | `refactor/preact-admin` | Connections, Equipment, System and Activity log under Hardware & Settings, and the simulator under Sandbox: JSON views and actions, one Transport → Mapping → Binding editor with the Live Payload Inspector and one Test button, one-time display of keys, ADR-0010 scenarios `a`–`h` + E2E                                                                                                                                                                                                                                                                                       | Implemented in PR 4.6        |
 | **PR 4.7** | Guest Scripts & Last Eta Pages                 | `refactor/preact-admin` | Guest tasting and judging forms as JSON at the same addresses and in Preact, the BJCP print sheet in Preact (loaded on demand), a plain not-found page without Eta or a script, both soak items, Insights hidden, and the tests of old form posts moved to the JSON actions                                                                                                                                                                                                                                                                                                        | Implemented in PR 4.7        |
 | **QC**     | Review of the whole branch against `main`      | `refactor/preact-admin` | Report-only review of PR 0–4.7 in five passes: foundation and security, data and contracts, public and guest pages, Admin, completeness and tests. 32 findings are fixed, 6 stay as they are, and the [decisions](#owner-decisions-made-for-the-qc) are recorded                                                                                                                                                                                                                                                                                                                   | Implemented in the QC PR     |
-| **PR 5**   | Deletion, then test clean-up                   | `refactor/preact-admin` | Part A deletes the old templates, scripts and form posts, with no change in behavior ([what was deleted](#pr-5-what-was-deleted)). Part B reviews the tests: it measures them, proposes what to merge or remove, and changes only what the owner approves                                                                                                                                                                                                                                                                                                                          | Part A implemented           |
+| **PR 5**   | Deletion, then test clean-up                   | `refactor/preact-admin` | Part A deletes the old templates, scripts and form posts, with no change in behavior ([what was deleted](#pr-5-what-was-deleted)). Part B makes the tests faster without losing a rule: fewer waits, no test twice, real services in place of fakes, and three parts side by side in CI                                                                                                                                                                                                                                                                                            | Implemented in PR 5          |
 | **Ship**   | RC Soak, Cutover & Release `v3.0.0`            | `main`                  | Execute Section 5 Cutover Plan (prod DB upgrade rehearsal, 48–72h real tablet+TV soak, off-server backup, Go/No-Go, merge `refactor/preact-admin` → `main`, tag `v3.0.0`)                                                                                                                                                                                                                                                                                                                                                                                                          | Not started                  |
 
 ### PR 4.2 Review Follow-Ups
@@ -110,7 +110,7 @@ A QC review of `refactor/preact-admin` at `18af5dc` found defects in the shared 
 - **Insights** is hidden until `v3.4.0`, together with its address.
 - A print address that the guest can't open answers a normal page instead of raw JSON.
 - A screen that still shows `v1.2.0` doesn't notice the update, so the cutover plan reloads each screen once by hand.
-- PR 5 also revisits the tests. The e2e job keeps its limit of 25 minutes.
+- PR 5 also revisits the tests. Each part of the browser tests has a limit of 15 minutes.
 
 #### Owner decisions made for the QC
 
@@ -134,7 +134,12 @@ Part A deleted the Eta templates in `views/`, the renderer, 12 scripts in `publi
 - The tests of the old pages went with them. The glass animation, a silent connection, **Needs attention**, a vote whose refresh fails, and links in Admin are tested on the new pages.
 - The owner dropped two checks with the old pages: the "1 serving" wording, and the help texts for **Required** and the key ID.
 
-Part B makes the tests faster. Before part A there were 2,010 unit tests (about 190 seconds) and 343 browser tests (about 850 seconds).
+Part B deleted no rule. It merged 20 browser tests into others that check the same, and moved the checks of three test files on fake services (`admin-web-qc`, `outbound-http` and `admin-tap-card-display`) to tests on the real application. The PR lists each one with the test that holds it now.
+
+| On one computer | Before part B      | After              | In three parts |
+| --------------- | ------------------ | ------------------ | -------------- |
+| Browser tests   | 350, 840 seconds   | 330, 615 seconds   | 285 seconds    |
+| Unit tests      | 1,969, 170 seconds | 1,985, 130 seconds |                |
 
 ### Post-`v3.0.0` Minor Releases (`3.x` from `main`)
 

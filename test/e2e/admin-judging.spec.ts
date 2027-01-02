@@ -57,6 +57,7 @@ test("the host's scoresheet survives a lock and a reload, and nothing that happe
   browser,
   context,
 }) => {
+  await page.clock.install();
   await signIn(page);
   const name = "Hosted Stout";
   const id = await createBeverageFixture(page, { name });
@@ -66,6 +67,7 @@ test("the host's scoresheet survives a lock and a reload, and nothing that happe
     const main = page.getByRole("main");
     await judge(browser, link, "Guest Gail");
     // The page follows the guests by itself, and says nothing about their scores.
+    await page.clock.runFor(5_000);
     await expect(main.getByText("1 participant so far.")).toBeVisible({ timeout: 15_000 });
     await expect(main.getByText("Incoming scores are hidden")).toBeVisible();
     await expect(main.getByText("Guest Gail")).toHaveCount(0);
@@ -88,6 +90,7 @@ test("the host's scoresheet survives a lock and a reload, and nothing that happe
     // Another judge joins, and another host closes scoring. The open sheet stays as it is.
     await judge(browser, link, "Guest Gus");
     const changed = main.getByText("This session changed. What you fill in stays.");
+    await page.clock.runFor(5_000);
     await expect(changed).toBeVisible({ timeout: 15_000 });
     await expect(aroma).toHaveValue("9");
     const other = await context.newPage();
@@ -114,8 +117,7 @@ test("a late scoresheet never changes the review that a host is reading, or a St
   browser,
   context,
 }) => {
-  // It waits for three refreshes, five seconds apart.
-  test.setTimeout(60_000);
+  await page.clock.install();
   await signIn(page);
   const name = "Reviewed Rauchbier";
   const id = await createBeverageFixture(page, { name });
@@ -143,12 +145,14 @@ test("a late scoresheet never changes the review that a host is reading, or a St
 
     await judge(browser, link, "Guest Gail", "20");
     const changed = main.getByText("This session changed while you were reading it.");
+    await page.clock.runFor(5_000);
     await expect(changed).toBeVisible({ timeout: 15_000 });
     await expect(sheets).toHaveCount(1);
     await main.getByRole("button", { name: "Show the latest" }).click();
     await expect(sheets).toHaveCount(2);
     await expect(changed).toHaveCount(0);
     await judge(browser, link, "Guest Gus");
+    await page.clock.runFor(5_000);
     await expect(changed).toBeVisible({ timeout: 15_000 });
     // Deciding on a review that is behind is refused, and then the page shows what is new.
     await main.getByRole("button", { name: "Close scoring" }).click();
@@ -187,6 +191,7 @@ test("a late scoresheet never changes the review that a host is reading, or a St
     await expect(other.getByText("Scoresheet excluded.")).toBeVisible();
     // Left open in front, it would slow every click on this host's page.
     await other.close();
+    await page.clock.runFor(5_000);
     await expect(changed).toBeVisible({ timeout: 15_000 });
     await expect(offer).toBeVisible();
     await main.getByRole("switch", { name: "Publish this score for the beverage" }).check();
@@ -214,6 +219,7 @@ test("the host can leave an unfinished scoresheet for the one saved on another d
   page,
   browser,
 }) => {
+  await page.clock.install();
   await signIn(page);
   const name = "Two Tablets Tripel";
   const id = await createBeverageFixture(page, { name });
@@ -234,6 +240,7 @@ test("the host can leave an unfinished scoresheet for the one saved on another d
     await submitSheet(tablet);
     await expect(tablet.getByText("Evaluation saved.")).toBeVisible();
 
+    await page.clock.runFor(5_000);
     await page.getByRole("button", { name: "Show the latest" }).click({ timeout: 15_000 });
     await expect(aroma).toHaveValue("2");
     await page.getByRole("button", { name: "Open revision 1 instead" }).click();

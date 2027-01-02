@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AdminOverview, AdminPage, ApiError } from "../src/shared/web/admin.ts";
 import type { Bootstrap } from "../src/shared/web/bootstrap.ts";
+import { createTapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
 
@@ -57,6 +58,40 @@ void test("the overview API requires a session, checks workspace, and projects e
       ["/admin/connections?status=attention", 0],
     ],
   );
+});
+
+void test("Overview names what needs attention on which Tap, and a retired Tap says so", async (context) => {
+  const database = openDatabase(":memory:");
+  const taps = createTapService(database);
+  const [porch, patio] = ["Porch", "Patio"].map((name, index) =>
+    taps.createTap({ tapNumber: index + 3, name }),
+  );
+  const old = taps.createTap({ tapNumber: 5, name: "Cellar" });
+  taps.retireTap(old.id);
+  const admin = await adminApp(context, database);
+  database.execute("DELETE FROM health_check_state");
+  for (const [tap, state, severity] of [
+    [porch!, "active", "warning"],
+    [patio!, "degraded", "info"],
+    [old, "active", "critical"],
+  ] as const)
+    database
+      .prepare(
+        `INSERT INTO health_check_state (tap_id, check_id, state, severity, reason_code, revision, evaluated_at, updated_at)
+         VALUES (?, 'low_keg', ?, ?, NULL, 1, '2026-08-01T00:00:00.000Z', '2026-08-01T00:00:00.000Z')`,
+      )
+      .run(tap.id, state, severity);
+  const { body } = await admin.api("GET", "/api/admin/overview");
+  const overview = JSON.parse(body) as AdminOverview;
+  assert.deepEqual(
+    overview.attention.map(({ title, badge, checksLabel }) => [title, badge.label, checksLabel]),
+    [
+      ["Tap 3 — Porch", "Warning", "Low keg level"],
+      ["Tap 4 — Patio", "Needs attention", "Low keg level"],
+    ],
+  );
+  const retired = overview.taps.find(({ title }) => title === "Tap 5 — Cellar");
+  assert.equal(retired?.badge.label, "Retired");
 });
 
 void test("background overview reads leave the session inactivity timestamp alone", async (context) => {

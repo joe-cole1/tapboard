@@ -4,16 +4,16 @@ import { writeFileSync } from "node:fs";
 
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
-import { addWebhook, createTapFixture, mapField, retireTapFixture, signIn } from "./helpers.ts";
+import {
+  addWebhook,
+  createTapFixture,
+  expectNoSidewaysScroll,
+  mapField,
+  retireTapFixture,
+  signIn,
+} from "./helpers.ts";
 
 // A device's own JSON, from adding the connection to a mapped reading, as the operator does it.
-
-async function expectNoSidewaysScroll(page: Page) {
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow, `${page.url()} scrolls sideways`).toBeLessThanOrEqual(0);
-}
 
 const row = (page: Page, index: number) =>
   page.getByRole("group", { name: `Field ${index + 1}`, exact: true });
@@ -26,57 +26,53 @@ async function addTap(page: Page, number: number) {
   await expect(page.getByText("Tap added.")).toBeVisible();
 }
 
-for (const [width, tapNumber] of [
-  [768, 61],
-  [1024, 62],
-] as const)
-  test(`fields are mapped with a live preview at ${width}px`, async ({ page }, info: TestInfo) => {
-    await signIn(page);
-    await page.setViewportSize({ width, height: 900 });
-    await addTap(page, tapNumber);
-    const name = `Keezer ${width}`;
-    const webhook = await addWebhook(page, name);
-    expect(await webhook.send({ scale: { weight: 12.4 }, temp: 4.1, id: "keg" })).toBe(202);
-    await page.reload();
-    await expect(page.getByText("A message arrived. Choose what its fields mean.")).toBeVisible();
-    await expect(page.getByRole("row", { name: "scale.weight Number" })).toBeVisible();
-    await expectNoSidewaysScroll(page);
-    await page.screenshot({ path: info.outputPath("unmapped.png"), fullPage: true });
+test("fields are mapped with a live preview", async ({ page }, info: TestInfo) => {
+  await signIn(page);
+  const tapNumber = 61;
+  await page.setViewportSize({ width: 768, height: 900 });
+  await addTap(page, tapNumber);
+  const webhook = await addWebhook(page, "Mapped keezer");
+  expect(await webhook.send({ scale: { weight: 12.4 }, temp: 4.1, id: "keg" })).toBe(202);
+  await page.reload();
+  await expect(page.getByText("A message arrived. Choose what its fields mean.")).toBeVisible();
+  await expect(page.getByRole("row", { name: "scale.weight Number" })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await page.screenshot({ path: info.outputPath("unmapped.png"), fullPage: true });
 
-    await page.getByRole("link", { name: "Edit mapping" }).click();
-    // Text is never kept, so it can't be mapped.
-    await expect(page.getByRole("row", { name: "id Text —" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Map id" })).toHaveCount(0);
-    await mapField(page, "scale.weight");
-    const weight = row(page, 0);
-    await expect(weight.getByLabel("What it is")).toBeFocused();
-    await expect(weight.getByLabel("Field", { exact: true })).toHaveValue("scale.weight");
-    await weight.getByLabel("What it is").selectOption({ label: "Weight with keg, kg" });
-    await weight.getByLabel("Belongs to").selectOption(`tap:${tapNumber}`);
-    await expect(weight.getByText(`12.4 → 27.34 lb → Tap ${tapNumber} level`)).toBeVisible();
-    // The preview follows typing, and never moves the cursor.
-    await weight.getByRole("textbox", { name: "Scale" }).fill("2");
-    await expect(weight.getByText("54.67 lb")).toBeVisible();
-    await expect(weight.getByRole("textbox", { name: "Scale" })).toBeFocused();
-    await weight.getByRole("textbox", { name: "Scale" }).fill("none");
-    await expect(weight.getByText("Scale must be a number")).toBeVisible();
-    await weight.getByRole("textbox", { name: "Scale" }).fill("1");
-    await expect(weight.getByText("27.34 lb")).toBeVisible();
-    await expectNoSidewaysScroll(page);
-    await page.getByText("Advanced: mapping as JSON").click();
-    await expect(page.getByRole("textbox", { name: "Mapping" })).toHaveValue(
-      /"field": "scale\.weight"/u,
-    );
-    await page.screenshot({ path: info.outputPath("mapping.png"), fullPage: true });
+  await page.getByRole("link", { name: "Edit mapping" }).click();
+  // Text is never kept, so it can't be mapped.
+  await expect(page.getByRole("row", { name: "id Text —" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Map id" })).toHaveCount(0);
+  await mapField(page, "scale.weight");
+  const weight = row(page, 0);
+  await expect(weight.getByLabel("What it is")).toBeFocused();
+  await expect(weight.getByLabel("Field", { exact: true })).toHaveValue("scale.weight");
+  await weight.getByLabel("What it is").selectOption({ label: "Weight with keg, kg" });
+  await weight.getByLabel("Belongs to").selectOption(`tap:${tapNumber}`);
+  await expect(weight.getByText(`12.4 → 27.34 lb → Tap ${tapNumber} level`)).toBeVisible();
+  // The preview follows typing, and never moves the cursor.
+  await weight.getByRole("textbox", { name: "Scale" }).fill("2");
+  await expect(weight.getByText("54.67 lb")).toBeVisible();
+  await expect(weight.getByRole("textbox", { name: "Scale" })).toBeFocused();
+  await weight.getByRole("textbox", { name: "Scale" }).fill("none");
+  await expect(weight.getByText("Scale must be a number")).toBeVisible();
+  await weight.getByRole("textbox", { name: "Scale" }).fill("1");
+  await expect(weight.getByText("27.34 lb")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await page.getByText("Advanced: mapping as JSON").click();
+  await expect(page.getByRole("textbox", { name: "Mapping" })).toHaveValue(
+    /"field": "scale\.weight"/u,
+  );
+  await page.screenshot({ path: info.outputPath("mapping.png"), fullPage: true });
 
-    await page.getByRole("button", { name: "Save mapping" }).click();
-    await expect(page.getByText("Mapping saved.")).toBeVisible();
-    expect(await webhook.send({ scale: { weight: 12.3 }, temp: 4.1 })).toBe(200);
-    await page.reload();
-    await expect(page.getByRole("row", { name: /scale\.weight 12\.3/u })).toContainText("27.12 lb");
-    await expectNoSidewaysScroll(page);
-    await page.screenshot({ path: info.outputPath("mapped.png"), fullPage: true });
-  });
+  await page.getByRole("button", { name: "Save mapping" }).click();
+  await expect(page.getByText("Mapping saved.")).toBeVisible();
+  expect(await webhook.send({ scale: { weight: 12.3 }, temp: 4.1 })).toBe(200);
+  await page.reload();
+  await expect(page.getByRole("row", { name: /scale\.weight 12\.3/u })).toContainText("27.12 lb");
+  await expectNoSidewaysScroll(page);
+  await page.screenshot({ path: info.outputPath("mapped.png"), fullPage: true });
+});
 
 test("only the preview of what is chosen now shows, whichever answer comes last", async ({
   page,

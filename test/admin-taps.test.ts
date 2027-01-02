@@ -4,7 +4,7 @@ import test from "node:test";
 import { createBeverageService } from "../src/features/beverages/service.ts";
 import { createFillService } from "../src/features/fills/service.ts";
 import { createKegService } from "../src/features/kegs/service.ts";
-import { createTapService } from "../src/features/taps/service.ts";
+import { createTapService, TapService } from "../src/features/taps/service.ts";
 import { openDatabase } from "../src/infrastructure/database/connection.ts";
 import type { TapDetailView, TapListView, TapSwapView } from "../src/shared/web/admin-taps.ts";
 import { adminApp } from "./fixtures/admin-app.ts";
@@ -52,7 +52,9 @@ void test("Tap shells and projections keep list order, filters, return paths and
   const view = JSON.parse(response.body) as TapDetailView;
   assert.equal(view.tab, "card");
   assert.equal(view.tap.publicPreview?.title, "Mystery Tap");
-  assert.doesNotMatch(JSON.stringify(view.tap.publicPreview), /Hidden preview beer|Mystery porch/u);
+  const preview = JSON.stringify(view.tap.publicPreview);
+  for (const hidden of ["Hidden preview beer", "Mystery porch", tap.id, fill.id])
+    assert.ok(!preview.includes(hidden), hidden);
   const guest = await admin.request("GET", "/t/2");
   assert.equal(guest.status, 302);
   assert.equal(guest.location, `/taps/${tap.id}/story?tag=1`);
@@ -64,6 +66,51 @@ void test("Tap shells and projections keep list order, filters, return paths and
     ).status,
     409,
   );
+});
+
+void test("a Mystery beer's preview never names it, also when its settings can't be read", async (context) => {
+  const database = openDatabase(":memory:");
+  const taps = createTapService(database);
+  const beverages = createBeverageService(database);
+  const kegs = createKegService(database);
+  const fills = createFillService(database);
+  const put = (tapNumber: number, name: string, style: string, mystery: boolean) => {
+    const beverageId = beverages.createCustomBeverage({ name, style }).beverage.id;
+    const kegId = kegs.createKeg({ kegNumber: tapNumber, capacityMl: 19_000 }).id;
+    const tap = taps.createTap({ tapNumber });
+    taps.assignFill(tap.id, { fillId: fills.createFill({ beverageId, kegId }).id, mystery });
+    return tap.id;
+  };
+  // A beer may be called "Mystery Tap" without being one.
+  const open = put(1, "Mystery Tap", "Open Style", false);
+  const hidden = put(2, "Secret Stout", "Secret Style", true);
+  const admin = await adminApp(context, database);
+  const preview = async (id: string) => {
+    const { body } = await admin.api("GET", `/api/admin/taps/${id}/view`);
+    const view = JSON.parse(body) as TapDetailView;
+    assert.equal(view.tab, "card");
+    return view.tap.publicPreview;
+  };
+  const shown = await preview(open);
+  assert.deepEqual([shown?.title, shown?.style], ["Mystery Tap", "Open Style"]);
+  assert.match(shown!.accessibleLabel ?? "", /Mystery Tap/u);
+  const redacted = await preview(hidden);
+  assert.equal(redacted?.title, "Mystery Tap");
+  assert.doesNotMatch(JSON.stringify(redacted), /Secret/u);
+
+  // The card itself reads these settings first. The page reads them last, to know that it must
+  // hide more; when only that read fails, the card isn't shown.
+  const mystery = taps.getAssignmentMystery(hidden);
+  let [reads, failing] = [0, 0];
+  context.mock.method(TapService.prototype, "getAssignmentMystery", () => {
+    reads += 1;
+    if (reads === failing) throw new Error("The Mystery settings can't be read.");
+    return mystery;
+  });
+  assert.equal((await preview(hidden))?.title, "Mystery Tap");
+  failing = reads * 2;
+  assert.equal(await preview(hidden), null);
+  assert.equal(reads, failing);
 });
 
 void test("Swap rejects no eligible keg, ignores an ineligible next choice and replays a committed swap", async (context) => {

@@ -399,6 +399,7 @@ test("a lock keeps what was typed out of the page and brings it back unsaved aft
 test("a new build waits for unsaved typing, and reloads once nothing is left to lose", async ({
   page,
 }) => {
+  await page.clock.install();
   await signIn(page);
   await page.goto("/admin/taps/new");
   await page.evaluate(() => {
@@ -429,6 +430,7 @@ test("a new build waits for unsaved typing, and reloads once nothing is left to 
     sessionStorage.setItem("tapboard:public-reload", String(Date.now() - 27_000)),
   );
   await page.getByLabel("Name", { exact: true }).fill("");
+  await page.clock.runFor(6_000);
   await expect.poll(() => isSame().catch(() => true), { timeout: 12_000 }).toBe(false);
   await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 });

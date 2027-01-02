@@ -321,6 +321,46 @@ export async function secondDevice(browser: Browser): Promise<Page> {
   return page;
 }
 
+/**
+ * Runs `check` where the layout changes: on a tablet, and beside the menu on a narrow screen.
+ * The page ends at 768px, where the tests that use this do their work.
+ */
+export async function atNarrowWidths(page: Page, check: (width: number) => Promise<void>) {
+  for (const width of [1024, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await check(width);
+  }
+}
+
+export async function expectNoSidewaysScroll(page: Page): Promise<void> {
+  await atNarrowWidths(page, async (width) => {
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, `${page.url()} scrolls sideways at ${width}px`).toBeLessThanOrEqual(0);
+  });
+}
+
+/** Lets a test send the live signal itself, in place of waiting up to 15 seconds for the server's. */
+export async function holdLiveSignal(page: Page): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    const Native = window.EventSource;
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        Object.assign(window, { liveStream: this });
+      }
+    };
+  });
+  return async () => {
+    await page.evaluate(() =>
+      (window as unknown as { liveStream: EventSource }).liveStream.dispatchEvent(
+        new MessageEvent("heartbeat", { data: "{}" }),
+      ),
+    );
+  };
+}
+
 /** Ends the session on the server, as a timeout would, while the page stays open. */
 export async function logOut(page: Page): Promise<void> {
   const session = (await (await page.request.get("/api/admin/session")).json()) as AdminSession;
